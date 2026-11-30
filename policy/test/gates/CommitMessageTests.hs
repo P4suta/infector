@@ -157,6 +157,9 @@ refusedMessages =
     , ("an autosquash prefix without its space", "fixup!fix: repair the gate\n", [UnknownType "fixup", InvalidScope "!fix"])
     , ("an autosquash prefix in other case", "Squash! fix: repair the gate\n", [UnknownType "Squash", InvalidScope "! fix"])
     , ("git's default subject of a revert", "Revert \"fix: repair the gate\"\n", [UnknownType "Revert \"fix"])
+    , ("a message with CRLF line ends, whose second line holds a carriage return", "fix: repair the gate\r\n\r\nThe body explains the change.\r\n", [SecondLineNotEmpty])
+    , ("a tab after the colon", "fix:\trepair the gate\n", [MissingSeparator])
+    , ("a line after a scissors line with trailing whitespace, which is no scissors line", "fix: repair the gate\n" <> scissors <> " \nthis line follows the comment line\n", [SecondLineNotEmpty])
     , ("a first line that starts with ;, which another comment character would hide", ";Please enter the commit message\nfix: repair the gate\n", [UnknownType ";Please enter the commit message", MissingSeparator, SecondLineNotEmpty])
     ]
 
