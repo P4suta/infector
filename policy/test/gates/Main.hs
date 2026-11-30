@@ -30,7 +30,7 @@ import Infector.Policy.Gate (
     Verdict (Accepted, Rejected),
     judge,
  )
-import Infector.Policy.Gates (corePurity, formatCabal, formatHaskell, lint, warnings, workflowSyntax)
+import Infector.Policy.Gates (corePurity, formatCabal, formatHaskell, lint, warnings, workflowSecurity, workflowSyntax)
 import Infector.Policy.Run (runGate)
 import System.Directory (createDirectory)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
@@ -50,6 +50,7 @@ main =
             , fileGateTests corePurity corePurityCases
             , warningsRefusalTests
             , fileGateTests workflowSyntax workflowSyntaxCases
+            , fileGateTests workflowSecurity workflowSecurityCases
             ]
 
 judgeTests :: TestTree
@@ -196,6 +197,18 @@ workflowSyntaxCases =
         , acceptedCases = "valid-workflow" :| []
         , uncoveredFile = plainNotes
         , requiredTool = Just (Executable "actionlint")
+        }
+
+workflowSecurityCases :: FileGateCases
+workflowSecurityCases =
+    FileGateCases
+        { rejectedCases =
+            [ RejectedCase "tag-pinned-action" ["toolchain.yml", "unpinned-uses"]
+            , RejectedCase "pull-request-target-head-checkout" ["toolchain.yaml", "dangerous-triggers"]
+            ]
+        , acceptedCases = "pinned-least-privilege" :| []
+        , uncoveredFile = plainNotes
+        , requiredTool = Just (Executable "zizmor")
         }
 
 -- | Refusals of the warnings gate that need no build; the e2e suite runs the builds.
