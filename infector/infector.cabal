@@ -1,0 +1,15 @@
+cabal-version: 3.12
+name: infector
+version: 0
+synopsis: Mutation testing for Haskell projects that builds once and changes no project or test file
+license: MIT OR Apache-2.0
+build-type: Simple
+
+common language
+  default-language: GHC2021
+  build-depends: base ^>=4.22
+
+executable infector
+  import: language
+  hs-source-dirs: app
+  main-is: Main.hs
