@@ -6,7 +6,7 @@ module ModuleIdentityTests (moduleIdentityTests) where
 import Harness.Session (CompileResult (resultModules), CompiledModule (compiledName, compiledSource), Harness, Optimisation (O0), compile)
 import Harness.Workspace (Workspace (workspaceRoot), withWorkspace)
 import Outcomes (assertCompiled)
-import PluginSessions (assertOnlyManifest, expectedManifest, plumbing, sessionPath, withPlugin, writeSession)
+import PluginSessions (assertOnlyManifest, expectedManifest, plumbing, sessionPath, withPlugin, writeSession, writeSessionWithRoot)
 import System.Directory (canonicalizePath, createDirectoryLink, makeAbsolute)
 import System.FilePath ((</>))
 import Test.Tasty (TestTree, testGroup)
@@ -23,6 +23,13 @@ moduleIdentityTests harness =
             assertCompiled result
             assertSource result "Plumbing.Nested" target
             assertOnlyManifest workspace result "Plumbing.Nested" =<< expectedManifest workspace session "Plumbing.Nested" "src/Plumbing/Nested.hs" "src/Plumbing/Nested.hs"
+        , testCase "names a mutable file outside the session root by a path that climbs out of the root with .." . withWorkspace $ \workspace -> do
+            let target = plumbing "Mutable.hs"
+            session <- writeSessionWithRoot workspace "src" ["Mutable.hs"]
+            result <- compile harness (withPlugin workspace O0 [sessionPath session] [target, plumbing "Consumer.hs"])
+            assertCompiled result
+            assertSource result "Mutable" target
+            assertOnlyManifest workspace result "Mutable" =<< expectedManifest workspace session "Mutable" "Mutable.hs" "../Mutable.hs"
         , recognises harness "a target path relative to the working directory" (\_ -> pure (plumbing "Mutable.hs"))
         , recognises harness "an absolute target path" (\_ -> makeAbsolute (plumbing "Mutable.hs"))
         , recognises harness "a symbolic link to its directory" $ \workspace -> do
