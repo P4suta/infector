@@ -14,7 +14,6 @@ The decisive constraint is that one ill-typed candidate never fails the user's m
 
 The plugin rewrites `tcg_binds` in `typeCheckResultAction`, which runs between zonking and desugaring.
 GHC's coverage instrumentation rewrites the same typechecked tree after this point, which sets the precedent.
-These stage facts come from reading the GHC 9.14.1 source and still need an experiment.
 
 ## Alternatives
 
@@ -24,9 +23,11 @@ A Core plugin works on typed code but loses exact source spans and the identity 
 ## Consequences
 
 The traversal depends on a representation that changes between GHC releases, so it lives in the version-specific `ghc-api` library.
-It must also recognize expanded forms such as infix applications and `do` blocks.
+It must recognize expanded forms such as infix applications, sections, and `do` blocks, and unexpanded ones such as `NegApp`.
 
 ## Confirmation
 
-Not yet run: a `-ddump-tc-ast` experiment checks the expected shapes, and the conformance tests compile every fixture with Core Lint at `-O0` and `-O1`.
+Experiment 1 on 2026-11-30 dumped the GHC 9.14.1 shapes with `-ddump-tc-ast`.
+In experiment 2, a prototype that rewrote `tcg_binds` in this hook passed Core Lint at `-O0` and `-O1` and ran.
+Conformance tests must still compile every fixture that way.
 Reconsider if a supported GHC release stops passing the typechecked tree to plugins.
