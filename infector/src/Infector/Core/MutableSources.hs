@@ -205,14 +205,26 @@ mutableSources exists sources = MutableSources (Set.fromList paths) (Set.fromLis
 
 -- | The mutable file of each module of a component, or the module that stays out of the mutable set.
 componentDecisions :: (FilePath -> Bool) -> ComponentSources -> [Either FilePath LeftOutModule]
-componentDecisions exists sources = map moduleDecision (Set.toList (sourcesModules sources))
+componentDecisions exists sources =
+    map moduleDecision (Set.toList (sourcesModules sources))
+        <> map mainFileDecision (toList (sourcesMainFile sources))
   where
     moduleDecision :: Text -> Either FilePath LeftOutModule
-    moduleDecision name = maybe (Right (LeftOutModule (sourcesComponent sources) name NotFound)) Left (find exists (candidates name))
+    moduleDecision name = firstExisting name (candidates name)
+
+    mainFileDecision :: FilePath -> Either FilePath LeftOutModule
+    mainFileDecision path = firstExisting (Text.pack path) (inDirectories path)
+
+    -- The first candidate that exists, or the module or main file of this name as not found.
+    firstExisting :: Text -> [FilePath] -> Either FilePath LeftOutModule
+    firstExisting name = maybe (Right (LeftOutModule (sourcesComponent sources) name NotFound)) Left . find exists
 
     -- The directories in their order, and within one directory the suffix .hs before .lhs.
     candidates :: Text -> [FilePath]
     candidates name = [directoryPrefix directory <> modulePathOf name <> suffix | directory <- sourcesDirectories sources, suffix <- [".hs", ".lhs"]]
+
+    inDirectories :: FilePath -> [FilePath]
+    inDirectories path = [directoryPrefix directory <> path | directory <- sourcesDirectories sources]
 
 -- | The path of a module's file below a source directory without a suffix, with a @/@ for each dot of its name.
 modulePathOf :: Text -> FilePath
