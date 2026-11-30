@@ -4,7 +4,8 @@ This document describes the intended design of infector, a mutation testing tool
 The internal library `protocol` of `infector-plugin` and the plugin's plumbing hold working code, the column mapping included.
 The plugin reads its session file, writes a manifest for each mutable module, and switches the arithmetic operator within the scope that its own section describes.
 The `infector` executable still holds only a stub.
-The library of `infector` holds the manifest reader.
+The library of `infector` holds the manifest reader and the reader of the build plan with its queries.
+It also holds the two steps that find mutable source files and the arguments of the cabal invocation.
 Every other product behavior here is a design commitment and not implemented behavior.
 The repository's own gates and the product's end-to-end acceptance test do exist, and the section on verification strategy describes them as implemented.
 The design work read the GHC 9.14.1 and cabal-install 3.16 sources and their official documentation.
@@ -1153,7 +1154,7 @@ Two properties read the encodings of generated manifests.
 The equality of manifests compares collections in order, while the encoder sorts them, so the first property compares encodings for collections in any order.
 The second generates collections in which each start line exceeds the one before, so the encoder keeps their order, and it expects the generated manifest itself.
 
-The same suite holds the tests of the build plan reader, the mutable sources, and the arguments of the cabal invocation, which still fail because the functions are stubs.
+The same suite holds the tests of the build plan reader, the mutable sources, and the arguments of the cabal invocation.
 The plan reader reads two real plans from `infector/fixtures/build-plans/` with their paths replaced by neutral ones such as `/work/layout`.
 One is the plan that cabal wrote for the plain end-to-end fixture.
 The other holds units of experiment 3, the Custom package among them.
