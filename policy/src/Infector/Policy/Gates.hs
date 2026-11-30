@@ -63,9 +63,21 @@ formatCabal =
                 descriptions
         }
 
--- | HLint with the project configuration over Haskell sources.
+-- | HLint with the repository configuration over Haskell sources.
 lint :: Gate
-lint = stub "lint" "hlint" haskellSources
+lint =
+    Gate
+        { gateName = GateName "lint"
+        , gateDefaultTargets = haskellSources
+        , gateCovers = const isHaskellSource
+        , gateInvocations = \environment sources ->
+            Invocation
+                (Executable "hlint")
+                (["--hint=" <> repositoryRoot environment </> ".hlint.yaml", "--"] <> toList sources)
+                (repositoryRoot environment)
+                ToolNamesFiles
+                :| []
+        }
 
 -- | Refuses effect imports in modules whose names start with @Infector.Core.@.
 corePurity :: Gate
