@@ -1,7 +1,273 @@
--- | The end-to-end suite, which holds no test yet.
+{-# LANGUAGE OverloadedStrings #-}
+
+{- | The acceptance test of one campaign: infector builds a copy of the plain fixture once, runs its suite without an active mutant, runs each reached mutant in a fresh process, and reports one result per mutant.
+The fixture's library has one plus that its suite detects, one that its suite evaluates without noticing the swap, and one in a function that its suite never calls.
+-}
 module Main (main) where
 
-import Test.Tasty (defaultMain, testGroup)
+import CabalShim (CabalInvocation (invocationArguments, invocationDirectory), CabalShim (shimDirectory), installCabalShim, recordedInvocations)
+import CapturedRun (CapturedRun (runExitCode), describeRun, runCaptured)
+import Control.Exception (onException)
+import Control.Monad (unless)
+import Data.ByteString qualified as ByteString
+import Data.Char (isDigit)
+import Data.Kind (Type)
+import Data.List (intercalate, isPrefixOf, sort)
+import Data.Map.Strict qualified as Map
+import Data.Set qualified as Set
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Data.Text.Encoding (decodeUtf8Lenient)
+import FixtureTree (TreeDigest, copyFixture, describeTreeChanges, digestTree)
+import GHC.Stack (HasCallStack)
+import NativeReport (
+    Mutant (mutantId, mutantOperator, mutantOriginal, mutantReplacement, mutantSpan, mutantStatus),
+    MutantStatus (Killed, NotReached, Survived),
+    Report (reportFiles, reportFormat, reportFormatNumber, reportSuites, reportSummary),
+    ReportedFile (reportedMutants, reportedPath),
+    SourceSpan (SourceSpan),
+    SuiteRecord (suiteCabalEnvironment, suiteExecutable, suiteId, suiteWorkingDirectory),
+    Summary (
+        Summary,
+        summaryExitCode,
+        summaryIgnored,
+        summaryKilled,
+        summaryNotActivated,
+        summaryNotReached,
+        summaryOutputLimit,
+        summarySurvived,
+        summaryTimeout
+    ),
+    readReport,
+ )
+import PluginBuild (PluginBuild (pluginPackageDb, pluginUnitId), locatePluginBuild)
+import System.Directory (
+    canonicalizePath,
+    doesDirectoryExist,
+    doesFileExist,
+    findExecutable,
+    getCurrentDirectory,
+    makeAbsolute,
+    removeDirectoryRecursive,
+ )
+import System.Environment (getEnvironment)
+import System.Exit (ExitCode (ExitFailure, ExitSuccess))
+import System.FilePath (equalFilePath, getSearchPath, searchPathSeparator, (</>))
+import System.IO.Temp (createTempDirectory, getCanonicalTemporaryDirectory)
+import Test.Tasty (defaultMain, testGroup, withResource)
+import Test.Tasty.HUnit (Assertion, assertFailure, testCase)
 
 main :: IO ()
-main = defaultMain (testGroup "infector-e2e" [])
+main =
+    defaultMain . withResource startCampaign (removeDirectoryRecursive . campaignScratch) $ \campaign ->
+        testGroup
+            "infector run on a copy of the plain fixture"
+            [ testCase "exits with status 1, because one mutant survived and another was never reached" (exitsWithStatusOne =<< campaign)
+            , testCase "reports each mutant of the library with its result and the summary" (reportsEachMutant =<< campaign)
+            , testCase "leaves every file of the project outside dist-infector unchanged" (leavesProjectUnchanged =<< campaign)
+            , testCase "builds the project with exactly one cabal invocation that loads the plugin" (buildsOnce =<< campaign)
+            , testCase "names a suite that fails with the killed mutant active and passes without it" (replaysKilledMutant =<< campaign)
+            ]
+
+-- | One run of infector on a copy of the plain fixture, and what the assertions inspect after it.
+type Campaign :: Type
+data Campaign = Campaign
+    { campaignScratch :: FilePath
+    -- ^ The canonical scratch directory that holds the copy, the report, and the cabal stand-in.
+    , campaignProject :: FilePath
+    -- ^ The canonical path of the fixture copy.
+    , campaignPlugin :: PluginBuild
+    , campaignInheritedEnvironment :: [(String, String)]
+    -- ^ The environment of this suite without any variable whose name starts with @INFECTOR_@.
+    , campaignSites :: [(SourceSpan, MutantStatus)]
+    -- ^ The span of each plus in the fixture's library with the result that its mutant must have.
+    , campaignRun :: CapturedRun
+    , campaignReport :: Either String Report
+    , campaignTreeBefore :: TreeDigest
+    , campaignTreeAfter :: TreeDigest
+    , campaignInvocations :: [CabalInvocation]
+    }
+
+startCampaign :: IO Campaign
+startCampaign = do
+    packageDirectory <- getCurrentDirectory
+    isInfectorPackage <- doesFileExist (packageDirectory </> "infector.cabal")
+    unless isInfectorPackage . assertFailure $
+        "the end-to-end suite must run from the infector package directory, not " <> packageDirectory
+    let fixture = packageDirectory </> "fixtures" </> "e2e" </> "plain"
+    fixturePresent <- doesDirectoryExist fixture
+    unless fixturePresent (assertFailure ("missing fixture directory " <> fixture))
+    infector <- executableOnSearchPath "infector" "cabal puts it there because the suite names it in build-tool-depends"
+    realCabal <- executableOnSearchPath "cabal" "the fixture build needs it"
+    plugin <- locatePluginBuild
+    inherited <- filter (not . isPrefixOf "INFECTOR_" . fst) <$> getEnvironment
+    searchPath <- getSearchPath
+    scratch <- canonicalizePath =<< (`createTempDirectory` "infector-e2e") =<< getCanonicalTemporaryDirectory
+    let project = scratch </> "project"
+        reportPath = scratch </> "report.json"
+        runCampaign = do
+            copyFixture fixture project
+            sites <- locateSites project
+            before <- digestTree [instrumentedBuildDirectory] project
+            shim <- installCabalShim realCabal scratch
+            let environment =
+                    ("PATH", intercalate [searchPathSeparator] (shimDirectory shim : searchPath))
+                        : filter ((/= "PATH") . fst) inherited
+            run <-
+                runCaptured
+                    project
+                    infector
+                    [ "run"
+                    , "--plugin-package-db"
+                    , pluginPackageDb plugin
+                    , "--plugin-unit-id"
+                    , pluginUnitId plugin
+                    , "--report"
+                    , "json=" <> reportPath
+                    ]
+                    environment
+            Campaign scratch project plugin inherited sites run
+                <$> readReport reportPath
+                <*> pure before
+                <*> digestTree [instrumentedBuildDirectory] project
+                <*> recordedInvocations shim
+    runCampaign `onException` removeDirectoryRecursive scratch
+
+-- | The absolute path of an executable on this suite's search path, which must exist.
+executableOnSearchPath :: String -> String -> IO FilePath
+executableOnSearchPath name reason =
+    findExecutable name >>= maybe (assertFailure (name <> " is not on the search path, but " <> reason)) makeAbsolute
+
+-- | The build directory of infector in a project, the only place where a run may write.
+instrumentedBuildDirectory :: FilePath
+instrumentedBuildDirectory = "dist-infector"
+
+-- | The fixture's only mutable source file, relative to the project root.
+mutableSource :: FilePath
+mutableSource = "src" </> "Layout.hs"
+
+-- | The equation of each function in the fixture's library, with the result that the mutant of its plus must have.
+siteEquations :: [(Text, MutantStatus)]
+siteEquations =
+    [ ("rowWidth left right = left + right", Killed)
+    , ("paddedWidth content padding = content + padding", Survived)
+    , ("stackHeight lower upper = lower + upper", NotReached)
+    ]
+
+-- | Finds the line of each equation, which must occur exactly once, and the span of its plus.
+locateSites :: FilePath -> IO [(SourceSpan, MutantStatus)]
+locateSites project = do
+    sourceLines <- Text.lines . decodeUtf8Lenient <$> ByteString.readFile (project </> mutableSource)
+    traverse (site sourceLines) siteEquations
+  where
+    site :: [Text] -> (Text, MutantStatus) -> IO (SourceSpan, MutantStatus)
+    site sourceLines (equation, status) =
+        case [number | (number, line) <- zip [1 ..] sourceLines, line == equation] of
+            [number] ->
+                let column = Text.length (fst (Text.breakOn " + " equation)) + 2
+                 in pure (SourceSpan number column number (column + 1), status)
+            numbers -> assertFailure (mutableSource <> " holds " <> show equation <> " on the lines " <> show numbers <> " instead of exactly one")
+
+-- | Fails with a message followed by the description of the infector run.
+failWith :: (HasCallStack) => Campaign -> String -> IO a
+failWith campaign message = assertFailure (message <> "\n\ninfector run\n" <> describeRun (campaignRun campaign))
+
+reportOf :: (HasCallStack) => Campaign -> IO Report
+reportOf campaign = either (failWith campaign) pure (campaignReport campaign)
+
+exitsWithStatusOne :: Campaign -> Assertion
+exitsWithStatusOne campaign =
+    unless (runExitCode (campaignRun campaign) == ExitFailure 1) $
+        failWith campaign "expected exit status 1"
+
+reportsEachMutant :: Campaign -> Assertion
+reportsEachMutant campaign = do
+    report <- reportOf campaign
+    unless ((reportFormat report, reportFormatNumber report) == ("infector-report", 1)) . failWith campaign $
+        "expected the format infector-report with format number 1, but the report has " <> show (reportFormat report, reportFormatNumber report)
+    let mutants = [(reportedPath file, mutant) | file <- reportFiles report, mutant <- reportedMutants file]
+        observed, expected :: [(FilePath, SourceSpan, Text, Text, Text, MutantStatus)]
+        observed =
+            sort
+                [ (path, mutantSpan mutant, mutantOperator mutant, mutantOriginal mutant, mutantReplacement mutant, mutantStatus mutant)
+                | (path, mutant) <- mutants
+                ]
+        expected =
+            sort [(mutableSource, sourceSpan, "arithmetic-operator", "+", "-", status) | (sourceSpan, status) <- campaignSites campaign]
+    unless (observed == expected) . failWith campaign $
+        "expected the mutants\n" <> unlines (map show expected) <> "but the report lists\n" <> unlines (map show observed)
+    let ids = map (mutantId . snd) mutants
+    unless (all isMutantId ids && Set.size (Set.fromList ids) == length ids) . failWith campaign $
+        "expected distinct mutant ids of 16 lowercase hexadecimal digits, but the report lists " <> show ids
+    let expectedSummary =
+            Summary
+                { summaryKilled = 1
+                , summarySurvived = 1
+                , summaryNotReached = 1
+                , summaryNotActivated = 0
+                , summaryTimeout = 0
+                , summaryOutputLimit = 0
+                , summaryIgnored = 0
+                , summaryExitCode = 1
+                }
+    unless (reportSummary report == expectedSummary) . failWith campaign $
+        "expected the summary " <> show expectedSummary <> ", but the report has " <> show (reportSummary report)
+  where
+    isMutantId :: Text -> Bool
+    isMutantId candidate = Text.length candidate == 16 && Text.all (\digit -> isDigit digit || (digit >= 'a' && digit <= 'f')) candidate
+
+leavesProjectUnchanged :: Campaign -> Assertion
+leavesProjectUnchanged campaign = do
+    let changes = describeTreeChanges (campaignTreeBefore campaign) (campaignTreeAfter campaign)
+    unless (null changes) . failWith campaign $
+        "expected no change outside " <> instrumentedBuildDirectory <> ", but found\n" <> unlines changes
+
+buildsOnce :: Campaign -> Assertion
+buildsOnce campaign = do
+    let project = campaignProject campaign
+        plugin = campaignPlugin campaign
+        invocations = campaignInvocations campaign
+    arguments <- case filter (equalFilePath project . invocationDirectory) invocations of
+        [single] -> pure (invocationArguments single)
+        _ -> failWith campaign ("expected exactly one cabal invocation in " <> project <> ", but the stand-in recorded " <> show invocations)
+    let expectations =
+            [ prefixed "--builddir"
+            , prefixed "--test-wrapper="
+            , exactly ("--ghc-option=-package-db=" <> pluginPackageDb plugin)
+            , exactly ("--ghc-option=-plugin-package-id=" <> pluginUnitId plugin)
+            , exactly "--ghc-option=-fplugin=Infector.Plugin"
+            , prefixed "--ghc-option=-fplugin-opt=Infector.Plugin:"
+            , exactly "--ghc-option=-fplugin-trustworthy"
+            ]
+        unmet = [description | (description, matches) <- expectations, length (filter matches arguments) /= 1]
+    unless (null unmet) . failWith campaign $
+        "expected exactly one cabal argument for each of " <> show unmet <> ", but the invocation has " <> show arguments
+  where
+    prefixed :: String -> (String, String -> Bool)
+    prefixed prefix = (prefix <> "...", isPrefixOf prefix)
+
+    exactly :: String -> (String, String -> Bool)
+    exactly argument = (argument, (== argument))
+
+replaysKilledMutant :: Campaign -> Assertion
+replaysKilledMutant campaign = do
+    report <- reportOf campaign
+    suite <- case reportSuites report of
+        [single] | suiteId single == "layout:test:layout-test" -> pure single
+        suites -> failWith campaign ("expected the one suite layout:test:layout-test, but the report lists " <> show (map suiteId suites))
+    killed <- case [mutant | file <- reportFiles report, mutant <- reportedMutants file, mutantStatus mutant == Killed] of
+        [single] -> pure single
+        found -> failWith campaign ("expected one killed mutant, but the report lists " <> show (map mutantId found))
+    let cabalEnvironment = Map.fromList [(Text.unpack name, Text.unpack value) | (name, value) <- Map.toList (suiteCabalEnvironment suite)]
+        replay active =
+            runCaptured
+                (suiteWorkingDirectory suite)
+                (suiteExecutable suite)
+                []
+                (Map.toList (Map.unions [Map.fromList active, cabalEnvironment, Map.fromList (campaignInheritedEnvironment campaign)]))
+    activeRun <- replay [("INFECTOR_ACTIVE", Text.unpack (mutantId killed))]
+    inactiveRun <- replay []
+    unless (runExitCode activeRun /= ExitSuccess) . failWith campaign $
+        "expected the suite to fail with the killed mutant active\n" <> describeRun activeRun
+    unless (runExitCode inactiveRun == ExitSuccess) . failWith campaign $
+        "expected the suite to pass without an active mutant\n" <> describeRun inactiveRun

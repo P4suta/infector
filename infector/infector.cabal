@@ -38,3 +38,5 @@ test-suite infector-e2e
     tasty-hunit ^>=0.10.2,
     temporary ^>=1.3,
     text ^>=2.1,
+
+  build-tool-depends: infector:infector
