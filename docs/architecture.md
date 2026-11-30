@@ -347,8 +347,11 @@ The manifest lies next to the module's interface file, at the interface path `ml
 The plugin writes each manifest atomically and orders every collection deterministically.
 A manifest records its schema number, the plugin's version and build fingerprint, the session digest, the unit, the module, the source path, and the source hash.
 The build fingerprint is the digest of the plugin package's own sources, which the plugin computes while it compiles, and the section on package layout defines it.
-The source hash is the digest of the source file's exact bytes, the first eight bytes of the MD5 digest that GHC keeps for the module's source.
-The manifest writes each of them as 16 lowercase hexadecimal digits, like a mutant id.
+The source hash, `source.hash` in the manifest, is the first eight bytes of `ms_hs_hash`, the fingerprint that GHC keeps for the module's source.
+Experiment 9 showed that `ms_hs_hash` is the MD5 digest of the original source file's bytes, including a byte order mark, also for a module that uses `CPP`.
+In that experiment, the first word of the fingerprint in 16 lowercase hexadecimal digits equaled the first 16 digits that `md5` printed for the file.
+The source hash thus equals the digest of the source file's exact bytes.
+The manifest writes the build fingerprint and the source hash as 16 lowercase hexadecimal digits each, like a mutant id.
 
 A mutable module ends with the status `instrumented` or `internal-error`.
 The manifest of an instrumented module lists `mutants`, `rejected`, and `skipped-regions`.
