@@ -180,7 +180,12 @@ data LocalUnit = LocalUnit
 
 -- | The units whose style is @local@ and whose source is a local directory, in the order of the plan.
 localUnits :: BuildPlan -> [LocalUnit]
-localUnits _ = [LocalUnit (UnitId "") "" ""]
+localUnits plan =
+    [ LocalUnit (unitId unit) (unitPackageName unit) sourcePath
+    | unit <- planUnits plan
+    , isLocal unit
+    , Just (LocalPackageSource sourcePath) <- [unitSource unit]
+    ]
 
 {- | The local unit that owns a file: the unit whose style is @local@ and whose @dist-dir@ is the longest prefix of the file's path.
 Paths compare by their components between @/@, so a prefix counts only at a directory boundary, and empty components, such as the one after a final @/@, don't count.
