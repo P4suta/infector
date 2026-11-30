@@ -18,6 +18,13 @@ macos-arm64 = { asset_pattern = "hlint-*-x86_64-osx.tar.gz" }
 [tool_alias]
 ghc = "asdf:mise-plugins/mise-ghcup"
 
+[tasks.check]
+description = "Run every repository gate, then the fast policy test suites"
+run = [
+  "cabal run -v0 infector-policy:exe:repository-gates -- check",
+  { task = "test" },
+]
+
 [tasks.test]
 description = "Run the fast policy test suites"
 run = "cabal test infector-policy:test:gates"
