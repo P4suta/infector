@@ -11,7 +11,7 @@ import Data.ByteString qualified as ByteString
 import Data.ByteString.Char8 qualified as Char8
 import Data.Kind (Type)
 import GHC.Driver.Plugins (Plugin)
-import Harness.Session (Harness, Optimisation (O0), PluginUse (WithHelper, WithPlugin))
+import Harness.Session (Harness, Optimisation, PluginUse (WithHelper, WithPlugin))
 import Harness.SourceChange (SourceChange (AppendToSource, RemoveSource), changingSource)
 import Harness.Workspace (Workspace (workspaceOutput), copyFixture, withWorkspace)
 import Infector.Protocol.Manifest (ModuleOutcome (InternalError))
@@ -26,9 +26,13 @@ absorbedFailureTests :: Harness -> TestTree
 absorbedFailureTests harness =
     testGroup
         "absorbed failures"
-        [ absorbedTest harness "when it can't read the source file again" (afterHashing RemoveSource)
-        , absorbedTest harness "when the digest of the source file's bytes differs from the source hash" (afterHashing (AppendToSource (Char8.pack "-- changed\n")))
-        , absorbedTest harness "when the source file isn't UTF-8 in a comment that GHC accepts" notUtf8
+        [ absorbedTest harness optimisation description breakage
+        | (description, breakage) <-
+            [ ("when it can't read the source file again", afterHashing RemoveSource)
+            , ("when the digest of the source file's bytes differs from the source hash", afterHashing (AppendToSource (Char8.pack "-- changed\n")))
+            , ("when the source file isn't UTF-8 in a comment that GHC accepts", notUtf8)
+            ]
+        , optimisation <- [minBound .. maxBound]
         ]
 
 -- | How a test breaks the source file of its copy of the fixture.
@@ -52,14 +56,14 @@ notUtf8 = Breakage{breakBeforeSession = \source -> ByteString.appendFile source 
 The one manifest is to record @internal-error@ with the source hash of the bytes that GHC read, and the executable is to behave like the build without the plugin.
 That includes a run with the id that the fixture's plus sign would have as a mutant.
 -}
-absorbedTest :: Harness -> String -> Breakage -> TestTree
-absorbedTest harness description breakage =
-    testCase ("compiles the module unchanged and records internal-error " <> description) . withWorkspace $ \plainWorkspace -> withWorkspace $ \workspace -> do
-        buildPlain harness plainWorkspace O0 absorbed
+absorbedTest :: Harness -> Optimisation -> String -> Breakage -> TestTree
+absorbedTest harness optimisation description breakage =
+    testCase ("compiles the module unchanged and records internal-error " <> description <> ", at " <> show optimisation) . withWorkspace $ \plainWorkspace -> withWorkspace $ \workspace -> do
+        buildPlain harness plainWorkspace optimisation absorbed
         copy <- copyFixture workspace (programDirectory absorbed)
         breakBeforeSession breakage (copy </> "Absorbed.hs")
         source <- ByteString.readFile (copy </> "Absorbed.hs")
-        (result, session) <- buildWith (registerPlugin breakage) harness workspace O0 absorbed{programDirectory = copy} ["Absorbed.hs"]
+        (result, session) <- buildWith (registerPlugin breakage) harness workspace optimisation absorbed{programDirectory = copy} ["Absorbed.hs"]
         interface <- interfaceOf result "Absorbed"
         manifests <- manifestsBelow (workspaceOutput workspace)
         manifests @?= [interface <> manifestSuffix]
