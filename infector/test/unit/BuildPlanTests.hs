@@ -104,6 +104,14 @@ queryTests =
             (distDirs [("absolute", "/a/b/c"), ("relative", "a/b")])
             "a/b/c/M.hi.infector.json"
             (Just "relative")
+        , owns "an absolute file to the dist-dir /" (distDirs [("root", "/")]) "/a/M.hi.infector.json" (Just "root")
+        , owns "a relative file to a relative dist-dir whose components it starts with" (distDirs [("relative", "a/b")]) "a/b/M.hi.infector.json" (Just "relative")
+        , owns "a file whose path doubles a slash to the dist-dir with the same components" (distDirs [("layout", "/work/layout/dist")]) "/work/layout//dist/build/M.hi.infector.json" (Just "layout")
+        , owns
+            "a file to the first of two units whose dist-dirs have the same components"
+            (distDirs [("first", "/work/layout/dist"), ("second", "/work/layout/dist/")])
+            "/work/layout/dist/build/M.hi.infector.json"
+            (Just "first")
         ]
   where
     owns :: String -> BuildPlan -> FilePath -> Maybe Text -> TestTree
