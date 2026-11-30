@@ -28,4 +28,10 @@ test-suite infector-plugin-test
   type: exitcode-stdio-1.0
   hs-source-dirs: test
   main-is: Main.hs
-  build-depends: tasty ^>=1.5.5
+  other-modules: DigestTests
+  build-depends:
+    bytestring ^>=0.12.2,
+    infector-plugin:protocol,
+    tasty ^>=1.5.5,
+    tasty-hunit ^>=0.10.2,
+    text ^>=2.1,
