@@ -6,11 +6,17 @@ Every other product behavior here is a design commitment and not implemented beh
 The repository's own gates and the product's end-to-end acceptance test do exist, and the section on verification strategy describes them as implemented.
 The design work read the GHC 9.14.1 and cabal-install 3.16 sources and their official documentation.
 
-Four throwaway experiments outside the repository then tested that reading on 2026-11-30, on macOS arm64 with GHC 9.14.1 and cabal-install 3.16.1.0.
+Ten throwaway experiments outside the repository then tested that reading on 2026-11-30, on macOS arm64 with GHC 9.14.1 and cabal-install 3.16.1.0.
 Experiment 1 dumped the typechecked syntax tree of eighteen small modules with `-ddump-tc-ast`.
 Experiment 2 built a prototype plugin that switched `+` to `-` behind guards and validated each candidate.
 Experiment 3 injected a do-nothing plugin through compiler flags into a Cabal project of three packages.
 Experiment 4 captured the test environment of that project through `--test-wrapper`.
+Experiment 5 ran GHC in-process with a prototype plugin installed as a static plugin, and it compiled, linked, and ran fixtures in that process.
+Experiment 6 loaded a plugin package of three libraries into a cabal build of a separate project.
+Experiment 7 computed a build fingerprint in a Template Haskell splice of such a plugin package.
+Experiment 8 measured the source positions that GHC reports after tabs, characters outside ASCII, control characters, a byte order mark, a `LINE` pragma, and `CPP`.
+Experiment 9 compared the source hash that GHC keeps for a module with the MD5 digest of the source file.
+Experiment 10 stopped a cabal build from inside a plugin through three mechanisms.
 Each measured result names its experiment in its own sentence or at the start of its paragraph or subsection.
 A sentence that names the source reports a reading that no experiment has checked, and the remaining sentences state the design.
 The final section lists the assumptions that remain unverified and gives each its fallback or the work that checks it.
