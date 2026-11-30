@@ -3,6 +3,7 @@
 -- | The repository's gates, each defined once for the developer command and the policy tests.
 module Infector.Policy.Gates (
     gates,
+    repairs,
     formatHaskell,
     formatCabal,
     lint,
@@ -16,6 +17,9 @@ module Infector.Policy.Gates (
 
 import Data.Foldable (toList)
 import Data.List (isInfixOf)
+import Data.List.NonEmpty (NonEmpty, nonEmpty)
+import Data.List.NonEmpty qualified as NonEmpty
+import Data.Maybe (mapMaybe)
 import Infector.Policy.Gate (
     Attribution (CheckedFile, ToolNamesFiles),
     Environment (repositoryRoot),
@@ -33,7 +37,20 @@ import System.FilePath (equalFilePath, splitDirectories, takeDirectory, takeExte
 gates :: [Gate]
 gates = [formatHaskell, formatCabal, lint, corePurity, warnings, workflowSyntax, workflowSecurity]
 
--- | Fourmolu in check mode over Haskell sources.
+{- | The repair of every gate whose defects a tool repairs, in the order of the gate list.
+Each is its gate with the repair in place of the check, and it never rewrites a file below a fixture root.
+-}
+repairs :: [Gate]
+repairs = mapMaybe repairing gates
+  where
+    repairing :: Gate -> Maybe Gate
+    repairing gate = (\repair -> gate{gateInvocations = outsideFixtureRoots repair}) <$> gateRepairInvocations gate
+
+    outsideFixtureRoots :: (Environment -> NonEmpty FilePath -> [Invocation]) -> Environment -> NonEmpty FilePath -> [Invocation]
+    outsideFixtureRoots repair environment files =
+        maybe [] (repair environment) (nonEmpty (NonEmpty.filter (not . belowFixtureRoot) files))
+
+-- | Fourmolu in check mode over Haskell sources, which its in-place mode repairs.
 formatHaskell :: Gate
 formatHaskell =
     Gate
@@ -41,17 +58,11 @@ formatHaskell =
         , gateDefaultTargets = haskellSources
         , gateScope = ReceivedFiles
         , gateCovers = const isHaskellSource
-        , gateInvocations = \environment sources ->
-            [ Invocation
-                (Executable "fourmolu")
-                (["--mode", "check", "--config", repositoryRoot environment </> "fourmolu.yaml", "--"] <> toList sources)
-                (repositoryRoot environment)
-                ToolNamesFiles
-            ]
-        , gateRepairInvocations = Nothing
+        , gateInvocations = fourmolu "check"
+        , gateRepairInvocations = Just (fourmolu "inplace")
         }
 
--- | cabal-gild in check mode over package descriptions, one file per run because its report names no file.
+-- | cabal-gild in check mode over package descriptions, which its format mode repairs.
 formatCabal :: Gate
 formatCabal =
     Gate
@@ -59,16 +70,30 @@ formatCabal =
         , gateDefaultTargets = [Target "policy/infector-policy.cabal"]
         , gateScope = ReceivedFiles
         , gateCovers = const (\path -> takeExtension path == ".cabal")
-        , gateInvocations = \environment descriptions ->
-            [ Invocation
-                (Executable "cabal-gild")
-                ["--mode=check", "--", description]
-                (repositoryRoot environment)
-                (CheckedFile description)
-            | description <- toList descriptions
-            ]
-        , gateRepairInvocations = Nothing
+        , gateInvocations = cabalGild "check"
+        , gateRepairInvocations = Just (cabalGild "format")
         }
+
+-- | Fourmolu in one of its modes with the repository configuration.
+fourmolu :: String -> Environment -> NonEmpty FilePath -> [Invocation]
+fourmolu mode environment sources =
+    [ Invocation
+        (Executable "fourmolu")
+        (["--mode", mode, "--config", repositoryRoot environment </> "fourmolu.yaml", "--"] <> toList sources)
+        (repositoryRoot environment)
+        ToolNamesFiles
+    ]
+
+-- | cabal-gild in one of its modes, one file per run because its report names no file.
+cabalGild :: String -> Environment -> NonEmpty FilePath -> [Invocation]
+cabalGild mode environment descriptions =
+    [ Invocation
+        (Executable "cabal-gild")
+        ["--mode=" <> mode, "--", description]
+        (repositoryRoot environment)
+        (CheckedFile description)
+    | description <- toList descriptions
+    ]
 
 -- | HLint with the repository configuration over Haskell sources.
 lint :: Gate
