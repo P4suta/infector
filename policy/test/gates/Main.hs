@@ -224,6 +224,8 @@ ghcFreeComponentsCases =
             , RejectedCase "tool-protocol-lists-plugin-protocol" ["infector.cabal", "library protocol", "infector-plugin"]
             , RejectedCase "tool-executable-lists-plugin" ["infector.cabal", "executable infector", "infector-plugin"]
             , RejectedCase "tool-suite-lists-ghc" ["infector.cabal", "infector-test", "ghc"]
+            , RejectedCase "unparsable-description" ["infector.cabal"]
+            , RejectedCase "renamed-package" ["infector.cabal", "infector-cli"]
             ]
         , acceptedCases = "plugin-ghc-only-where-allowed" :| ["tool-plugin-only-in-end-to-end-suite"]
         , uncoveredFile = plainNotes

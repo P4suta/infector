@@ -1,0 +1,8 @@
+cabal-version: 3.12
+name: infector-cli
+version: 0
+
+library
+  build-depends:
+    base,
+    ghc,

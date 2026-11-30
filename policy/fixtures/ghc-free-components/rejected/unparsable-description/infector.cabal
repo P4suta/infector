@@ -1,0 +1,6 @@
+cabal-version: 3.12
+name: infector
+version: 0
+
+library
+  build-depends: base >=
