@@ -13,6 +13,8 @@ module SwitchPrograms (
     notCandidates,
     uncovered,
     unrepresentable,
+    traced,
+    laziness,
     absorbed,
     Variant (..),
     Occurrence (..),
@@ -27,6 +29,12 @@ module SwitchPrograms (
     uncoveredSite,
     uncoveredPluses,
     zeroLineNeighbours,
+    tracedTaken,
+    tracedBranch,
+    tracedRepeated,
+    untakenBranchPlus,
+    neverCalledMinus,
+    ignoringSite,
     absorbedSite,
     prefixPlus,
     qualifiedPlus,
@@ -169,6 +177,27 @@ unrepresentable =
         { programDirectory = "fixtures/switch/unrepresentable"
         , programModules = ["Main.hs", "ZeroLine.hs"]
         , programBaseline = ["before: 8", "at zero: 9", "after: 10"]
+        }
+
+{- | A program whose runs leave trace files.
+It calls one function, takes one of two branches of another, never calls a third, and calls a fourth a thousand and one times.
+Between the first call of the fourth function and the others, it removes the file that @FIXTURE_REMOVE@ names, when that variable holds a path.
+-}
+traced :: Program
+traced =
+    Program
+        { programDirectory = "fixtures/switch/trace"
+        , programModules = ["Main.hs", "Traced.hs"]
+        , programBaseline = ["taken: 42", "branched: 4", "repeated once: 3", "repeated many: 503500"]
+        }
+
+-- | A program whose plus sign ignores its operand @undefined@, while its mutant forces that operand.
+laziness :: Program
+laziness =
+    Program
+        { programDirectory = "fixtures/switch/laziness"
+        , programModules = ["Lazy.hs", "Main.hs"]
+        , programBaseline = ["Lazy 7"]
         }
 
 absorbed :: Program
@@ -325,6 +354,36 @@ uncoveredPluses =
 zeroLineNeighbours :: [Occurrence]
 zeroLineNeighbours = [operatorAt "ZeroLine.hs" PlusToMinus 4 14, operatorAt "ZeroLine.hs" PlusToMinus 12 13]
 
+-- | The site of 'traced' in the function that the program calls once.
+tracedTaken :: Site
+tracedTaken = Site "the plus sign of the called function" PlusToMinus (operatorAt "Traced.hs" PlusToMinus 4 13) ("taken" :| []) [(0, "taken: 40")]
+
+-- | The site of 'traced' in the branch that the program takes.
+tracedBranch :: Site
+tracedBranch = Site "the minus sign of the branch that the run takes" MinusToPlus (operatorAt "Traced.hs" MinusToPlus 7 30) ("branched" :| []) [(1, "branched: 6")]
+
+-- | The site of 'traced' in the function that the program calls a thousand and one times.
+tracedRepeated :: Site
+tracedRepeated =
+    Site
+        "the plus sign of the function that the run calls a thousand and one times"
+        PlusToMinus
+        (operatorAt "Traced.hs" PlusToMinus 13 16)
+        ("repeated" :| [])
+        [(2, "repeated once: -3"), (3, "repeated many: 497500")]
+
+-- | The plus sign of 'traced' in the branch that the program never takes.
+untakenBranchPlus :: Occurrence
+untakenBranchPlus = operatorAt "Traced.hs" PlusToMinus 7 41
+
+-- | The minus sign of 'traced' in the function that the program never calls.
+neverCalledMinus :: Occurrence
+neverCalledMinus = operatorAt "Traced.hs" MinusToPlus 10 19
+
+-- | The site of 'laziness', whose mutant forces the operand that the original ignores, so its activation fails the program.
+ignoringSite :: Site
+ignoringSite = Site "the plus sign that ignores its right operand" PlusToMinus (operatorAt "Lazy.hs" PlusToMinus 15 16) ("ignoring" :| []) []
+
 -- | The site of 'absorbed', which the plugin leaves unswitched when it can't check the source file again.
 absorbedSite :: Site
 absorbedSite = Site "the plus sign" PlusToMinus (operatorAt "Absorbed.hs" PlusToMinus 4 21) ("absorbedSum" :| []) [(0, "absorbed sum: 1")]
@@ -370,6 +429,8 @@ namedOccurrences =
     , (notCandidates, map siteOccurrence nonCandidateSites <> [ownPlus, outsidePlus])
     , (uncovered, siteOccurrence uncoveredSite : map snd uncoveredPluses)
     , (unrepresentable, zeroLineNeighbours)
+    , (traced, map siteOccurrence [tracedTaken, tracedBranch, tracedRepeated] <> [untakenBranchPlus, neverCalledMinus])
+    , (laziness, [siteOccurrence ignoringSite])
     , (absorbed, [siteOccurrence absorbedSite])
     ]
 
