@@ -9,6 +9,7 @@ import Harness.Session (newHarness)
 import HarnessTests (harnessTests)
 import ManifestTests (manifestTests)
 import ModuleIdentityTests (moduleIdentityTests)
+import PluginIdentityTests (pluginIdentityTests)
 import RecompilationTests (recompilationTests)
 import Test.Tasty (adjustOption, defaultMain, testGroup)
 
@@ -23,4 +24,5 @@ main = do
             , moduleIdentityTests harness
             , fatalFailureTests harness
             , recompilationTests
+            , pluginIdentityTests
             ]

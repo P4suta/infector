@@ -93,8 +93,10 @@ test-suite infector-plugin-compile-test
     ManifestTests
     ModuleIdentityTests
     Outcomes
+    PluginIdentityTests
     PluginSessions
     RecompilationTests
+    SourceTreeModel
 
   ghc-options: -threaded
   build-depends:
