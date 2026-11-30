@@ -6,9 +6,10 @@ module Main (main) where
 import Harness.Session (newHarness)
 import HarnessTests (harnessTests)
 import ManifestTests (manifestTests)
+import ModuleIdentityTests (moduleIdentityTests)
 import Test.Tasty (defaultMain, testGroup)
 
 main :: IO ()
 main = do
     harness <- newHarness
-    defaultMain (testGroup "infector-plugin compile" [harnessTests harness, manifestTests harness])
+    defaultMain (testGroup "infector-plugin compile" [harnessTests harness, manifestTests harness, moduleIdentityTests harness])

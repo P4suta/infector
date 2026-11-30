@@ -85,6 +85,7 @@ test-suite infector-plugin-compile-test
     Harness.Workspace
     HarnessTests
     ManifestTests
+    ModuleIdentityTests
     Outcomes
     PluginSessions
 
