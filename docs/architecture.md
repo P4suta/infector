@@ -808,6 +808,7 @@ In that campaign, infector mutates its own code and runs its own test suite insi
 The static checks covered the cabal 3.16 and GHC 9.14.1 sources and the official documentation of both.
 The experiments of 2026-11-30 then tested the assumptions that the reading left open, and the preceding sections state their results.
 Each assumption that follows remains unverified and comes with its fallback or the work that checks it.
+Every experiment ran on macOS arm64, and Linux stays unverified until the hosted gate or a container run exercises it.
 
 Only the swap of `+` to `-` ran as a head switch.
 The condition switch, `const id` at the head of a statement deletion or an operand selection, the rule for `NegApp`, literal leaves, and two or more mutants at one site remain unbuilt.
