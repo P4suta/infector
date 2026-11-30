@@ -39,6 +39,7 @@ test-suite infector-plugin-test
     DigestTests
     Generators
     GoldenKeys
+    ManifestProperties
     ManifestTests
     MutantIdentityTests
     SessionTests

@@ -69,6 +69,7 @@ import Infector.Protocol.Manifest (
  )
 import Infector.Protocol.MutantIdentity (SourceSpan, parseOperatorId, parseSourcePath, sourceSpan)
 import Infector.Protocol.Session (sessionDigest)
+import ManifestProperties (manifestProperties)
 import SessionTests (goldenSessionBytes)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
@@ -84,6 +85,7 @@ manifestTests =
         , escapingTests
         , statusTests
         , orderingTests
+        , manifestProperties
         ]
 
 statusTests :: TestTree
