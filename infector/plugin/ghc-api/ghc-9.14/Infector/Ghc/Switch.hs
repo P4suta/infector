@@ -110,7 +110,8 @@ lookupInternals = do
             }
 
 {- | The probe of type @String -> IO Bool@, which gives @True@ for an id exactly when @INFECTOR_ACTIVE@ holds that id.
-When @INFECTOR_TRACE@ names a directory and no mutant is active, the probe creates the empty file named after the id in that directory before it returns.
+When @INFECTOR_TRACE@ names a directory, the probe creates the empty file named after the id in that directory before it returns.
+It creates the file when no mutant is active or when the id is the active one, which leaves the active mutant's witness alone.
 A failure to create the file raises from the probe.
 -}
 probeExpression :: Internals -> TcM CoreExpr
@@ -123,7 +124,7 @@ probeExpression internals = do
     activeName <- mkStringExpr "INFECTOR_ACTIVE"
     traceName <- mkStringExpr "INFECTOR_TRACE"
     hitBody <- matchValue active boolTy (Var falseDataConId) (\value -> apply (internalEqString internals) [Var value, Var mutant])
-    recordBody <- matchValue active boolTy (Var trueDataConId) (const (Var falseDataConId))
+    recordBody <- matchValue active boolTy (Var trueDataConId) (const (Var hit))
     let answer :: CoreExpr
         answer = apply (internalReturnIO internals) [Type boolTy, Var hit]
 
