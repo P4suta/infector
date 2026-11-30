@@ -1,0 +1,53 @@
+{-# LANGUAGE DerivingStrategies #-}
+{-# LANGUAGE OverloadedStrings #-}
+
+-- | The command line of the developer command, read into a command or the usage failure that refuses it.
+module Infector.Policy.Command (
+    Command (..),
+    UsageFailure (..),
+    parseCommand,
+    usageText,
+    repositoryRootFiles,
+) where
+
+import Data.Kind (Type)
+import Data.List.NonEmpty (NonEmpty)
+import Data.Text (Text)
+
+-- | What the developer command does.
+type Command :: Type
+data Command
+    = -- | Runs every gate over its default targets.
+      Check
+    | -- | Runs the gates that check single files over these files staged for a commit.
+      Staged (NonEmpty FilePath)
+    | -- | Rewrites the default targets of every gate whose defects a tool repairs.
+      Format
+    deriving stock (Eq, Show)
+
+-- | Why the developer command refuses to run, which it reports with the usage text and exit status 64.
+type UsageFailure :: Type
+data UsageFailure
+    = -- | No argument names a command.
+      MissingCommand
+    | -- | The first argument names no command.
+      UnknownCommand String
+    | -- | A command that takes no arguments received these.
+      UnexpectedArguments Command (NonEmpty String)
+    | -- | The staged command received no file.
+      MissingStagedFiles
+    | -- | The current directory lacks these repository root files.
+      MissingRootFiles (NonEmpty FilePath)
+    deriving stock (Eq, Show)
+
+-- | Reads the arguments that follow the program name.
+parseCommand :: [String] -> Either UsageFailure Command
+parseCommand _ = Left (UnknownCommand "")
+
+-- | The synopsis of every command, printed to standard error with a usage failure.
+usageText :: Text
+usageText = ""
+
+-- | The files whose presence identifies the current directory as the repository root.
+repositoryRootFiles :: [FilePath]
+repositoryRootFiles = ["cabal.project", "policy/infector-policy.cabal"]

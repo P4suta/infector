@@ -26,6 +26,7 @@ library
   import: language
   hs-source-dirs: src
   exposed-modules:
+    Infector.Policy.Command
     Infector.Policy.Gate
     Infector.Policy.Gates
     Infector.Policy.Run
