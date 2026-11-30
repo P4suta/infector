@@ -94,6 +94,7 @@ subjectDefects subject
             <> [UnknownType commitType | commitType `notElem` commitTypes]
             <> [InvalidScope qualifier | not (validQualifier qualifier)]
             <> [MissingSeparator | not (separated fromColon)]
+            <> [EmptyDescription | Just afterColon <- [Text.stripPrefix ":" fromColon], Text.null (Text.dropWhile (== ' ') afterColon)]
   where
     -- The text before the first colon, or the whole subject without one, and the text from that colon on.
     subjectHead :: Text
