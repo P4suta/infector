@@ -206,6 +206,8 @@ refusalTests =
         , refuses "a unit without pkg-name" (planWith ["{\"id\": \"layout-0.1.0.0-inplace\", \"component-name\": \"lib\"}"]) (MissingPlanMember (secondUnit [MemberKey "pkg-name"]))
         , refuses "depends that are a string" (planWith [unitWith "\"component-name\": \"lib\", \"depends\": \"base\""]) (WrongPlanMemberType (secondUnit [MemberKey "depends"]) ArrayType)
         , refuses "a dist-dir that is a number" (planWith [unitWith "\"component-name\": \"lib\", \"dist-dir\": 1"]) (WrongPlanMemberType (secondUnit [MemberKey "dist-dir"]) StringType)
+        , refuses "a dist-dir that holds null, although dist-dir may be absent" (planWith [unitWith "\"component-name\": \"lib\", \"dist-dir\": null"]) (WrongPlanMemberType (secondUnit [MemberKey "dist-dir"]) StringType)
+        , refuses "depends that hold null, although absent depends read as empty" (planWith [unitWith "\"component-name\": \"lib\", \"depends\": null"]) (WrongPlanMemberType (secondUnit [MemberKey "depends"]) ArrayType)
         , refuses "a local source without path" (planWith [unitWith "\"component-name\": \"lib\", \"pkg-src\": {\"type\": \"local\"}"]) (MissingPlanMember (secondUnit [MemberKey "pkg-src", MemberKey "path"]))
         , refuses "an unknown component name" (planWith [unitWith "\"component-name\": \"library\""]) (UnknownComponentName (secondUnit [MemberKey "component-name"]) "library")
         , refuses "a component name without the name after its kind" (planWith [unitWith "\"component-name\": \"lib:\""]) (UnknownComponentName (secondUnit [MemberKey "component-name"]) "lib:")
