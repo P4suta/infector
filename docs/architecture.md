@@ -388,8 +388,10 @@ infector/plugin/ghc-api/ghc-9.14/Infector/Ghc/Validate.hs
 infector/src/Infector/Core/Scheduler.hs
 infector/src/Infector/Adapter/Cabal.hs
 infector/src/Infector/Adapter/Process/Posix.hs
-infector/test/e2e/fixtures/plain/
+infector/fixtures/e2e/plain/
 ```
+
+Fixture projects live under the `fixtures` directory of their package and never under a `test` directory, so the source targets of the repository gates never contain them.
 
 The record [support one compiler release behind a compatibility library](adr/support-one-compiler-release-behind-a-compatibility-library.md) explains the single-series start.
 
