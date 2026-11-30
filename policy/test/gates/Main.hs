@@ -30,7 +30,7 @@ import Infector.Policy.Gate (
     Verdict (Accepted, Rejected),
     judge,
  )
-import Infector.Policy.Gates (corePurity, formatCabal, formatHaskell, lint, warnings)
+import Infector.Policy.Gates (corePurity, formatCabal, formatHaskell, lint, warnings, workflowSyntax)
 import Infector.Policy.Run (runGate)
 import System.Directory (createDirectory)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
@@ -49,6 +49,7 @@ main =
             , fileGateTests lint lintCases
             , fileGateTests corePurity corePurityCases
             , warningsRefusalTests
+            , fileGateTests workflowSyntax workflowSyntaxCases
             ]
 
 judgeTests :: TestTree
@@ -183,6 +184,18 @@ corePurityCases =
         , acceptedCases = "pure-core" :| ["effectful-adapter", "nearby-pure-imports", "prelude-like-names"]
         , uncoveredFile = plainNotes
         , requiredTool = Nothing
+        }
+
+workflowSyntaxCases :: FileGateCases
+workflowSyntaxCases =
+    FileGateCases
+        { rejectedCases =
+            [ RejectedCase "undefined-context-property" ["branch-report.yml", "head_reference"]
+            , RejectedCase "runner-label-typo" ["branch-report.yaml", "ubuntu-24.4"]
+            ]
+        , acceptedCases = "valid-workflow" :| []
+        , uncoveredFile = plainNotes
+        , requiredTool = Just (Executable "actionlint")
         }
 
 -- | Refusals of the warnings gate that need no build; the e2e suite runs the builds.
