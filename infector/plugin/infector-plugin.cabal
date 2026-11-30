@@ -35,6 +35,7 @@ library protocol
     Infector.Protocol.Session
     Infector.Protocol.SourceTree
 
+  other-modules: Infector.Protocol.Netstring
   build-depends:
     bytestring ^>=0.12.2,
     containers ^>=0.8,
