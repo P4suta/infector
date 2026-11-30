@@ -112,12 +112,10 @@ decodeSession bytes
     | otherwise = do
         text <- first (const InvalidUtf8) (decodeUtf8' bytes)
         unless ("\n" `Text.isSuffixOf` text) (Left MissingFinalLineFeed)
-        case Text.lines text of
-            [] -> Left WrongHeader
-            header : entries
-                | header /= sessionHeader -> Left WrongHeader
-                | rootLine : fileLines <- entries -> Session <$> pathOnLine 2 rootLine <*> (Set.fromList <$> mutableFiles 3 Nothing fileLines)
-                | otherwise -> Left MissingRoot
+        afterHeader <- maybe (Left WrongHeader) Right (Text.stripPrefix (sessionHeader <> "\n") text)
+        case Text.lines afterHeader of
+            [] -> Left MissingRoot
+            rootLine : fileLines -> Session <$> pathOnLine 2 rootLine <*> (Set.fromList <$> mutableFiles 3 Nothing fileLines)
 
 -- | The path on the line with this number.
 pathOnLine :: Int -> Text -> Either SessionDecodeFailure AbsolutePath
