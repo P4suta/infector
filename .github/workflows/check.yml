@@ -1,0 +1,49 @@
+name: check
+
+on:
+  pull_request:
+  merge_group:
+
+permissions: {}
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    name: fast gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      CABAL_DIR: ${{ github.workspace }}/../cabal
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ github.workspace }}/../cabal/packages
+            ${{ github.workspace }}/../cabal/store
+          key: cabal-${{ runner.os }}-${{ hashFiles('cabal.project.freeze', 'mise.toml') }}
+          restore-keys: cabal-${{ runner.os }}-
+      - run: mise x -- cabal update
+      - run: mise run check
+      - run: mise run e2e
+
+  check:
+    name: check
+    if: always()
+    needs:
+      - gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - run: test "$GATE_RESULT" = success
+        env:
+          GATE_RESULT: ${{ needs.gate.result }}
