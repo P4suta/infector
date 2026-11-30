@@ -1,3 +1,4 @@
+{-# LANGUAGE DerivingStrategies #-}
 {-# LANGUAGE OverloadedStrings #-}
 
 -- | Gate definitions, verdicts, and the pure decisions around running a gate's tools.
@@ -18,67 +19,78 @@ module Infector.Policy.Gate (
     judge,
 ) where
 
+import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty)
 import Data.Text (Text)
 import System.Exit (ExitCode)
 
 -- | The stable name of a gate, which also names its fixture directory.
+type GateName :: Type
 newtype GateName = GateName {gateNameText :: Text}
-    deriving (Eq, Show)
+    deriving stock (Eq, Show)
 
 -- | A file or directory that a gate inspects, relative to the repository root unless absolute.
+type Target :: Type
 newtype Target = Target {targetPath :: FilePath}
-    deriving (Eq, Show)
+    deriving stock (Eq, Show)
 
 -- | The name of an executable that a gate runs.
+type Executable :: Type
 newtype Executable = Executable {executableName :: FilePath}
-    deriving (Eq, Show)
+    deriving stock (Eq, Show)
 
 -- | The host facts that a gate run depends on.
+type Environment :: Type
 data Environment = Environment
     { repositoryRoot :: FilePath
     -- ^ The absolute path of the repository whose configuration the gates apply.
     , toolSearchPath :: [FilePath]
     -- ^ The directories searched in order for a gate's executable.
     }
-    deriving (Eq, Show)
+    deriving stock (Eq, Show)
 
 -- | A command line and the directory it runs in.
+type Invocation :: Type
 data Invocation = Invocation
     { invocationExecutable :: Executable
     , invocationArguments :: [String]
     , invocationDirectory :: FilePath
     }
-    deriving (Eq, Show)
+    deriving stock (Eq, Show)
 
 -- | What the adapter found at one target.
+type Discovery :: Type
 data Discovery
     = -- | The target does not exist.
       Absent Target
     | -- | The target exists and holds these files, including itself when it is a file.
       Present Target [FilePath]
-    deriving (Eq, Show)
+    deriving stock (Eq, Show)
 
 -- | The captured streams of a finished tool.
+type Output :: Type
 data Output = Output
     { standardOutput :: Text
     , standardError :: Text
     }
-    deriving (Eq, Show)
+    deriving stock (Eq, Show)
 
 -- | What happened when the adapter ran an invocation.
+type Outcome :: Type
 data Outcome
     = -- | The executable is not on the tool search path.
       Unavailable Executable
     | -- | The tool ran and exited.
       Completed ExitCode Output
-    deriving (Eq, Show)
+    deriving stock (Eq, Show)
 
 -- | A tool's report, kept verbatim.
+type Diagnostic :: Type
 newtype Diagnostic = Diagnostic {diagnosticText :: Text}
-    deriving (Eq, Show)
+    deriving stock (Eq, Show)
 
 -- | Why a gate refused its targets.
+type Rejection :: Type
 data Rejection
     = -- | The tool reported defects.
       Findings Diagnostic
@@ -88,15 +100,17 @@ data Rejection
       MissingTarget Target
     | -- | The gate's executable is not on the tool search path.
       MissingTool Executable
-    deriving (Eq, Show)
+    deriving stock (Eq, Show)
 
 -- | The result of running a gate.
+type Verdict :: Type
 data Verdict
     = Accepted
     | Rejected Rejection
-    deriving (Eq, Show)
+    deriving stock (Eq, Show)
 
 -- | A gate with its default targets in this repository, the inputs it covers, and what it runs.
+type Gate :: Type
 data Gate = Gate
     { gateName :: GateName
     , gateDefaultTargets :: [Target]

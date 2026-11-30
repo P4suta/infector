@@ -1,0 +1,7 @@
+program-options
+  ghc-options:
+    -Weverything
+    -Werror
+    -Wno-implicit-prelude
+    -Wno-missing-safe-haskell-mode
+    -Wno-unsafe
