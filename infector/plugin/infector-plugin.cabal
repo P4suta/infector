@@ -110,6 +110,7 @@ test-suite infector-plugin-compile-test
     Harness.LibDir
     Harness.Refusal
     Harness.Session
+    Harness.SourceChange
     Harness.Workspace
     HarnessTests
     ManifestTests

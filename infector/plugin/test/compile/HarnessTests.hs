@@ -3,11 +3,16 @@ They pass whatever the plugin does, so a failure here means that no other result
 -}
 module HarnessTests (harnessTests) where
 
+import Control.Exception (IOException, try)
+import Control.Monad (when)
 import Control.Monad.IO.Class (MonadIO, liftIO)
 import Data.ByteString qualified as ByteString
+import Data.ByteString.Char8 qualified as Char8
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import Data.List (isInfixOf)
+import GHC (moduleNameString)
 import GHC.Driver.Plugins (Plugin (driverPlugin, parsedResultAction, typeCheckResultAction), defaultPlugin)
+import GHC.Unit.Module.ModSummary (ModSummary (ms_hs_hash), ms_mod_name)
 import GHC.Utils.Panic (GhcException (CmdLineError, ProgramError), throwGhcExceptionIO)
 import Harness.Session (
     CompileRequest (CompileRequest, requestOptimisation, requestOutput, requestOutputDirectory, requestPlugin, requestTargets, requestUnitId),
@@ -20,7 +25,9 @@ import Harness.Session (
     PluginUse (WithHelper, WithPlugin, WithoutPlugin),
     compile,
  )
+import Harness.SourceChange (SourceChange (AppendToSource, RemoveSource), changingSource)
 import Harness.Workspace (Workspace (workspaceOutput, workspaceRoot, workspaceUnitId), copyFixture, runExecutable, withWorkspace)
+import Infector.Protocol.Digest (Digest, digestOf, fingerprintDigest)
 import Outcomes (assertCompiled, assertNotCompiled)
 import PluginSessions (filesBelow)
 import System.Exit (ExitCode (ExitSuccess))
@@ -34,7 +41,51 @@ harnessTests harness =
         "harness"
         ( [smokeTest harness optimisation | optimisation <- [minBound .. maxBound]]
             <> [canaryTest harness, typecheckProbeTest harness, driverProbeTest harness, helperOrderTest harness, copyTest]
+            <> [ sourceChangeTest harness "removing it" RemoveSource (const Nothing)
+               , sourceChangeTest harness "appending to it" (AppendToSource appended) (Just . (<> appended))
+               ]
         )
+  where
+    appended :: ByteString.ByteString
+    appended = Char8.pack "-- changed\n"
+
+{- | Proves that the helper changes a source file after GHC hashed the file and before the plugin registered after the helper type-checks its module.
+A probe in that plugin's place type-checks the module.
+It records the digest of the source hash that GHC keeps for the module and the bytes that the file holds at that time.
+The function gives the bytes that the probe must find, or nothing for a file that it can't read, from the file's original bytes.
+-}
+sourceChangeTest :: Harness -> String -> SourceChange -> (ByteString.ByteString -> Maybe ByteString.ByteString) -> TestTree
+sourceChangeTest harness description change expected =
+    testCase ("changes a module's source file after GHC hashed it and before the next plugin type-checks the module, by " <> description) . withWorkspace $ \workspace -> do
+        copy <- copyFixture workspace "fixtures/plumbing"
+        let source = copy </> "Mutable.hs"
+        original <- ByteString.readFile source
+        observed <- newIORef []
+        result <-
+            compile
+                harness
+                CompileRequest
+                    { requestOptimisation = O0
+                    , requestPlugin = WithHelper (changingSource "Mutable" change) (observing observed "Mutable" source) []
+                    , requestOutput = NoLink
+                    , requestOutputDirectory = workspaceOutput workspace
+                    , requestUnitId = workspaceUnitId workspace
+                    , requestTargets = [source, copy </> "Consumer.hs"]
+                    }
+        assertCompiled result
+        recorded <- readIORef observed
+        recorded @?= [(digestOf original, expected original)]
+
+-- | A plugin that records, for the module with this name, the digest of its source hash and the bytes of this file when it type-checks the module.
+observing :: IORef [(Digest, Maybe ByteString.ByteString)] -> String -> FilePath -> Plugin
+observing observed name source =
+    defaultPlugin
+        { typeCheckResultAction = \_ summary env -> do
+            when (moduleNameString (ms_mod_name summary) == name) . liftIO $ do
+                bytes <- try @IOException (ByteString.readFile source)
+                atomicModifyIORef' observed (\earlier -> ((fingerprintDigest (ms_hs_hash summary), either (const Nothing) Just bytes) : earlier, ()))
+            pure env
+        }
 
 -- | Proves that a copy of a fixture holds the same files with the same bytes below its own directory, subdirectories included.
 copyTest :: TestTree
