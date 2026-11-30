@@ -362,6 +362,7 @@ The plugin identifies a module by its canonical path, the real path of GHC's wor
 Experiment 3 showed that GHC's working directory is the package directory, that `workingDirectory` in `DynFlags` is `Nothing`, and that `ml_hs_file` is relative to that directory for source modules.
 In experiments 2 and 3, `ms_hspp_file` named a temporary file for a module that uses `CPP`, and in experiment 2 it otherwise held the spelling relative to the working directory.
 The plugin normalizes the file names in source spans the same way, and the project-relative path in the digest is relative to the canonical project root.
+For a local package outside the project root, that path climbs with one `..` segment for each directory of the root that the file isn't below.
 
 ### Manifest
 
