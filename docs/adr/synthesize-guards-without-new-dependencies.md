@@ -29,7 +29,7 @@ The plugin builds Core by hand and relies on `ghc-internal` names that can move 
 
 ## Confirmation
 
-In experiment 2, `VarBind` guards passed `-dcore-lint`, `-dstg-lint`, and `-dcmm-lint` at `-O0` and `-O1`, also with exposed unfoldings, inlined across modules, linked, and ran.
+In experiment 2, `VarBind` guards passed `-dcore-lint`, `-dstg-lint`, and `-dcmm-lint` at `-O0` and `-O1`, also with exposed unfoldings, were never copied into importers, linked, and ran.
 A module built with `-hide-all-packages -package base` depended only on `base`.
 Plugin tests must repeat both checks.
 Reconsider if a step fails, and switch the synthesis to a fallback.
