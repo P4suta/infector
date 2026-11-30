@@ -195,6 +195,7 @@ An absolute path is never below a relative @dist-dir@, and a relative path is ne
 Paths of the same kind compare by their components between @/@, so a prefix counts only at a directory boundary.
 Empty components, such as the one after a final @/@ or between two @/@, don't count.
 The @dist-dir@ @/@ is thus a prefix of every absolute path and of no relative path.
+An empty @dist-dir@ is the relative path without components, so it's a prefix of every relative path and of no absolute path.
 When two @dist-dir@s have the same number of components, the unit that comes first in the plan wins.
 It gives nothing when no local unit's @dist-dir@ is such a prefix, also for a unit without a @dist-dir@.
 Windows spellings of a path, such as a drive letter or a backslash, are later work.
@@ -206,9 +207,14 @@ owningUnit plan path =
         | unit <- planUnits plan
         , isLocal unit
         , Just distDir <- [unitDistDir unit]
+        , isAbsolutePath distDir == isAbsolutePath path
         , let prefix = pathComponents distDir
         , prefix `isPrefixOf` pathComponents path
         ]
+
+-- | Whether a path starts with @/@, which makes it absolute.
+isAbsolutePath :: FilePath -> Bool
+isAbsolutePath path = "/" `isPrefixOf` path
 
 -- | The components of a path between @/@, without the empty ones.
 pathComponents :: FilePath -> [Text]
