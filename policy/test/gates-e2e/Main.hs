@@ -71,7 +71,7 @@ main =
                     repository <- scratchRepository scratch
                     run <- runRepositoryGates repository ["check"]
                     assertExit ExitSuccess run
-                    assertContains StandardOutput (map acceptedLine gates) run
+                    assertStream StandardOutput (reportStandardOutput (reportResults [Ran (gateName gate) Accepted | gate <- gates])) run
                     assertStream StandardError "" run
                 , testCase "staged rejects a Haskell source with a formatting defect and names the gate and the file" . withScratch $ \scratch -> do
                     repository <- scratchRepository scratch
