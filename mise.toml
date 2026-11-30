@@ -1,0 +1,21 @@
+[tools]
+# A ref installs the exact GHCup release without listing GHCup's versions first.
+ghc = "ref:9.14.1"
+cabal = "3.16.1.0"
+"github:fourmolu/fourmolu" = "0.21.0.0"
+"github:tfausak/cabal-gild" = "1.8.4.2"
+
+[tools.hlint]
+version = "3.10"
+
+# HLint 3.10 ships its arm64 macOS binary under an x86_64 asset name, which autodetection skips.
+[tools.hlint.platforms]
+macos-arm64 = { asset_pattern = "hlint-*-x86_64-osx.tar.gz" }
+
+# The registry defaults ghc to conda, so the alias selects GHCup on every host.
+[tool_alias]
+ghc = "asdf:mise-plugins/mise-ghcup"
+
+[tasks.test]
+description = "Run the fast policy test suites"
+run = "cabal test infector-policy:test:gates"
