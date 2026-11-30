@@ -2,6 +2,7 @@
 
 module Main (main) where
 
+import CommandTests (commandTests)
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
@@ -51,6 +52,7 @@ main =
             , warningsRefusalTests
             , fileGateTests workflowSyntax workflowSyntaxCases
             , fileGateTests workflowSecurity workflowSecurityCases
+            , commandTests
             ]
 
 judgeTests :: TestTree

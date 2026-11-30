@@ -49,6 +49,7 @@ test-suite gates
   type: exitcode-stdio-1.0
   hs-source-dirs: test/gates
   main-is: Main.hs
+  other-modules: CommandTests
 
 test-suite gates-e2e
   import: suite
