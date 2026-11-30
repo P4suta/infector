@@ -18,6 +18,8 @@ module SwitchPrograms (
     operatorAt,
     Site (..),
     formSites,
+    monomorphicSite,
+    lexicalSectionSite,
     activationSites,
     rejectionSites,
     nonCandidateSites,
@@ -75,7 +77,7 @@ forms :: Program
 forms =
     Program
         { programDirectory = "fixtures/switch/forms"
-        , programModules = ["Forms.hs", "Main.hs"]
+        , programModules = ["Forms.hs", "LexicalSection.hs", "Main.hs", "Monomorphic.hs"]
         , programBaseline =
             [ "top-level function: 5"
             , "top-level variable: 42"
@@ -92,6 +94,8 @@ forms =
             , "let body: 7"
             , "lambda body: 6"
             , "lambda case: 6"
+            , "where binding without generalisation: 7"
+            , "right section of minus: [4,5]"
             ]
         }
 
@@ -217,6 +221,28 @@ formSites =
     formSite description variant line column path changed index =
         Site description variant (operatorAt "Forms.hs" variant line column) path [(index, changed)]
 
+{- | The site of 'forms' in a function bound in @where@ that GHC doesn't generalise, because @MonoLocalBinds@ is on and the function uses a variable of its enclosing function.
+The binding arrives as a bare function binding instead of one inside an abstraction.
+-}
+monomorphicSite :: Site
+monomorphicSite =
+    Site
+        "a function bound in where without generalisation"
+        PlusToMinus
+        (operatorAt "Monomorphic.hs" PlusToMinus 8 17)
+        ("offsetStep" :| ["shift"])
+        [(15, "where binding without generalisation: 3")]
+
+-- | The site of 'forms' that's the operator of a right section of the minus sign, which @LexicalNegation@ makes of a minus sign before a space and a literal.
+lexicalSectionSite :: Site
+lexicalSectionSite =
+    Site
+        "the minus sign of a right section under LexicalNegation"
+        MinusToPlus
+        (operatorAt "LexicalSection.hs" MinusToPlus 6 20)
+        ("decremented" :| [])
+        [(16, "right section of minus: [6,7]")]
+
 -- | The sites of 'activation'.
 activationSites :: [Site]
 activationSites =
@@ -309,7 +335,7 @@ outsidePlus = operatorAt "Outside.hs" PlusToMinus 4 20
 -- | Every occurrence that a test names, with the program whose sources hold it.
 namedOccurrences :: [(Program, [Occurrence])]
 namedOccurrences =
-    [ (forms, map siteOccurrence formSites)
+    [ (forms, map siteOccurrence (formSites <> [monomorphicSite, lexicalSectionSite]))
     , (activation, map siteOccurrence activationSites)
     , (rejections, map siteOccurrence rejectionSites <> [prefixPlus, qualifiedPlus, rightSectionPlus, shiftedPlus])
     , (notCandidates, map siteOccurrence nonCandidateSites <> [ownPlus, outsidePlus])

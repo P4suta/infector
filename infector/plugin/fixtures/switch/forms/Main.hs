@@ -17,6 +17,8 @@ import Forms (
     variableSum,
     whereStep,
  )
+import LexicalSection (decremented)
+import Monomorphic (offsetStep)
 
 main :: IO ()
 main =
@@ -37,4 +39,6 @@ main =
         , "let body: " <> show (letBody 3)
         , "lambda body: " <> show (lambdaBody 7)
         , "lambda case: " <> show (lambdaCase 5)
+        , "where binding without generalisation: " <> show (offsetStep 2 5)
+        , "right section of minus: " <> show (decremented [5, 6])
         ]
