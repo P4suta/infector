@@ -11,6 +11,7 @@ module Harness.Session (
     PluginUse (..),
     CompileRequest (..),
     compile,
+    simplifiedCore,
     CompileResult (..),
     Outcome (..),
     CompiledModule (..),
@@ -24,8 +25,11 @@ import Control.Exception (evaluate, throwIO)
 import Control.Monad (unless, void)
 import Control.Monad.Catch (try)
 import Control.Monad.IO.Class (liftIO)
+import Data.ByteString qualified as ByteString
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import Data.Kind (Type)
+import Data.Text (Text)
+import Data.Text.Encoding (decodeUtf8Lenient)
 import GHC (
     LoadHowMuch (LoadAllTargets),
     SuccessFlag (Failed, Succeeded),
@@ -54,6 +58,7 @@ import GHC.Utils.Panic (GhcException)
 import Harness.LibDir (checkedLibDir)
 import Harness.Refusal (HarnessRefusal (MissingFixtures, UnusableFlags))
 import System.Directory (doesDirectoryExist, getCurrentDirectory)
+import System.FilePath (replaceExtension, (</>))
 
 -- | The checked library directory of the GHC that compiled this suite, and the lock that keeps sessions apart.
 type Harness :: Type
@@ -102,6 +107,8 @@ data CompileRequest = CompileRequest
     -- ^ A unit id that no other session of this process uses.
     , requestTargets :: [FilePath]
     -- ^ The fixture source files, each the only way for GHC to find its module.
+    , requestCoreDump :: Bool
+    -- ^ Whether GHC writes the simplified Core of each module to a file in the output directory, which 'simplifiedCore' reads.
     }
 
 type CompileResult :: Type
@@ -204,6 +211,13 @@ sessionFlags request =
         <> case requestOutput request of
             NoLink -> ["-no-link"]
             Executable path -> ["-o", path]
+        <> [flag | requestCoreDump request, flag <- ["-ddump-simpl", "-ddump-to-file"]]
+
+{- | The simplified Core of the module of this target that a session with 'requestCoreDump' wrote.
+The target must be a path relative to the plugin package directory, because GHC writes the file below the output directory at the target's own relative path.
+-}
+simplifiedCore :: CompileRequest -> FilePath -> IO Text
+simplifiedCore request target = decodeUtf8Lenient <$> ByteString.readFile (requestOutputDirectory request </> replaceExtension target "dump-simpl")
 
 outcomeOf :: Either GhcException SuccessFlag -> [Diagnostic] -> Outcome
 outcomeOf loaded diagnostics = case loaded of

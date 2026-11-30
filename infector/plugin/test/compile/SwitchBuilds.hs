@@ -5,6 +5,8 @@ module SwitchBuilds (
     buildPlain,
     buildInstrumented,
     buildWith,
+    programSession,
+    instrumentedRequest,
     runProgram,
     printing,
     activeEnvironment,
@@ -17,7 +19,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import GHC.Driver.Plugins (Plugin)
 import Harness.Session (
-    CompileRequest (CompileRequest, requestOptimisation, requestOutput, requestOutputDirectory, requestPlugin, requestTargets, requestUnitId),
+    CompileRequest (CompileRequest, requestCoreDump, requestOptimisation, requestOutput, requestOutputDirectory, requestPlugin, requestTargets, requestUnitId),
     CompileResult,
     Harness,
     Optimisation,
@@ -53,6 +55,7 @@ buildPlain harness workspace optimisation program = do
                 , requestOutputDirectory = workspaceOutput workspace
                 , requestUnitId = workspaceUnitId workspace
                 , requestTargets = targetsOf program
+                , requestCoreDump = False
                 }
     assertCompiled result
 
@@ -65,20 +68,27 @@ The session's root is the program's directory, and its mutable files are these f
 -}
 buildWith :: (Plugin -> [String] -> PluginUse) -> Harness -> Workspace -> Optimisation -> Program -> [FilePath] -> IO (CompileResult, SessionFile)
 buildWith use harness workspace optimisation program mutable = do
-    session <- writeSessionFile workspace (programDirectory program) (map (programDirectory program </>) mutable)
-    result <-
-        compile
-            harness
-            CompileRequest
-                { requestOptimisation = optimisation
-                , requestPlugin = use plugin [sessionPath session]
-                , requestOutput = Executable (executableIn workspace)
-                , requestOutputDirectory = workspaceOutput workspace
-                , requestUnitId = workspaceUnitId workspace
-                , requestTargets = targetsOf program
-                }
+    session <- programSession workspace program mutable
+    result <- compile harness (instrumentedRequest use workspace optimisation program session)
     assertCompiled result
     pure (result, session)
+
+-- | Writes the session whose root is the program's directory and whose mutable files are these files of the program.
+programSession :: Workspace -> Program -> [FilePath] -> IO SessionFile
+programSession workspace program mutable = writeSessionFile workspace (programDirectory program) (map (programDirectory program </>) mutable)
+
+-- | The request that compiles the program and links its executable with the plugin, registered the given way with this session as its option.
+instrumentedRequest :: (Plugin -> [String] -> PluginUse) -> Workspace -> Optimisation -> Program -> SessionFile -> CompileRequest
+instrumentedRequest use workspace optimisation program session =
+    CompileRequest
+        { requestOptimisation = optimisation
+        , requestPlugin = use plugin [sessionPath session]
+        , requestOutput = Executable (executableIn workspace)
+        , requestOutputDirectory = workspaceOutput workspace
+        , requestUnitId = workspaceUnitId workspace
+        , requestTargets = targetsOf program
+        , requestCoreDump = False
+        }
 
 -- | Runs the executable that the workspace's build linked, with exactly this environment.
 runProgram :: Workspace -> [(String, String)] -> IO (ExitCode, String, String)

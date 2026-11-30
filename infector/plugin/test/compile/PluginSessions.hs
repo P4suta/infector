@@ -30,7 +30,7 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Harness.Session (
-    CompileRequest (CompileRequest, requestOptimisation, requestOutput, requestOutputDirectory, requestPlugin, requestTargets, requestUnitId),
+    CompileRequest (CompileRequest, requestCoreDump, requestOptimisation, requestOutput, requestOutputDirectory, requestPlugin, requestTargets, requestUnitId),
     CompileResult (resultModules),
     CompiledModule (compiledInterface, compiledName),
     Optimisation,
@@ -107,6 +107,7 @@ withPlugin workspace optimisation options targets =
         , requestOutputDirectory = workspaceOutput workspace
         , requestUnitId = workspaceUnitId workspace
         , requestTargets = targets
+        , requestCoreDump = False
         }
 
 -- | The manifest of an instrumented module without candidates, for the module with this name, this plumbing fixture as its source file, and this source path relative to the session root.

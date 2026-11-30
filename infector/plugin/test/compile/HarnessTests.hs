@@ -10,12 +10,13 @@ import Data.ByteString qualified as ByteString
 import Data.ByteString.Char8 qualified as Char8
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import Data.List (isInfixOf)
+import Data.Text qualified as Text
 import GHC (moduleNameString)
 import GHC.Driver.Plugins (Plugin (driverPlugin, parsedResultAction, typeCheckResultAction), defaultPlugin)
 import GHC.Unit.Module.ModSummary (ModSummary (ms_hs_hash), ms_mod_name)
 import GHC.Utils.Panic (GhcException (CmdLineError, ProgramError), throwGhcExceptionIO)
 import Harness.Session (
-    CompileRequest (CompileRequest, requestOptimisation, requestOutput, requestOutputDirectory, requestPlugin, requestTargets, requestUnitId),
+    CompileRequest (CompileRequest, requestCoreDump, requestOptimisation, requestOutput, requestOutputDirectory, requestPlugin, requestTargets, requestUnitId),
     Diagnostic (diagnosticCode, diagnosticKind, diagnosticLocation, diagnosticText),
     Harness,
     Location (Location),
@@ -24,6 +25,7 @@ import Harness.Session (
     Output (Executable, NoLink),
     PluginUse (WithHelper, WithPlugin, WithoutPlugin),
     compile,
+    simplifiedCore,
  )
 import Harness.SourceChange (SourceChange (AppendToSource, RemoveSource), changingSource)
 import Harness.Workspace (Workspace (workspaceOutput, workspaceRoot, workspaceUnitId), copyFixture, runExecutable, withWorkspace)
@@ -33,7 +35,7 @@ import PluginSessions (filesBelow, sessionPath, withPlugin, writeSessionFile)
 import System.Exit (ExitCode (ExitSuccess))
 import System.FilePath (makeRelative, (</>))
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (testCase, (@?=))
+import Test.Tasty.HUnit (assertBool, testCase, (@?=))
 
 harnessTests :: Harness -> TestTree
 harnessTests harness =
@@ -44,6 +46,7 @@ harnessTests harness =
             <> [ sourceChangeTest harness "removing it" RemoveSource (const Nothing)
                , sourceChangeTest harness "appending to it" (AppendToSource appended) (Just . (<> appended))
                , environmentTest harness
+               , coreDumpTest harness
                ]
         )
   where
@@ -53,6 +56,29 @@ harnessTests harness =
 {- | Proves that a session links an executable with the plugin registered and that the executable receives exactly the environment that a run gives it.
 The session has no mutable file, and the fixture prints the value of @INFECTOR_ACTIVE@ and the number of its environment's variables.
 -}
+
+-- | Proves that a session with a Core dump writes the simplified Core of its module where 'simplifiedCore' reads it.
+coreDumpTest :: Harness -> TestTree
+coreDumpTest harness =
+    testCase "writes the simplified Core of a module where the harness reads it" . withWorkspace $ \workspace -> do
+        let request =
+                CompileRequest
+                    { requestOptimisation = O0
+                    , requestPlugin = WithoutPlugin
+                    , requestOutput = NoLink
+                    , requestOutputDirectory = workspaceOutput workspace
+                    , requestUnitId = workspaceUnitId workspace
+                    , requestTargets = [smoke]
+                    , requestCoreDump = True
+                    }
+        result <- compile harness request
+        assertCompiled result
+        core <- simplifiedCore request smoke
+        assertBool ("expected the fixture's string in its simplified Core, but the Core is:\n" <> Text.unpack core) (Text.pack "infector harness smoke" `Text.isInfixOf` core)
+  where
+    smoke :: FilePath
+    smoke = "fixtures/harness/smoke/Main.hs"
+
 environmentTest :: Harness -> TestTree
 environmentTest harness =
     testCase "links a fixture with the plugin and runs it with exactly the given environment" . withWorkspace $ \workspace -> do
@@ -92,6 +118,7 @@ sourceChangeTest harness description change expected =
                     , requestOutputDirectory = workspaceOutput workspace
                     , requestUnitId = workspaceUnitId workspace
                     , requestTargets = [source, copy </> "Consumer.hs"]
+                    , requestCoreDump = False
                     }
         assertCompiled result
         recorded <- readIORef observed
@@ -138,6 +165,7 @@ smokeTest harness optimisation =
                     , requestOutputDirectory = workspaceOutput workspace
                     , requestUnitId = workspaceUnitId workspace
                     , requestTargets = ["fixtures/harness/smoke/Main.hs"]
+                    , requestCoreDump = False
                     }
         assertCompiled result
         run <- runExecutable workspace executable []
@@ -157,6 +185,7 @@ canaryTest harness =
                     , requestOutputDirectory = workspaceOutput workspace
                     , requestUnitId = workspaceUnitId workspace
                     , requestTargets = [mistyped]
+                    , requestCoreDump = False
                     }
         diagnostics <- assertNotCompiled result
         [(diagnosticCode diagnostic, diagnosticLocation diagnostic) | diagnostic <- diagnostics, diagnosticKind diagnostic == ErrorMessage]
@@ -200,6 +229,7 @@ helperOrderTest harness =
                     , requestOutputDirectory = workspaceOutput workspace
                     , requestUnitId = workspaceUnitId workspace
                     , requestTargets = ["fixtures/harness/smoke/Main.hs"]
+                    , requestCoreDump = False
                     }
         assertCompiled result
         recorded <- readIORef events
@@ -234,6 +264,7 @@ probe harness plugin = withWorkspace $ \workspace -> do
                 , requestOutputDirectory = workspaceOutput workspace
                 , requestUnitId = workspaceUnitId workspace
                 , requestTargets = ["fixtures/harness/smoke/Main.hs"]
+                , requestCoreDump = False
                 }
     assertNotCompiled result
 
