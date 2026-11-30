@@ -28,5 +28,7 @@ Every mutant run pays one process start.
 
 ## Confirmation
 
-Not yet run: the first end-to-end test checks that the captured suite exits nonzero with the killed mutant's id in `INFECTOR_ACTIVE` and exits zero without it.
+In experiment 2, a baseline run left one file per evaluated guard, and an active run left only the active guard's file.
+Two threads forcing 200 guards over 100 runs never hit a lock error.
+The first end-to-end test must still show a captured suite failing with a killed mutant's id in `INFECTOR_ACTIVE` and passing without it.
 Reconsider if process start-up dominates campaign time.
