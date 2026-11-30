@@ -5,10 +5,27 @@ synopsis: The GHC plugin that embeds every mutant of a module behind its own gua
 license: MIT OR Apache-2.0
 build-type: Simple
 
-library
+common language
   default-language: GHC2021
+  build-depends: base ^>=4.22
+
+library
+  import: language
   hs-source-dirs: src
   exposed-modules: Infector.Plugin
+  build-depends: ghc ^>=9.14
+
+library protocol
+  import: language
+  hs-source-dirs: protocol
+  exposed-modules: Infector.Protocol.Digest
   build-depends:
-    base ^>=4.22,
-    ghc ^>=9.14,
+    bytestring ^>=0.12.2,
+    text ^>=2.1,
+
+test-suite infector-plugin-test
+  import: language
+  type: exitcode-stdio-1.0
+  hs-source-dirs: test
+  main-is: Main.hs
+  build-depends: tasty ^>=1.5.5

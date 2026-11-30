@@ -1,0 +1,47 @@
+{-# LANGUAGE DerivingStrategies #-}
+{-# LANGUAGE OverloadedStrings #-}
+
+{- | The 64-bit digest that names mutants and session files: the first eight bytes of an MD5 digest, written as 16 lowercase hexadecimal digits.
+MD5 here is the digest that "GHC.Fingerprint" computes.
+-}
+module Infector.Protocol.Digest (
+    Digest,
+    digestOf,
+    renderDigest,
+    parseDigest,
+    DigestRejection (..),
+) where
+
+import Data.ByteString (ByteString)
+import Data.Kind (Type)
+import Data.Text (Text)
+import Data.Word (Word64)
+
+-- | The first eight bytes of an MD5 digest, read in digest order.
+type Digest :: Type
+newtype Digest = Digest Word64
+    deriving stock (Eq, Ord, Show)
+
+-- | Why a text is not exactly 16 lowercase hexadecimal digits.
+type DigestRejection :: Type
+data DigestRejection
+    = EmptyDigest
+    | -- | The text has this many characters instead of 16.
+      WrongDigestLength Int
+    | -- | The character at this zero-based index is a hexadecimal digit from A to F in uppercase.
+      UppercaseDigit Int Char
+    | -- | The character at this zero-based index is not a hexadecimal digit.
+      NonHexadecimalCharacter Int Char
+    deriving stock (Eq, Show)
+
+-- | The first eight bytes of the MD5 digest of the bytes, so that the rendering starts with the first 16 hexadecimal digits that @md5@ prints.
+digestOf :: ByteString -> Digest
+digestOf _ = Digest 0
+
+-- | The 16 lowercase hexadecimal digits of a digest, in digest order.
+renderDigest :: Digest -> Text
+renderDigest _ = ""
+
+-- | Reads exactly 16 lowercase hexadecimal digits, the inverse of 'renderDigest'.
+parseDigest :: Text -> Either DigestRejection Digest
+parseDigest _ = Left (WrongDigestLength (-1))
