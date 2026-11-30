@@ -157,7 +157,17 @@ data LocalTestSuite = LocalTestSuite
 A test suite of a unit with any other style, such as a package in the store, never counts.
 -}
 localTestSuites :: BuildPlan -> [LocalTestSuite]
-localTestSuites _ = [LocalTestSuite "" Nothing Nothing]
+localTestSuites plan =
+    [ LocalTestSuite (unitPackageName unit <> ":test:" <> name) (componentBinFile component) (unitDistDir unit)
+    | unit <- planUnits plan
+    , isLocal unit
+    , component <- unitComponents unit
+    , TestSuiteComponent name <- [componentName component]
+    ]
+
+-- | Whether a unit belongs to a package of the project, as its style @local@ says.
+isLocal :: PlanUnit -> Bool
+isLocal unit = unitStyle unit == Just "local"
 
 -- | A local unit with the directory of its package.
 type LocalUnit :: Type
