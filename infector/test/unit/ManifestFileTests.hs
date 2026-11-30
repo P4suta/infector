@@ -9,9 +9,18 @@ import Data.ByteString qualified as ByteString
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import EncodingEdits (dropFinalLineFeed, firstDifference, replaceOnce, swapTwoElements)
 import Infector.Core.ManifestFile (
-    JsonType (IntegerType),
+    JsonType (ArrayType, IntegerType, ObjectType, StringType),
     ManifestDecodeFailure (InvalidMember, MalformedJson, NonCanonicalEncoding, UnsupportedSchema),
-    MemberDefect (InvalidDigest, InvalidSpan, MissingMember, UnknownCode, WrongJsonType),
+    MemberDefect (
+        EmptyDeclarationPath,
+        InvalidDigest,
+        InvalidOperatorId,
+        InvalidSourcePath,
+        InvalidSpan,
+        MissingMember,
+        UnknownCode,
+        WrongJsonType
+    ),
     MemberStep (ArrayElement, MemberKey),
     decodeManifest,
  )
@@ -23,7 +32,7 @@ import Infector.Protocol.Manifest (
     SourceFile (SourceFile, sourceFileHash, sourceFilePath),
     encodeManifest,
  )
-import Infector.Protocol.MutantIdentity (parseSourcePath, sourceSpan)
+import Infector.Protocol.MutantIdentity (parseOperatorId, parseSourcePath, sourceSpan)
 import Infector.Protocol.Session (sessionDigest)
 import ManifestFileProperties (manifestFileProperties)
 import SharedContractFiles (readSharedContractFile)
@@ -134,6 +143,36 @@ memberTests =
             "refuses an unknown status"
             (replaceOnce "\"status\": \"instrumented\"" "\"status\": \"skipped\"")
             (InvalidMember (MemberKey "status" :| []) (UnknownCode "skipped"))
+        , refusesGoldenEdit
+            "refuses an unknown reason of a skipped region"
+            (replaceOnce "\"reason\": \"splice\"" "\"reason\": \"quasi-quote\"")
+            (InvalidMember (MemberKey "skipped-regions" :| [ArrayElement 0, MemberKey "reason"]) (UnknownCode "quasi-quote"))
+        , testCase "refuses an absolute source path as an invalid source path" $ do
+            rejection <- refusal (parseSourcePath "/src/Layout.hs")
+            assertGoldenEditRefused
+                (replaceOnce "\"path\": \"src/Layout.hs\"" "\"path\": \"/src/Layout.hs\"")
+                (InvalidMember (MemberKey "source" :| [MemberKey "path"]) (InvalidSourcePath rejection))
+        , testCase "refuses an operator id in mixed case as an invalid operator id" $ do
+            rejection <- refusal (parseOperatorId "String-Literal")
+            assertGoldenEditRefused
+                (replaceOnce "\"operator\": \"string-literal\"" "\"operator\": \"String-Literal\"")
+                (InvalidMember (MemberKey "mutants" :| [ArrayElement 1, MemberKey "operator"]) (InvalidOperatorId rejection))
+        , refusesGoldenEdit
+            "refuses an empty declaration path"
+            (replaceOnce "\"declaration-path\": [\n        \"rowWidth\"\n      ]," "\"declaration-path\": [],")
+            (InvalidMember (MemberKey "mutants" :| [ArrayElement 0, MemberKey "declaration-path"]) EmptyDeclarationPath)
+        , refusesGoldenEdit
+            "refuses a source that is a string as a member that must be an object"
+            (replaceOnce "\"source\": {\n    \"path\": \"src/Layout.hs\",\n    \"hash\": \"9a033cd03a7ef49c\"\n  }," "\"source\": \"src/Layout.hs\",")
+            (InvalidMember (MemberKey "source" :| []) (WrongJsonType ObjectType))
+        , refusesGoldenEdit
+            "refuses a declaration path that is a string as a member that must be an array"
+            (replaceOnce "\"declaration-path\": [\n        \"caption\",\n        \"label\"\n      ]," "\"declaration-path\": \"caption\",")
+            (InvalidMember (MemberKey "mutants" :| [ArrayElement 1, MemberKey "declaration-path"]) (WrongJsonType ArrayType))
+        , refusesGoldenEdit
+            "refuses a unit that is a number as a member that must be a string"
+            (replaceOnce "\"unit\": \"layout-0.1.0.0-inplace\"" "\"unit\": 0")
+            (InvalidMember (MemberKey "unit" :| []) (WrongJsonType StringType))
         , testCase "refuses an invalid digest in reordered members as an invalid digest, because the members come before the encoding" $ do
             rejection <- refusal (parseDigest "19D7EC1EB571F50A")
             assertGoldenEditRefused
