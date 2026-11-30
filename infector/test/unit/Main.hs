@@ -2,10 +2,13 @@
 module Main (main) where
 
 import BuildPlanTests (buildPlanTests)
+import CabalInvocationTests (cabalInvocationTests)
 import FixedSeed (fixedSeed)
 import ManifestFileTests (manifestFileTests)
 import MutableSourcesTests (mutableSourcesTests)
 import Test.Tasty (adjustOption, defaultMain, testGroup)
 
 main :: IO ()
-main = defaultMain . adjustOption fixedSeed $ testGroup "infector" [manifestFileTests, buildPlanTests, mutableSourcesTests]
+main =
+    defaultMain . adjustOption fixedSeed $
+        testGroup "infector" [manifestFileTests, buildPlanTests, mutableSourcesTests, cabalInvocationTests]
