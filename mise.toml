@@ -25,6 +25,10 @@ run = [
   { task = "test" },
 ]
 
+[tasks.format]
+description = "Rewrite the files whose defects a formatter repairs"
+run = "cabal run -v0 infector-policy:exe:repository-gates -- format"
+
 [tasks.test]
 description = "Run the fast policy test suites"
 run = "cabal test infector-policy:test:gates"
