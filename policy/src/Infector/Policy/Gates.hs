@@ -12,7 +12,6 @@ module Infector.Policy.Gates (
 
 import Data.Foldable (toList)
 import Data.List (isInfixOf)
-import Data.Text (Text)
 import Infector.Policy.Gate (
     Attribution (CheckedFile, ToolNamesFiles),
     Environment (repositoryRoot),
@@ -20,9 +19,9 @@ import Infector.Policy.Gate (
     Gate (Gate, gateCovers, gateDefaultTargets, gateInvocations, gateName),
     GateName (GateName),
     Invocation (Invocation),
-    Target (Target),
+    Target (Target, targetPath),
  )
-import System.FilePath (splitDirectories, takeDirectory, takeExtension, (</>))
+import System.FilePath (equalFilePath, splitDirectories, takeDirectory, takeExtension, (</>))
 
 -- | Every gate, in the order the developer command runs them.
 gates :: [Gate]
@@ -96,9 +95,22 @@ corePurity =
                     ]
         }
 
--- | Builds each target project with cabal, whose warning configuration decides which diagnostics fail the build.
+-- | Builds the Cabal project defined directly in each target, adding no warning option, so the project's own configuration decides which diagnostics fail the build.
 warnings :: Gate
-warnings = stub "warnings" "cabal" [Target "."]
+warnings =
+    Gate
+        { gateName = GateName "warnings"
+        , gateDefaultTargets = [Target "."]
+        , gateCovers = \target path -> equalFilePath path (targetPath target </> "cabal.project")
+        , gateInvocations = \environment projectFiles ->
+            [ Invocation
+                (Executable "cabal")
+                ["build", "all"]
+                (repositoryRoot environment </> takeDirectory projectFile)
+                ToolNamesFiles
+            | projectFile <- toList projectFiles
+            ]
+        }
 
 haskellSources :: [Target]
 haskellSources = [Target "policy/src", Target "policy/test"]
@@ -108,13 +120,3 @@ isHaskellSource path = takeExtension path == ".hs"
 
 isCoreModule :: FilePath -> Bool
 isCoreModule path = ["Infector", "Core"] `isInfixOf` splitDirectories (takeDirectory path)
-
-stub :: Text -> FilePath -> [Target] -> Gate
-stub name executable targets =
-    Gate
-        { gateName = GateName name
-        , gateDefaultTargets = targets
-        , gateCovers = const (const False)
-        , gateInvocations = \environment _ ->
-            [Invocation (Executable executable) [] (repositoryRoot environment) ToolNamesFiles]
-        }
