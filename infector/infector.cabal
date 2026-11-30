@@ -12,7 +12,10 @@ common language
 library
   import: language
   hs-source-dirs: src
-  exposed-modules: Infector.Core.ManifestFile
+  exposed-modules:
+    Infector.Core.BuildPlan
+    Infector.Core.ManifestFile
+
   build-depends:
     aeson ^>=2.3.3,
     bytestring ^>=0.12.2,
