@@ -916,7 +916,8 @@ Together those targets hold the sources and package descriptions of the developm
 `staged` runs the gates that check single files over the files it receives, and it skips every file below the fixture roots `policy/fixtures`, `infector/fixtures`, and `infector/plugin/fixtures`.
 It never runs the `warnings` gate, whose verdict depends on the whole project.
 `format` runs Fourmolu and cabal-gild in their rewriting modes over the default targets of the two formatting gates, and it never rewrites a file below a fixture root.
-`mise run check` runs `repository-gates check` and then the fast policy suite and the fast plugin suite in one cabal invocation that keeps going after a failing suite.
+`mise run check` runs `repository-gates check` and then the `test` task.
+That task runs the fast policy suite, the fast plugin suite, and the plugin's compile suite in one cabal invocation that keeps going after a failing suite.
 `mise run e2e` runs the end-to-end policy suite and the end-to-end suite of the `infector` package in one cabal invocation that keeps going after a failing suite.
 The end-to-end policy suite performs real Cabal builds and runs the compiled `repository-gates` as a separate process.
 The Lefthook pre-commit hook runs `mise run check:staged` on the staged files, and the pre-push hook runs `mise run check` and then `mise run e2e`.
@@ -963,11 +964,15 @@ That executable must fail with the killed mutant's id in `INFECTOR_ACTIVE` and p
 The rest of this section describes planned verification of the plugin and the `infector` executable, which still hold only stubs.
 The gates already cover the sources of the product packages.
 `mise run check` already runs the fast suite `infector-plugin-test`, which tests the implemented `protocol` library.
+The `test` task, and with it `mise run check`, also runs the compile suite `infector-plugin-compile-test` with the harness that the next paragraph describes.
+Its harness tests compile, link, and run a fixture without the plugin, capture a type error with its code and location, and show how a fatal plugin error surfaces.
+Its plugin tests cover the manifest of a mutable module at `-O0` and `-O1`, module identity by real path, the atomic write of a manifest, and the fatal failures.
+They also cover the recompilation fingerprint and the plugin identity, and they fail until the plugin implements that behavior.
 Later work adds the product's other unit tests, property tests, and contract tests to the same command.
 Further end-to-end tests are to copy other unmodified fixture Cabal projects to temporary directories and run the real pipeline with the real `cabal` and GHC.
 
-The plugin suite runs GHC in-process through the `ghc` library and registers `Infector.Plugin.plugin` as a static plugin.
-Besides `ghc-api`, the plugin suite is thus the one component that lists the `ghc` library as a direct dependency.
+The compile suite runs GHC in-process through the `ghc` library and registers `Infector.Plugin.plugin` as a static plugin.
+Besides `ghc-api`, the compile suite is thus the one component that lists the `ghc` library as a direct dependency.
 Each session gets a fresh output directory and its own unit id, and it compiles fixture modules with `-dcore-lint`, `-dstg-lint`, and `-dcmm-lint` at `-O0` or `-O1`.
 Every fixture compiles at both levels in separate sessions.
 The session links a standalone executable, and the test runs that executable with different environment variables.
