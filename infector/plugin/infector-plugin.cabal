@@ -123,6 +123,7 @@ test-suite infector-plugin-compile-test
     SourceTreeModel
     SwitchBuilds
     SwitchPrograms
+    TraversalTests
 
   ghc-options: -threaded
   build-depends:

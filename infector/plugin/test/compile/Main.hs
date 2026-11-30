@@ -13,6 +13,7 @@ import ModuleIdentityTests (moduleIdentityTests)
 import PluginIdentityTests (pluginIdentityTests)
 import RecompilationTests (recompilationTests)
 import Test.Tasty (adjustOption, defaultMain, testGroup)
+import TraversalTests (traversalTests)
 
 main :: IO ()
 main = do
@@ -27,4 +28,5 @@ main = do
             , fatalFailureTests harness
             , recompilationTests
             , pluginIdentityTests
+            , traversalTests harness
             ]
