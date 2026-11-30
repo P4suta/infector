@@ -1,0 +1,22 @@
+# The core-purity gate runs HLint with this file on modules under an Infector/Core/ path only.
+# It reports restricted imports and parse errors alone, because the lint gate owns every other hint.
+- ignore: {}
+- warn: {name: Avoid restricted module}
+- error: {name: Parse error}
+
+- modules:
+    - name:
+        - Control.Concurrent
+        - Control.Concurrent.**
+        - Data.IORef
+        - Data.Time.Clock
+        - Debug.Trace
+        - System.Directory
+        - System.Environment
+        - System.Exit
+        - System.IO
+        - System.IO.Unsafe
+        - System.Process
+        - System.Random
+      within: []
+      message: Core modules make pure decisions, so move this effect into an adapter under Infector.Adapter.
