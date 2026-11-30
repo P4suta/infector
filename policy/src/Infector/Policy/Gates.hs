@@ -27,7 +27,7 @@ import System.FilePath (equalFilePath, splitDirectories, takeDirectory, takeExte
 
 -- | Every gate, in the order the developer command runs them.
 gates :: [Gate]
-gates = [formatHaskell, formatCabal, lint, corePurity, warnings]
+gates = [formatHaskell, formatCabal, lint, corePurity, warnings, workflowSyntax, workflowSecurity]
 
 -- | Fourmolu in check mode over Haskell sources.
 formatHaskell :: Gate
