@@ -52,6 +52,7 @@ test-suite infector-plugin-test
     ContractFiles
     DigestTests
     FingerprintDigestTests
+    FixedSeed
     Generators
     GoldenKeys
     ManifestProperties
