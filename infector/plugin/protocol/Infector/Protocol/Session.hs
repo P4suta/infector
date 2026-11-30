@@ -128,7 +128,9 @@ decodeSession bytes
         afterHeader <- maybe (Left WrongHeader) Right (Text.stripPrefix (sessionHeader <> "\n") text)
         case Text.lines afterHeader of
             [] -> Left MissingRoot
-            rootLine : fileLines -> Session <$> pathOnLine 2 rootLine <*> (Set.fromList <$> mutableFiles 3 Nothing fileLines)
+            rootLine : fileLines -> do
+                root <- pathOnLine 2 rootLine
+                Session root . Set.fromList <$> mutableFiles root 3 Nothing fileLines
 
 -- | The path on the line with this number.
 pathOnLine :: Int -> Text -> Either SessionDecodeFailure AbsolutePath
@@ -138,16 +140,17 @@ pathOnLine number line = case parseAbsolutePath line of
         | Text.elem '\r' line -> Left (CarriageReturnInLine number)
         | otherwise -> Right path
 
--- | The paths of the lines of mutable files, the first of which has this number and follows the given path.
-mutableFiles :: Int -> Maybe AbsolutePath -> [Text] -> Either SessionDecodeFailure [AbsolutePath]
-mutableFiles _ _ [] = Right []
-mutableFiles number previous (line : rest) = do
+-- | The paths of the lines of mutable files below this root, the first of which has this number and follows the given path.
+mutableFiles :: AbsolutePath -> Int -> Maybe AbsolutePath -> [Text] -> Either SessionDecodeFailure [AbsolutePath]
+mutableFiles _ _ _ [] = Right []
+mutableFiles root number previous (line : rest) = do
     path <- pathOnLine number line
     for_ previous $ \before -> case compare path before of
         LT -> Left (UnsortedEntry number)
         EQ -> Left (DuplicateEntry number)
         GT -> Right ()
-    (path :) <$> mutableFiles (number + 1) (Just path) rest
+    when (isNothing (relativeSourcePath root path)) (Left (MutableFileWithoutSourcePath number))
+    (path :) <$> mutableFiles root (number + 1) (Just path) rest
 
 -- | The first eight bytes of the MD5 digest of a session file's exact bytes.
 type SessionDigest :: Type
