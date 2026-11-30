@@ -2,7 +2,7 @@ module Main (main) where
 
 import Negation (incremented, negated)
 import Outside (outsideSum)
-import OwnPlus (difference, ownSum)
+import OwnPlus (ownSum)
 
 main :: IO ()
 main =
@@ -11,6 +11,5 @@ main =
         [ "negated: " <> show (negated 7)
         , "incremented: " <> show (incremented 7)
         , "own sum: " <> show (ownSum 3 4)
-        , "difference: " <> show (difference 10 4)
         , "outside sum: " <> show (outsideSum 3 4)
         ]

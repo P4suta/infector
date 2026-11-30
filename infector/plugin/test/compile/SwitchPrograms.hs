@@ -126,7 +126,7 @@ notCandidates =
     Program
         { programDirectory = "fixtures/switch/not-candidates"
         , programModules = ["Main.hs", "Negation.hs", "Outside.hs", "OwnPlus.hs"]
-        , programBaseline = ["negated: -7", "incremented: 8", "own sum: 12", "difference: 6", "outside sum: 7"]
+        , programBaseline = ["negated: -7", "incremented: 8", "own sum: 12", "outside sum: 7"]
         }
 
 absorbed :: Program
@@ -228,12 +228,12 @@ rejectionSites =
     , Site "the plus sign before the LINE pragma" PlusToMinus (operatorAt "OtherFile.hs" PlusToMinus 4 20) ("beforePragma" :| []) [(5, "before pragma: 6")]
     ]
 
--- | The accepted sites of 'notCandidates': the plus sign beside the negation and the Prelude's minus sign beside the module's own plus sign.
+{- | The accepted site of 'notCandidates', the plus sign beside the negation.
+The module with its own plus sign holds no Prelude operator, because its scope would resolve the patched spelling of one to its own operator.
+-}
 nonCandidateSites :: [Site]
 nonCandidateSites =
-    [ Site "the plus sign beside the negation" PlusToMinus (operatorAt "Negation.hs" PlusToMinus 7 19) ("incremented" :| []) [(1, "incremented: 6")]
-    , Site "the Prelude's minus sign" MinusToPlus (operatorAt "OwnPlus.hs" MinusToPlus 12 20) ("difference" :| []) [(3, "difference: 14")]
-    ]
+    [Site "the plus sign beside the negation" PlusToMinus (operatorAt "Negation.hs" PlusToMinus 7 19) ("incremented" :| []) [(1, "incremented: 6")]]
 
 -- | The site of 'absorbed', which the plugin leaves unswitched when it can't check the source file again.
 absorbedSite :: Site
