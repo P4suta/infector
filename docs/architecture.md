@@ -47,7 +47,11 @@ The command creates that directory with a `.gitignore` file containing `*`, and 
 
 Discovery parses every local package's `.cabal` file and computes the set of mutable source files.
 The CLI writes that set and the project root into a session file inside the build directory, and the plugin later reads it.
-The name of the session file carries the digest of its content.
+The session file is UTF-8 text whose first line is `infector-session 1` and whose second line is the canonical project root.
+Each further line names one mutable file, and every path in the file is absolute and canonical.
+The mutable files appear in ascending byte order without repetition, and every line ends with a line feed.
+The CLI refuses a path that contains a line feed or a carriage return, because no line can hold it.
+The file's name is `session-<digest>.txt`, where the digest is the first eight bytes of the MD5 digest of the file's exact bytes in 16 lowercase hexadecimal digits.
 Provisioning then makes sure that a build of the plugin exists for the user's compiler, using an immutable cache entry.
 
 The build stage runs one `cabal test` invocation with compiler flags that load the plugin and with infector itself as the test wrapper.
