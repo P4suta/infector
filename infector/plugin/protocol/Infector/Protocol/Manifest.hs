@@ -80,7 +80,7 @@ data SourceFile = SourceFile
     { sourceFilePath :: SourcePath
     , sourceFileHash :: Digest
     {- ^ The digest of the source file's exact bytes, written as 16 lowercase hexadecimal digits.
-    It is the first eight bytes of the MD5 digest that GHC keeps for the module's source.
+    It equals the first eight bytes of the MD5 digest that GHC keeps for the module's source.
     -}
     }
     deriving stock (Eq, Show)
@@ -117,7 +117,7 @@ data MutantRecord = MutantRecord
     , mutantReplacement :: Text
     , mutantDeclarationPath :: NonEmpty Text
     {- ^ The names of the declarations from the top-level binding, which comes first, down to the innermost one that encloses the mutant.
-    It is encoded as an array of strings.
+    The encoder writes it as an array of strings.
     -}
     , mutantOccurrences :: Int
     -- ^ How many places of the typechecked syntax tree carry the mutant's span.
@@ -195,10 +195,12 @@ data SkipReason
     deriving stock (Bounded, Enum, Eq, Show)
 
 {- | The manifest as UTF-8 JSON.
-A nonempty object or array puts each member on a line of its own, indented two spaces deeper than the line that opens it, and closes on a line at the opening line's indentation.
+A nonempty object or array puts each member on a line of its own, indented two spaces deeper than the line that opens it.
+It closes on a line at the opening line's indentation.
 An empty object is @{}@ and an empty array is @[]@.
 A colon and a space separate a key from its value, a comma ends every member but the last, and the output ends with one line feed.
-A string escapes the quotation mark and the backslash with a backslash, and writes U+0008, U+0009, U+000A, U+000C, and U+000D as @\\b@, @\\t@, @\\n@, @\\f@, and @\\r@.
+A string escapes the quotation mark and the backslash with a backslash.
+It writes U+0008, U+0009, U+000A, U+000C, and U+000D as @\\b@, @\\t@, @\\n@, @\\f@, and @\\r@.
 It writes every other character below U+0020 as @\\u00@ followed by two lowercase hexadecimal digits, and keeps all other characters as their UTF-8 bytes.
 Numbers are decimal integers.
 
