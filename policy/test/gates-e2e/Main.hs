@@ -108,6 +108,21 @@ main =
                     assertContains StandardOutput [acceptedLine formatCabal] accepted
                     repaired <- ByteString.readFile (repository </> packageDescription)
                     assertBool "format left the package description different from its content before the defect" (repaired == original)
+                , testCase "staged runs every gate after a rejection and names each rejected gate with its file" . withScratch $ \scratch -> do
+                    repository <- scratchRepository scratch
+                    _ <- appendBlankLines repository haskellSource
+                    _ <- appendBlankLines repository packageDescription
+                    run <- runRepositoryGates repository ["staged", haskellSource, packageDescription]
+                    assertExit (ExitFailure 1) run
+                    assertContains
+                        StandardOutput
+                        [ gateNameText (gateName formatHaskell)
+                        , Text.pack haskellSource
+                        , gateNameText (gateName formatCabal)
+                        , Text.pack packageDescription
+                        ]
+                        run
+                    assertStream StandardError "" run
                 , testCase "staged exempts a defective file below a fixture root and says that nothing remains to check" . withScratch $ \scratch -> do
                     repository <- scratchRepository scratch
                     present <- doesFileExist (repository </> defectiveFixture)
