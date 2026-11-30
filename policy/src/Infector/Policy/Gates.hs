@@ -18,7 +18,7 @@ import Infector.Policy.Gate (
     Attribution (CheckedFile, ToolNamesFiles),
     Environment (repositoryRoot),
     Executable (Executable),
-    Gate (Gate, gateCovers, gateDefaultTargets, gateInvocations, gateName),
+    Gate (Gate, gateCovers, gateDefaultTargets, gateInvocations, gateName, gateRepairInvocations),
     GateName (GateName),
     Invocation (Invocation),
     Target (Target, targetPath),
@@ -43,6 +43,7 @@ formatHaskell =
                 (repositoryRoot environment)
                 ToolNamesFiles
             ]
+        , gateRepairInvocations = Nothing
         }
 
 -- | cabal-gild in check mode over package descriptions, one file per run because its report names no file.
@@ -60,6 +61,7 @@ formatCabal =
                 (CheckedFile description)
             | description <- toList descriptions
             ]
+        , gateRepairInvocations = Nothing
         }
 
 -- | HLint with the repository configuration over Haskell sources.
@@ -76,6 +78,7 @@ lint =
                 (repositoryRoot environment)
                 ToolNamesFiles
             ]
+        , gateRepairInvocations = Nothing
         }
 
 -- | Refuses effect imports and effectful functions in modules under an @Infector/Core/@ directory, whose names start with @Infector.Core.@.
@@ -95,6 +98,7 @@ corePurity =
                         (repositoryRoot environment)
                         ToolNamesFiles
                     ]
+        , gateRepairInvocations = Nothing
         }
 
 -- | Builds the Cabal project defined directly in each target, adding no warning option, so the project's own configuration decides which diagnostics fail the build.
@@ -112,6 +116,7 @@ warnings =
                 ToolNamesFiles
             | projectFile <- toList projectFiles
             ]
+        , gateRepairInvocations = Nothing
         }
 
 -- | actionlint over GitHub Actions workflow files, without the shellcheck and pyflakes checks that it runs only when it finds those tools on the search path.
@@ -128,6 +133,7 @@ workflowSyntax =
                 (repositoryRoot environment)
                 ToolNamesFiles
             ]
+        , gateRepairInvocations = Nothing
         }
 
 {- | zizmor in offline mode over GitHub Actions workflow files.
@@ -157,6 +163,7 @@ workflowSecurity =
                 (repositoryRoot environment)
                 ToolNamesFiles
             ]
+        , gateRepairInvocations = Nothing
         }
 
 workflowDirectories :: [Target]

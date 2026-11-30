@@ -134,6 +134,8 @@ data Gate = Gate
     -- ^ Selects the files discovered in a target that the gate checks.
     , gateInvocations :: Environment -> NonEmpty FilePath -> [Invocation]
     -- ^ Builds the command lines that check the covered files, none when no covered file falls under the gate's rule.
+    , gateRepairInvocations :: Maybe (Environment -> NonEmpty FilePath -> [Invocation])
+    -- ^ Builds the command lines that rewrite the covered files so that the gate accepts them, for a gate whose defects a tool repairs.
     }
 
 -- | Decides what to run for the discovered targets, or why to refuse before running anything.
