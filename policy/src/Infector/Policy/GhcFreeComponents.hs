@@ -60,6 +60,7 @@ ghcFreeDiagnostic bytes = case snd (runParseResult (parseGenericPackageDescripti
 forbiddenDependencies :: GenericPackageDescription -> [Text]
 forbiddenDependencies description = case Text.pack (unPackageName (pkgName (package (packageDescription description)))) of
     "infector-plugin" -> refusals forbiddenInPlugin
+    "infector" -> refusals forbiddenInTool
     _ -> []
   where
     refusals :: (Component -> Text -> Bool) -> [Text]
@@ -74,6 +75,22 @@ forbiddenDependencies description = case Text.pack (unPackageName (pkgName (pack
 forbiddenInPlugin :: Component -> Text -> Bool
 forbiddenInPlugin component listedPackage =
     listedPackage == "ghc" && componentHeader component `notElem` ["library ghc-api", "test-suite infector-plugin-compile-test"]
+
+-- | Whether the rule forbids a component of @infector@ to list a package.
+forbiddenInTool :: Component -> Text -> Bool
+forbiddenInTool (Component kind _ _) listedPackage =
+    listedPackage == "ghc" || (listedPackage == "infector-plugin" && not (mayListPlugin kind))
+
+{- | Whether a component of this kind in @infector@ may list a library of @infector-plugin@.
+Test suites and benchmarks may list one.
+-}
+mayListPlugin :: ComponentKind -> Bool
+mayListPlugin kind = case kind of
+    LibraryKind -> False
+    ForeignLibraryKind -> False
+    ExecutableKind -> False
+    TestSuiteKind -> True
+    BenchmarkKind -> True
 
 -- | What a component is, as the keyword that starts the header of its stanza says, such as @library@ or @test-suite@.
 type ComponentKind :: Type
