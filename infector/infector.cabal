@@ -42,6 +42,20 @@ executable infector
   hs-source-dirs: app
   main-is: Main.hs
 
+test-suite infector-test
+  import: language
+  type: exitcode-stdio-1.0
+  hs-source-dirs:
+    test/unit
+    plugin/test/common
+
+  main-is: Main.hs
+  other-modules: FixedSeed
+  build-depends:
+    hedgehog ^>=1.7,
+    tasty ^>=1.5.5,
+    tasty-hedgehog ^>=1.4.0.2,
+
 test-suite infector-e2e
   import: language
   type: exitcode-stdio-1.0
