@@ -5,7 +5,9 @@
 module Infector.Policy.Gate (
     Gate (..),
     GateName (..),
+    Scope (..),
     Target (..),
+    holds,
     Environment (..),
     Executable (..),
     Invocation (..),
@@ -23,12 +25,12 @@ module Infector.Policy.Gate (
 ) where
 
 import Data.Kind (Type)
-import Data.List (intercalate)
+import Data.List (intercalate, isPrefixOf)
 import Data.List.NonEmpty (NonEmpty, nonEmpty)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
-import System.FilePath (searchPathSeparator)
+import System.FilePath (normalise, searchPathSeparator, splitDirectories)
 
 -- | The stable name of a gate, which also names its fixture directory.
 type GateName :: Type
@@ -38,6 +40,22 @@ newtype GateName = GateName {gateNameText :: Text}
 -- | A file or directory that a gate inspects, relative to the repository root unless absolute.
 type Target :: Type
 newtype Target = Target {targetPath :: FilePath}
+    deriving stock (Eq, Show)
+
+-- | Whether a path lies at or below a target, compared by whole path components, so that the target @.@ holds every relative path.
+holds :: Target -> FilePath -> Bool
+holds target path = components (targetPath target) `isPrefixOf` components path
+  where
+    components :: FilePath -> [FilePath]
+    components = filter (/= ".") . splitDirectories . normalise
+
+-- | What a gate's verdict depends on.
+type Scope :: Type
+data Scope
+    = -- | Only the files the gate receives, so the gate can check any part of its default targets alone, such as the files staged for a commit.
+      ReceivedFiles
+    | -- | Every file of the Cabal project that the gate builds, so no part of the project's files decides the verdict alone.
+      WholeProject
     deriving stock (Eq, Show)
 
 -- | The name of an executable that a gate runs.
@@ -130,6 +148,7 @@ type Gate :: Type
 data Gate = Gate
     { gateName :: GateName
     , gateDefaultTargets :: [Target]
+    , gateScope :: Scope
     , gateCovers :: Target -> FilePath -> Bool
     -- ^ Selects the files discovered in a target that the gate checks.
     , gateInvocations :: Environment -> NonEmpty FilePath -> [Invocation]

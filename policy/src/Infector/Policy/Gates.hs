@@ -11,6 +11,7 @@ module Infector.Policy.Gates (
     workflowSyntax,
     workflowSecurity,
     fixtureRoots,
+    belowFixtureRoot,
 ) where
 
 import Data.Foldable (toList)
@@ -19,10 +20,12 @@ import Infector.Policy.Gate (
     Attribution (CheckedFile, ToolNamesFiles),
     Environment (repositoryRoot),
     Executable (Executable),
-    Gate (Gate, gateCovers, gateDefaultTargets, gateInvocations, gateName, gateRepairInvocations),
+    Gate (Gate, gateCovers, gateDefaultTargets, gateInvocations, gateName, gateRepairInvocations, gateScope),
     GateName (GateName),
     Invocation (Invocation),
+    Scope (ReceivedFiles, WholeProject),
     Target (Target, targetPath),
+    holds,
  )
 import System.FilePath (equalFilePath, splitDirectories, takeDirectory, takeExtension, (</>))
 
@@ -36,6 +39,7 @@ formatHaskell =
     Gate
         { gateName = GateName "format-haskell"
         , gateDefaultTargets = haskellSources
+        , gateScope = ReceivedFiles
         , gateCovers = const isHaskellSource
         , gateInvocations = \environment sources ->
             [ Invocation
@@ -53,6 +57,7 @@ formatCabal =
     Gate
         { gateName = GateName "format-cabal"
         , gateDefaultTargets = [Target "policy/infector-policy.cabal"]
+        , gateScope = ReceivedFiles
         , gateCovers = const (\path -> takeExtension path == ".cabal")
         , gateInvocations = \environment descriptions ->
             [ Invocation
@@ -71,6 +76,7 @@ lint =
     Gate
         { gateName = GateName "lint"
         , gateDefaultTargets = haskellSources
+        , gateScope = ReceivedFiles
         , gateCovers = const isHaskellSource
         , gateInvocations = \environment sources ->
             [ Invocation
@@ -88,6 +94,7 @@ corePurity =
     Gate
         { gateName = GateName "core-purity"
         , gateDefaultTargets = haskellSources
+        , gateScope = ReceivedFiles
         , gateCovers = const isHaskellSource
         , gateInvocations = \environment sources ->
             case filter isCoreModule (toList sources) of
@@ -108,6 +115,7 @@ warnings =
     Gate
         { gateName = GateName "warnings"
         , gateDefaultTargets = [Target "."]
+        , gateScope = WholeProject
         , gateCovers = \target path -> equalFilePath path (targetPath target </> "cabal.project")
         , gateInvocations = \environment projectFiles ->
             [ Invocation
@@ -126,6 +134,7 @@ workflowSyntax =
     Gate
         { gateName = GateName "workflow-syntax"
         , gateDefaultTargets = workflowDirectories
+        , gateScope = ReceivedFiles
         , gateCovers = const isWorkflowFile
         , gateInvocations = \environment workflows ->
             [ Invocation
@@ -146,6 +155,7 @@ workflowSecurity =
     Gate
         { gateName = GateName "workflow-security"
         , gateDefaultTargets = workflowDirectories
+        , gateScope = ReceivedFiles
         , gateCovers = const isWorkflowFile
         , gateInvocations = \environment workflows ->
             [ Invocation
@@ -170,6 +180,10 @@ workflowSecurity =
 -- | The directories of deliberately defective inputs, relative to the repository root, whose files the staged command exempts and the format command never rewrites.
 fixtureRoots :: [FilePath]
 fixtureRoots = ["policy/fixtures"]
+
+-- | Whether a path relative to the repository root lies at or below a fixture root.
+belowFixtureRoot :: FilePath -> Bool
+belowFixtureRoot path = any (\root -> holds (Target root) path) fixtureRoots
 
 workflowDirectories :: [Target]
 workflowDirectories = [Target ".github/workflows"]
