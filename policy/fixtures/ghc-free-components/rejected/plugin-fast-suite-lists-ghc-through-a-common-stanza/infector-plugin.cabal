@@ -1,0 +1,23 @@
+cabal-version: 3.12
+name: infector-plugin
+version: 0
+
+common language
+  build-depends: base
+
+common compiler
+  build-depends: ghc
+
+library
+  import: language
+  build-depends: infector-plugin:protocol
+
+library protocol
+  import: language
+  build-depends: ghc-prim
+
+test-suite infector-plugin-test
+  import: language, compiler
+  type: exitcode-stdio-1.0
+  main-is: Main.hs
+  build-depends: infector-plugin:protocol

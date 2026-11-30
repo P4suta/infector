@@ -209,13 +209,18 @@ corePurityCases =
         , requiredTool = Nothing
         }
 
-{- | The accepted layouts list @ghc@ only where the rule allows it, and they list @ghc-prim@ and @infector-plugin:ghc-api@ elsewhere.
+{- | The accepted layouts list @ghc@ only in the components where the rule accepts it, and they list @ghc-prim@ and @infector-plugin:ghc-api@ elsewhere.
 A rule that matched the package name @ghc@ as a prefix or a substring would refuse them.
+Each refused layout has one forbidden dependency, and its diagnostic must name the file, the component, and the package.
 -}
 ghcFreeComponentsCases :: FileGateCases
 ghcFreeComponentsCases =
     FileGateCases
-        { rejectedCases = []
+        { rejectedCases =
+            [ RejectedCase "plugin-public-library-lists-ghc" ["infector-plugin.cabal", "library", "ghc"]
+            , RejectedCase "plugin-protocol-lists-ghc-in-a-conditional" ["infector-plugin.cabal", "library protocol", "ghc"]
+            , RejectedCase "plugin-fast-suite-lists-ghc-through-a-common-stanza" ["infector-plugin.cabal", "infector-plugin-test", "ghc"]
+            ]
         , acceptedCases = "plugin-ghc-only-where-allowed" :| ["tool-plugin-only-in-end-to-end-suite"]
         , uncoveredFile = plainNotes
         , requiredTool = Nothing
