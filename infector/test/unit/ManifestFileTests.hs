@@ -96,6 +96,8 @@ malformedTests =
             pure (ByteString.take (ByteString.length golden `div` 2) golden)
         , refusesAsMalformed "refuses the golden manifest with a word in Latin-1 inside a string as malformed JSON" $
             replaceOnce "Gr\xC3\xB6\xC3\x9F" "Gr\xF6\xDF"
+        , refusesAsMalformed "refuses the golden manifest after a UTF-8 byte order mark as malformed JSON, since the JSON parser doesn't skip the mark" $ \golden ->
+            pure ("\xEF\xBB\xBF" <> golden)
         ]
 
 -- | A test that the reader refuses an edit of the golden manifest as malformed JSON, whatever the parser's message.
@@ -301,6 +303,14 @@ nonCanonicalTests =
             "refuses the bytes without their final line feed"
             goldenBytes
             dropFinalLineFeed
+        , refusesAsNonCanonical
+            "refuses a space before the golden manifest, which JSON allows"
+            goldenBytes
+            (\golden -> pure (" " <> golden))
+        , refusesAsNonCanonical
+            "refuses schema written as 1.0, which passes the step of the schema"
+            goldenBytes
+            (replaceOnce "\"schema\": 1," "\"schema\": 1.0,")
         , refusesAsNonCanonical
             "refuses occurrences written as 2.0"
             goldenBytes
