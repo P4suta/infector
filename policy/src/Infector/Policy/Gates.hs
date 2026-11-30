@@ -10,6 +10,7 @@ module Infector.Policy.Gates (
     warnings,
     workflowSyntax,
     workflowSecurity,
+    fixtureRoots,
 ) where
 
 import Data.Foldable (toList)
@@ -165,6 +166,10 @@ workflowSecurity =
             ]
         , gateRepairInvocations = Nothing
         }
+
+-- | The directories of deliberately defective inputs, relative to the repository root, whose files the staged command exempts and the format command never rewrites.
+fixtureRoots :: [FilePath]
+fixtureRoots = ["policy/fixtures"]
 
 workflowDirectories :: [Target]
 workflowDirectories = [Target ".github/workflows"]
