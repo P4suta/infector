@@ -1,7 +1,7 @@
 {-# LANGUAGE OverloadedStrings #-}
 
-{- | The failures that stop the compilation, because the plugin can't read its instructions.
-Each test expects a failed compilation, an error that starts with or contains @infector:@ and names the file at fault, and no manifest.
+{- | The failures that stop the compilation, because the plugin can't read its instructions or write its record.
+Each test expects a failed compilation and an error that starts with or contains @infector:@ and names the file at fault.
 -}
 module FatalFailureTests (fatalFailureTests) where
 
@@ -10,7 +10,8 @@ import Data.List (isInfixOf)
 import Harness.Session (Diagnostic (diagnosticKind, diagnosticText), Harness, MessageKind (ErrorMessage, FatalMessage), Optimisation (O0), compile)
 import Harness.Workspace (Workspace (workspaceOutput, workspaceRoot), withWorkspace)
 import Outcomes (assertNotCompiled)
-import PluginSessions (manifestsBelow, plumbing, sessionFileBytes, sessionPath, withPlugin, writeSession)
+import PluginSessions (manifestSuffix, manifestsBelow, plumbing, sessionFileBytes, sessionPath, withPlugin, writeSession)
+import System.Directory (createDirectoryIfMissing)
 import System.FilePath ((</>))
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, assertBool, assertFailure, testCase, (@?=))
@@ -33,7 +34,19 @@ fatalFailureTests harness =
             let path = workspaceRoot workspace </> "session-undecodable.txt"
             ByteString.writeFile path ("infector-session 2\n" <> rest)
             pure ([path], [path])
+        , unwritableManifestTest harness
         ]
+
+-- | A directory at the manifest's path, the interface path of @Mutable@ with the suffix appended, makes the manifest's write fail.
+unwritableManifestTest :: Harness -> TestTree
+unwritableManifestTest harness =
+    testCase "stops the compilation when a directory occupies the manifest's path, and names that path" . withWorkspace $ \workspace -> do
+        let manifest = workspaceOutput workspace </> "Mutable.hi" <> manifestSuffix
+        createDirectoryIfMissing True manifest
+        session <- writeSession workspace ["Mutable.hs"]
+        result <- compile harness (withPlugin workspace O0 [sessionPath session] [plumbing "Mutable.hs", plumbing "Consumer.hs"])
+        diagnostics <- assertNotCompiled result
+        assertErrorContaining ["infector:", manifest] diagnostics
 
 {- | Compiles @Mutable@ and @Consumer@ with the options that the workspace action returns.
 The action also returns the texts that the error must contain besides @infector:@.
