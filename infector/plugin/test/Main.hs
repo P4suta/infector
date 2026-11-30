@@ -5,13 +5,14 @@ import Control.Applicative ((<|>))
 import DigestTests (digestTests)
 import Hedgehog.Internal.Property (Skip (SkipNothing))
 import Hedgehog.Internal.Seed qualified as Seed
+import ManifestTests (manifestTests)
 import MutantIdentityTests (mutantIdentityTests)
 import SessionTests (sessionTests)
 import Test.Tasty (adjustOption, defaultMain, testGroup)
 import Test.Tasty.Hedgehog (HedgehogReplay (HedgehogReplay))
 
 main :: IO ()
-main = defaultMain . adjustOption fixedSeed $ testGroup "infector-plugin" [digestTests, mutantIdentityTests, sessionTests]
+main = defaultMain . adjustOption fixedSeed $ testGroup "infector-plugin" [digestTests, mutantIdentityTests, sessionTests, manifestTests]
 
 {- | Starts every property from one fixed seed, so each run checks the same cases.
 A token given with @--hedgehog-replay@ takes precedence, and each failure prints the token that reproduces it.
