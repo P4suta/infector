@@ -49,8 +49,31 @@ manifestFileTests =
         , schemaTests
         , memberTests
         , nonCanonicalTests
+        , duplicateMemberTests
         , manifestFileProperties
         ]
+
+{- | A member that occurs twice in one object, which the JSON parser reads as a single member.
+The parser keeps one of the two values, so the reader may refuse the bytes at its third or at its fourth step.
+-}
+duplicateMemberTests :: TestTree
+duplicateMemberTests =
+    testGroup
+        "duplicate members"
+        [ refusesGoldenEditWithAnyFailure
+            "refuses a unit that occurs twice, first as a string and then as a number"
+            (replaceOnce "  \"unit\": \"layout-0.1.0.0-inplace\",\n" "  \"unit\": \"layout-0.1.0.0-inplace\",\n  \"unit\": 0,\n")
+        , refusesGoldenEditWithAnyFailure
+            "refuses a unit that occurs twice, first as a number and then as a string"
+            (replaceOnce "  \"unit\": \"layout-0.1.0.0-inplace\",\n" "  \"unit\": 0,\n  \"unit\": \"layout-0.1.0.0-inplace\",\n")
+        ]
+
+-- | A test that the reader refuses an edit of the golden manifest, whatever the failure.
+refusesGoldenEditWithAnyFailure :: String -> (ByteString -> IO ByteString) -> TestTree
+refusesGoldenEditWithAnyFailure description edit =
+    testCase description $ do
+        variant <- edit =<< goldenBytes
+        either (const (pure ())) (\manifest -> assertFailure ("read a manifest from refused bytes: " <> show manifest)) (decodeManifest variant)
 
 acceptedTests :: TestTree
 acceptedTests =
