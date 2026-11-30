@@ -59,7 +59,9 @@ renderSourcePath (SourcePath path) = path
 
 {- | The path from a root directory to a file, both canonical, with one @..@ segment for each directory of the root that the file isn't below.
 Segments are the parts between @/@, so a file below the root gets no @..@ segment, and a file outside it climbs, as in @../other/src/Foo.hs@.
-Nothing when the file is the root itself.
+Nothing in two cases, so the result is always a path that 'parseSourcePath' accepts.
+The first is a file that is the root itself.
+The second is a file whose path holds a backslash in a segment of the result, while a backslash in a segment that the root and the file share doesn't count.
 The root comes first, and the file second.
 -}
 relativeSourcePath :: AbsolutePath -> AbsolutePath -> Maybe SourcePath
