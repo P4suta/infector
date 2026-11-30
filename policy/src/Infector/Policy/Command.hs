@@ -51,13 +51,16 @@ data UsageFailure
 parseCommand :: [String] -> Either UsageFailure Command
 parseCommand [] = Left MissingCommand
 parseCommand (word : arguments) = case word of
-    "check" -> withoutArguments Check
-    "format" -> withoutArguments Format
+    "check" -> withNothingAfter Check arguments
+    "format" -> withNothingAfter Format arguments
     "staged" -> maybe (Left MissingStagedFiles) (Right . Staged) (nonEmpty arguments)
+    "commit-message" -> case arguments of
+        [] -> Left MissingCommitMessageFile
+        file : rest -> withNothingAfter (CommitMessage file) rest
     _ -> Left (UnknownCommand word)
   where
-    withoutArguments :: Command -> Either UsageFailure Command
-    withoutArguments command = maybe (Right command) (Left . UnexpectedArguments command) (nonEmpty arguments)
+    withNothingAfter :: Command -> [String] -> Either UsageFailure Command
+    withNothingAfter command rest = maybe (Right command) (Left . UnexpectedArguments command) (nonEmpty rest)
 
 -- | The word that names a command on the command line.
 commandName :: Command -> Text
@@ -78,6 +81,8 @@ usageText =
         , "  check           run every gate over its default targets"
         , "  staged FILE...  run the gates that check single files over these files staged for a commit"
         , "  format          rewrite the default targets of every gate whose defects a tool repairs"
+        , "  commit-message FILE"
+        , "                  check the commit message in FILE, which git passes to the hook for commit messages"
         ]
 
 -- | The files whose presence identifies the current directory as the repository root.
