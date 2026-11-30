@@ -3,10 +3,11 @@
 -- | The manifest reader: the manifests that it reads, and the bytes that it refuses at each of its four steps.
 module ManifestFileTests (manifestFileTests) where
 
+import Control.Monad ((>=>))
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import EncodingEdits (replaceOnce)
-import Infector.Core.ManifestFile (ManifestDecodeFailure (MalformedJson), decodeManifest)
+import Infector.Core.ManifestFile (ManifestDecodeFailure (MalformedJson, UnsupportedSchema), decodeManifest)
 import Infector.Protocol.Digest (digestOf)
 import Infector.Protocol.Manifest (
     Manifest (Manifest, manifestModule, manifestOutcome, manifestPlugin, manifestSession, manifestSource, manifestUnit),
@@ -27,6 +28,7 @@ manifestFileTests =
         "manifest file"
         [ acceptedTests
         , malformedTests
+        , schemaTests
         ]
 
 acceptedTests :: TestTree
@@ -60,6 +62,40 @@ refusesAsMalformed description edit =
         case decodeManifest variant of
             Left (MalformedJson _) -> pure ()
             result -> assertFailure ("expected MalformedJson with any message, but got " <> show result)
+
+-- | The second step: a value that isn't an object whose member @schema@ is the number 1.
+schemaTests :: TestTree
+schemaTests =
+    testGroup
+        "schema"
+        [ refusesGoldenEdit
+            "refuses schema 2 as an unsupported schema with the number 2"
+            (replaceOnce "\"schema\": 1," "\"schema\": 2,")
+            (UnsupportedSchema (Just 2))
+        , refusesGoldenEdit
+            "refuses a manifest without the member schema as an unsupported schema without a number"
+            (replaceOnce "  \"schema\": 1,\n" "")
+            (UnsupportedSchema Nothing)
+        , refusesGoldenEdit
+            "refuses a schema that is the string \"1\" as an unsupported schema without a number"
+            (replaceOnce "\"schema\": 1," "\"schema\": \"1\",")
+            (UnsupportedSchema Nothing)
+        , refusesGoldenEdit
+            "refuses an array around the golden manifest as an unsupported schema without a number"
+            (\golden -> pure ("[" <> golden <> "]"))
+            (UnsupportedSchema Nothing)
+        , refusesGoldenEdit
+            "refuses schema 2 with an unknown status as an unsupported schema, because the schema comes first"
+            (replaceOnce "\"schema\": 1," "\"schema\": 2," >=> replaceOnce "\"status\": \"instrumented\"" "\"status\": \"skipped\"")
+            (UnsupportedSchema (Just 2))
+        ]
+
+-- | A test that the reader refuses an edit of the golden manifest with exactly this failure.
+refusesGoldenEdit :: String -> (ByteString -> IO ByteString) -> ManifestDecodeFailure -> TestTree
+refusesGoldenEdit description edit failure =
+    testCase description $ do
+        variant <- edit =<< goldenBytes
+        decodeManifest variant @?= Left failure
 
 -- | The bytes of the golden manifest that the plugin's encoder tests write.
 goldenBytes :: IO ByteString
