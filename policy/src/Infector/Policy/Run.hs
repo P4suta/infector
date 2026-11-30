@@ -4,12 +4,12 @@
 module Infector.Policy.Run (runGate) where
 
 import Infector.Policy.Gate (
-    Diagnostic (..),
+    Diagnostic (Diagnostic),
     Environment,
     Gate,
-    Rejection (..),
+    Rejection (Findings),
     Target,
-    Verdict (..),
+    Verdict (Rejected),
  )
 
 -- | Runs a gate over targets and returns every failure, including a missing tool or target, as a 'Verdict'.

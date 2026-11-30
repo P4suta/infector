@@ -13,12 +13,12 @@ module Infector.Policy.Gates (
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Text (Text)
 import Infector.Policy.Gate (
-    Environment (..),
-    Executable (..),
-    Gate (..),
-    GateName (..),
-    Invocation (..),
-    Target (..),
+    Environment (repositoryRoot),
+    Executable (Executable),
+    Gate (Gate, gateCovers, gateDefaultTargets, gateInvocations, gateName),
+    GateName (GateName),
+    Invocation (Invocation),
+    Target (Target),
  )
 
 -- | Every gate, in the order the developer command runs them.

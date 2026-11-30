@@ -5,3 +5,5 @@ program-options
     -Wno-implicit-prelude
     -Wno-missing-safe-haskell-mode
     -Wno-unsafe
+    -- Only a dependency can add the INLINABLE pragma that this warning asks for.
+    -Wno-all-missed-specialisations
