@@ -1,0 +1,16 @@
+cabal-version: 3.0
+name: several
+version: 0.1.0.0
+build-type: Simple
+
+library
+  exposed-modules:
+    Twice
+    Once
+    Both
+
+  hs-source-dirs:
+    second
+    first
+
+  build-depends: base

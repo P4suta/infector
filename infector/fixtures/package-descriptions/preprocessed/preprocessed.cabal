@@ -1,0 +1,13 @@
+cabal-version: 3.0
+name: preprocessed
+version: 0.1.0.0
+build-type: Simple
+
+library
+  exposed-modules:
+    Bindings
+    Lexer
+    Missing
+
+  hs-source-dirs: src
+  build-depends: base

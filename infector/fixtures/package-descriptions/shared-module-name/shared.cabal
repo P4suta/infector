@@ -1,0 +1,23 @@
+cabal-version: 3.0
+name: shared
+version: 0.1.0.0
+build-type: Simple
+
+library
+  exposed-modules: Foo
+  hs-source-dirs: src
+  build-depends: base
+
+test-suite shared-test
+  type: exitcode-stdio-1.0
+  main-is: Main.hs
+  other-modules: Foo
+  hs-source-dirs: test
+  build-depends: base
+
+benchmark shared-bench
+  type: exitcode-stdio-1.0
+  main-is: Main.hs
+  other-modules: Foo
+  hs-source-dirs: bench
+  build-depends: base

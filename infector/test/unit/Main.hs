@@ -4,7 +4,8 @@ module Main (main) where
 import BuildPlanTests (buildPlanTests)
 import FixedSeed (fixedSeed)
 import ManifestFileTests (manifestFileTests)
+import MutableSourcesTests (mutableSourcesTests)
 import Test.Tasty (adjustOption, defaultMain, testGroup)
 
 main :: IO ()
-main = defaultMain . adjustOption fixedSeed $ testGroup "infector" [manifestFileTests, buildPlanTests]
+main = defaultMain . adjustOption fixedSeed $ testGroup "infector" [manifestFileTests, buildPlanTests, mutableSourcesTests]

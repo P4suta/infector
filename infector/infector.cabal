@@ -64,11 +64,13 @@ test-suite infector-test
     Generators
     ManifestFileProperties
     ManifestFileTests
+    MutableSourcesTests
     SharedContractFiles
     ToolFixtures
 
   build-depends:
     bytestring ^>=0.12.2,
+    containers ^>=0.8,
     hedgehog ^>=1.7,
     infector,
     infector:protocol,

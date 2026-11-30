@@ -1,0 +1,16 @@
+cabal-version: 3.0
+name: conditional
+version: 0.1.0.0
+build-type: Simple
+
+library
+  exposed-modules: Conditional
+  hs-source-dirs: src
+  build-depends: base
+
+  if os(windows)
+    other-modules: Platform.Windows
+    hs-source-dirs: src-windows
+  else
+    other-modules: Platform.Posix
+    hs-source-dirs: src-posix

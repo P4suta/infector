@@ -1,0 +1,44 @@
+cabal-version: 3.0
+name: kinds
+version: 0.1.0.0
+build-type: Simple
+
+library
+  exposed-modules: Kinds
+  other-modules: Kinds.Internal
+  hs-source-dirs: src
+  build-depends: base
+
+library helpers
+  exposed-modules: Helpers
+  hs-source-dirs: helpers
+  build-depends: base
+
+foreign-library kinds-shim
+  type: native-shared
+  other-modules: Shim
+  hs-source-dirs: shim
+  build-depends: base
+
+executable kinds
+  main-is: Main.hs
+  other-modules: App.Options
+  hs-source-dirs: app
+  build-depends: base, kinds
+
+executable kinds-tool
+  main-is: tool/Tool.hs
+  build-depends: base, kinds
+
+test-suite kinds-test
+  type: exitcode-stdio-1.0
+  main-is: Spec.hs
+  other-modules: Spec.Helpers
+  hs-source-dirs: test
+  build-depends: base, kinds
+
+benchmark kinds-bench
+  type: exitcode-stdio-1.0
+  main-is: Bench.hs
+  hs-source-dirs: bench
+  build-depends: base, kinds
