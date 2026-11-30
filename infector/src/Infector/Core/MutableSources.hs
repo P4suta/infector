@@ -98,7 +98,7 @@ componentFrom :: SourceComponent -> (stanza -> StanzaSources) -> CondTree variab
 componentFrom component sourcesOf tree =
     ComponentSources
         { sourcesComponent = component
-        , sourcesDirectories = stanzaDirectories root
+        , sourcesDirectories = if null (stanzaDirectories root) then ["."] else stanzaDirectories root
         , sourcesMainFile = Nothing
         , sourcesModules = Set.fromList (map moduleText (stanzaModules root))
         , sourcesAutogenModules = Set.empty
