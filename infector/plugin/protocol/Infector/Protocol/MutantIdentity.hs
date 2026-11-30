@@ -30,6 +30,7 @@ module Infector.Protocol.MutantIdentity (
 ) where
 
 import Data.ByteString (ByteString)
+import Data.Char (isAsciiLower, isDigit)
 import Data.Kind (Type)
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -111,10 +112,16 @@ data OperatorIdRejection
 
 -- | Accepts kebab-case: one or more segments of lowercase ASCII letters and digits, joined by single hyphens.
 parseOperatorId :: Text -> Either OperatorIdRejection OperatorId
-parseOperatorId _ = Right (OperatorId "")
+parseOperatorId operator
+    | Text.null operator = Left EmptyOperatorId
+    | all isSegment (Text.splitOn "-" operator) = Right (OperatorId operator)
+    | otherwise = Left OperatorIdNotKebabCase
+  where
+    isSegment :: Text -> Bool
+    isSegment segment = not (Text.null segment) && Text.all (\character -> isAsciiLower character || isDigit character) segment
 
 renderOperatorId :: OperatorId -> Text
-renderOperatorId _ = "-"
+renderOperatorId (OperatorId operator) = operator
 
 -- | The fields that identify a mutant.
 type MutantKey :: Type
