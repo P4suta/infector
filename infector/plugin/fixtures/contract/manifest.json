@@ -2,14 +2,14 @@
   "schema": 1,
   "plugin": {
     "version": "0",
-    "build": "0f1e2d3c4b5a6978"
+    "build": "19d7ec1eb571f50a"
   },
   "session": "800ecb77ff2d1b1b",
   "unit": "layout-0.1.0.0-inplace",
   "module": "Layout",
   "source": {
     "path": "src/Layout.hs",
-    "hash": "8c7d6e5f4a3b2c1d"
+    "hash": "9a033cd03a7ef49c"
   },
   "status": "instrumented",
   "mutants": [
@@ -25,7 +25,6 @@
       },
       "original": "+",
       "replacement": "-",
-      "binding": "rowWidth",
       "declaration-path": [
         "rowWidth"
       ],
@@ -43,7 +42,6 @@
       },
       "original": "\"Größe: \\\"x\\\" \\\\ y\"",
       "replacement": "\"\"",
-      "binding": "caption",
       "declaration-path": [
         "caption",
         "label"
@@ -90,10 +88,5 @@
       },
       "reason": "splice"
     }
-  ],
-  "statistics": {
-    "candidates": 4,
-    "accepted": 2,
-    "rejected": 2
-  }
+  ]
 }
