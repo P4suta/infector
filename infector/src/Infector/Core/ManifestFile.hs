@@ -13,20 +13,36 @@ module Infector.Core.ManifestFile (
 ) where
 
 import Control.Monad ((>=>))
-import Data.Aeson (Object, Value (Number, Object, String), eitherDecodeStrict)
+import Data.Aeson (Object, Value (Array, Number, Object, String), eitherDecodeStrict)
 import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import Data.Foldable (toList)
 import Data.Kind (Type)
-import Data.List.NonEmpty (NonEmpty ((:|)))
-import Data.Scientific (Scientific)
+import Data.List.NonEmpty (NonEmpty ((:|)), nonEmpty)
+import Data.Scientific (Scientific, toBoundedInteger)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Infector.Protocol.Digest (DigestRejection, parseDigest)
-import Infector.Protocol.Manifest (Manifest (Manifest), ModuleOutcome, PluginIdentity (PluginIdentity), SourceFile (SourceFile))
-import Infector.Protocol.MutantIdentity (OperatorIdRejection, SourcePathRejection, SpanRejection, parseSourcePath)
+import Infector.Protocol.Manifest (
+    Manifest (Manifest),
+    ModuleOutcome,
+    MutantRecord (MutantRecord),
+    PluginIdentity (PluginIdentity),
+    SourceFile (SourceFile),
+ )
+import Infector.Protocol.MutantIdentity (
+    OperatorId,
+    OperatorIdRejection,
+    SourcePathRejection,
+    SourceSpan,
+    SpanRejection,
+    parseMutantId,
+    parseOperatorId,
+    parseSourcePath,
+    sourceSpan,
+ )
 import Infector.Protocol.Session (parseSessionDigest)
 
 {- | Reads exactly the bytes that the protocol's @encodeManifest@ writes for some manifest, and returns that manifest.
@@ -45,7 +61,7 @@ decodeManifest :: ByteString -> Either ManifestDecodeFailure Manifest
 decodeManifest bytes = do
     value <- first (MalformedJson . Text.pack) (eitherDecodeStrict bytes)
     members <- schemaObject value
-    first invalidMember (manifestHeader members *> member "status" (code parseStatus) members) *> Left (NonCanonicalEncoding (-1))
+    first invalidMember (manifestHeader members *> member "status" (code parseStatus) members *> member "mutants" (arrayOf (objectOf mutantRecord)) members) *> Left (NonCanonicalEncoding (-1))
 
 -- | Why bytes aren't a manifest, one constructor for each step of 'decodeManifest'.
 type ManifestDecodeFailure :: Type
@@ -139,6 +155,35 @@ data Status = InstrumentedStatus | InternalErrorStatus
 parseStatus :: Text -> Maybe Status
 parseStatus text = lookup text [("instrumented", InstrumentedStatus), ("internal-error", InternalErrorStatus)]
 
+{- | A mutant, whose member @id@ only has to be a mutant id at this step.
+The comparison with the encoder's bytes refuses an id that differs from the id derived from the mutant's key.
+-}
+mutantRecord :: Object -> Either MemberFault MutantRecord
+mutantRecord members =
+    member "id" (digestWith parseMutantId) members
+        *> ( MutantRecord
+                <$> member "operator" operatorId members
+                <*> member "variant" string members
+                <*> member "span" spanValue members
+                <*> member "original" string members
+                <*> member "replacement" string members
+                <*> member "declaration-path" declarationPath members
+                <*> member "occurrences" integer members
+           )
+
+operatorId :: Value -> Either ValueFault OperatorId
+operatorId = stringWith (first InvalidOperatorId . parseOperatorId)
+
+-- | Reads a span whose four positions are integers that make a span that the protocol accepts.
+spanValue :: Value -> Either ValueFault SourceSpan
+spanValue = objectOf positions >=> first (ValueFault [] . InvalidSpan)
+  where
+    positions :: Object -> Either MemberFault (Either SpanRejection SourceSpan)
+    positions members = sourceSpan <$> member "start-line" integer members <*> member "start-column" integer members <*> member "end-line" integer members <*> member "end-column" integer members
+
+declarationPath :: Value -> Either ValueFault (NonEmpty Text)
+declarationPath = arrayOf string >=> maybe (Left (ValueFault [] EmptyDeclarationPath)) Right . nonEmpty
+
 -- | The member at fault at the end of this path from an object, and what's wrong with it.
 type MemberFault :: Type
 data MemberFault = MemberFault (NonEmpty MemberStep) MemberDefect
@@ -164,10 +209,25 @@ objectOf readMembers value = case value of
     Object members -> first (\(MemberFault path defect) -> ValueFault (toList path) defect) (readMembers members)
     _ -> Left (ValueFault [] (WrongJsonType ObjectType))
 
+-- | Reads an array with a reader of each element, and keeps the order of the elements.
+arrayOf :: forall a. (Value -> Either ValueFault a) -> Value -> Either ValueFault [a]
+arrayOf readElement value = case value of
+    Array elements -> traverse elementAt (zip [0 ..] (toList elements))
+    _ -> Left (ValueFault [] (WrongJsonType ArrayType))
+  where
+    elementAt :: (Int, Value) -> Either ValueFault a
+    elementAt (index, element) = first (\(ValueFault path defect) -> ValueFault (ArrayElement index : path) defect) (readElement element)
+
 string :: Value -> Either ValueFault Text
 string value = case value of
     String text -> Right text
     _ -> Left (ValueFault [] (WrongJsonType StringType))
+
+-- | Reads a number whose value is an integer within the range of 'Int', in any notation.
+integer :: Value -> Either ValueFault Int
+integer value = case value of
+    Number number | Just bounded <- toBoundedInteger number -> Right bounded
+    _ -> Left (ValueFault [] (WrongJsonType IntegerType))
 
 -- | Reads a string that this parser accepts.
 stringWith :: (Text -> Either MemberDefect a) -> Value -> Either ValueFault a
