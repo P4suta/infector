@@ -1,0 +1,85 @@
+{
+  "cabal-version": "3.16.1.0",
+  "cabal-lib-version": "3.16.1.0",
+  "compiler-id": "ghc-9.14.1",
+  "compiler-abi": "bcbf",
+  "os": "osx",
+  "arch": "aarch64",
+  "install-plan": [
+    {
+      "type": "pre-existing",
+      "id": "base-4.22.0.0-1f90",
+      "pkg-name": "base",
+      "pkg-version": "4.22.0.0",
+      "depends": [
+        "ghc-internal-9.1401.0-0c3b",
+        "ghc-prim-0.13.1-36ee"
+      ]
+    },
+    {
+      "type": "pre-existing",
+      "id": "ghc-internal-9.1401.0-0c3b",
+      "pkg-name": "ghc-internal",
+      "pkg-version": "9.1401.0",
+      "depends": [
+        "rts-1.0.3"
+      ]
+    },
+    {
+      "type": "pre-existing",
+      "id": "ghc-prim-0.13.1-36ee",
+      "pkg-name": "ghc-prim",
+      "pkg-version": "0.13.1",
+      "depends": [
+        "ghc-internal-9.1401.0-0c3b"
+      ]
+    },
+    {
+      "type": "configured",
+      "id": "layout-0.1.0.0-inplace",
+      "pkg-name": "layout",
+      "pkg-version": "0.1.0.0",
+      "flags": {},
+      "style": "local",
+      "pkg-src": {
+        "type": "local",
+        "path": "/work/layout/."
+      },
+      "dist-dir": "/work/layout/dist-newstyle/build/aarch64-osx/ghc-9.14.1/layout-0.1.0.0",
+      "build-info": "/work/layout/dist-newstyle/build/aarch64-osx/ghc-9.14.1/layout-0.1.0.0/build-info.json",
+      "depends": [
+        "base-4.22.0.0-1f90"
+      ],
+      "exe-depends": [],
+      "component-name": "lib"
+    },
+    {
+      "type": "configured",
+      "id": "layout-0.1.0.0-inplace-layout-test",
+      "pkg-name": "layout",
+      "pkg-version": "0.1.0.0",
+      "flags": {},
+      "style": "local",
+      "pkg-src": {
+        "type": "local",
+        "path": "/work/layout/."
+      },
+      "dist-dir": "/work/layout/dist-newstyle/build/aarch64-osx/ghc-9.14.1/layout-0.1.0.0/t/layout-test",
+      "build-info": "/work/layout/dist-newstyle/build/aarch64-osx/ghc-9.14.1/layout-0.1.0.0/t/layout-test/build-info.json",
+      "depends": [
+        "base-4.22.0.0-1f90",
+        "layout-0.1.0.0-inplace"
+      ],
+      "exe-depends": [],
+      "component-name": "test:layout-test",
+      "bin-file": "/work/layout/dist-newstyle/build/aarch64-osx/ghc-9.14.1/layout-0.1.0.0/t/layout-test/build/layout-test/layout-test"
+    },
+    {
+      "type": "pre-existing",
+      "id": "rts-1.0.3",
+      "pkg-name": "rts",
+      "pkg-version": "1.0.3",
+      "depends": []
+    }
+  ]
+}
