@@ -1,7 +1,8 @@
 # Architecture
 
 This document describes the intended design of infector, a mutation testing tool for Haskell projects that build with Cabal.
-The product packages `infector` and `infector-plugin` hold only stubs so far, so every product behavior here is a design commitment and not implemented behavior.
+The internal library `protocol` of `infector-plugin` already holds working code, while the plugin itself and the `infector` executable still hold only stubs.
+Every other product behavior here is a design commitment and not implemented behavior.
 The repository's own gates and the product's end-to-end acceptance test do exist, and the section on verification strategy describes them as implemented.
 The design work read the GHC 9.14.1 and cabal-install 3.16 sources and their official documentation.
 
@@ -872,7 +873,7 @@ That executable must fail with the killed mutant's id in `INFECTOR_ACTIVE` and p
 
 The rest of this section describes planned verification of the product, whose behavior doesn't exist yet.
 The gates already cover the sources of the product packages.
-`mise run check` already runs the fast suite `infector-plugin-test`, whose tests of the protocol library fail until that library replaces its stubs.
+`mise run check` already runs the fast suite `infector-plugin-test`, which tests the implemented `protocol` library.
 Later work adds the product's other unit tests, property tests, and contract tests to the same command.
 Further end-to-end tests are to copy other unmodified fixture Cabal projects to temporary directories and run the real pipeline with the real `cabal` and GHC.
 
