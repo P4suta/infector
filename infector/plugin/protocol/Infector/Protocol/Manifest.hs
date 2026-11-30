@@ -14,8 +14,10 @@ module Infector.Protocol.Manifest (
     MutantRecord (..),
     RejectedCandidate (..),
     RejectionReason (..),
+    renderRejectionReason,
     SkippedRegion (..),
     SkipReason (..),
+    renderSkipReason,
     encodeManifest,
 ) where
 
@@ -297,7 +299,7 @@ candidateJson candidate =
         , ("original", JsonString (candidateOriginal candidate))
         ]
             <> foldMap (\replacement -> [("replacement", JsonString replacement)]) (candidateReplacement candidate)
-            <> [("reason", JsonString (reasonCode (candidateReason candidate))), ("detail", JsonString (candidateDetail candidate))]
+            <> [("reason", JsonString (renderRejectionReason (candidateReason candidate))), ("detail", JsonString (candidateDetail candidate))]
 
 candidateOrder :: RejectedCandidate -> (Int, Int, Text, Text, Int, Int, Text, Maybe Text, Text, Text)
 candidateOrder candidate =
@@ -309,15 +311,16 @@ candidateOrder candidate =
     , spanEndColumn site
     , candidateOriginal candidate
     , candidateReplacement candidate
-    , reasonCode (candidateReason candidate)
+    , renderRejectionReason (candidateReason candidate)
     , candidateDetail candidate
     )
   where
     site :: SourceSpan
     site = candidateSpan candidate
 
-reasonCode :: RejectionReason -> Text
-reasonCode reason = case reason of
+-- | The code of a rejection reason, as the documentation of its constructor gives it.
+renderRejectionReason :: RejectionReason -> Text
+renderRejectionReason reason = case reason of
     ReplacementNotInScope -> "replacement-not-in-scope"
     ReplacementShadowed -> "replacement-shadowed"
     TypeMismatch -> "type-mismatch"
@@ -333,16 +336,17 @@ reasonCode reason = case reason of
     ExpansionShapeUnrecognized -> "expansion-shape-unrecognized"
 
 regionJson :: SkippedRegion -> Json
-regionJson region = JsonObject [("span", spanJson (regionSpan region)), ("reason", JsonString (skipCode (regionReason region)))]
+regionJson region = JsonObject [("span", spanJson (regionSpan region)), ("reason", JsonString (renderSkipReason (regionReason region)))]
 
 regionOrder :: SkippedRegion -> (Int, Int, Int, Int, Text)
-regionOrder region = (spanStartLine site, spanStartColumn site, spanEndLine site, spanEndColumn site, skipCode (regionReason region))
+regionOrder region = (spanStartLine site, spanStartColumn site, spanEndLine site, spanEndColumn site, renderSkipReason (regionReason region))
   where
     site :: SourceSpan
     site = regionSpan region
 
-skipCode :: SkipReason -> Text
-skipCode reason = case reason of
+-- | The code of a skip reason, as the documentation of its constructor gives it.
+renderSkipReason :: SkipReason -> Text
+renderSkipReason reason = case reason of
     SpliceOutput -> "splice"
     TemplateQuote -> "quote"
     StaticForm -> "static"
