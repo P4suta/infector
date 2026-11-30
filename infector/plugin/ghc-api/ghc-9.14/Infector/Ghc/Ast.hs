@@ -1,0 +1,375 @@
+{- | The traversal of a typechecked module that reaches each use of an identifier in the forms that the plugin covers.
+It enters the function bindings with a user-written name, top-level and in @where@ and @let@ clauses, and their right-hand sides and boolean guards.
+Inside an expression it descends into applications, infix applications, parentheses, @if@ expressions, the scrutinee and the alternatives of @case@ expressions, @let@ expressions, the bodies of every kind of lambda, and both kinds of section.
+It skips every other form without descending into it.
+Each case names its constructor, so a constructor that a later GHC adds stops the compilation until the traversal decides about it.
+-}
+module Infector.Ghc.Ast (
+    Occurrence (..),
+    rewriteOccurrences,
+) where
+
+import Control.Monad ((<$!>))
+import Data.Bifunctor (first)
+import Data.Foldable (toList)
+import Data.Kind (Type)
+import Data.List.NonEmpty (NonEmpty ((:|)))
+import Data.List.NonEmpty qualified as NonEmpty
+import Data.Text (Text)
+import Data.Text qualified as Text
+import GHC.Hs (
+    AbsBinds (abs_binds),
+    GRHS (GRHS),
+    GRHSs (GRHSs),
+    GhcRn,
+    GhcTc,
+    HsBindLR (FunBind, PatBind, PatSynBind, VarBind, XHsBindsLR, fun_id, fun_matches),
+    HsExpr (
+        ArithSeq,
+        ExplicitList,
+        ExplicitSum,
+        ExplicitTuple,
+        ExprWithTySig,
+        HsApp,
+        HsAppType,
+        HsCase,
+        HsDo,
+        HsEmbTy,
+        HsForAll,
+        HsFunArr,
+        HsGetField,
+        HsHole,
+        HsIPVar,
+        HsIf,
+        HsLam,
+        HsLet,
+        HsLit,
+        HsMultiIf,
+        HsOverLabel,
+        HsOverLit,
+        HsPar,
+        HsPragE,
+        HsProc,
+        HsProjection,
+        HsQual,
+        HsStatic,
+        HsTypedBracket,
+        HsTypedSplice,
+        HsUntypedBracket,
+        HsUntypedSplice,
+        HsVar,
+        NegApp,
+        OpApp,
+        RecordCon,
+        RecordUpd,
+        SectionL,
+        SectionR,
+        XExpr
+    ),
+    HsLocalBindsLR (EmptyLocalBinds, HsIPBinds, HsValBinds),
+    HsThingRn (OrigExpr, OrigPat, OrigStmt),
+    HsValBindsLR (ValBinds, XValBindsLR),
+    LHsBind,
+    LHsExpr,
+    LIdOccP,
+    Match (Match),
+    MatchGroup (MG),
+    NHsValBindsLR (NValBinds),
+    StmtLR (BindStmt, BodyStmt, LastStmt, LetStmt, ParStmt, RecStmt, TransStmt, XStmtLR),
+    XXExprGhcRn (ExpandedThingRn, HsRecSelRn, PopErrCtxt),
+    XXExprGhcTc (ConLikeTc, ExpandedThingTc, HsBinTick, HsRecSelTc, HsTick, WrapExpr),
+ )
+import GHC.Parser.Annotation (getLocA)
+import GHC.Tc.Types (TcM)
+import GHC.Tc.Types.Evidence (HsWrapper)
+import GHC.Types.Name (getOccName)
+import GHC.Types.Name.Occurrence (OccName, isDerivedOccName, occNameString)
+import GHC.Types.SrcLoc (GenLocated (L), SrcSpan)
+import GHC.Types.Var (Id)
+import Language.Haskell.Syntax.Extension (dataConCantHappen)
+
+-- | A use of an identifier that the traversal reaches.
+type Occurrence :: Type
+data Occurrence = Occurrence
+    { occurrenceNode :: LHsExpr GhcTc
+    -- ^ The located node of the use, with its wrappers.
+    , occurrenceWrappers :: [HsWrapper]
+    -- ^ The wrappers of type and dictionary arguments around the identifier, outermost first.
+    , occurrenceIdentifier :: LIdOccP GhcTc
+    , occurrenceDeclarations :: NonEmpty Text
+    -- ^ The names of the function bindings that enclose the use, outermost first.
+    , occurrenceRightSectionOperator :: Bool
+    -- ^ Whether the use is the operator of the right section that the traversal last entered.
+    }
+
+-- | What the traversal knows at a node about the nodes above it.
+type Context :: Type
+data Context = Context
+    { contextDeclarations :: NonEmpty Text
+    , contextSectionOperator :: Maybe SrcSpan
+    -- ^ The span of the operator of the right section that the traversal last entered, if it entered one since the last infix application or left section.
+    }
+
+{- | The bindings with each use of an identifier that the traversal reaches replaced by what the action gives for it.
+Every node that the traversal rebuilds is evaluated before its parent, so the result holds no unevaluated rebuild.
+-}
+rewriteOccurrences :: (Occurrence -> TcM (LHsExpr GhcTc)) -> [LHsBind GhcTc] -> TcM [LHsBind GhcTc]
+rewriteOccurrences visit = traverse (binding visit [])
+
+-- | A binding of a group below the declarations with these names, outermost first.
+binding :: (Occurrence -> TcM (LHsExpr GhcTc)) -> [Text] -> LHsBind GhcTc -> TcM (LHsBind GhcTc)
+binding visit enclosing (L location bind) =
+    L location <$!> case bind of
+        FunBind{fun_id = L _ identifier, fun_matches = matches} -> (\rewritten -> bind{fun_matches = rewritten}) <$!> function visit enclosing identifier matches
+        PatBind{} -> pure bind
+        VarBind{} -> pure bind
+        PatSynBind{} -> pure bind
+        XHsBindsLR abstraction -> (\rewritten -> XHsBindsLR abstraction{abs_binds = rewritten}) <$!> traverse (abstracted visit enclosing) (abs_binds abstraction)
+
+-- | A binding that the type checker abstracted over its type variables and dictionaries, which holds the user's function binding directly.
+abstracted :: (Occurrence -> TcM (LHsExpr GhcTc)) -> [Text] -> LHsBind GhcTc -> TcM (LHsBind GhcTc)
+abstracted visit enclosing (L location bind) =
+    L location <$!> case bind of
+        FunBind{fun_id = L _ identifier, fun_matches = matches} -> (\rewritten -> bind{fun_matches = rewritten}) <$!> function visit enclosing identifier matches
+        PatBind{} -> pure bind
+        VarBind{} -> pure bind
+        PatSynBind{} -> pure bind
+        XHsBindsLR{} -> pure bind
+
+-- | The matches of a function binding with this identifier, entered below its name when a user wrote that name.
+function :: (Occurrence -> TcM (LHsExpr GhcTc)) -> [Text] -> Id -> MatchGroup GhcTc (LHsExpr GhcTc) -> TcM (MatchGroup GhcTc (LHsExpr GhcTc))
+function visit enclosing identifier matches
+    | isDerivedOccName name = pure matches
+    | otherwise = matchGroup visit Context{contextDeclarations = NonEmpty.prependList enclosing (Text.pack (occNameString name) :| []), contextSectionOperator = Nothing} matches
+  where
+    name :: OccName
+    name = getOccName identifier
+
+matchGroup :: (Occurrence -> TcM (LHsExpr GhcTc)) -> Context -> MatchGroup GhcTc (LHsExpr GhcTc) -> TcM (MatchGroup GhcTc (LHsExpr GhcTc))
+matchGroup visit context (MG extension (L location matches)) = MG extension . L location <$!> traverse (located (match visit context)) matches
+
+match :: (Occurrence -> TcM (LHsExpr GhcTc)) -> Context -> Match GhcTc (LHsExpr GhcTc) -> TcM (Match GhcTc (LHsExpr GhcTc))
+match visit context (Match extension matchContext patterns right) = Match extension matchContext patterns <$!> guardedRightHandSides visit context right
+
+guardedRightHandSides :: (Occurrence -> TcM (LHsExpr GhcTc)) -> Context -> GRHSs GhcTc (LHsExpr GhcTc) -> TcM (GRHSs GhcTc (LHsExpr GhcTc))
+guardedRightHandSides visit context (GRHSs extension alternatives binds) = do
+    rewrittenAlternatives <- traverse (located (guardedRightHandSide visit context)) alternatives
+    rewrittenBinds <- localBinds visit (toList (contextDeclarations context)) binds
+    pure $! GRHSs extension rewrittenAlternatives rewrittenBinds
+
+guardedRightHandSide :: (Occurrence -> TcM (LHsExpr GhcTc)) -> Context -> GRHS GhcTc (LHsExpr GhcTc) -> TcM (GRHS GhcTc (LHsExpr GhcTc))
+guardedRightHandSide visit context (GRHS extension guards body) = do
+    rewrittenGuards <- traverse (located (guard visit context)) guards
+    rewrittenBody <- expression visit context body
+    pure $! GRHS extension rewrittenGuards rewrittenBody
+
+-- | A statement of a guard, of which the traversal enters a boolean guard alone.
+guard :: (Occurrence -> TcM (LHsExpr GhcTc)) -> Context -> StmtLR GhcTc GhcTc (LHsExpr GhcTc) -> TcM (StmtLR GhcTc GhcTc (LHsExpr GhcTc))
+guard visit context statement = case statement of
+    BodyStmt extension condition sequencing guarding -> (\rewritten -> BodyStmt extension rewritten sequencing guarding) <$!> expression visit context condition
+    LastStmt{} -> pure statement
+    BindStmt{} -> pure statement
+    LetStmt{} -> pure statement
+    ParStmt{} -> pure statement
+    TransStmt{} -> pure statement
+    RecStmt{} -> pure statement
+    XStmtLR{} -> pure statement
+
+-- | The bindings of a @where@ or @let@ clause below the declarations with these names, outermost first.
+localBinds :: (Occurrence -> TcM (LHsExpr GhcTc)) -> [Text] -> HsLocalBindsLR GhcTc GhcTc -> TcM (HsLocalBindsLR GhcTc GhcTc)
+localBinds visit enclosing binds = case binds of
+    HsValBinds extension values ->
+        HsValBinds extension <$!> case values of
+            ValBinds valuesExtension group signatures -> (\rewritten -> ValBinds valuesExtension rewritten signatures) <$!> traverse (binding visit enclosing) group
+            XValBindsLR (NValBinds groups signatures) -> (\rewritten -> XValBindsLR (NValBinds rewritten signatures)) <$!> traverse (\(flag, group) -> (flag,) <$!> traverse (binding visit enclosing) group) groups
+    HsIPBinds{} -> pure binds
+    EmptyLocalBinds{} -> pure binds
+
+expression :: (Occurrence -> TcM (LHsExpr GhcTc)) -> Context -> LHsExpr GhcTc -> TcM (LHsExpr GhcTc)
+expression visit context node@(L location body) = case body of
+    HsVar{} -> occurrence
+    HsOverLabel impossible _ -> dataConCantHappen impossible
+    HsIPVar impossible _ -> dataConCantHappen impossible
+    HsOverLit{} -> skip
+    HsLit{} -> skip
+    HsLam extension variant group -> rebuilt (HsLam extension variant <$!> matchGroup visit context group)
+    HsApp extension applied argument -> rebuilt $ do
+        rewrittenFunction <- expression visit context applied
+        rewrittenArgument <- expression visit context argument
+        pure $! HsApp extension rewrittenFunction rewrittenArgument
+    HsAppType{} -> skip
+    OpApp impossible _ _ _ -> dataConCantHappen impossible
+    NegApp{} -> skip
+    HsPar extension inner -> rebuilt (HsPar extension <$!> expression visit context inner)
+    SectionL impossible _ _ -> dataConCantHappen impossible
+    SectionR impossible _ _ -> dataConCantHappen impossible
+    ExplicitTuple{} -> skip
+    ExplicitSum{} -> skip
+    HsCase extension scrutinee group -> rebuilt $ do
+        rewrittenScrutinee <- expression visit context scrutinee
+        rewrittenGroup <- matchGroup visit context group
+        pure $! HsCase extension rewrittenScrutinee rewrittenGroup
+    HsIf extension condition consequent alternative -> rebuilt $ do
+        rewrittenCondition <- expression visit context condition
+        rewrittenConsequent <- expression visit context consequent
+        rewrittenAlternative <- expression visit context alternative
+        pure $! HsIf extension rewrittenCondition rewrittenConsequent rewrittenAlternative
+    HsMultiIf{} -> skip
+    HsLet extension binds inner -> rebuilt $ do
+        rewrittenBinds <- localBinds visit (toList (contextDeclarations context)) binds
+        rewrittenInner <- expression visit context inner
+        pure $! HsLet extension rewrittenBinds rewrittenInner
+    HsDo{} -> skip
+    ExplicitList{} -> skip
+    RecordCon{} -> skip
+    RecordUpd impossible _ _ -> dataConCantHappen impossible
+    HsGetField impossible _ _ -> dataConCantHappen impossible
+    HsProjection impossible _ -> dataConCantHappen impossible
+    ExprWithTySig{} -> skip
+    ArithSeq{} -> skip
+    HsTypedBracket{} -> skip
+    HsUntypedBracket{} -> skip
+    HsTypedSplice{} -> skip
+    HsUntypedSplice impossible _ -> dataConCantHappen impossible
+    HsProc{} -> skip
+    HsStatic{} -> skip
+    HsPragE{} -> skip
+    HsEmbTy impossible _ -> dataConCantHappen impossible
+    HsHole{} -> skip
+    HsForAll impossible _ _ -> dataConCantHappen impossible
+    HsQual impossible _ _ -> dataConCantHappen impossible
+    HsFunArr impossible _ _ _ -> dataConCantHappen impossible
+    XExpr extension -> case extension of
+        WrapExpr{} -> occurrence
+        ExpandedThingTc original expanded -> case original of
+            OrigExpr source -> case expansionContext context source of
+                Nothing -> skip
+                Just inner -> rebuilt ((\(L _ rewritten) -> XExpr (ExpandedThingTc original rewritten)) <$!> expression visit inner (L location expanded))
+            OrigStmt{} -> skip
+            OrigPat{} -> skip
+        ConLikeTc{} -> skip
+        HsTick{} -> skip
+        HsBinTick{} -> skip
+        HsRecSelTc{} -> skip
+  where
+    skip :: TcM (LHsExpr GhcTc)
+    skip = pure node
+
+    rebuilt :: TcM (HsExpr GhcTc) -> TcM (LHsExpr GhcTc)
+    rebuilt rewritten = L location <$!> rewritten
+
+    occurrence :: TcM (LHsExpr GhcTc)
+    occurrence = case usedIdentifier body of
+        Nothing -> skip
+        Just (wrappers, identifier) ->
+            visit
+                Occurrence
+                    { occurrenceNode = node
+                    , occurrenceWrappers = wrappers
+                    , occurrenceIdentifier = identifier
+                    , occurrenceDeclarations = contextDeclarations context
+                    , occurrenceRightSectionOperator = contextSectionOperator context == Just (getLocA node)
+                    }
+
+{- | The context in which the traversal enters the expansion of an infix application or a section, and nothing for the expansion of any other form.
+The operator of a right section is the use whose span equals the span of the operator in the original section.
+-}
+expansionContext :: Context -> HsExpr GhcRn -> Maybe Context
+expansionContext context source = case source of
+    OpApp{} -> Just context{contextSectionOperator = Nothing}
+    SectionL{} -> Just context{contextSectionOperator = Nothing}
+    SectionR _ operator _ -> Just context{contextSectionOperator = Just (getLocA operator)}
+    HsVar{} -> Nothing
+    HsOverLabel{} -> Nothing
+    HsIPVar{} -> Nothing
+    HsOverLit{} -> Nothing
+    HsLit{} -> Nothing
+    HsLam{} -> Nothing
+    HsApp{} -> Nothing
+    HsAppType{} -> Nothing
+    NegApp{} -> Nothing
+    HsPar{} -> Nothing
+    ExplicitTuple{} -> Nothing
+    ExplicitSum{} -> Nothing
+    HsCase{} -> Nothing
+    HsIf{} -> Nothing
+    HsMultiIf{} -> Nothing
+    HsLet{} -> Nothing
+    HsDo{} -> Nothing
+    ExplicitList{} -> Nothing
+    RecordCon{} -> Nothing
+    RecordUpd{} -> Nothing
+    HsGetField{} -> Nothing
+    HsProjection{} -> Nothing
+    ExprWithTySig{} -> Nothing
+    ArithSeq{} -> Nothing
+    HsTypedBracket{} -> Nothing
+    HsUntypedBracket{} -> Nothing
+    HsTypedSplice{} -> Nothing
+    HsUntypedSplice{} -> Nothing
+    HsProc{} -> Nothing
+    HsStatic{} -> Nothing
+    HsPragE{} -> Nothing
+    HsEmbTy{} -> Nothing
+    HsHole{} -> Nothing
+    HsForAll{} -> Nothing
+    HsQual{} -> Nothing
+    HsFunArr{} -> Nothing
+    XExpr extension -> case extension of
+        ExpandedThingRn{} -> Nothing
+        PopErrCtxt{} -> Nothing
+        HsRecSelRn{} -> Nothing
+
+-- | The wrappers, outermost first, and the identifier of an expression that uses an identifier, and nothing for any other expression.
+usedIdentifier :: HsExpr GhcTc -> Maybe ([HsWrapper], LIdOccP GhcTc)
+usedIdentifier body = case body of
+    HsVar _ identifier -> Just ([], identifier)
+    XExpr extension -> case extension of
+        WrapExpr wrapper inner -> first (wrapper :) <$> usedIdentifier inner
+        ExpandedThingTc{} -> Nothing
+        ConLikeTc{} -> Nothing
+        HsTick{} -> Nothing
+        HsBinTick{} -> Nothing
+        HsRecSelTc{} -> Nothing
+    HsOverLabel{} -> Nothing
+    HsIPVar{} -> Nothing
+    HsOverLit{} -> Nothing
+    HsLit{} -> Nothing
+    HsLam{} -> Nothing
+    HsApp{} -> Nothing
+    HsAppType{} -> Nothing
+    OpApp{} -> Nothing
+    NegApp{} -> Nothing
+    HsPar{} -> Nothing
+    SectionL{} -> Nothing
+    SectionR{} -> Nothing
+    ExplicitTuple{} -> Nothing
+    ExplicitSum{} -> Nothing
+    HsCase{} -> Nothing
+    HsIf{} -> Nothing
+    HsMultiIf{} -> Nothing
+    HsLet{} -> Nothing
+    HsDo{} -> Nothing
+    ExplicitList{} -> Nothing
+    RecordCon{} -> Nothing
+    RecordUpd{} -> Nothing
+    HsGetField{} -> Nothing
+    HsProjection{} -> Nothing
+    ExprWithTySig{} -> Nothing
+    ArithSeq{} -> Nothing
+    HsTypedBracket{} -> Nothing
+    HsUntypedBracket{} -> Nothing
+    HsTypedSplice{} -> Nothing
+    HsUntypedSplice{} -> Nothing
+    HsProc{} -> Nothing
+    HsStatic{} -> Nothing
+    HsPragE{} -> Nothing
+    HsEmbTy{} -> Nothing
+    HsHole{} -> Nothing
+    HsForAll{} -> Nothing
+    HsQual{} -> Nothing
+    HsFunArr{} -> Nothing
+
+-- | Rewrites the value of a located node and keeps its location.
+located :: (a -> TcM a) -> GenLocated l a -> TcM (GenLocated l a)
+located rewrite (L location value) = L location <$!> rewrite value

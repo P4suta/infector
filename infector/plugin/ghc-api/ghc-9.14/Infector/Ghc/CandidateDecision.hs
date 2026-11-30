@@ -1,0 +1,170 @@
+{-# LANGUAGE DerivingStrategies #-}
+{-# LANGUAGE OverloadedStrings #-}
+
+{- | Whether the plugin switches a candidate of @arithmetic-operator@ or rejects it, decided from values that the plugin gathered beforehand.
+A candidate is a use of the class method @+@ or @-@ of @Num@ with a real source span.
+-}
+module Infector.Ghc.CandidateDecision (
+    Variant (..),
+    CandidateFacts (..),
+    CandidateDecision (..),
+    arithmeticOperator,
+    decideCandidate,
+    instrumentation,
+) where
+
+import Data.Kind (Type)
+import Data.List.NonEmpty (NonEmpty)
+import Data.Map.Strict qualified as Map
+import Data.Maybe (fromMaybe)
+import Data.Text (Text)
+import Infector.Protocol.Manifest (
+    Instrumentation (Instrumentation, instrumentationMutants, instrumentationRejected, instrumentationSkippedRegions),
+    MutantRecord (MutantRecord, mutantDeclarationPath, mutantOccurrences, mutantOperator, mutantOriginal, mutantReplacement, mutantSpan, mutantVariant),
+    RejectedCandidate (RejectedCandidate, candidateDetail, candidateOperator, candidateOriginal, candidateReason, candidateReplacement, candidateSpan, candidateVariant),
+    RejectionReason (OtherFile, SectionMinusAmbiguity, SpanTextMismatch),
+ )
+import Infector.Protocol.MutantIdentity (
+    MutantKey (MutantKey, keyOperator, keyOriginal, keyPath, keyReplacement, keySpan, keyVariant),
+    OperatorId,
+    OperatorIdRejection,
+    SourcePath,
+    SourceSpan,
+    SpanRejection,
+    mutantIdOf,
+    parseOperatorId,
+    sourceSpan,
+ )
+import Infector.Protocol.SourceText (SourceText, spanText)
+
+-- | The two variants of @arithmetic-operator@, one for each operator that a candidate uses.
+type Variant :: Type
+data Variant
+    = -- | @plus-to-minus@, for a use of @+@.
+      PlusToMinus
+    | -- | @minus-to-plus@, for a use of @-@.
+      MinusToPlus
+    deriving stock (Eq, Show)
+
+-- | What the plugin knows about a candidate before it decides about it.
+type CandidateFacts :: Type
+data CandidateFacts = CandidateFacts
+    { candidateFactVariant :: Variant
+    , candidateStartLine :: Int
+    , candidateStartColumn :: Int
+    , candidateEndLine :: Int
+    , candidateEndColumn :: Int
+    -- ^ One past the last character.
+    , candidateFile :: Text
+    -- ^ The name of the file that the span names, as the span holds it.
+    , candidateInOwnFile :: Bool
+    -- ^ Whether the real path of that file is the module's canonical source path.
+    , candidateRightSectionOperator :: Bool
+    -- ^ Whether the candidate is the operator of a right section.
+    , candidateDeclarations :: NonEmpty Text
+    -- ^ The names of the declarations that enclose the candidate, outermost first.
+    }
+    deriving stock (Show)
+
+-- | What the plugin does with a candidate.
+type CandidateDecision :: Type
+data CandidateDecision
+    = -- | It switches the candidate as the mutant with this key, whose declaration path this is.
+      Switch MutantKey (NonEmpty Text)
+    | -- | It rejects the candidate.
+      Reject RejectedCandidate
+    deriving stock (Show)
+
+-- | The id of the operator that switches @+@ and @-@.
+arithmeticOperator :: Either OperatorIdRejection OperatorId
+arithmeticOperator = parseOperatorId "arithmetic-operator"
+
+{- | The decision about a candidate of the operator in the module whose source file has this source path and this text.
+A span that names another file gives @other-file@ with the file's name as the detail.
+A span whose text isn't exactly the operator, or that covers no text, gives @span-text-mismatch@ with the text at the span as the original text.
+The plus sign of a right section gives @section-minus-ambiguity@, because the patched section would be a negative number.
+Every other candidate switches.
+Left with the reason when the candidate's lines and columns make no source span.
+-}
+decideCandidate :: OperatorId -> SourcePath -> SourceText -> CandidateFacts -> Either SpanRejection CandidateDecision
+decideCandidate operator path text facts =
+    decided <$> sourceSpan (candidateStartLine facts) (candidateStartColumn facts) (candidateEndLine facts) (candidateEndColumn facts)
+  where
+    variant :: Variant
+    variant = candidateFactVariant facts
+
+    decided :: SourceSpan -> CandidateDecision
+    decided site
+        | not (candidateInOwnFile facts) = rejected site "" Nothing OtherFile (candidateFile facts)
+        | found /= Just (originalText variant) = rejected site (fromMaybe "" found) Nothing SpanTextMismatch ""
+        | candidateRightSectionOperator facts && variant == PlusToMinus = rejected site (originalText variant) (Just (replacementText variant)) SectionMinusAmbiguity ""
+        | otherwise =
+            Switch
+                MutantKey
+                    { keyPath = path
+                    , keySpan = site
+                    , keyOperator = operator
+                    , keyVariant = variantName variant
+                    , keyOriginal = originalText variant
+                    , keyReplacement = replacementText variant
+                    }
+                (candidateDeclarations facts)
+      where
+        found :: Maybe Text
+        found = spanText text site
+
+    rejected :: SourceSpan -> Text -> Maybe Text -> RejectionReason -> Text -> CandidateDecision
+    rejected site original replacement reason detail =
+        Reject
+            RejectedCandidate
+                { candidateOperator = operator
+                , candidateVariant = variantName variant
+                , candidateSpan = site
+                , candidateOriginal = original
+                , candidateReplacement = replacement
+                , candidateReason = reason
+                , candidateDetail = detail
+                }
+
+{- | The collections of an instrumented module whose candidates the plugin decided this way.
+Switches that share a mutant's id make one mutant that counts them, with the declaration path of the first of them.
+-}
+instrumentation :: [CandidateDecision] -> Instrumentation
+instrumentation decisions =
+    Instrumentation
+        { instrumentationMutants = Map.elems (Map.fromListWith counted [(mutantIdOf key, mutant key declarations) | Switch key declarations <- decisions])
+        , instrumentationRejected = [candidate | Reject candidate <- decisions]
+        , instrumentationSkippedRegions = []
+        }
+  where
+    counted :: MutantRecord -> MutantRecord -> MutantRecord
+    counted later earlier = earlier{mutantOccurrences = mutantOccurrences earlier + mutantOccurrences later}
+
+    mutant :: MutantKey -> NonEmpty Text -> MutantRecord
+    mutant key declarations =
+        MutantRecord
+            { mutantOperator = keyOperator key
+            , mutantVariant = keyVariant key
+            , mutantSpan = keySpan key
+            , mutantOriginal = keyOriginal key
+            , mutantReplacement = keyReplacement key
+            , mutantDeclarationPath = declarations
+            , mutantOccurrences = 1
+            }
+
+variantName :: Variant -> Text
+variantName variant = case variant of
+    PlusToMinus -> "plus-to-minus"
+    MinusToPlus -> "minus-to-plus"
+
+-- | The operator that a candidate of the variant uses.
+originalText :: Variant -> Text
+originalText variant = case variant of
+    PlusToMinus -> "+"
+    MinusToPlus -> "-"
+
+-- | The operator that the mutant of the variant uses instead.
+replacementText :: Variant -> Text
+replacementText variant = case variant of
+    PlusToMinus -> "-"
+    MinusToPlus -> "+"

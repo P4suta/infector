@@ -33,6 +33,7 @@ import Infector.Protocol.Manifest (
     PluginIdentity (pluginBuild),
     SourceFile (SourceFile, sourceFileHash, sourceFilePath),
  )
+import Infector.Protocol.MutantIdentity (OperatorIdRejection, SpanRejection)
 import Infector.Protocol.Session (
     AbsolutePath,
     Session,
@@ -151,6 +152,10 @@ data InspectionFailure
       ChangedSource AbsolutePath Digest
     | -- | The bytes read again from the source file at this canonical path aren't UTF-8.
       UndecodableSource AbsolutePath
+    | -- | The id of an operator that the plugin embeds isn't an operator id for this reason.
+      InvalidOperator OperatorIdRejection
+    | -- | The start line, the start column, the end line, and the end column of a candidate's span in the named file make no source span for this reason.
+      UnrepresentableSpan Text Int Int Int Int SpanRejection
     | -- | The type checker reported these rendered errors while the plugin inspected or rewrote the module.
       TypecheckerErrors [String]
     | -- | Inspecting or rewriting the module raised this exception.
@@ -165,11 +170,17 @@ renderInspectionFailure failure = Text.pack $ case failure of
     UnreadableSource file exception -> "can't read the source file " <> rendered file <> " again: " <> displayException exception
     ChangedSource file digest -> "the source file " <> rendered file <> " changed after GHC hashed it: its bytes now have the digest " <> Text.unpack (renderDigest digest)
     UndecodableSource file -> "the source file " <> rendered file <> " isn't UTF-8"
+    InvalidOperator rejection -> "the id of an embedded operator is invalid: " <> show rejection
+    UnrepresentableSpan file startLine startColumn endLine endColumn rejection ->
+        "the span of a candidate in " <> Text.unpack file <> " from " <> position startLine startColumn <> " to " <> position endLine endColumn <> " is no source span: " <> show rejection
     TypecheckerErrors errors -> "the type checker reported errors while the plugin inspected the module: " <> intercalate "; " errors
     UnexpectedException exception -> "inspecting the module raised an exception: " <> displayException exception
   where
     rendered :: AbsolutePath -> String
     rendered = Text.unpack . renderAbsolutePath
+
+    position :: Int -> Int -> String
+    position line column = show line <> ":" <> show column
 
 {- | The text of the bytes that the plugin read again from a mutable module's source file.
 The digest of the bytes must equal the source hash that GHC keeps for the module, and the bytes must be UTF-8.

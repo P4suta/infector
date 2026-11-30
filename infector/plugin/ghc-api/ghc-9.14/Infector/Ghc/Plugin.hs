@@ -4,31 +4,64 @@ module Infector.Ghc.Plugin (
     mkPlugin,
 ) where
 
-import Control.Exception (SomeAsyncException, bracketOnError, evaluate, fromException, throwIO, try, tryJust)
+import Control.Exception (SomeAsyncException, SomeException, bracketOnError, evaluate, fromException, throwIO, try, tryJust)
 import Control.Monad.IO.Class (liftIO)
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
+import Data.Kind (Type)
+import Data.Map.Strict (Map)
+import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, isJust)
 import Data.Text qualified as Text
+import GHC.Builtin.Names (gHC_INTERNAL_NUM)
+import GHC.Data.FastString (unpackFS)
 import GHC.Data.IOEnv (getEnv, runIOEnv)
 import GHC.Driver.Plugins (CommandLineOption, Plugin (pluginRecompile, typeCheckResultAction), PluginRecompile (MaybeRecompile), defaultPlugin)
+import GHC.Hs (GhcTc, LHsExpr)
+import GHC.Iface.Env (lookupOrig)
+import GHC.Parser.Annotation (getLocA)
 import GHC.Tc.Errors.Types (TcRnMessage)
-import GHC.Tc.Types (TcGblEnv, TcM)
-import GHC.Tc.Utils.Monad (tryTc)
+import GHC.Tc.Types (TcGblEnv (tcg_binds), TcM)
+import GHC.Tc.Types.TcRef (TcRef)
+import GHC.Tc.Utils.Monad (newTcRef, readTcRef, tryTc, updTcRef)
 import GHC.Types.Error (Messages, getErrorMessages)
+import GHC.Types.Name (Name)
+import GHC.Types.Name.Occurrence (mkVarOcc)
+import GHC.Types.SrcLoc (SrcSpan (RealSrcSpan, UnhelpfulSpan), srcSpanEndCol, srcSpanEndLine, srcSpanFile, srcSpanStartCol, srcSpanStartLine, unLoc)
+import GHC.Types.Var (Id, varName)
 import GHC.Unit.Module.Location (ml_hs_file)
 import GHC.Unit.Module.ModSummary (ModSummary (ms_hs_hash, ms_location), msHiFilePath, ms_mod_name, ms_unitid)
 import GHC.Unit.Types (unitIdString)
 import GHC.Utils.Error (pprMsgEnvelopeBagWithLocDefault)
 import GHC.Utils.Outputable (defaultSDocContext, renderWithContext)
 import GHC.Utils.Panic (GhcException (ProgramError), throwGhcExceptionIO)
+import Infector.Ghc.Ast (Occurrence (occurrenceDeclarations, occurrenceIdentifier, occurrenceNode, occurrenceRightSectionOperator), rewriteOccurrences)
+import Infector.Ghc.CandidateDecision (
+    CandidateDecision (Reject),
+    CandidateFacts (
+        CandidateFacts,
+        candidateDeclarations,
+        candidateEndColumn,
+        candidateEndLine,
+        candidateFactVariant,
+        candidateFile,
+        candidateInOwnFile,
+        candidateRightSectionOperator,
+        candidateStartColumn,
+        candidateStartLine
+    ),
+    Variant (MinusToPlus, PlusToMinus),
+    arithmeticOperator,
+    decideCandidate,
+    instrumentation,
+ )
 import Infector.Ghc.ModuleAction (
-    InspectionFailure (TypecheckerErrors, UnexpectedException, UnreadableSource),
+    InspectionFailure (InvalidOperator, TypecheckerErrors, UnexpectedException, UnreadableSource, UnrepresentableSpan),
     Instructions,
     ModuleAction (Inspect, LeaveUnchanged),
     ModuleFacts (ModuleFacts, factModule, factSource, factSourceHash, factUnit),
-    MutableModule (mutableFile, mutableManifest),
+    MutableModule (mutableFile, mutableManifest, mutableSourceFile),
     PluginFailure (UnreadableSession, UnwritableManifest),
     checkedSource,
     instructionsFromFile,
@@ -41,12 +74,14 @@ import Infector.Ghc.ModuleAction (
  )
 import Infector.Protocol.Digest (fingerprintDigest)
 import Infector.Protocol.Manifest (
-    Instrumentation (Instrumentation, instrumentationMutants, instrumentationRejected, instrumentationSkippedRegions),
     ModuleOutcome (Instrumented, InternalError),
     PluginIdentity,
+    SourceFile (sourceFilePath),
     encodeManifest,
  )
+import Infector.Protocol.MutantIdentity (OperatorId, SpanRejection)
 import Infector.Protocol.Session (AbsolutePath, parseAbsolutePath, renderAbsolutePath)
+import Infector.Protocol.SourceText (SourceText)
 import Language.Haskell.Syntax.Module.Name (moduleNameString)
 import System.Directory (canonicalizePath, createDirectoryIfMissing, removeFile, renameFile)
 import System.FilePath (takeDirectory, takeFileName)
@@ -85,9 +120,99 @@ The plugin reads the module's source file again and checks it before it looks at
 inspect :: MutableModule -> TcGblEnv -> TcM (TcGblEnv, ByteString)
 inspect target env = do
     bytes <- liftIO (readSource (mutableFile target))
-    _ <- either (liftIO . throwIO) pure (checkedSource target bytes)
-    manifest <- liftIO (evaluate (encodeManifest (mutableManifest target (Instrumented Instrumentation{instrumentationMutants = [], instrumentationRejected = [], instrumentationSkippedRegions = []}))))
+    text <- orAbsorb (checkedSource target bytes)
+    operator <- orAbsorb (first InvalidOperator arithmeticOperator)
+    plus <- lookupOrig gHC_INTERNAL_NUM (mkVarOcc "+")
+    minus <- lookupOrig gHC_INTERNAL_NUM (mkVarOcc "-")
+    files <- newTcRef Map.empty
+    decisions <- newTcRef []
+    let inspection =
+            Inspection
+                { inspectionModule = target
+                , inspectionText = text
+                , inspectionOperator = operator
+                , inspectionPlus = plus
+                , inspectionMinus = minus
+                , inspectionFiles = files
+                , inspectionDecisions = decisions
+                }
+    _ <- rewriteOccurrences (visitOccurrence inspection) (tcg_binds env)
+    decided <- reverse <$> readTcRef decisions
+    manifest <- liftIO (evaluate (encodeManifest (mutableManifest target (Instrumented (instrumentation [rejection | rejection@Reject{} <- decided])))))
     pure (env, manifest)
+
+-- | What the visit of each use of an identifier needs and collects while the plugin inspects a module.
+type Inspection :: Type
+data Inspection = Inspection
+    { inspectionModule :: MutableModule
+    , inspectionText :: SourceText
+    -- ^ The text of the module's source file.
+    , inspectionOperator :: OperatorId
+    , inspectionPlus :: Name
+    -- ^ The name of the class method @+@ of @Num@.
+    , inspectionMinus :: Name
+    -- ^ The name of the class method @-@ of @Num@.
+    , inspectionFiles :: TcRef (Map FilePath Bool)
+    -- ^ Whether each file name that a candidate's span held names the module's own file.
+    , inspectionDecisions :: TcRef [CandidateDecision]
+    -- ^ The decisions about the candidates so far, the latest first.
+    }
+
+{- | The node that replaces a use of an identifier.
+A use of @+@ or @-@ with a real source span is a candidate, and the plugin records its decision about it.
+-}
+visitOccurrence :: Inspection -> Occurrence -> TcM (LHsExpr GhcTc)
+visitOccurrence inspection occurrence = case arithmeticVariant inspection (unLoc (occurrenceIdentifier occurrence)) of
+    Nothing -> pure node
+    Just variant -> case getLocA node of
+        UnhelpfulSpan _ -> pure node
+        RealSrcSpan site _ -> do
+            own <- inOwnFile inspection (unpackFS (srcSpanFile site))
+            let facts =
+                    CandidateFacts
+                        { candidateFactVariant = variant
+                        , candidateStartLine = srcSpanStartLine site
+                        , candidateStartColumn = srcSpanStartCol site
+                        , candidateEndLine = srcSpanEndLine site
+                        , candidateEndColumn = srcSpanEndCol site
+                        , candidateFile = Text.pack (unpackFS (srcSpanFile site))
+                        , candidateInOwnFile = own
+                        , candidateRightSectionOperator = occurrenceRightSectionOperator occurrence
+                        , candidateDeclarations = occurrenceDeclarations occurrence
+                        }
+            decision <- orAbsorb (first (unrepresentable facts) (decideCandidate (inspectionOperator inspection) (sourceFilePath (mutableSourceFile (inspectionModule inspection))) (inspectionText inspection) facts))
+            updTcRef (inspectionDecisions inspection) (decision :)
+            pure node
+  where
+    node :: LHsExpr GhcTc
+    node = occurrenceNode occurrence
+
+    unrepresentable :: CandidateFacts -> SpanRejection -> InspectionFailure
+    unrepresentable facts = UnrepresentableSpan (candidateFile facts) (candidateStartLine facts) (candidateStartColumn facts) (candidateEndLine facts) (candidateEndColumn facts)
+
+-- | The variant of a candidate that uses this identifier, and nothing for an identifier that names neither @+@ nor @-@ of @Num@.
+arithmeticVariant :: Inspection -> Id -> Maybe Variant
+arithmeticVariant inspection identifier
+    | varName identifier == inspectionPlus inspection = Just PlusToMinus
+    | varName identifier == inspectionMinus inspection = Just MinusToPlus
+    | otherwise = Nothing
+
+{- | Whether the file that a span names by this file name is the module's own source file.
+The plugin resolves each file name once, the same way as the module's source path.
+-}
+inOwnFile :: Inspection -> FilePath -> TcM Bool
+inOwnFile inspection file = do
+    known <- readTcRef (inspectionFiles inspection)
+    case Map.lookup file known of
+        Just own -> pure own
+        Nothing -> do
+            own <- liftIO ((== Just (mutableFile (inspectionModule inspection))) <$> sourcePath file)
+            updTcRef (inspectionFiles inspection) (Map.insert file own)
+            pure own
+
+-- | The value, or the failure that the inspection of the module raises.
+orAbsorb :: Either InspectionFailure a -> TcM a
+orAbsorb = either (liftIO . throwIO) pure
 
 -- | The bytes of the source file at this canonical path.
 readSource :: AbsolutePath -> IO ByteString
@@ -108,6 +233,7 @@ absorbing action = do
             | null (getErrorMessages messages) -> Right value
             | otherwise -> Left (TypecheckerErrors (renderedErrors messages))
   where
+    synchronous :: SomeException -> Maybe SomeException
     synchronous exception
         | isJust (fromException @SomeAsyncException exception) = Nothing
         | otherwise = Just exception
