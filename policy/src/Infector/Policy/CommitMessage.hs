@@ -64,8 +64,17 @@ When the subject has a colon, the description is the text after the colon withou
 -}
 commitMessageDefects :: Text -> [CommitMessageDefect]
 commitMessageDefects message = case countedLines message of
-    subject : _ -> subjectDefects subject
+    subject : _
+        | writtenByGit subject -> []
+        | otherwise -> subjectDefects subject
     [] -> [EmptySubject]
+
+-- | Whether git wrote the subject itself, for a merge or for a commit that autosquash folds into another.
+writtenByGit :: Text -> Bool
+writtenByGit subject = any (`Text.isPrefixOf` subject) gitPrefixes
+  where
+    gitPrefixes :: [Text]
+    gitPrefixes = ["Merge branch ", "Merge remote-tracking branch ", "Merge tag ", "Merge commit ", "Merge pull request ", "fixup! ", "squash! ", "amend! "]
 
 -- | The lines of a message that count, which are the lines before git's scissors line without the comment lines.
 countedLines :: Text -> [Text]
