@@ -6,15 +6,28 @@ They're a unary negation, a module's own operator named like the Prelude's plus 
 module NonCandidateTests (nonCandidateTests) where
 
 import Data.ByteString (ByteString)
+import Data.Foldable (for_)
 import Data.Text qualified as Text
 import Harness.Session (Harness, Optimisation (O0))
 import Harness.Workspace (Workspace, withWorkspace)
 import PluginSessions (SessionFile, assertOnlyManifests)
-import SwitchBuilds (buildInstrumented, moduleManifest)
-import SwitchPrograms (Occurrence (occurrenceFile), Site (siteOccurrence), mutantRecord, nonCandidateSites, notCandidates)
+import SwitchBuilds (activeEnvironment, buildInstrumented, moduleManifest, printing, runProgram)
+import SwitchPrograms (
+    Occurrence (occurrenceFile),
+    Program (programBaseline),
+    Site (siteOccurrence, siteVariant),
+    Variant (PlusToMinus),
+    activeLines,
+    mutantIdFor,
+    mutantRecord,
+    nonCandidateSites,
+    notCandidates,
+    outsidePlus,
+    ownPlus,
+ )
 import System.FilePath (dropExtension)
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (testCase)
+import Test.Tasty.HUnit (testCase, (@?=))
 
 nonCandidateTests :: Harness -> TestTree
 nonCandidateTests harness =
@@ -23,7 +36,27 @@ nonCandidateTests harness =
         [ manifestTest harness "lists no candidate for a unary negation beside an accepted plus sign" ["Negation.hs"]
         , manifestTest harness "lists no candidate for an operator of the module named like the Prelude's plus sign, beside the Prelude's minus sign" ["OwnPlus.hs"]
         , manifestTest harness "writes no manifest for a module outside the mutable set, beside the manifests of two mutable modules" ["Negation.hs", "OwnPlus.hs"]
+        , behaviourTest harness
         ]
+
+{- | With both modules that hold accepted sites mutable, a run without a variable prints the baseline.
+Runs with the ids that the module's own operator and the plus sign outside the mutable set would have as mutants print it too.
+A run with an accepted site's id changes that site's line alone, so the negation's line never changes.
+-}
+behaviourTest :: Harness -> TestTree
+behaviourTest harness =
+    testCase "switches neither a negation, nor an operator of the module named like the Prelude's, nor a module outside the mutable set" . withWorkspace $ \workspace -> do
+        _ <- buildInstrumented harness workspace O0 notCandidates ["Negation.hs", "OwnPlus.hs"]
+        plain <- runProgram workspace []
+        plain @?= printing (programBaseline notCandidates)
+        for_ [ownPlus, outsidePlus] $ \occurrence -> do
+            mutant <- mutantIdFor PlusToMinus occurrence
+            run <- runProgram workspace (activeEnvironment mutant)
+            run @?= printing (programBaseline notCandidates)
+        for_ nonCandidateSites $ \site -> do
+            mutant <- mutantIdFor (siteVariant site) (siteOccurrence site)
+            run <- runProgram workspace (activeEnvironment mutant)
+            run @?= printing (activeLines notCandidates site)
 
 {- | The session makes these files of the fixture mutable, and the output directory holds exactly their manifests.
 Each manifest lists the module's accepted site and no rejected candidate.
