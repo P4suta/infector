@@ -374,9 +374,39 @@ Each element of `skipped-regions` gives a span and one of the reasons `splice`, 
 Every key of a manifest uses kebab-case, like the keys of the native report.
 
 A manifest carries lines and columns only and no text offsets.
-Every consumer that needs text offsets maps lines and columns through the one column mapping in `protocol`, which applies GHC's tab rule.
+Every consumer that needs text offsets maps lines and columns through the one column mapping in `protocol`, which the section on source positions defines.
 Those consumers are the plugin's span-text check, the report diff, and the differential oracle.
-That mapping doesn't exist yet, and it arrives test-first with the differential oracle.
+That mapping doesn't exist yet, and it arrives test-first.
+
+### Source positions
+
+The column mapping follows the positions that GHC reports.
+Experiment 8 measured them in GHC 9.14.1 and found that they agree with `advance_tabstop` in `GHC.Types.SrcLoc`.
+Lines and columns start at 1, and each code point advances the column by one, also outside the Basic Multilingual Plane.
+A tab at column `c` moves to column `((c - 1) div 8 + 1) * 8 + 1`.
+A carriage return, a form feed, and a vertical tab each count as one column and never start a line, and only a line feed starts a line.
+A UTF-8 byte order mark at the start of the file isn't counted, and the end column lies one past the token.
+
+In experiment 8, with `\t` standing for a tab, the `+` in `t1 a b = a\t+ b` had the reported column 17 at code-point column 12.
+The `+` in `\ta + b` had column 11 at code-point column 4, and the two plus signs in `t6 a b = a +\tb + a` had columns 12 and 19 at code-point columns 12 and 16.
+The `+` in `m3 𝑥 = 𝑥 + 1` had column 10 by both counts.
+The `+` in `g1 a b = a\f+ b` had column 12 by both counts, also with `\v` or a lone `\r` in place of `\f`.
+On line 1 of a file that starts with a byte order mark, a `+` at code point 59 after the mark had column 59.
+
+The plugin reads the module's source file again at its canonical path and checks that the digest of its bytes equals the source hash.
+It maps spans on that text and never on the preprocessed buffer `ms_hspp_buf`.
+Experiment 8 found that `ms_hspp_buf` holds the file's bytes without a byte order mark when `CPP` is off, and the preprocessor's output when `CPP` is on.
+A source file that the plugin can't read again, or whose digest differs from the source hash, is a failure while the plugin inspects the module.
+The module then compiles unchanged, and its manifest records the status `internal-error`.
+
+Experiment 8 also found two cases where a position doesn't refer to the original file.
+After `{-# LINE 100 "other.hs" #-}`, a span named `other.hs` and line 101.
+Under `CPP`, line numbers stayed those of the original file, but a column after a macro that changes the line's width referred to the preprocessed text.
+Code inside a removed `#if 0` block yielded no site.
+
+The plugin rejects a candidate whose span names another file as `other-file`.
+Under `CPP`, the span-text check rejects a site whose columns the preprocessor shifted as `span-text-mismatch`.
+That rejection follows from the check's definition, and no experiment ran it.
 
 ### Recompilation
 
