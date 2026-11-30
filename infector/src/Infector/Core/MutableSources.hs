@@ -83,13 +83,13 @@ packageSources description =
     [componentFrom PublicLibrary librarySources tree | tree <- toList (condLibrary description)]
         <> [componentFrom (SubLibrary (nameText name)) librarySources tree | (name, tree) <- condSubLibraries description]
         <> [componentFrom (ForeignLibrary (nameText name)) (buildInfoSources . foreignLibBuildInfo) tree | (name, tree) <- condForeignLibs description]
-        <> [ (componentFrom (Executable (nameText name)) (buildInfoSources . buildInfo) tree){sourcesMainFiles = Set.singleton (mainFile tree)}
+        <> [ (componentFrom (Executable (nameText name)) (buildInfoSources . buildInfo) tree){sourcesMainFiles = mainFiles tree}
            | (name, tree) <- condExecutables description
            ]
   where
-    -- The main-is of the executable's own stanza, as Cabal-syntax gives it.
-    mainFile :: CondTree variable constraint Executable -> FilePath
-    mainFile tree = getSymbolicPath (modulePath (condTreeData tree))
+    -- The main-is of the executable's own stanza, where Cabal-syntax gives the empty path for a stanza without one.
+    mainFiles :: CondTree variable constraint Executable -> Set FilePath
+    mainFiles tree = Set.fromList (filter (not . null) [getSymbolicPath (modulePath (condTreeData tree))])
 
     nameText :: UnqualComponentName -> Text
     nameText name = Text.pack (unUnqualComponentName name)
