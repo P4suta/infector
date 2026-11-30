@@ -79,19 +79,22 @@ data SpanRejection
 Every position must be at least 1, and the end must not come before the start, though it may equal it.
 -}
 sourceSpan :: Int -> Int -> Int -> Int -> Either SpanRejection SourceSpan
-sourceSpan _ _ _ _ = Right (SourceSpan 0 0 0 0)
+sourceSpan startLine startColumn endLine endColumn
+    | any (< 1) [startLine, startColumn, endLine, endColumn] = Left PositionBelowOne
+    | (endLine, endColumn) < (startLine, startColumn) = Left EndBeforeStart
+    | otherwise = Right (SourceSpan startLine startColumn endLine endColumn)
 
 spanStartLine :: SourceSpan -> Int
-spanStartLine _ = 0
+spanStartLine (SourceSpan startLine _ _ _) = startLine
 
 spanStartColumn :: SourceSpan -> Int
-spanStartColumn _ = 0
+spanStartColumn (SourceSpan _ startColumn _ _) = startColumn
 
 spanEndLine :: SourceSpan -> Int
-spanEndLine _ = 0
+spanEndLine (SourceSpan _ _ endLine _) = endLine
 
 spanEndColumn :: SourceSpan -> Int
-spanEndColumn _ = 0
+spanEndColumn (SourceSpan _ _ _ endColumn) = endColumn
 
 -- | The stable kebab-case id of a mutation operator, such as @arithmetic-operator@.
 type OperatorId :: Type
