@@ -6,9 +6,16 @@ module ManifestFileTests (manifestFileTests) where
 import Control.Monad ((>=>))
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
+import Data.List.NonEmpty (NonEmpty ((:|)))
 import EncodingEdits (replaceOnce)
-import Infector.Core.ManifestFile (ManifestDecodeFailure (MalformedJson, UnsupportedSchema), decodeManifest)
-import Infector.Protocol.Digest (digestOf)
+import Infector.Core.ManifestFile (
+    JsonType (IntegerType),
+    ManifestDecodeFailure (InvalidMember, MalformedJson, UnsupportedSchema),
+    MemberDefect (InvalidDigest, InvalidSpan, MissingMember, UnknownCode, WrongJsonType),
+    MemberStep (ArrayElement, MemberKey),
+    decodeManifest,
+ )
+import Infector.Protocol.Digest (digestOf, parseDigest)
 import Infector.Protocol.Manifest (
     Manifest (Manifest, manifestModule, manifestOutcome, manifestPlugin, manifestSession, manifestSource, manifestUnit),
     ModuleOutcome (InternalError),
@@ -16,11 +23,11 @@ import Infector.Protocol.Manifest (
     SourceFile (SourceFile, sourceFileHash, sourceFilePath),
     encodeManifest,
  )
-import Infector.Protocol.MutantIdentity (parseSourcePath)
+import Infector.Protocol.MutantIdentity (parseSourcePath, sourceSpan)
 import Infector.Protocol.Session (sessionDigest)
 import SharedContractFiles (readSharedContractFile)
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
+import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
 
 manifestFileTests :: TestTree
 manifestFileTests =
@@ -29,6 +36,7 @@ manifestFileTests =
         [ acceptedTests
         , malformedTests
         , schemaTests
+        , memberTests
         ]
 
 acceptedTests :: TestTree
@@ -90,12 +98,61 @@ schemaTests =
             (UnsupportedSchema (Just 2))
         ]
 
+{- | The third step: a missing member, a member of another JSON type, or a member whose value the protocol refuses.
+Each variant has one member at fault, and the expected defect of a refused value is the protocol's own rejection of it.
+-}
+memberTests :: TestTree
+memberTests =
+    testGroup
+        "members"
+        [ refusesGoldenEdit
+            "refuses a mutant without occurrences as a missing member with its path"
+            (replaceOnce "      ],\n      \"occurrences\": 1\n" "      ]\n")
+            (InvalidMember (MemberKey "mutants" :| [ArrayElement 0, MemberKey "occurrences"]) MissingMember)
+        , refusesGoldenEdit
+            "refuses occurrences that are a string as a member that must be an integer"
+            (replaceOnce "\"occurrences\": 2" "\"occurrences\": \"2\"")
+            (InvalidMember (MemberKey "mutants" :| [ArrayElement 1, MemberKey "occurrences"]) (WrongJsonType IntegerType))
+        , testCase "refuses a plugin build in uppercase hexadecimal digits as an invalid digest" $ do
+            rejection <- refusal (parseDigest "19D7EC1EB571F50A")
+            assertGoldenEditRefused
+                (replaceOnce "\"build\": \"19d7ec1eb571f50a\"" "\"build\": \"19D7EC1EB571F50A\"")
+                (InvalidMember (MemberKey "plugin" :| [MemberKey "build"]) (InvalidDigest rejection))
+        , testCase "refuses a skipped region whose end comes before its start as an invalid span" $ do
+            rejection <- refusal (sourceSpan 20 1 19 3)
+            assertGoldenEditRefused
+                (replaceOnce "\"end-line\": 22," "\"end-line\": 19,")
+                (InvalidMember (MemberKey "skipped-regions" :| [ArrayElement 0, MemberKey "span"]) (InvalidSpan rejection))
+        , refusesGoldenEdit
+            "refuses an unknown reason code of a rejected candidate"
+            (replaceOnce "\"reason\": \"core-lint\"" "\"reason\": \"core-lint-failure\"")
+            (InvalidMember (MemberKey "rejected" :| [ArrayElement 0, MemberKey "reason"]) (UnknownCode "core-lint-failure"))
+        , refusesGoldenEdit
+            "refuses an unknown status"
+            (replaceOnce "\"status\": \"instrumented\"" "\"status\": \"skipped\"")
+            (InvalidMember (MemberKey "status" :| []) (UnknownCode "skipped"))
+        , testCase "refuses an invalid digest in reordered members as an invalid digest, because the members come before the encoding" $ do
+            rejection <- refusal (parseDigest "19D7EC1EB571F50A")
+            assertGoldenEditRefused
+                ( replaceOnce
+                    "    \"version\": \"0\",\n    \"build\": \"19d7ec1eb571f50a\"\n"
+                    "    \"build\": \"19D7EC1EB571F50A\",\n    \"version\": \"0\"\n"
+                )
+                (InvalidMember (MemberKey "plugin" :| [MemberKey "build"]) (InvalidDigest rejection))
+        ]
+
 -- | A test that the reader refuses an edit of the golden manifest with exactly this failure.
 refusesGoldenEdit :: String -> (ByteString -> IO ByteString) -> ManifestDecodeFailure -> TestTree
-refusesGoldenEdit description edit failure =
-    testCase description $ do
-        variant <- edit =<< goldenBytes
-        decodeManifest variant @?= Left failure
+refusesGoldenEdit description edit failure = testCase description (assertGoldenEditRefused edit failure)
+
+assertGoldenEditRefused :: (ByteString -> IO ByteString) -> ManifestDecodeFailure -> Assertion
+assertGoldenEditRefused edit failure = do
+    variant <- edit =<< goldenBytes
+    decodeManifest variant @?= Left failure
+
+-- | The rejection of a value that the protocol refuses, or a failed assertion when the protocol accepts the value.
+refusal :: (Show a) => Either rejection a -> IO rejection
+refusal = either pure (\value -> assertFailure ("the protocol accepts a value that the test expects it to refuse: " <> show value))
 
 -- | The bytes of the golden manifest that the plugin's encoder tests write.
 goldenBytes :: IO ByteString
