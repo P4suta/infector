@@ -114,14 +114,20 @@ warnings =
             ]
         }
 
--- | actionlint over GitHub Actions workflow files.
+-- | actionlint over GitHub Actions workflow files, without the shellcheck and pyflakes checks that it runs only when it finds those tools on the search path.
 workflowSyntax :: Gate
 workflowSyntax =
     Gate
         { gateName = GateName "workflow-syntax"
         , gateDefaultTargets = workflowDirectories
-        , gateCovers = \_ _ -> False
-        , gateInvocations = \_ _ -> []
+        , gateCovers = const isWorkflowFile
+        , gateInvocations = \environment workflows ->
+            [ Invocation
+                (Executable "actionlint")
+                (["-no-color", "-shellcheck=", "-pyflakes=", "--"] <> toList workflows)
+                (repositoryRoot environment)
+                ToolNamesFiles
+            ]
         }
 
 -- | zizmor in offline mode over GitHub Actions workflow files.
@@ -142,6 +148,9 @@ haskellSources = [Target "policy/src", Target "policy/test"]
 
 isHaskellSource :: FilePath -> Bool
 isHaskellSource path = takeExtension path == ".hs"
+
+isWorkflowFile :: FilePath -> Bool
+isWorkflowFile path = takeExtension path `elem` [".yml", ".yaml"]
 
 isCoreModule :: FilePath -> Bool
 isCoreModule path = ["Infector", "Core"] `isInfixOf` splitDirectories (takeDirectory path)
