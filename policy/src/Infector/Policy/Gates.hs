@@ -214,7 +214,8 @@ workflowSecurity =
         }
 
 {- | Applies the rule for commit messages to every file that it receives.
-Only the command for commit messages runs it, over the one message file that git passes to its hook, so it has no default target and stays out of the gate list.
+Only the command for commit messages runs it, over the one message file that git passes to its hook.
+It has no default target and stays out of the gate list for that reason.
 -}
 commitMessage :: Gate
 commitMessage =
