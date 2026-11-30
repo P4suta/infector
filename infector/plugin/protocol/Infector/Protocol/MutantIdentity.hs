@@ -37,7 +37,7 @@ import Data.Kind (Type)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
-import Infector.Protocol.Digest (Digest, DigestRejection, digestOf, parseDigest)
+import Infector.Protocol.Digest (Digest, DigestRejection, digestOf, parseDigest, renderDigest)
 
 -- | A source file's path relative to the canonical project root, with @/@ between its directories on every platform.
 type SourcePath :: Type
@@ -175,7 +175,7 @@ mutantIdOf _ = MutantId (digestOf "")
 
 -- | The id as 16 lowercase hexadecimal digits.
 renderMutantId :: MutantId -> Text
-renderMutantId _ = ""
+renderMutantId (MutantId digest) = renderDigest digest
 
 -- | Reads an id from exactly 16 lowercase hexadecimal digits, the inverse of 'renderMutantId'.
 parseMutantId :: Text -> Either DigestRejection MutantId
