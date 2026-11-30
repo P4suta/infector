@@ -31,24 +31,23 @@ import Test.Tasty.HUnit (testCase, (@?=))
 
 nonCandidateTests :: Harness -> TestTree
 nonCandidateTests harness =
-    testGroup
-        "not candidates"
+    testGroup "not candidates" $
         [ manifestTest harness "lists no candidate for a unary negation beside an accepted plus sign" ["Negation.hs"]
         , manifestTest
             harness
             "lists no candidate for a module's own operator named like the Prelude's plus sign, and writes no manifest for a module outside the mutable set, beside an accepted plus sign"
             ["Negation.hs", "OwnPlus.hs"]
-        , behaviourTest harness
         ]
+            <> [behaviourTest harness optimisation | optimisation <- [minBound .. maxBound]]
 
 {- | With the module of the negation and the module of the own operator mutable, a run without a variable prints the baseline.
 Runs with the ids that the module's own operator and the plus sign outside the mutable set would have as mutants print it too.
 A run with the accepted site's id changes that site's line alone, so the negation's line never changes.
 -}
-behaviourTest :: Harness -> TestTree
-behaviourTest harness =
-    testCase "switches neither a negation, nor an operator of the module named like the Prelude's, nor a module outside the mutable set" . withWorkspace $ \workspace -> do
-        _ <- buildInstrumented harness workspace O0 notCandidates ["Negation.hs", "OwnPlus.hs"]
+behaviourTest :: Harness -> Optimisation -> TestTree
+behaviourTest harness optimisation =
+    testCase ("switches neither a negation, nor a module's own operator, nor a module outside the mutable set, at " <> show optimisation) . withWorkspace $ \workspace -> do
+        _ <- buildInstrumented harness workspace optimisation notCandidates ["Negation.hs", "OwnPlus.hs"]
         plain <- runProgram workspace []
         plain @?= printing (programBaseline notCandidates)
         for_ [ownPlus, outsidePlus] $ \occurrence -> do
