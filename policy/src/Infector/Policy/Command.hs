@@ -6,6 +6,7 @@ module Infector.Policy.Command (
     Command (..),
     UsageFailure (..),
     parseCommand,
+    commandName,
     usageText,
     repositoryRootFiles,
 ) where
@@ -13,6 +14,7 @@ module Infector.Policy.Command (
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty, nonEmpty)
 import Data.Text (Text)
+import Data.Text qualified as Text
 
 -- | What the developer command does.
 type Command :: Type
@@ -52,9 +54,25 @@ parseCommand (word : arguments) = case word of
     withoutArguments :: Command -> Either UsageFailure Command
     withoutArguments command = maybe (Right command) (Left . UnexpectedArguments command) (nonEmpty arguments)
 
+-- | The word that names a command on the command line.
+commandName :: Command -> Text
+commandName Check = "check"
+commandName (Staged _) = "staged"
+commandName Format = "format"
+
 -- | The synopsis of every command, printed to standard error with a usage failure.
 usageText :: Text
-usageText = ""
+usageText =
+    Text.unlines
+        [ "usage: repository-gates COMMAND"
+        , ""
+        , "Run from the repository root."
+        , ""
+        , "commands:"
+        , "  check           run every gate over its default targets"
+        , "  staged FILE...  run the gates that check single files over these files staged for a commit"
+        , "  format          rewrite the default targets of every gate whose defects a tool repairs"
+        ]
 
 -- | The files whose presence identifies the current directory as the repository root.
 repositoryRootFiles :: [FilePath]

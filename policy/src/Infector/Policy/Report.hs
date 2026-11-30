@@ -10,10 +10,15 @@ module Infector.Policy.Report (
     reportUsageFailure,
 ) where
 
+import Data.Foldable (toList)
 import Data.Kind (Type)
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Infector.Policy.Command (UsageFailure)
+import Infector.Policy.Command (
+    UsageFailure (MissingCommand, MissingRootFiles, MissingStagedFiles, UnexpectedArguments, UnknownCommand),
+    commandName,
+    usageText,
+ )
 import Infector.Policy.Gate (
     Diagnostic (diagnosticText),
     Executable (executableName),
@@ -75,4 +80,13 @@ nothingToCheck = Report "nothing to check, because no staged file falls under a 
 
 -- | Explains the usage failure followed by the usage text on standard error, with status 64.
 reportUsageFailure :: UsageFailure -> Report
-reportUsageFailure _ = Report "" "" ExitSuccess
+reportUsageFailure failure = Report "" ("repository-gates: " <> explain failure <> "\n\n" <> usageText) (ExitFailure 64)
+  where
+    explain :: UsageFailure -> Text
+    explain MissingCommand = "no command given"
+    explain (UnknownCommand word) = "unknown command \"" <> Text.pack word <> "\""
+    explain (UnexpectedArguments command arguments) =
+        commandName command <> " takes no arguments, but received " <> Text.unwords (map Text.pack (toList arguments))
+    explain MissingStagedFiles = "staged needs at least one file"
+    explain (MissingRootFiles files) =
+        "the current directory is not the repository root, because it lacks " <> Text.intercalate ", " (map Text.pack (toList files))
