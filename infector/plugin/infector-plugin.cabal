@@ -15,6 +15,14 @@ library
   exposed-modules: Infector.Plugin
   build-depends: ghc ^>=9.14
 
+library ghc-api
+  import: language
+  hs-source-dirs: ghc-api/ghc-9.14
+  exposed-modules: Infector.Ghc.Plugin
+  build-depends:
+    ghc ^>=9.14,
+    infector-plugin:protocol,
+
 library protocol
   import: language
   hs-source-dirs: protocol

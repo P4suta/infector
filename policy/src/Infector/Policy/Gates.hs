@@ -225,6 +225,7 @@ haskellSources =
     , Target "infector/app"
     , Target "infector/test"
     , Target "infector/plugin/src"
+    , Target "infector/plugin/ghc-api"
     , Target "infector/plugin/protocol"
     , Target "infector/plugin/test"
     ]
