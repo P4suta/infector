@@ -1001,39 +1001,62 @@ A directive that matches no mutant appears in the report as stale.
 
 The repository's gates exist, and each one is a value defined once in the module `Infector.Policy.Gates` of the development package under `policy/`.
 The developer command `repository-gates` and the policy test suites run those same values.
-`repository-gates` accepts the commands `check`, `staged`, and `format`.
+`repository-gates` accepts the commands `check`, `staged`, `format`, and `commit-message`.
 `check` runs every gate over its default targets.
 Together those targets hold the sources and package descriptions of the development package and the two product packages, `.github/workflows`, and the Cabal project at the repository root.
 `staged` runs the gates that check single files over the files it receives, and it skips every file below the fixture roots `policy/fixtures`, `infector/fixtures`, and `infector/plugin/fixtures`.
 It never runs the `warnings` gate, whose verdict depends on the whole project.
 `format` runs Fourmolu and cabal-gild in their rewriting modes over the default targets of the two formatting gates, and it never rewrites a file below a fixture root.
+`commit-message` runs the gate `commit-message` over the one message file that it receives, and no other command runs that gate.
+A check of a gate either runs a tool or reads a file and decides about its bytes in the developer command itself.
+The findings of such a decision name the file.
 `mise run check` runs `repository-gates check` and then the `test` task.
 That task runs the fast policy suite, the fast suites of the plugin and of `infector`, and the plugin's compile suite.
 It runs them in one cabal invocation that keeps going after a failing suite.
 `mise run e2e` runs the end-to-end policy suite and the end-to-end suite of the `infector` package in one cabal invocation that keeps going after a failing suite.
 The end-to-end policy suite performs real Cabal builds and runs the compiled `repository-gates` as a separate process.
-The Lefthook pre-commit hook runs `mise run check:staged` on the staged files, and the pre-push hook runs `mise run check` and then `mise run e2e`.
+The Lefthook pre-commit hook runs `mise run check:staged` on the staged files.
+The commit-msg hook runs `mise run check:commit-message` on the message file that git passes to it.
+The pre-push hook runs `mise run check` and then `mise run e2e`.
 The record [write project automation in Haskell](adr/write-project-automation-in-haskell.md) explains why the gates are Haskell programs behind thin `mise` tasks.
 
-`repository-gates check` runs seven gates in a fixed order.
+`repository-gates check` runs eight gates in a fixed order.
 `format-haskell` refuses a Haskell source that Fourmolu would reformat under `fourmolu.yaml`, and `format-cabal` refuses a package description that cabal-gild would lay out differently.
 `lint` refuses any HLint finding under `.hlint.yaml`.
 `core-purity` applies the rules in `policy/core-purity.yaml` to modules under an `Infector/Core/` directory.
 It refuses imports of effect modules such as `System.IO`, `Data.IORef`, and `Control.Exception`, and uses of `Prelude` IO actions such as `putStrLn` and `readFile`.
 Outside the fixtures, the rule checks the library of `infector` below `infector/src`, whose first such module is `Infector.Core.ManifestFile`.
+`ghc-free-components` reads the package descriptions of `infector` and `infector-plugin` with Cabal-syntax and decides about their direct dependencies.
+In `infector-plugin`, only `library ghc-api` and `test-suite infector-plugin-compile-test` may list `ghc`.
+In `infector`, no component may list `ghc`, and no library or executable may list `infector-plugin`, so the CLI never links the `ghc` library.
+The gate takes the union over conditional branches, and it refuses a description that it can't read or that names another package.
+Its decision is still a stub that accepts every description, so the gate accepts the repository and its rejected fixtures fail.
 `warnings` builds the Cabal project at the repository root and refuses any build failure.
 The project policy in `cabal/warnings.project` turns on every GHC warning except four and makes each one an error, so a warning fails that build.
 `workflow-syntax` refuses any actionlint finding in a workflow file, with actionlint's shellcheck and pyflakes integrations turned off.
 `workflow-security` runs zizmor in offline mode with its default audits and refuses every finding it reports.
 
+The rule for commit messages ignores comment lines and everything from git's scissors line on.
+The subject must be nonempty and at most 72 code points long, and it must have the form of Conventional Commits.
+Its type is one of `build`, `chore`, `ci`, `docs`, `feat`, `fix`, `perf`, `refactor`, `revert`, `style`, and `test`.
+An optional scope of lowercase letters, digits, and hyphens in parentheses and an optional `!` follow, then a colon, one space, and a nonempty description.
+A second line, if any, must be empty, and each broken rule gives a line of its own.
+The rule is still a stub that finds no defect, so the hook accepts every message until the rule exists.
+The hook checks only new commits, and the history before it holds six subjects longer than 72 code points.
+A check of a range of commits in the hosted gate is later work.
+
 Each gate has rejected and accepted fixtures under `policy/fixtures`, and the policy suites run them through the same gate value that the developer command runs.
 A gate must refuse each rejected fixture with a diagnostic that names the offending file, and it must accept each accepted fixture.
-The fast suite runs the fixtures of the six gates that check single files.
+The fast suite runs the fixtures of the seven gates that check single files.
+It also runs a gate of its own that decides about a file's bytes at a relative and at an absolute path.
+It runs the rule for commit messages on a table of messages, and the gate for commit messages on message files.
 The end-to-end policy suite runs the `warnings` fixtures, because each of them needs a real build.
 A missing tool, a missing target, and empty coverage are rejections, never passes, and the fast suite tests all three refusals.
 Empty coverage means that no target holds a file that the gate covers.
 The end-to-end policy suite also runs the compiled `repository-gates` on scratch copies of the files that the gates read.
 It checks that `check` accepts an unmodified copy, that `staged` names each rejected gate and file, and that `format` repairs a formatting defect without changing any fixture.
+It runs `commit-message` on a message file in a scratch directory that holds the files of the repository root.
+It doesn't drive the Lefthook hook, because Lefthook isn't one of the repository's pinned tools and a scratch repository would need its hooks installed.
 
 ### End-to-end acceptance test
 
