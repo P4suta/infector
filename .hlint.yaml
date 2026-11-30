@@ -1,0 +1,3 @@
+# HLint's default hints apply unchanged.
+# The lint gate passes this file explicitly, so a .hlint.yaml in a parent directory cannot change the result.
+[]
