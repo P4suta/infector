@@ -7,6 +7,7 @@ module Harness (
     fixture,
     withScratch,
     copyTree,
+    assembleRepository,
     WarningConfiguration (..),
     assembleProject,
     assertFindings,
@@ -75,14 +76,32 @@ withScratch = withSystemTempDirectory "infector-policy"
 
 -- | Copies a file or a directory tree.
 copyTree :: FilePath -> FilePath -> IO ()
-copyTree source destination = do
+copyTree = copyTreeWithout []
+
+-- | Copies a file or a directory tree, leaving out every entry with one of these names.
+copyTreeWithout :: [FilePath] -> FilePath -> FilePath -> IO ()
+copyTreeWithout excluded source destination = do
     isDirectory <- doesDirectoryExist source
     if isDirectory
         then do
             createDirectoryIfMissing True destination
             entries <- listDirectory source
-            for_ entries $ \entry -> copyTree (source </> entry) (destination </> entry)
+            for_ (filter (`notElem` excluded) entries) $ \entry ->
+                copyTreeWithout excluded (source </> entry) (destination </> entry)
         else copyFile source destination
+
+-- | Copies what the gates read from this checkout, without build output, into a scratch repository and returns its root.
+assembleRepository :: Environment -> FilePath -> IO FilePath
+assembleRepository environment scratch = do
+    let root = scratch </> "repository"
+    createDirectoryIfMissing True root
+    for_ gateInputs $ \input ->
+        copyTreeWithout ["dist-newstyle", "dist-infector"] (repositoryRoot environment </> input) (root </> input)
+    pure root
+  where
+    gateInputs :: [FilePath]
+    gateInputs =
+        ["cabal.project", "cabal.project.freeze", "cabal", "fourmolu.yaml", ".hlint.yaml", ".github" </> "workflows", "policy"]
 
 -- | Whether a scratch project imports the repository's warning configuration.
 type WarningConfiguration :: Type

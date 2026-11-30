@@ -61,3 +61,8 @@ test-suite gates-e2e
   type: exitcode-stdio-1.0
   hs-source-dirs: test/gates-e2e
   main-is: Main.hs
+  build-depends:
+    bytestring ^>=0.12.2,
+    process ^>=1.6.26,
+
+  build-tool-depends: infector-policy:repository-gates
