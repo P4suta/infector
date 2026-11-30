@@ -171,7 +171,7 @@ newtype MutantId = MutantId Digest
     deriving stock (Eq, Ord, Show)
 
 mutantIdOf :: MutantKey -> MutantId
-mutantIdOf _ = MutantId (digestOf "")
+mutantIdOf key = MutantId (digestOf (encodeNetstrings (mutantKeyFields key)))
 
 -- | The id as 16 lowercase hexadecimal digits.
 renderMutantId :: MutantId -> Text
