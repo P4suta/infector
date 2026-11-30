@@ -159,13 +159,20 @@ Importing modules referred to a guard by name and never copied its body, even wi
 Inlining an instrumented function into another module worked at `-O1` and higher levels, and at `-O0` the interface carried no unfolding, so GHC inlined nothing.
 After a fixture deleted a guard's trace file, 1,001 further uses of that guard in the same process didn't recreate the file.
 
-The probe reads two environment variables.
+The probe reads two environment variables, and for both an empty value counts as an absent variable.
+In `base`, `setEnv name ""` has the same effect as `unsetEnv name`, so a Haskell caller can't pass an empty value anyway.
 `INFECTOR_ACTIVE=<id>` activates the mutant with that id for the whole process.
 `INFECTOR_TRACE=<absolute directory>` makes a guard create an empty file named after its id in that directory.
 With no active mutant, every guard that a run evaluates creates its file, and the files form the run's reached set.
 With an active mutant, only the guard that becomes true creates its file, and that file is the activation witness.
+An active id whose guard the run never evaluates, or that no guard has, leaves the directory empty.
 With neither variable present, a guard evaluates to `False` without any effect.
 In experiment 2, a baseline run left one file per evaluated guard and none for unevaluated code, and an active run left only the active guard's file.
+
+A guard creates its file during its first evaluation, before it returns its value.
+The witness thus precedes the mutant's effect, and a mutant that crashes the process still leaves its witness.
+A guard that can't create its file raises from its evaluation, and the run fails.
+A silent failure would show a reached mutant as unreached, and the run's failure makes the fault visible.
 
 One file per mutant avoids GHC's in-process file lock, which permits one writing handle per file.
 In experiment 2, two threads forced 200 guards in opposite orders in 100 runs with `+RTS -N4`, and every run left exactly 200 files and no lock error.
@@ -283,15 +290,19 @@ The plus sign of a right section such as `(+ 1)` gets `section-minus-ambiguity` 
 The patched text `(- 1)` would be a negative number and not a section, and a left section such as `(1 +)` stays a candidate.
 
 The plugin switches each accepted occurrence at the occurrence itself, and the manifest lists its mutant with the declaration path and one occurrence.
-That first work reads `INFECTOR_ACTIVE` alone.
-Trace files and activation witnesses, candidate validation through desugaring and Core Lint, and the scope and shadowing checks of a replacement arrive in later work.
+Its guards read `INFECTOR_ACTIVE` and `INFECTOR_TRACE` as the section on guards and the environment protocol describes.
+Candidate validation through desugaring and Core Lint and the scope and shadowing checks of a replacement arrive in later work.
 Adorned replacements, the other operators, and instance methods arrive later as well.
 
-That first work leaves three limits unpinned on purpose.
+That work leaves five limits unpinned on purpose.
 Until the scope check arrives, the plugin still accepts a replacement that the module's scope resolves to another entity, and no test pins such a mutant.
 For that reason, a fixture module never binds or hides the name of a replacement next to an occurrence that the tests expect as a mutant.
 Accepted occurrences that share one key share one guard and one manifest entry that counts them, and no fixture yields such a key yet.
 A span that a pragma shifted onto the same operator text passes the text check.
+No test evaluates one guard for the first time from two threads at once, and that case rests on experiment 2 with the prototype plugin.
+One source file compiled in two units gives two guards with one id in one process.
+If two threads force both guards for the first time at once, their files could collide on GHC's lock of file handles, and no test pins that case either.
+A later unit decides whether a guard creates its file without that lock, with a fixture that reproduces the collision.
 
 ### Failures inside the plugin
 
@@ -1041,6 +1052,7 @@ In those tests, a `ProgramError` that a plugin throws in `typeCheckResultAction`
 A `CmdLineError` that a plugin throws in `driverPlugin` escaped `load`, and the harness reports it as a failed compilation whose last message is an error without a location.
 Further harness tests register a helper plugin before the plugin, copy a fixture into a session's workspace, and change a source file after GHC hashed it.
 Another links an executable with the plugin and runs it with exactly the environment that the test gives it.
+A session can also ask GHC to write each module's simplified Core to a file, which the harness reads back.
 Its plugin tests cover the manifest of a mutable module at `-O0` and `-O1`, module identity by real path, the atomic write of a manifest, and the fatal failures.
 They also cover the recompilation fingerprint and the plugin identity.
 Later work adds the product's other unit tests, property tests, and contract tests to the same command.
@@ -1069,7 +1081,24 @@ A module in which a `LINE` pragma puts a plus sign at line 0 after the plugin sw
 That test expects the plugin to drop every switch of the module.
 The behaviour tests of the rejections, the non-candidates, the uncovered forms, and the absorbed failures run at `-O0` and `-O1`.
 Every test that expects nothing to change also expects a change in the same session, so a plugin that switches nothing fails it.
-The tests pin none of the three limits that the scope section names.
+
+The trace tests compare the whole listing of a trace directory, which holds the name and the bytes of each file.
+Their trace program calls one function, takes one branch of another, never calls a third, and calls a fourth a thousand and one times.
+Without an active mutant, the run leaves exactly the empty files of the three sites that it evaluates, at `-O0` and `-O1`.
+With a mutant active, the run prints that mutant's line and leaves exactly its file, although the run evaluates other guards too.
+An active id whose site the run never reaches and an id that no mutant has leave an empty directory and the baseline output.
+An empty `INFECTOR_ACTIVE` leaves the same listing as an absent one, and with an empty `INFECTOR_TRACE` the run prints its baseline and succeeds.
+A trace directory that doesn't exist fails the run, and standard error names its path.
+The program removes the file of its repeated site after the first call, and the file doesn't come back during the remaining calls.
+Every test that expects no file also expects a file in the same session, so a plugin that writes nothing fails it.
+
+The laziness program holds a plus sign that ignores its operand `undefined`, and its mutant forces that operand.
+Without variables, the instrumented program prints what the plain program prints at both levels, and the mutant in the same build fails the run.
+With the mutant active and a trace directory, the run fails and still leaves exactly the mutant's file.
+At `-O1`, the simplified Core of the activation program's `Main` names the guard of the inlined function's mutant, and at `-O0` it doesn't.
+The run of the inlined site at `-O1` thus exercises a switch that `Main` inlined, not a call into the other module.
+
+The tests pin none of the five limits that the scope section names.
 A temporary edit broke the target branch of each test that passed on its first run, and the test then failed.
 
 The compile suite runs GHC in-process through the `ghc` library and registers `Infector.Plugin.plugin` as a static plugin.
