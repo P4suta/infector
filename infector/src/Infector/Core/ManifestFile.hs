@@ -30,7 +30,9 @@ import Infector.Protocol.Manifest (
     ModuleOutcome,
     MutantRecord (MutantRecord),
     PluginIdentity (PluginIdentity),
+    RejectedCandidate (RejectedCandidate),
     SourceFile (SourceFile),
+    parseRejectionReason,
  )
 import Infector.Protocol.MutantIdentity (
     OperatorId,
@@ -61,7 +63,7 @@ decodeManifest :: ByteString -> Either ManifestDecodeFailure Manifest
 decodeManifest bytes = do
     value <- first (MalformedJson . Text.pack) (eitherDecodeStrict bytes)
     members <- schemaObject value
-    first invalidMember (manifestHeader members *> member "status" (code parseStatus) members *> member "mutants" (arrayOf (objectOf mutantRecord)) members) *> Left (NonCanonicalEncoding (-1))
+    first invalidMember (manifestHeader members *> member "status" (code parseStatus) members *> member "mutants" (arrayOf (objectOf mutantRecord)) members *> member "rejected" (arrayOf (objectOf rejectedCandidate)) members) *> Left (NonCanonicalEncoding (-1))
 
 -- | Why bytes aren't a manifest, one constructor for each step of 'decodeManifest'.
 type ManifestDecodeFailure :: Type
@@ -170,6 +172,18 @@ mutantRecord members =
                 <*> member "declaration-path" declarationPath members
                 <*> member "occurrences" integer members
            )
+
+-- | A rejected candidate, whose member @replacement@ alone may be absent.
+rejectedCandidate :: Object -> Either MemberFault RejectedCandidate
+rejectedCandidate members =
+    RejectedCandidate
+        <$> member "operator" operatorId members
+        <*> member "variant" string members
+        <*> member "span" spanValue members
+        <*> member "original" string members
+        <*> optionalMember "replacement" string members
+        <*> member "reason" (code parseRejectionReason) members
+        <*> member "detail" string members
 
 operatorId :: Value -> Either ValueFault OperatorId
 operatorId = stringWith (first InvalidOperatorId . parseOperatorId)
