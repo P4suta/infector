@@ -29,7 +29,7 @@ module Infector.Protocol.Session (
     mutableSourcePath,
 ) where
 
-import Control.Monad (unless)
+import Control.Monad (unless, when)
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
@@ -53,7 +53,13 @@ It checks the root first and then the files in ascending order.
 When one file both holds a line break and has no source path from the root, 'UnrepresentablePath' names it.
 -}
 session :: AbsolutePath -> Set AbsolutePath -> Either SessionRejection Session
-session root files = Right (Session root files)
+session root files = do
+    representable root
+    for_ files representable
+    Right (Session root files)
+  where
+    representable :: AbsolutePath -> Either SessionRejection ()
+    representable path = when (Text.any (`elem` ['\n', '\r']) (renderAbsolutePath path)) (Left (UnrepresentablePath path))
 
 -- | Why a root and mutable files make no session.
 type SessionRejection :: Type
