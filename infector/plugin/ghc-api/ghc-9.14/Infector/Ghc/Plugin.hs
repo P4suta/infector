@@ -31,7 +31,7 @@ import Infector.Protocol.Digest (fingerprintDigest)
 import Infector.Protocol.Manifest (PluginIdentity, encodeManifest)
 import Infector.Protocol.Session (AbsolutePath, parseAbsolutePath)
 import Language.Haskell.Syntax.Module.Name (moduleNameString)
-import System.Directory (createDirectoryIfMissing, makeAbsolute, removeFile, renameFile)
+import System.Directory (canonicalizePath, createDirectoryIfMissing, removeFile, renameFile)
 import System.FilePath (takeDirectory, takeFileName)
 import System.IO (Handle, hClose, openBinaryTempFileWithDefaultPermissions)
 
@@ -74,9 +74,9 @@ moduleFacts summary = do
             , factSourceHash = fingerprintDigest (ms_hs_hash summary)
             }
 
--- | The absolute path of a source file that GHC names relative to its working directory or absolutely.
+-- | The canonical path of a source file that GHC names relative to its working directory or absolutely: the real path, with every symbolic link resolved.
 sourcePath :: FilePath -> IO (Maybe AbsolutePath)
-sourcePath file = parseAbsolutePath . Text.pack <$> makeAbsolute file
+sourcePath file = parseAbsolutePath . Text.pack <$> canonicalizePath file
 
 {- | Replaces the file at the path with the bytes, after creating its directory when that is missing.
 The bytes go to a temporary file in the same directory, which a rename then moves to the path, and a failed write removes the temporary file.
