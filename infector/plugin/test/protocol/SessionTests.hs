@@ -27,7 +27,7 @@ import Infector.Protocol.Session (
         UnsortedEntry,
         WrongHeader
     ),
-    SessionRejection (UnrepresentablePath),
+    SessionRejection (FileWithoutSourcePath, UnrepresentablePath),
     decodeSession,
     encodeSession,
     mutableSourcePath,
@@ -37,6 +37,7 @@ import Infector.Protocol.Session (
     session,
     sessionDigest,
     sessionFileName,
+    sessionMutableFiles,
  )
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
@@ -156,6 +157,33 @@ constructorTests =
             root <- absolute "/work/layout"
             file <- absolute "/work/layout/src/Lay\rout.hs"
             session root (Set.singleton file) @?= Left (UnrepresentablePath file)
+        , testCase "refuses the root among the mutable files as a file without a source path" $ do
+            root <- absolute "/work/layout"
+            file <- absolute "/work/layout/src/Layout.hs"
+            session root (Set.fromList [root, file]) @?= Left (FileWithoutSourcePath root)
+        , testCase "refuses a mutable file whose path from the root holds a backslash, but not one whose backslash lies in the root" $ do
+            sharedRoot <- absolute "/work/la\\yout"
+            sharedFile <- absolute "/work/la\\yout/src/Layout.hs"
+            sessionMutableFiles <$> session sharedRoot (Set.singleton sharedFile) @?= Right (Set.singleton sharedFile)
+            root <- absolute "/work/layout"
+            file <- absolute "/work/layout/src/Odd\\Name.hs"
+            session root (Set.singleton file) @?= Left (FileWithoutSourcePath file)
+        , testCase "checks the root before the files, also when the root holds a line feed and is among the files" $ do
+            root <- absolute "/work/lay\nout"
+            file <- absolute "/work/lay\nout/src/Odd\\Name.hs"
+            session root (Set.fromList [root, file]) @?= Left (UnrepresentablePath root)
+        , testCase "names a file that holds a line break and has no source path as unrepresentable" $ do
+            root <- absolute "/work/layout"
+            file <- absolute "/work/layout/src/Odd\\Na\rme.hs"
+            session root (Set.singleton file) @?= Left (UnrepresentablePath file)
+        , testCase "names the first offending file in ascending order, whatever its defect" $ do
+            root <- absolute "/work/layout"
+            earlierBackslash <- absolute "/work/layout/a\\b.hs"
+            laterLineFeed <- absolute "/work/layout/z\n.hs"
+            session root (Set.fromList [laterLineFeed, earlierBackslash]) @?= Left (FileWithoutSourcePath earlierBackslash)
+            earlierLineFeed <- absolute "/work/layout/a\n.hs"
+            laterBackslash <- absolute "/work/layout/z\\b.hs"
+            session root (Set.fromList [laterBackslash, earlierLineFeed]) @?= Left (UnrepresentablePath earlierLineFeed)
         ]
 
 absolutePathTests :: TestTree
