@@ -1081,7 +1081,9 @@ Each refused variant derives from the golden's bytes or from the encoder's outpu
 At the first step, the golden cut in half and a word in Latin-1 inside a string fail as malformed JSON.
 At the second, schema 2 fails with the number kept, while a missing schema, the string `"1"` as the schema, and an array around the golden fail without a number.
 At the third, the failure names the member for a missing occurrence count, occurrences as a string, and a digest in uppercase.
-It names the member for a span that ends before it starts, an unknown reason code, and an unknown status as well.
+It names the member for a span that ends before it starts, an unknown status, and an unknown reason of a rejected candidate or a skipped region as well.
+The same holds for an absolute source path, an operator id in mixed case, and an empty declaration path.
+A source, a declaration path, and a unit of another JSON type complete those cases, so each defect of the reader's contract has a test.
 At the fourth, reordered members, an added member, another valid mutant id, and swapped mutants fail as non-canonical encodings.
 An extra or a missing final line feed, occurrences written as `2.0`, and collections beside an internal error fail the same way.
 Each such failure must give the offset of the first byte where the variant and the encoder's bytes differ.
