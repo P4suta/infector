@@ -65,9 +65,9 @@ When the subject has a colon, the description is the text after the colon withou
 -}
 commitMessageDefects :: Text -> [CommitMessageDefect]
 commitMessageDefects message = case countedLines message of
-    subject : _
+    subject : rest
         | writtenByGit subject -> []
-        | otherwise -> subjectDefects subject
+        | otherwise -> subjectDefects subject <> [SecondLineNotEmpty | secondLine : _ <- [rest], not (Text.null secondLine)]
     [] -> [EmptySubject]
 
 -- | Whether git wrote the subject itself, for a merge or for a commit that autosquash folds into another.
