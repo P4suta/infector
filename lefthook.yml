@@ -3,6 +3,11 @@ pre-commit:
     - name: staged files
       run: mise run check:staged {staged_files}
 
+commit-msg:
+  jobs:
+    - name: commit message
+      run: mise run check:commit-message {1}
+
 pre-push:
   piped: true
   jobs:

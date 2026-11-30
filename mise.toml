@@ -29,6 +29,10 @@ run = [
 description = "Run the gates that check single files over the staged files given as arguments"
 run = "cabal run -v0 infector-policy:exe:repository-gates -- staged"
 
+[tasks."check:commit-message"]
+description = "Run the rule for commit messages over the message file given as the argument"
+run = "cabal run -v0 infector-policy:exe:repository-gates -- commit-message"
+
 [tasks.format]
 description = "Rewrite the files whose defects a formatter repairs"
 run = "cabal run -v0 infector-policy:exe:repository-gates -- format"
