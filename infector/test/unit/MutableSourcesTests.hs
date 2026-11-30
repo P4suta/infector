@@ -56,6 +56,11 @@ mainFileUnionTests =
                             ]
                         )
                     )
+        , testCase "decides on each main file of the set on its own" $
+            mutableSources
+                (`Set.member` Set.fromList ["app/Windows.hs"])
+                [ComponentSources (Executable "only-in-branches") ["app"] (Set.fromList ["Posix.hs", "Windows.hs"]) Set.empty Set.empty Set.empty]
+                @?= MutableSources (Set.singleton "app/Windows.hs") (Set.singleton (LeftOutModule (Executable "only-in-branches") "Posix.hs" NotFound))
         ]
   where
     mainFilesOf :: String -> Text -> [FilePath] -> TestTree
