@@ -243,7 +243,7 @@ outcomeJson path outcome = case outcome of
         [ ("status", JsonString "instrumented")
         , ("mutants", JsonArray (map (mutantJson path) (sortOn mutantOrder (instrumentationMutants instrumentation))))
         , ("rejected", JsonArray (map candidateJson (sortOn candidateOrder (instrumentationRejected instrumentation))))
-        , ("skipped-regions", JsonArray [])
+        , ("skipped-regions", JsonArray (map regionJson (sortOn regionOrder (instrumentationSkippedRegions instrumentation))))
         ]
     InternalError detail -> [("status", JsonString "internal-error"), ("detail", JsonString detail)]
 
@@ -329,6 +329,23 @@ reasonCode reason = case reason of
     NoBindingId -> "no-binding-id"
     PartialOccurrence -> "partial-occurrence"
     ExpansionShapeUnrecognised -> "expansion-shape-unrecognised"
+
+regionJson :: SkippedRegion -> Json
+regionJson region = JsonObject [("span", spanJson (regionSpan region)), ("reason", JsonString (skipCode (regionReason region)))]
+
+regionOrder :: SkippedRegion -> (Int, Int, Int, Int, Text)
+regionOrder region = (spanStartLine site, spanStartColumn site, spanEndLine site, spanEndColumn site, skipCode (regionReason region))
+  where
+    site :: SourceSpan
+    site = regionSpan region
+
+skipCode :: SkipReason -> Text
+skipCode reason = case reason of
+    SpliceOutput -> "splice"
+    TemplateQuote -> "quote"
+    StaticForm -> "static"
+    ArrowNotation -> "arrow"
+    GeneratedCode -> "generated"
 
 spanJson :: SourceSpan -> Json
 spanJson site =
