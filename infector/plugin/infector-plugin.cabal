@@ -13,9 +13,12 @@ library
   import: language
   hs-source-dirs: src
   exposed-modules: Infector.Plugin
+  other-modules: PackageInfo_infector_plugin
+  autogen-modules: PackageInfo_infector_plugin
   build-depends:
     infector-plugin:ghc-api,
     infector-plugin:protocol,
+    text ^>=2.1,
 
 library ghc-api
   import: language
