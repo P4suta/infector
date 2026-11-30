@@ -203,13 +203,16 @@ The record [validate each candidate before embedding](adr/validate-each-candidat
 ### Patch contract
 
 Every mutant carries its source span and its replacement text, and the report diff and the differential test oracle both use that same data.
-Before accepting a candidate, the plugin checks that the replacement spelling resolves to the intended name in the module's scope.
+Experiment 1 showed that an occurrence span includes the parentheses of a prefix use such as `(+)`, the backticks of an infix identifier, and a module qualifier.
+A mutant's span is that whole occurrence span, and the mutant id covers it.
+The replacement text reproduces the occurrence's adornment, so backticks, prefix parentheses, and a module qualifier stay as the source wrote them.
+Only the name inside changes, so `P.+` becomes `P.-` and `(+)` becomes `(-)`.
+
+Before accepting a candidate, the plugin checks that the replacement name, with the occurrence's qualifier, resolves to the intended name in the module's scope.
 It also checks that no binding in the enclosing declaration shadows that name.
-Finally, it checks that the source text at the span equals the expected token.
+Finally, it checks that the source text at the span equals the expected occurrence, adornment included.
 That last check also filters code that comes from `deriving` clauses, positions that the C preprocessor shifted, and splices.
-Experiment 1 showed that an occurrence span includes the parentheses of a prefix use such as `(+)`, the backticks of an infix identifier, and a qualifier.
-The expected token at such a span includes that decoration.
-When the two operators share a fixity, the patch replaces only the operator token.
+When the two operators share a fixity, the patch replaces the text of the whole occurrence span.
 When their fixities differ, the patch replaces the whole expression and adds parentheses, so the displayed patch and the compiled mutant agree.
 
 ### Exclusions
