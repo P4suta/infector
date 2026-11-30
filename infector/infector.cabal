@@ -22,6 +22,7 @@ test-suite infector-e2e
   other-modules:
     CabalShim
     FixtureTree
+    NativeReport
     PluginBuild
 
   build-depends:
