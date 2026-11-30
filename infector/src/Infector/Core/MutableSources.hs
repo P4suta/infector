@@ -255,6 +255,7 @@ componentDecisions exists sources =
 mainFileExclusion :: FilePath -> Maybe LeftOutReason
 mainFileExclusion path
     | any (`isSuffixOf` path) haskellSuffixes = Nothing
+    | any (`isSuffixOf` path) preprocessorSuffixes = Just Preprocessed
     | otherwise = Just NotHaskell
 
 -- | The suffixes of Haskell source files, in the order of the search within one directory.
