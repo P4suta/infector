@@ -129,7 +129,17 @@ commitTypes = ["build", "chore", "ci", "docs", "feat", "fix", "perf", "refactor"
 
 -- | One line that explains a defect, with the number of code points of a long subject and the text of an unknown type or an invalid scope.
 describeCommitMessageDefect :: CommitMessageDefect -> Text
-describeCommitMessageDefect _ = ""
+describeCommitMessageDefect defect = case defect of
+    EmptySubject -> "the subject is empty"
+    SubjectTooLong size -> "the subject has " <> Text.pack (show size) <> " code points, more than " <> Text.pack (show maximumSubjectLength)
+    UnknownType commitType -> "the type " <> quoted commitType <> " isn't one of " <> Text.intercalate ", " commitTypes
+    InvalidScope qualifier -> quoted qualifier <> " after the type isn't a scope of lowercase letters, digits, and hyphens in parentheses and an optional !"
+    MissingSeparator -> "the subject needs a colon after the type, followed by exactly one space"
+    EmptyDescription -> "the description after the colon is empty"
+    SecondLineNotEmpty -> "the line after the subject isn't empty"
+  where
+    quoted :: Text -> Text
+    quoted text = "\"" <> text <> "\""
 
 {- | The diagnostic of the bytes of a commit message file, one line for each defect, or nothing when the message passes every rule.
 Bytes that aren't UTF-8 count with each invalid sequence replaced by the replacement character.
