@@ -1,10 +1,44 @@
+{-# LANGUAGE OverloadedStrings #-}
+
 {- | The rule that keeps the @ghc@ library out of the components that must build without it.
 The command-line tool serves every supported GHC version with one executable, and the plugin's protocol and fast suite compile with boot packages alone.
 -}
 module Infector.Policy.GhcFreeComponents (ghcFreeDiagnostic) where
 
 import Data.ByteString (ByteString)
-import Infector.Policy.Gate (Diagnostic)
+import Data.Foldable (toList)
+import Data.Kind (Type)
+import Data.List (nub)
+import Data.List.NonEmpty (nonEmpty)
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Distribution.PackageDescription (
+    BuildInfo,
+    CondTree,
+    GenericPackageDescription,
+    UnqualComponentName,
+    benchmarkBuildInfo,
+    buildInfo,
+    condBenchmarks,
+    condExecutables,
+    condForeignLibs,
+    condLibrary,
+    condSubLibraries,
+    condTestSuites,
+    condTreeData,
+    depPkgName,
+    foreignLibBuildInfo,
+    libBuildInfo,
+    package,
+    packageDescription,
+    pkgName,
+    targetBuildDepends,
+    testBuildInfo,
+    unPackageName,
+    unUnqualComponentName,
+ )
+import Distribution.PackageDescription.Parsec (parseGenericPackageDescription, runParseResult)
+import Infector.Policy.Gate (Diagnostic (Diagnostic))
 
 {- | The diagnostic of a package description that lists a package where the rule forbids it, or nothing when the description passes the rule.
 
@@ -18,4 +52,64 @@ The diagnostic gives each forbidden dependency a line that names the component b
 The header of the public library is @library@, and the header of another component is its kind and name, such as @library protocol@.
 -}
 ghcFreeDiagnostic :: ByteString -> Maybe Diagnostic
-ghcFreeDiagnostic _ = Nothing
+ghcFreeDiagnostic bytes = case snd (runParseResult (parseGenericPackageDescription bytes)) of
+    Left _ -> Nothing
+    Right description -> Diagnostic . Text.unlines . toList <$> nonEmpty (forbiddenDependencies description)
+
+-- | One line for each component and package that the rule forbids it to list.
+forbiddenDependencies :: GenericPackageDescription -> [Text]
+forbiddenDependencies description = case Text.pack (unPackageName (pkgName (package (packageDescription description)))) of
+    "infector-plugin" -> refusals forbiddenInPlugin
+    _ -> []
+  where
+    refusals :: (Component -> Text -> Bool) -> [Text]
+    refusals forbidden =
+        [ componentHeader component <> " lists " <> listedPackage
+        | component <- components description
+        , listedPackage <- componentPackages component
+        , forbidden component listedPackage
+        ]
+
+-- | Whether the rule forbids a component of @infector-plugin@ to list a package.
+forbiddenInPlugin :: Component -> Text -> Bool
+forbiddenInPlugin component listedPackage =
+    listedPackage == "ghc" && componentHeader component `notElem` ["library ghc-api", "test-suite infector-plugin-compile-test"]
+
+-- | The kind of a component, which starts the header of its stanza.
+type ComponentKind :: Type
+data ComponentKind = LibraryKind | ForeignLibraryKind | ExecutableKind | TestSuiteKind | BenchmarkKind
+
+-- | A component by its kind and its name, which the public library lacks, with the packages that it lists, each once.
+type Component :: Type
+data Component = Component ComponentKind (Maybe Text) [Text]
+
+componentHeader :: Component -> Text
+componentHeader (Component kind name _) = Text.unwords (keyword : toList name)
+  where
+    keyword :: Text
+    keyword = case kind of
+        LibraryKind -> "library"
+        ForeignLibraryKind -> "foreign-library"
+        ExecutableKind -> "executable"
+        TestSuiteKind -> "test-suite"
+        BenchmarkKind -> "benchmark"
+
+componentPackages :: Component -> [Text]
+componentPackages (Component _ _ packages) = packages
+
+-- | Every component of the description, in the order of the kinds and, within a kind, in the order of the description.
+components :: GenericPackageDescription -> [Component]
+components description =
+    [Component LibraryKind Nothing (listedPackages libBuildInfo tree) | tree <- toList (condLibrary description)]
+        <> named LibraryKind libBuildInfo (condSubLibraries description)
+        <> named ForeignLibraryKind foreignLibBuildInfo (condForeignLibs description)
+        <> named ExecutableKind buildInfo (condExecutables description)
+        <> named TestSuiteKind testBuildInfo (condTestSuites description)
+        <> named BenchmarkKind benchmarkBuildInfo (condBenchmarks description)
+  where
+    named :: ComponentKind -> (stanza -> BuildInfo) -> [(UnqualComponentName, CondTree variable constraint stanza)] -> [Component]
+    named kind info stanzas = [Component kind (Just (Text.pack (unUnqualComponentName name))) (listedPackages info tree) | (name, tree) <- stanzas]
+
+-- | The packages that the @build-depends@ at the root of a component's tree lists, where Cabal-syntax puts the component's common stanzas, each once.
+listedPackages :: (stanza -> BuildInfo) -> CondTree variable constraint stanza -> [Text]
+listedPackages info tree = nub [Text.pack (unPackageName (depPkgName dependency)) | dependency <- targetBuildDepends (info (condTreeData tree))]

@@ -1,5 +1,6 @@
 active-repositories: hackage.haskell.org:merge
-constraints: any.OneTuple ==0.4.3,
+constraints: any.Cabal-syntax ==3.16.0.0,
+             any.OneTuple ==0.4.3,
              OneTuple +base-ge-4-15 +base-ge-4-16,
              any.QuickCheck ==2.19.0.0,
              QuickCheck -old-random +templatehaskell,
