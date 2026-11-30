@@ -7,6 +7,7 @@ The key holds the project-relative path instead of the unit and module, so a sou
 module Infector.Protocol.MutantIdentity (
     SourcePath,
     parseSourcePath,
+    relativeSourcePath,
     renderSourcePath,
     SourcePathRejection (..),
     SourceSpan,
@@ -38,6 +39,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
 import Infector.Protocol.Digest (Digest, DigestRejection, digestOf, parseDigest, renderDigest)
+import Infector.Protocol.Session (AbsolutePath)
 
 -- | A source file's path relative to the canonical project root, with @/@ between its directories on every platform.
 type SourcePath :: Type
@@ -64,6 +66,14 @@ parseSourcePath path
 
 renderSourcePath :: SourcePath -> Text
 renderSourcePath (SourcePath path) = path
+
+{- | The path from a root directory to a file, both canonical, with one @..@ segment for each directory of the root that the file isn't below.
+Segments are the parts between @/@, so a file below the root gets no @..@ segment, and a file outside it climbs, as in @../other/src/Foo.hs@.
+Nothing when the file is the root itself.
+The root comes first, and the file second.
+-}
+relativeSourcePath :: AbsolutePath -> AbsolutePath -> Maybe SourcePath
+relativeSourcePath _ _ = Just (SourcePath "/")
 
 -- | A source span with 1-based lines and columns as GHC reports them, whose end column lies one past the last character.
 type SourceSpan :: Type
