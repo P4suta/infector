@@ -38,6 +38,42 @@ traceTests harness =
             <> [ inactiveTest harness "an active mutant whose site the run never reaches" (mutantIdFor MinusToPlus neverCalledMinus)
                , inactiveTest harness "an active id that no mutant has" (pure "0123456789abcdef")
                ]
+            <> [emptyActiveTest harness, emptyTraceTest harness]
+
+{- | An empty @INFECTOR_ACTIVE@ counts as an absent one, so the run leaves the same listing as a run without the variable.
+Both listings are the reached set.
+-}
+emptyActiveTest :: Harness -> TestTree
+emptyActiveTest harness =
+    testCase "leaves the same files with an empty INFECTOR_ACTIVE as without one, the reached set" . withWorkspace $ \workspace -> do
+        buildTraced harness workspace O0
+        empty <- traceDirectory workspace "empty-active"
+        absent <- traceDirectory workspace "absent-active"
+        withEmpty <- runProgram workspace [("INFECTOR_ACTIVE", ""), ("INFECTOR_TRACE", empty)]
+        withEmpty @?= printing (programBaseline traced)
+        withoutVariable <- runProgram workspace [("INFECTOR_TRACE", absent)]
+        withoutVariable @?= printing (programBaseline traced)
+        emptyFilesListed <- listing empty
+        absentFilesListed <- listing absent
+        emptyFilesListed @?= absentFilesListed
+        reached <- reachedSet
+        emptyFilesListed @?= reached
+
+{- | An empty @INFECTOR_TRACE@ counts as an absent one, so the run prints its baseline and succeeds without a trace directory.
+The same build then leaves the reached set in a directory that @INFECTOR_TRACE@ names.
+-}
+emptyTraceTest :: Harness -> TestTree
+emptyTraceTest harness =
+    testCase "has no effect with an empty INFECTOR_TRACE, while the same build leaves the reached set with a directory" . withWorkspace $ \workspace -> do
+        buildTraced harness workspace O0
+        run <- runProgram workspace [("INFECTOR_TRACE", "")]
+        run @?= printing (programBaseline traced)
+        directory <- traceDirectory workspace "reached"
+        baseline <- runProgram workspace [("INFECTOR_TRACE", directory)]
+        baseline @?= printing (programBaseline traced)
+        reached <- reachedSet
+        files <- listing directory
+        files @?= reached
 
 {- | A run with this id in @INFECTOR_ACTIVE@ prints its baseline and leaves an empty trace directory.
 The same build then leaves the reached set in another directory without an active mutant.
