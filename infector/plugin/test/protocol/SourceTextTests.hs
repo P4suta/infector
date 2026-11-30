@@ -8,17 +8,22 @@ module SourceTextTests (sourceTextTests) where
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Kind (Type)
+import Data.Maybe (isJust, isNothing)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
+import Hedgehog (Gen, Property, cover, evalEither, forAll, property, (===))
+import Hedgehog.Gen qualified as Gen
+import Hedgehog.Range qualified as Range
 import Infector.Protocol.MutantIdentity (SourceSpan, sourceSpan)
 import Infector.Protocol.SourceText (sourceText, spanText)
-import SourcePositionModel (modelSpanText, modelText)
+import SourcePositionModel (modelSpanText, modelText, positionAfter, positions)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
+import Test.Tasty.Hedgehog (testProperty)
 
 sourceTextTests :: TestTree
-sourceTextTests = testGroup "spanText" [measuredTests, edgeTests]
+sourceTextTests = testGroup "spanText" [measuredTests, edgeTests, modelProperties]
 
 {- | The files of experiment 8, byte for byte, with spans whose positions GHC 9.14.1 reported for them.
 The experiment's findings give the start column of each @+@.
@@ -137,6 +142,74 @@ undecodableTest =
 
     expected :: [Maybe Text]
     expected = Just "aéb" : replicate 5 Nothing
+
+-- | Properties that compare 'spanText' with the model on generated files.
+modelProperties :: TestTree
+modelProperties =
+    testGroup
+        "model"
+        [ testProperty "gives back a text placed between two texts at the span that the model computes for it" placedTextComesBack
+        , testProperty "gives what the model gives for spans in and around a generated file, also where a position doesn't exist" agreesWithModel
+        ]
+
+{- | A text between two others comes back at the span from the position after the text before it to the position after itself.
+The file may start with a byte order mark, and any of the three texts may hold line feeds or be empty.
+-}
+placedTextComesBack :: Property
+placedTextComesBack = property $ do
+    before <- forAll genFileText
+    placed <- forAll genFileText
+    after <- forAll genFileText
+    marked <- forAll Gen.bool
+    let start@(startLine, startColumn) = positionAfter before
+        end@(endLine, endColumn) = positionAfter (before <> placed)
+        bytes = (if marked then ByteString.pack [0xEF, 0xBB, 0xBF] else "") <> encodeUtf8 (before <> placed <> after)
+    modelSpanText (before <> placed <> after) start end === Just placed
+    site <- evalEither (sourceSpan startLine startColumn endLine endColumn)
+    fmap (`spanText` site) (sourceText bytes) === Just (Just placed)
+
+{- | Each position of a span belongs to a code point or the end of the file, or it's any line and column up to one beyond the file.
+The second kind often lands inside a tab's expansion, beyond the end of a line, or beyond the file.
+-}
+agreesWithModel :: Property
+agreesWithModel = property $ do
+    text <- forAll genFileText
+    first <- forAll (genPosition text)
+    second <- forAll (genPosition text)
+    let (startLine, startColumn) = min first second
+        (endLine, endColumn) = max first second
+        modelled = modelSpanText text (startLine, startColumn) (endLine, endColumn)
+    cover 10 "both positions exist" (isJust modelled)
+    cover 10 "a position doesn't exist" (isNothing modelled)
+    site <- evalEither (sourceSpan startLine startColumn endLine endColumn)
+    fmap (`spanText` site) (sourceText (encodeUtf8 text)) === Just modelled
+
+{- | Text biased toward the characters whose columns GHC counts with care: tabs, line feeds, carriage returns, form feeds, vertical tabs, and characters outside ASCII and the Basic Multilingual Plane.
+It never holds a byte order mark.
+-}
+genFileText :: Gen Text
+genFileText = Gen.text (Range.linear 0 32) character
+  where
+    character :: Gen Char
+    character =
+        Gen.frequency
+            [ (10, Gen.alphaNum)
+            , (3, Gen.element [' ', '+', '(', ')'])
+            , (3, pure '\t')
+            , (2, pure '\n')
+            , (1, Gen.element ['\r', '\f', '\v'])
+            , (2, Gen.element ['é', 'あ', '✓', '𝑥', '𝄞', '😀'])
+            ]
+
+genPosition :: Text -> Gen (Int, Int)
+genPosition text =
+    Gen.choice
+        [ Gen.element existing
+        , (,) <$> Gen.int (Range.constant 1 (maximum (map fst existing) + 1)) <*> Gen.int (Range.constant 1 (maximum (map snd existing) + 1))
+        ]
+  where
+    existing :: [(Int, Int)]
+    existing = positions text
 
 tabs :: ByteString
 tabs =
