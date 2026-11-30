@@ -319,7 +319,7 @@ The plugin writes one JSON manifest per instrumented module next to the module's
 Experiment 3 showed that the interface path `ml_hi_file` is absolute and keeps the spelling of an absolute `--builddir`.
 A relative `--builddir` resolved from the project root, so the CLI canonicalizes manifest paths before it matches them.
 It writes each manifest atomically and orders every collection deterministically.
-A manifest records its schema number, the plugin version and build hash, the session fingerprint, the unit, the module, and the source path and its hash.
+A manifest records its schema number, the plugin identity that names its cache entry, the session fingerprint, the unit, the module, and the source path and its hash.
 It also records the module status, which is `instrumented`, `skipped`, or `internal-error`.
 
 The `mutants` collection gives each mutant's id, operator, and variant.
@@ -498,13 +498,30 @@ The CLI embeds the plugin sources and builds them with the user's GHC.
 It keeps one immutable cache entry per combination of infector version, embedded-source fingerprint, and compiler binary interface tag.
 The entries live under the user cache directory, `$XDG_CACHE_HOME/infector`, which defaults to `~/.cache/infector`.
 An advisory lock from the operating system serializes the construction of an entry.
-The plugin depends only on GHC boot packages, so the build needs no network.
+The plugin depends only on GHC boot packages, so the build needs no store entry and no package index.
+
+Experiment 3 showed that those dependencies alone don't keep cabal off the network.
+With the normal cabal directory, `--active-repositories=:none` and `--offline` built the plugin with the network blocked.
+With an empty `CABAL_DIR`, cabal first tried to download the root metadata of every configured secure repository.
+A configuration file without any `repository` stanza avoided that bootstrap, and the build then needed only GHC's global package database.
+Provisioning passes such a configuration file and an explicit build directory inside the cache entry.
 
 ```sh
-cabal --active-repositories=:none build --offline --with-compiler=<path to ghc>
+cabal --config-file=<configuration without repositories> \
+  --active-repositories=:none build --offline \
+  --with-compiler=<path to ghc> --builddir=<cache entry>/dist
 ```
 
-The in-place package database of that build is `<cache>/dist/packagedb/ghc-<version>`, and the CLI reads the plugin's unit id from the same build's `plan.json`.
+The in-place package database is `<builddir>/packagedb/ghc-<version>`, and the build produced both a shared and a static library by default.
+The CLI reads the plugin's unit id from the same build's `plan.json`, in the `install-plan` element whose `pkg-name` names the plugin, whose `style` is `local`, and whose `component-name` is `lib`.
+
+Experiment 3 also showed that every build of a plugin has the same unit id, `<name>-<version>-inplace`, whatever its flags or sources, so the unit id identifies nothing.
+Cabal didn't notice a plugin rebuilt in place and stayed at `Up to date`.
+GHC records the plugin's shared library as a file usage, yet only components that cabal rebuilt for other reasons picked up the new plugin.
+One build then mixes two instrumentations.
+For that reason the plugin's identity comes from the immutable cache entry, whose path carries the infector version and the embedded-source fingerprint.
+The compiler flags, the manifests, and the campaign key all use that identity.
+A different plugin means a different entry and a different `-package-db` path, so the flags change and cabal rebuilds, and infector never rebuilds an entry in place.
 
 ## Execution engine
 
