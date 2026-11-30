@@ -1,6 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 
-{- | Sessions that compile the plumbing fixtures with the plugin, the session files that they read, and the manifests that they must write.
+{- | Sessions that compile fixtures with the plugin, the session files that they read, and the manifests that they must write.
 Every expected manifest comes from 'encodeManifest' applied to facts that the test gathers without the plugin.
 -}
 module PluginSessions (
@@ -8,14 +8,17 @@ module PluginSessions (
     SessionFile (..),
     writeSession,
     writeSessionWithRoot,
+    writeSessionFile,
     sessionFileBytes,
     withPlugin,
     expectedManifest,
+    manifestOf,
     manifestSuffix,
     filesBelow,
     manifestsBelow,
     interfaceOf,
     assertOnlyManifest,
+    assertOnlyManifests,
 ) where
 
 import Data.ByteString (ByteString)
@@ -64,24 +67,28 @@ data SessionFile = SessionFile
 writeSession :: Workspace -> [FilePath] -> IO SessionFile
 writeSession workspace = writeSessionWithRoot workspace "."
 
-{- | Writes the session whose root is this directory below the plumbing fixtures and whose mutable files are these plumbing fixtures.
+-- | Writes the session whose root is this directory below the plumbing fixtures and whose mutable files are these plumbing fixtures.
+writeSessionWithRoot :: Workspace -> FilePath -> [FilePath] -> IO SessionFile
+writeSessionWithRoot workspace root mutable = writeSessionFile workspace (plumbing root) (map plumbing mutable)
+
+{- | Writes the session with this root directory and these mutable files, each named relative to the plugin package directory or absolutely.
 Every path in it comes from 'canonicalizePath', and the file lies in the workspace root under its content-addressed name.
 -}
-writeSessionWithRoot :: Workspace -> FilePath -> [FilePath] -> IO SessionFile
-writeSessionWithRoot workspace root mutable = do
-    bytes <- sessionFileBytesWithRoot root mutable
+writeSessionFile :: Workspace -> FilePath -> [FilePath] -> IO SessionFile
+writeSessionFile workspace root mutable = do
+    bytes <- sessionBytesOf root mutable
     let path = workspaceRoot workspace </> sessionFileName (sessionDigest bytes)
     ByteString.writeFile path bytes
     pure SessionFile{sessionPath = path, sessionBytes = bytes}
 
 -- | The bytes of the session file whose root is the plumbing fixture directory and whose mutable files are these plumbing fixtures.
 sessionFileBytes :: [FilePath] -> IO ByteString
-sessionFileBytes = sessionFileBytesWithRoot "."
+sessionFileBytes = sessionBytesOf (plumbing ".") . map plumbing
 
-sessionFileBytesWithRoot :: FilePath -> [FilePath] -> IO ByteString
-sessionFileBytesWithRoot root mutable = do
-    canonicalRoot <- canonical (plumbing root)
-    files <- traverse (canonical . plumbing) mutable
+sessionBytesOf :: FilePath -> [FilePath] -> IO ByteString
+sessionBytesOf root mutable = do
+    canonicalRoot <- canonical root
+    files <- traverse canonical mutable
     either (\rejection -> assertFailure ("the constructor rejects the session of a test: " <> show rejection)) (pure . encodeSession) (session canonicalRoot (Set.fromList files))
 
 canonical :: FilePath -> IO AbsolutePath
@@ -101,12 +108,17 @@ withPlugin workspace optimisation options targets =
         , requestTargets = targets
         }
 
-{- | The manifest of an instrumented module without candidates, for the module with this name, this plumbing fixture as its source file, and this source path relative to the session root.
-It carries the plugin's identity, the digest of the session file's bytes, the workspace's unit id, and the digest of the source file's bytes.
--}
+-- | The manifest of an instrumented module without candidates, for the module with this name, this plumbing fixture as its source file, and this source path relative to the session root.
 expectedManifest :: Workspace -> SessionFile -> Text -> FilePath -> Text -> IO ByteString
 expectedManifest workspace written moduleName fixture relativePath = do
     source <- ByteString.readFile (plumbing fixture)
+    manifestOf workspace written moduleName source relativePath (Instrumented Instrumentation{instrumentationMutants = [], instrumentationRejected = [], instrumentationSkippedRegions = []})
+
+{- | The manifest with this outcome for the module with this name, whose source file holds these bytes and has this source path relative to the session root.
+It carries the plugin's identity, the digest of the session file's bytes, the workspace's unit id, and the digest of the source bytes.
+-}
+manifestOf :: Workspace -> SessionFile -> Text -> ByteString -> Text -> ModuleOutcome -> IO ByteString
+manifestOf workspace written moduleName source relativePath outcome = do
     path <- either (\rejection -> assertFailure ("the test expects a rejected source path: " <> show rejection)) pure (parseSourcePath relativePath)
     pure . encodeManifest $
         Manifest
@@ -115,7 +127,7 @@ expectedManifest workspace written moduleName fixture relativePath = do
             , manifestUnit = Text.pack (workspaceUnitId workspace)
             , manifestModule = moduleName
             , manifestSource = SourceFile{sourceFilePath = path, sourceFileHash = digestOf source}
-            , manifestOutcome = Instrumented Instrumentation{instrumentationMutants = [], instrumentationRejected = [], instrumentationSkippedRegions = []}
+            , manifestOutcome = outcome
             }
 
 -- | What the plugin appends to a module's interface path to name its manifest.
@@ -149,9 +161,15 @@ interfaceOf result name = case [compiledInterface compiled | compiled <- resultM
 
 -- | Expects that the output directory holds one manifest, the one beside the interface of the module with this name, and that it holds exactly these bytes.
 assertOnlyManifest :: Workspace -> CompileResult -> String -> ByteString -> Assertion
-assertOnlyManifest workspace result moduleName expected = do
-    interface <- interfaceOf result moduleName
+assertOnlyManifest workspace result moduleName expected = assertOnlyManifests workspace result [(moduleName, expected)]
+
+{- | Expects that the output directory holds exactly the manifests beside the interfaces of the modules with these names.
+Each of them must hold the bytes given with its module's name.
+-}
+assertOnlyManifests :: Workspace -> CompileResult -> [(String, ByteString)] -> Assertion
+assertOnlyManifests workspace result expected = do
+    paths <- traverse (\(moduleName, bytes) -> (\interface -> (interface <> manifestSuffix, bytes)) <$> interfaceOf result moduleName) expected
     manifests <- manifestsBelow (workspaceOutput workspace)
-    manifests @?= [interface <> manifestSuffix]
-    written <- ByteString.readFile (interface <> manifestSuffix)
-    written @?= expected
+    manifests @?= sort (map fst paths)
+    written <- traverse (ByteString.readFile . fst) paths
+    written @?= map snd paths
