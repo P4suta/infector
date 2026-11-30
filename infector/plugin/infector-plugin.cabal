@@ -21,9 +21,11 @@ library protocol
   exposed-modules:
     Infector.Protocol.Digest
     Infector.Protocol.MutantIdentity
+    Infector.Protocol.Session
 
   build-depends:
     bytestring ^>=0.12.2,
+    containers ^>=0.8,
     text ^>=2.1,
 
 test-suite infector-plugin-test
