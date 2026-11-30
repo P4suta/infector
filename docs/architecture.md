@@ -1051,6 +1051,9 @@ Their fixture programs live under `infector/plugin/fixtures/switch`, and each pr
 Baseline tests build each program without the plugin and check its printed lines and the text at each span that a test names.
 The traversal tests expect one mutant per traversal form in exact manifest bytes, with its declaration path, and an activation that changes that form's line alone.
 An alternative of a `\case` counts among those forms.
+Two further sites of the forms program live in modules of their own, so the spans of the other sites stay.
+One sits in a local function that `MonoLocalBinds` leaves without generalisation, and the other is the operator of a right section of `-` under `LexicalNegation`.
+Each has its manifest entry and its activation at `-O0` and `-O1`.
 The activation tests run every site at `-O0` and `-O1`.
 The sites include a function that another module inlines at `-O1`, a function with a `Num` constraint used at `Int` and at `Double`, both variants, and two sites in one function.
 An unknown id and an empty `INFECTOR_ACTIVE` change nothing.
@@ -1059,11 +1062,15 @@ The rejection tests expect the exact entries of `span-text-mismatch`, `section-m
 Two of those entries come from `LINE` pragmas that name the module's own file by another spelling, one beyond the file's end and one on other text.
 Unary negation, a module's own operator named `+`, and a module outside the mutable set yield no candidate.
 A plus sign in an instance method, a pattern binding, a list element, or a statement of a `do` block appears nowhere in the manifest and never switches.
+The same holds for a plus sign in a pattern guard, in a `let` guard, and in the `where` clause of a pattern synonym's builder.
 A helper plugin removes or changes a copy of a fixture's source file after GHC hashed it, and the module then compiles unchanged with an `internal-error` manifest.
 A copy with a comment that isn't UTF-8 gives the same result without the helper.
+A module in which a `LINE` pragma puts a plus sign at line 0 after the plugin switched another one gives it as well.
+That test expects the plugin to drop every switch of the module.
 The behaviour tests of the rejections, the non-candidates, the uncovered forms, and the absorbed failures run at `-O0` and `-O1`.
 Every test that expects nothing to change also expects a change in the same session, so a plugin that switches nothing fails it.
 The tests pin none of the three limits that the scope section names.
+A temporary edit broke the target branch of each test that passed on its first run, and the test then failed.
 
 The compile suite runs GHC in-process through the `ghc` library and registers `Infector.Plugin.plugin` as a static plugin.
 Besides `ghc-api`, the compile suite is thus the one component that lists the `ghc` library as a direct dependency.
