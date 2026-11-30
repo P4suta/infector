@@ -1,0 +1,12 @@
+pre-commit:
+  jobs:
+    - name: staged files
+      run: mise run check:staged {staged_files}
+
+pre-push:
+  piped: true
+  jobs:
+    - name: fast gate
+      run: mise run check
+    - name: end-to-end
+      run: mise run e2e
