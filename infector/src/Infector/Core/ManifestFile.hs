@@ -226,7 +226,9 @@ declarationPath = arrayOf string >=> maybe (Left (ValueFault [] EmptyDeclaration
 type MemberFault :: Type
 data MemberFault = MemberFault (NonEmpty MemberStep) MemberDefect
 
--- | The value at fault at the end of this path from the value read, which is empty when that value itself is at fault, and what's wrong with it.
+{- | The value at fault at the end of this path from the value read, and what's wrong with it.
+The path is empty when the value read is itself at fault.
+-}
 type ValueFault :: Type
 data ValueFault = ValueFault [MemberStep] MemberDefect
 
