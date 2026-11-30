@@ -27,6 +27,7 @@ import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import Data.Foldable (toList)
 import Data.Kind (Type)
+import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Infector.Core.ManifestFile (JsonType (ArrayType, ObjectType, StringType), MemberStep (ArrayElement, MemberKey))
@@ -55,7 +56,7 @@ decodeBuildPlan bytes = do
     first planFailure (objectOf topLevel value) *> Left (UnknownComponentName [] "")
   where
     topLevel :: Object -> Either PlanFault ()
-    topLevel members = member "compiler-id" string members *> member "install-plan" (arrayOf (objectOf (const (Right ())))) members *> Right ()
+    topLevel members = member "compiler-id" string members *> member "install-plan" (arrayOf (objectOf unitHeader)) members *> Right ()
 
 -- | What a build plan says: the id of the compiler, such as @ghc-9.14.1@, and the units of the install plan in the order of the file.
 type BuildPlan :: Type
@@ -179,6 +180,27 @@ It gives nothing when no local unit's @dist-dir@ is such a prefix, also for a un
 -}
 owningUnit :: BuildPlan -> FilePath -> Maybe UnitId
 owningUnit _ _ = Just (UnitId "")
+
+-- | The members of a unit apart from its components, as a unit that still needs its components.
+unitHeader :: Object -> Either PlanFault ([PlanComponent] -> PlanUnit)
+unitHeader members =
+    PlanUnit
+        <$> member "id" (fmap UnitId . string) members
+        <*> member "pkg-name" string members
+        <*> optionalMember "type" string members
+        <*> optionalMember "style" string members
+        <*> optionalMember "pkg-src" (objectOf packageSource) members
+        <*> optionalMember "dist-dir" (fmap Text.unpack . string) members
+
+packageSource :: Object -> Either PlanFault PackageSource
+packageSource members = do
+    sourceType <- member "type" string members
+    if sourceType == "local"
+        then LocalPackageSource . withoutFinalDot <$> member "path" string members
+        else Right (OtherPackageSource sourceType)
+  where
+    withoutFinalDot :: Text -> FilePath
+    withoutFinalDot path = Text.unpack (fromMaybe path (Text.stripSuffix "/." path))
 
 -- | A defect of a plan at the end of this path from the value read, which is empty when the value read is itself at fault.
 type PlanFault :: Type
