@@ -9,6 +9,16 @@ common language
   default-language: GHC2021
   build-depends: base ^>=4.22
 
+library
+  import: language
+  hs-source-dirs: src
+  exposed-modules: Infector.Core.ManifestFile
+  build-depends:
+    bytestring ^>=0.12.2,
+    infector:protocol,
+    scientific ^>=0.3.10,
+    text ^>=2.1,
+
 library protocol
   import: language
   hs-source-dirs: plugin/protocol
