@@ -206,9 +206,9 @@ workflowSecurity =
         , gateRepairInvocations = Nothing
         }
 
--- | The directories of test inputs, such as deliberately defective files and whole fixture projects, relative to the repository root, whose files the staged command exempts and the format command never rewrites.
+-- | The directories of test inputs, such as deliberately defective files, whole fixture projects, and contract files, relative to the repository root, whose files the staged command exempts and the format command never rewrites.
 fixtureRoots :: [FilePath]
-fixtureRoots = ["policy/fixtures", "infector/fixtures"]
+fixtureRoots = ["policy/fixtures", "infector/fixtures", "infector/plugin/fixtures"]
 
 -- | Whether a path relative to the repository root lies at or below a fixture root.
 belowFixtureRoot :: FilePath -> Bool
