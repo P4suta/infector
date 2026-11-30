@@ -28,6 +28,7 @@ import Data.ByteString (ByteString)
 import Data.Kind (Type)
 import Data.Set (Set)
 import Data.Text (Text)
+import Data.Text qualified as Text
 import Infector.Protocol.Digest (Digest, digestOf)
 
 -- | A path that starts with @/@, where the command-line tool and the plugin put canonical real paths.
@@ -37,10 +38,12 @@ newtype AbsolutePath = AbsolutePath Text
 
 -- | Accepts a text that starts with @/@.
 parseAbsolutePath :: Text -> Maybe AbsolutePath
-parseAbsolutePath _ = Just (AbsolutePath "")
+parseAbsolutePath path
+    | "/" `Text.isPrefixOf` path = Just (AbsolutePath path)
+    | otherwise = Nothing
 
 renderAbsolutePath :: AbsolutePath -> Text
-renderAbsolutePath _ = ""
+renderAbsolutePath (AbsolutePath path) = path
 
 -- | What a session file says.
 type Session :: Type
