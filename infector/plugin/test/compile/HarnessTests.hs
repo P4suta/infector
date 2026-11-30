@@ -3,9 +3,10 @@ They pass whatever the plugin does, so a failure here means that no other result
 -}
 module HarnessTests (harnessTests) where
 
-import Control.Monad.IO.Class (liftIO)
+import Control.Monad.IO.Class (MonadIO, liftIO)
+import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import Data.List (isInfixOf)
-import GHC.Driver.Plugins (Plugin (driverPlugin, typeCheckResultAction), defaultPlugin)
+import GHC.Driver.Plugins (Plugin (driverPlugin, parsedResultAction, typeCheckResultAction), defaultPlugin)
 import GHC.Utils.Panic (GhcException (CmdLineError, ProgramError), throwGhcExceptionIO)
 import Harness.Session (
     CompileRequest (CompileRequest, requestOptimisation, requestOutput, requestOutputDirectory, requestPlugin, requestTargets, requestUnitId),
@@ -15,7 +16,7 @@ import Harness.Session (
     MessageKind (ErrorMessage),
     Optimisation (O0),
     Output (Executable, NoLink),
-    PluginUse (WithPlugin, WithoutPlugin),
+    PluginUse (WithHelper, WithPlugin, WithoutPlugin),
     compile,
  )
 import Harness.Workspace (Workspace (workspaceOutput, workspaceRoot, workspaceUnitId), runExecutable, withWorkspace)
@@ -30,7 +31,7 @@ harnessTests harness =
     testGroup
         "harness"
         ( [smokeTest harness optimisation | optimisation <- [minBound .. maxBound]]
-            <> [canaryTest harness, typecheckProbeTest harness, driverProbeTest harness]
+            <> [canaryTest harness, typecheckProbeTest harness, driverProbeTest harness, helperOrderTest harness]
         )
 
 smokeTest :: Harness -> Optimisation -> TestTree
@@ -93,6 +94,42 @@ driverProbeTest harness =
         diagnostics <- probe harness defaultPlugin{driverPlugin = \options _ -> throwGhcExceptionIO (CmdLineError (received options))}
         [(diagnosticKind diagnostic, diagnosticLocation diagnostic) | diagnostic <- diagnostics, received probeOptions `isInfixOf` diagnosticText diagnostic]
             @?= [(ErrorMessage, Nothing)]
+
+-- | Proves that a session with a helper plugin runs the helper's action of each phase first, and that the helper receives no options.
+helperOrderTest :: Harness -> TestTree
+helperOrderTest harness =
+    testCase "runs a helper plugin's action of each phase before the plugin's, and gives the options to the plugin alone" . withWorkspace $ \workspace -> do
+        events <- newIORef []
+        result <-
+            compile
+                harness
+                CompileRequest
+                    { requestOptimisation = O0
+                    , requestPlugin = WithHelper (recording events "helper") (recording events "plugin") probeOptions
+                    , requestOutput = NoLink
+                    , requestOutputDirectory = workspaceOutput workspace
+                    , requestUnitId = workspaceUnitId workspace
+                    , requestTargets = ["fixtures/harness/smoke/Main.hs"]
+                    }
+        assertCompiled result
+        recorded <- readIORef events
+        reverse recorded
+            @?= [ "helper parsed with []"
+                , "plugin parsed with " <> show probeOptions
+                , "helper type-checked with []"
+                , "plugin type-checked with " <> show probeOptions
+                ]
+
+-- | A plugin that records, under this name, each module it parses and type-checks together with the options it receives.
+recording :: IORef [String] -> String -> Plugin
+recording events name =
+    defaultPlugin
+        { parsedResultAction = \options _ parsed -> parsed <$ record ("parsed with " <> show options)
+        , typeCheckResultAction = \options _ env -> env <$ record ("type-checked with " <> show options)
+        }
+  where
+    record :: (MonadIO m) => String -> m ()
+    record event = liftIO (atomicModifyIORef' events (\earlier -> ((name <> " " <> event) : earlier, ())))
 
 -- | Compiles the smoke fixture without linking, with the probe as the static plugin, and returns the messages of the failure that the probe causes.
 probe :: Harness -> Plugin -> IO [Diagnostic]

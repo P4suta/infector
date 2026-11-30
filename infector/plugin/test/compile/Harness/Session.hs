@@ -86,6 +86,10 @@ data PluginUse
     = WithoutPlugin
     | -- | The plugin, registered as GHC's only static plugin, with these options.
       WithPlugin Plugin [String]
+    | {- | A helper plugin without options, and then the plugin with these options, registered as GHC's static plugins in that order.
+      GHC runs the helper's action of each phase before the plugin's.
+      -}
+      WithHelper Plugin Plugin [String]
 
 type CompileRequest :: Type
 data CompileRequest = CompileRequest
@@ -162,16 +166,23 @@ compile harness request = withMVar (harnessLock harness) $ \() -> do
         unless (null leftovers && isEmptyMessages warnings) $
             liftIO (throwIO (UnusableFlags (map unLoc leftovers) (renderWithContext defaultSDocContext (ppr warnings))))
         void (setSessionDynFlags flags)
-        case requestPlugin request of
-            WithoutPlugin -> pure ()
-            WithPlugin plugin options ->
-                modifySession $ \env -> env{hsc_plugins = (hsc_plugins env){staticPlugins = [StaticPlugin (PluginWithArgs plugin options) False]}}
+        modifySession $ \env -> env{hsc_plugins = (hsc_plugins env){staticPlugins = staticPluginsOf (requestPlugin request)}}
         setTargets =<< traverse (\path -> guessTarget path Nothing Nothing) (requestTargets request)
         loaded <- try @_ @GhcException (load LoadAllTargets)
         graph <- getModuleGraph
         pure (loaded, map compiledModule (mgModSummaries graph))
     diagnostics <- reverse <$> readIORef captured
     pure CompileResult{resultOutcome = outcomeOf loaded diagnostics, resultModules = modules}
+
+-- | GHC's static plugins for a session, in the order in which GHC runs their actions.
+staticPluginsOf :: PluginUse -> [StaticPlugin]
+staticPluginsOf use =
+    [ StaticPlugin argued False
+    | argued <- case use of
+        WithoutPlugin -> []
+        WithPlugin plugin options -> [PluginWithArgs plugin options]
+        WithHelper helper plugin options -> [PluginWithArgs helper [], PluginWithArgs plugin options]
+    ]
 
 sessionFlags :: CompileRequest -> [String]
 sessionFlags request =
