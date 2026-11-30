@@ -481,7 +481,7 @@ In experiment 6, a user build loaded the three libraries through `-package-db`, 
 On macOS, GHC loaded the shared libraries of the internal libraries by their absolute paths in that experiment.
 
 The build fingerprint is a 64-bit digest, the first eight bytes of an MD5 digest like a mutant id.
-Its input covers the package description file and every Haskell source file under the source directories of the package's libraries, whether a stanza lists the file or not.
+Its input covers the package description file and every file with the extension `.hs` below the directories `src`, `protocol`, and `ghc-api`, whether a stanza lists the file or not.
 The input holds two netstrings per file: the file's path relative to the package directory, and then the file's exact bytes.
 The files appear in ascending order of those paths.
 A pure function in `protocol` computes the digest from the list of paths and contents, and the splice only finds and reads the files.
