@@ -100,7 +100,7 @@ data Outcome
       Completed ExitCode Output
     deriving stock (Eq, Show)
 
--- | A tool's report, kept verbatim.
+-- | The output of each failing tool, kept verbatim and prefixed with the checked file when the tool leaves the path out.
 type Diagnostic :: Type
 newtype Diagnostic = Diagnostic {diagnosticText :: Text}
     deriving stock (Eq, Show)
