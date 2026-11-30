@@ -9,7 +9,7 @@ module TraceTests (traceTests) where
 import Control.Monad (void)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
-import Data.List (sort)
+import Data.List (isInfixOf, sort)
 import Harness.Session (Harness, Optimisation (O0))
 import Harness.Workspace (Workspace (workspaceRoot), withWorkspace)
 import SwitchBuilds (buildInstrumented, printing, runProgram)
@@ -26,9 +26,10 @@ import SwitchPrograms (
     tracedTaken,
  )
 import System.Directory (createDirectory, listDirectory)
+import System.Exit (ExitCode (ExitSuccess))
 import System.FilePath ((</>))
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (testCase, (@?=))
+import Test.Tasty.HUnit (assertBool, testCase, (@?=))
 
 traceTests :: Harness -> TestTree
 traceTests harness =
@@ -38,7 +39,19 @@ traceTests harness =
             <> [ inactiveTest harness "an active mutant whose site the run never reaches" (mutantIdFor MinusToPlus neverCalledMinus)
                , inactiveTest harness "an active id that no mutant has" (pure "0123456789abcdef")
                ]
-            <> [emptyActiveTest harness, emptyTraceTest harness]
+            <> [emptyActiveTest harness, emptyTraceTest harness, missingDirectoryTest harness]
+
+{- | A guard that can't create its file raises, so a run whose trace directory doesn't exist fails and names the directory on standard error.
+The test doesn't pin the exception's wording beyond the path.
+-}
+missingDirectoryTest :: Harness -> TestTree
+missingDirectoryTest harness =
+    testCase "fails the run and names the path when the trace directory doesn't exist" . withWorkspace $ \workspace -> do
+        buildTraced harness workspace O0
+        let missing = workspaceRoot workspace </> "missing"
+        (code, _, errors) <- runProgram workspace [("INFECTOR_TRACE", missing)]
+        assertBool ("expected the run to fail, but it exited with " <> show code) (code /= ExitSuccess)
+        assertBool ("expected standard error to name " <> missing <> ", but it holds: " <> errors) (missing `isInfixOf` errors)
 
 {- | An empty @INFECTOR_ACTIVE@ counts as an absent one, so the run leaves the same listing as a run without the variable.
 Both listings are the reached set.
