@@ -4,6 +4,8 @@
 module ManifestTests (manifestTests) where
 
 import ContractFiles (readContractFile)
+import Data.Aeson (Key, Object, Value, eitherDecodeStrict, withObject, (.:), (.:?))
+import Data.Aeson.Types (Parser, parseEither)
 import Data.ByteString (ByteString)
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -28,7 +30,7 @@ import Infector.Protocol.Manifest (
         manifestStatusDetail,
         manifestUnit
     ),
-    ModuleStatus (Instrumented),
+    ModuleStatus (Instrumented, InternalError, Skipped),
     MutantRecord (
         MutantRecord,
         mutantBinding,
@@ -51,8 +53,15 @@ import Infector.Protocol.Manifest (
         candidateSpan,
         candidateVariant
     ),
-    RejectionReason (CoreLint, LiteralWitnessUnrecognised),
-    SkipReason (SpliceOutput),
+    RejectionReason (
+        CoreLint,
+        DesugarDiagnostic,
+        LiteralWitnessUnrecognised,
+        NoBindingId,
+        ReplacementNotInScope,
+        TypeMismatch
+    ),
+    SkipReason (ArrowNotation, GeneratedCode, SpliceOutput, StaticForm, TemplateQuote),
     SkippedRegion (SkippedRegion, regionReason, regionSpan),
     SourceFile (SourceFile, sourceFileHash, sourceFilePath),
     Statistics (Statistics, statisticsAccepted, statisticsCandidates, statisticsRejected),
@@ -73,7 +82,170 @@ manifestTests =
             manifest <- representativeManifest
             encodeManifest manifest @?= expected
         , escapingTests
+        , statusTests
+        , orderingTests
         ]
+
+statusTests :: TestTree
+statusTests =
+    testGroup
+        "status"
+        [ testCase "encodes a module without candidates with empty arrays" $ do
+            manifest <- emptyModule
+            encodeManifest manifest @?= emptyModuleJson "layout-0.1.0.0-inplace" instrumentedLines
+        , testCase "encodes skipped without a detail" $ do
+            manifest <- emptyModule
+            encodeManifest manifest{manifestStatus = Skipped}
+                @?= emptyModuleJson "layout-0.1.0.0-inplace" ["  \"status\": \"skipped\","]
+        , testCase "encodes skipped with its detail right after the status" $ do
+            manifest <- emptyModule
+            encodeManifest manifest{manifestStatus = Skipped, manifestStatusDetail = Just "an hs-boot file"}
+                @?= emptyModuleJson "layout-0.1.0.0-inplace" ["  \"status\": \"skipped\",", "  \"detail\": \"an hs-boot file\","]
+        , testCase "encodes internal-error with its escaped detail right after the status" $ do
+            manifest <- emptyModule
+            encodeManifest manifest{manifestStatus = InternalError, manifestStatusDetail = Just "exception: \"boom\"\n"}
+                @?= emptyModuleJson "layout-0.1.0.0-inplace" ["  \"status\": \"internal-error\",", "  \"detail\": \"exception: \\\"boom\\\"\\n\","]
+        ]
+
+orderingTests :: TestTree
+orderingTests =
+    testGroup
+        "ordering"
+        [ testCase "orders mutants by start line and column, operator, variant, end line and column, original, and replacement" $ do
+            mutants <-
+                traverse
+                    mutantAt
+                    [ ((9, 1, 9, 2), "arithmetic-operator", "plus-to-minus", "+", "-")
+                    , ((10, 2, 10, 3), "arithmetic-operator", "minus-to-plus", "-", "+")
+                    , ((7, 3, 7, 10), "operand-selection", "right-operand", "a `f` b", "b")
+                    , ((3, 5, 3, 12), "condition-negation", "", "n > 0", "not (n > 0)")
+                    , ((3, 7, 3, 8), "comparison-negation", "greater-to-less-equal", ">", "<=")
+                    , ((1, 20, 1, 21), "integer-literal", "zero-to-one", "0", "1")
+                    , ((3, 5, 3, 18), "condition-negation", "", "n > 0 && ok", "not (n > 0 && ok)")
+                    , ((7, 3, 7, 10), "operand-selection", "left-operand", "a `f` b", "a")
+                    , ((3, 7, 3, 8), "comparison-boundary", "greater-to-greater-equal", ">", ">=")
+                    ]
+            manifest <- emptyModule
+            mutantOrder (encodeManifest manifest{manifestMutants = mutants})
+                @?= Right
+                    [ (1, 20, "integer-literal", "zero-to-one", 1, 21)
+                    , (3, 5, "condition-negation", "", 3, 12)
+                    , (3, 5, "condition-negation", "", 3, 18)
+                    , (3, 7, "comparison-boundary", "greater-to-greater-equal", 3, 8)
+                    , (3, 7, "comparison-negation", "greater-to-less-equal", 3, 8)
+                    , (7, 3, "operand-selection", "left-operand", 7, 10)
+                    , (7, 3, "operand-selection", "right-operand", 7, 10)
+                    , (9, 1, "arithmetic-operator", "plus-to-minus", 9, 2)
+                    , (10, 2, "arithmetic-operator", "minus-to-plus", 10, 3)
+                    ]
+        , testCase "orders rejected candidates like mutants, then an absent replacement first, then the reason code" $ do
+            rejected <-
+                traverse
+                    candidateAt
+                    [ ((4, 2, 4, 4), "boolean-connective", "and-to-or", "&&", Just "||", ReplacementNotInScope)
+                    , ((11, 1, 11, 2), "arithmetic-operator", "plus-to-minus", "+", Just "-", TypeMismatch)
+                    , ((4, 2, 4, 4), "boolean-connective", "and-to-or", "&&", Nothing, NoBindingId)
+                    , ((2, 8, 2, 9), "arithmetic-operator", "plus-to-minus", "+", Just "-", DesugarDiagnostic)
+                    , ((4, 2, 4, 4), "boolean-connective", "and-to-or", "&&", Just "||", CoreLint)
+                    ]
+            manifest <- emptyModule
+            rejectedOrder (encodeManifest manifest{manifestRejected = rejected})
+                @?= Right
+                    [ (2, 8, "arithmetic-operator", Just "-", "desugar-diagnostic")
+                    , (4, 2, "boolean-connective", Nothing, "no-binding-id")
+                    , (4, 2, "boolean-connective", Just "||", "core-lint")
+                    , (4, 2, "boolean-connective", Just "||", "replacement-not-in-scope")
+                    , (11, 1, "arithmetic-operator", Just "-", "type-mismatch")
+                    ]
+        , testCase "orders skipped regions by start line and column, end line and column, and reason code" $ do
+            skipped <-
+                traverse
+                    regionAt
+                    [ ((12, 1, 14, 2), SpliceOutput)
+                    , ((3, 1, 5, 4), TemplateQuote)
+                    , ((3, 1, 3, 9), StaticForm)
+                    , ((3, 1, 3, 9), ArrowNotation)
+                    , ((3, 1, 3, 9), GeneratedCode)
+                    ]
+            manifest <- emptyModule
+            regionOrder (encodeManifest manifest{manifestSkippedRegions = skipped})
+                @?= Right
+                    [ (3, 1, 3, 9, "arrow")
+                    , (3, 1, 3, 9, "generated")
+                    , (3, 1, 3, 9, "static")
+                    , (3, 1, 5, 4, "quote")
+                    , (12, 1, 14, 2, "splice")
+                    ]
+        ]
+
+-- | A mutant at a span with a given operator, variant, original text, and replacement text.
+mutantAt :: ((Int, Int, Int, Int), Text, Text, Text, Text) -> IO MutantRecord
+mutantAt (siteBounds, operatorText, variant, original, replacement) = do
+    operator <- valid (parseOperatorId operatorText)
+    siteSpan <- spanOf siteBounds
+    pure
+        MutantRecord
+            { mutantOperator = operator
+            , mutantVariant = variant
+            , mutantSpan = siteSpan
+            , mutantOriginal = original
+            , mutantReplacement = replacement
+            , mutantBinding = "layout"
+            , mutantDeclarationPath = ["layout"]
+            , mutantOccurrences = 1
+            }
+
+-- | A rejected candidate with an empty detail.
+candidateAt :: ((Int, Int, Int, Int), Text, Text, Text, Maybe Text, RejectionReason) -> IO RejectedCandidate
+candidateAt (siteBounds, operatorText, variant, original, replacement, reason) = do
+    operator <- valid (parseOperatorId operatorText)
+    siteSpan <- spanOf siteBounds
+    pure
+        RejectedCandidate
+            { candidateOperator = operator
+            , candidateVariant = variant
+            , candidateSpan = siteSpan
+            , candidateOriginal = original
+            , candidateReplacement = replacement
+            , candidateReason = reason
+            , candidateDetail = ""
+            }
+
+regionAt :: ((Int, Int, Int, Int), SkipReason) -> IO SkippedRegion
+regionAt (regionBounds, reason) = do
+    region <- spanOf regionBounds
+    pure SkippedRegion{regionSpan = region, regionReason = reason}
+
+-- | The start, operator, variant, and end of each encoded mutant in order, read with aeson.
+mutantOrder :: ByteString -> Either String [(Int, Int, Text, Text, Int, Int)]
+mutantOrder = collection "mutants" $ \mutant -> do
+    (startLine, startColumn, endLine, endColumn) <- mutant .: "span" >>= spanBounds
+    (startLine,startColumn,,,endLine,endColumn) <$> mutant .: "operator" <*> mutant .: "variant"
+
+-- | The start, operator, replacement, and reason of each encoded rejected candidate in order, read with aeson.
+rejectedOrder :: ByteString -> Either String [(Int, Int, Text, Maybe Text, Text)]
+rejectedOrder = collection "rejected" $ \candidate -> do
+    (startLine, startColumn, _, _) <- candidate .: "span" >>= spanBounds
+    (startLine,startColumn,,,) <$> candidate .: "operator" <*> candidate .:? "replacement" <*> candidate .: "reason"
+
+-- | The span and reason of each encoded skipped region in order, read with aeson.
+regionOrder :: ByteString -> Either String [(Int, Int, Int, Int, Text)]
+regionOrder = collection "skipped-regions" $ \region -> do
+    (startLine, startColumn, endLine, endColumn) <- region .: "span" >>= spanBounds
+    (startLine,startColumn,endLine,endColumn,) <$> region .: "reason"
+
+collection :: Key -> (Object -> Parser a) -> ByteString -> Either String [a]
+collection key member bytes = do
+    value <- eitherDecodeStrict bytes
+    parseEither (withObject "manifest" (\manifest -> manifest .: key >>= traverse (withObject "member" member))) value
+
+spanBounds :: Value -> Parser (Int, Int, Int, Int)
+spanBounds = withObject "span" $ \spanObject ->
+    (,,,)
+        <$> spanObject .: "start-line"
+        <*> spanObject .: "start-column"
+        <*> spanObject .: "end-line"
+        <*> spanObject .: "end-column"
 
 escapingTests :: TestTree
 escapingTests =
