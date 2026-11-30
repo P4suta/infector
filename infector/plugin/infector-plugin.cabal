@@ -18,7 +18,10 @@ library
 library protocol
   import: language
   hs-source-dirs: protocol
-  exposed-modules: Infector.Protocol.Digest
+  exposed-modules:
+    Infector.Protocol.Digest
+    Infector.Protocol.MutantIdentity
+
   build-depends:
     bytestring ^>=0.12.2,
     text ^>=2.1,
