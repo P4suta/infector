@@ -47,8 +47,8 @@ readAndDecidedTests =
                 @?= Right (MutableSources (Set.singleton "src/Uses.hs") (Set.singleton (LeftOutModule PublicLibrary "Str" Signature)))
         ]
 
-{- | The decision on an existing main file by the suffix of its @main-is@, compared case-sensitively.
-Whether a candidate exists comes first, so every main file here has an existing candidate in @app@.
+{- | The decision on a main file: whether a candidate exists comes first, and then the suffix of its @main-is@ decides, compared case-sensitively.
+The tables give each main file one existing candidate in @app@.
 -}
 mainFileSuffixTests :: TestTree
 mainFileSuffixTests =
