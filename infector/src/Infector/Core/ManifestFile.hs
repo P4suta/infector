@@ -13,19 +13,29 @@ module Infector.Core.ManifestFile (
 ) where
 
 import Control.Monad ((>=>))
-import Data.Aeson (Object, Value (Array, Number, Object, String), eitherDecodeStrict)
-import Data.Aeson.Key qualified as Key
+import Data.Aeson (Object, Value (Number, Object), eitherDecodeStrict)
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
-import Data.Foldable (toList)
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)), nonEmpty)
 import Data.Scientific (Scientific, toBoundedInteger)
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Infector.Core.JsonMembers (JsonType (ArrayType, IntegerType, ObjectType, StringType), MemberStep (ArrayElement, MemberKey))
+import Infector.Core.JsonMembers (
+    Defect (AbsentMember, FormatDefect, WrongType),
+    Fault (Fault),
+    JsonType (ArrayType, IntegerType, ObjectType, StringType),
+    MemberStep (ArrayElement, MemberKey),
+    arrayOf,
+    formatFault,
+    member,
+    memberValue,
+    objectOf,
+    optionalMember,
+    string,
+ )
 import Infector.Protocol.Digest (DigestRejection, parseDigest)
 import Infector.Protocol.Manifest (
     Instrumentation (Instrumentation),
@@ -126,16 +136,16 @@ manifestSchema = 1
 manifestHeader :: Object -> Either MemberFault (ModuleOutcome -> Manifest)
 manifestHeader members =
     Manifest
-        <$> member "plugin" (objectOf pluginIdentity) members
-        <*> member "session" (digestWith parseSessionDigest) members
-        <*> member "unit" string members
-        <*> member "module" string members
-        <*> member "source" (objectOf sourceFile) members
+        <$> topLevelMember "plugin" (objectOf pluginIdentity) members
+        <*> topLevelMember "session" (digestWith parseSessionDigest) members
+        <*> topLevelMember "unit" string members
+        <*> topLevelMember "module" string members
+        <*> topLevelMember "source" (objectOf sourceFile) members
 
-pluginIdentity :: Object -> Either MemberFault PluginIdentity
+pluginIdentity :: Object -> Either ValueFault PluginIdentity
 pluginIdentity members = PluginIdentity <$> member "version" string members <*> member "build" (digestWith parseDigest) members
 
-sourceFile :: Object -> Either MemberFault SourceFile
+sourceFile :: Object -> Either ValueFault SourceFile
 sourceFile members = SourceFile <$> member "path" (stringWith (first InvalidSourcePath . parseSourcePath)) members <*> member "hash" (digestWith parseDigest) members
 
 -- | What the plugin did with a module, which decides the members that follow the member @status@.
@@ -148,22 +158,22 @@ parseStatus text = lookup text [("instrumented", InstrumentedStatus), ("internal
 -- | The member @status@ and the members that it decides.
 moduleOutcome :: Object -> Either MemberFault ModuleOutcome
 moduleOutcome members = do
-    status <- member "status" (code parseStatus) members
+    status <- topLevelMember "status" (code parseStatus) members
     case status of
         InstrumentedStatus -> Instrumented <$> instrumentation members
-        InternalErrorStatus -> InternalError <$> member "detail" string members
+        InternalErrorStatus -> InternalError <$> topLevelMember "detail" string members
 
 instrumentation :: Object -> Either MemberFault Instrumentation
 instrumentation members =
     Instrumentation
-        <$> member "mutants" (arrayOf (objectOf mutantRecord)) members
-        <*> member "rejected" (arrayOf (objectOf rejectedCandidate)) members
-        <*> member "skipped-regions" (arrayOf (objectOf skippedRegion)) members
+        <$> topLevelMember "mutants" (arrayOf (objectOf mutantRecord)) members
+        <*> topLevelMember "rejected" (arrayOf (objectOf rejectedCandidate)) members
+        <*> topLevelMember "skipped-regions" (arrayOf (objectOf skippedRegion)) members
 
 {- | A mutant, whose member @id@ only has to be a mutant id at this step.
 The comparison with the encoder's bytes refuses an id that differs from the id derived from the mutant's key.
 -}
-mutantRecord :: Object -> Either MemberFault MutantRecord
+mutantRecord :: Object -> Either ValueFault MutantRecord
 mutantRecord members =
     member "id" (digestWith parseMutantId) members
         *> ( MutantRecord
@@ -177,7 +187,7 @@ mutantRecord members =
            )
 
 -- | A rejected candidate, whose member @replacement@ alone may be absent.
-rejectedCandidate :: Object -> Either MemberFault RejectedCandidate
+rejectedCandidate :: Object -> Either ValueFault RejectedCandidate
 rejectedCandidate members =
     RejectedCandidate
         <$> member "operator" operatorId members
@@ -188,7 +198,7 @@ rejectedCandidate members =
         <*> member "reason" (code parseRejectionReason) members
         <*> member "detail" string members
 
-skippedRegion :: Object -> Either MemberFault SkippedRegion
+skippedRegion :: Object -> Either ValueFault SkippedRegion
 skippedRegion members = SkippedRegion <$> member "span" spanValue members <*> member "reason" (code parseSkipReason) members
 
 operatorId :: Value -> Either ValueFault OperatorId
@@ -196,64 +206,44 @@ operatorId = stringWith (first InvalidOperatorId . parseOperatorId)
 
 -- | Reads a span whose four positions are integers that make a span that the protocol accepts.
 spanValue :: Value -> Either ValueFault SourceSpan
-spanValue = objectOf positions >=> first (ValueFault [] . InvalidSpan)
+spanValue = objectOf positions >=> first (formatFault . InvalidSpan)
   where
-    positions :: Object -> Either MemberFault (Either SpanRejection SourceSpan)
+    positions :: Object -> Either ValueFault (Either SpanRejection SourceSpan)
     positions members = sourceSpan <$> member "start-line" integer members <*> member "start-column" integer members <*> member "end-line" integer members <*> member "end-column" integer members
 
 declarationPath :: Value -> Either ValueFault (NonEmpty Text)
-declarationPath = arrayOf string >=> maybe (Left (ValueFault [] EmptyDeclarationPath)) Right . nonEmpty
+declarationPath = arrayOf string >=> maybe (Left (formatFault EmptyDeclarationPath)) Right . nonEmpty
 
--- | The member at fault at the end of this path from an object, and what's wrong with it.
+-- | The member at fault at the end of this path from the top-level object, and what's wrong with it.
 type MemberFault :: Type
 data MemberFault = MemberFault (NonEmpty MemberStep) MemberDefect
 
-{- | The value at fault at the end of this path from the value read, and what's wrong with it.
-The path is empty when the value read is itself at fault.
--}
+-- | A value of a manifest at fault at the end of a path from the value read.
 type ValueFault :: Type
-data ValueFault = ValueFault [MemberStep] MemberDefect
+type ValueFault = Fault MemberDefect
 
 invalidMember :: MemberFault -> ManifestDecodeFailure
 invalidMember (MemberFault path defect) = InvalidMember path defect
 
--- | Reads the member with this key, which must be present.
-member :: Text -> (Value -> Either ValueFault a) -> Object -> Either MemberFault a
-member key readValue members = optionalMember key readValue members >>= maybe (Left (MemberFault (MemberKey key :| []) MissingMember)) Right
+-- | Reads the member with this key of the top-level object, which must be present, so that the path of a fault starts with the member's key.
+topLevelMember :: Text -> (Value -> Either ValueFault a) -> Object -> Either MemberFault a
+topLevelMember key readValue members = first (\(Fault path defect) -> MemberFault (MemberKey key :| path) (memberDefect defect)) (memberValue key readValue members)
 
--- | Reads the member with this key when it's present.
-optionalMember :: Text -> (Value -> Either ValueFault a) -> Object -> Either MemberFault (Maybe a)
-optionalMember key readValue members = traverse (first (\(ValueFault path defect) -> MemberFault (MemberKey key :| path) defect) . readValue) (KeyMap.lookup (Key.fromText key) members)
-
--- | Reads an object with a reader of its members.
-objectOf :: (Object -> Either MemberFault a) -> Value -> Either ValueFault a
-objectOf readMembers value = case value of
-    Object members -> first (\(MemberFault path defect) -> ValueFault (toList path) defect) (readMembers members)
-    _ -> Left (ValueFault [] (WrongJsonType ObjectType))
-
--- | Reads an array with a reader of each element, and keeps the order of the elements.
-arrayOf :: forall a. (Value -> Either ValueFault a) -> Value -> Either ValueFault [a]
-arrayOf readElement value = case value of
-    Array elements -> traverse elementAt (zip [0 ..] (toList elements))
-    _ -> Left (ValueFault [] (WrongJsonType ArrayType))
-  where
-    elementAt :: (Int, Value) -> Either ValueFault a
-    elementAt (index, element) = first (\(ValueFault path defect) -> ValueFault (ArrayElement index : path) defect) (readElement element)
-
-string :: Value -> Either ValueFault Text
-string value = case value of
-    String text -> Right text
-    _ -> Left (ValueFault [] (WrongJsonType StringType))
+memberDefect :: Defect MemberDefect -> MemberDefect
+memberDefect defect = case defect of
+    AbsentMember -> MissingMember
+    WrongType jsonType -> WrongJsonType jsonType
+    FormatDefect formatDefect -> formatDefect
 
 -- | Reads a number whose value is an integer within the range of 'Int', in any notation.
 integer :: Value -> Either ValueFault Int
 integer value = case value of
     Number number | Just bounded <- toBoundedInteger number -> Right bounded
-    _ -> Left (ValueFault [] (WrongJsonType IntegerType))
+    _ -> Left (Fault [] (WrongType IntegerType))
 
 -- | Reads a string that this parser accepts.
 stringWith :: (Text -> Either MemberDefect a) -> Value -> Either ValueFault a
-stringWith parse = string >=> first (ValueFault []) . parse
+stringWith parse = string >=> first formatFault . parse
 
 -- | Reads a string of 16 lowercase hexadecimal digits with this parser of the protocol.
 digestWith :: (Text -> Either DigestRejection a) -> Value -> Either ValueFault a
