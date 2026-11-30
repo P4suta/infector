@@ -1,5 +1,5 @@
-{- | The tests that prove the harness itself with fixtures that never meet the plugin.
-They pass whatever the plugin does, so a failure here means that no other result of this suite counts.
+{- | The tests that prove the harness itself with fixtures that never meet the plugin or that hold no mutable module.
+They pass whatever the plugin does with a mutable module, so a failure here means that no other result of this suite counts.
 -}
 module HarnessTests (harnessTests) where
 
@@ -29,7 +29,7 @@ import Harness.SourceChange (SourceChange (AppendToSource, RemoveSource), changi
 import Harness.Workspace (Workspace (workspaceOutput, workspaceRoot, workspaceUnitId), copyFixture, runExecutable, withWorkspace)
 import Infector.Protocol.Digest (Digest, digestOf, fingerprintDigest)
 import Outcomes (assertCompiled, assertNotCompiled)
-import PluginSessions (filesBelow)
+import PluginSessions (filesBelow, sessionPath, withPlugin, writeSessionFile)
 import System.Exit (ExitCode (ExitSuccess))
 import System.FilePath (makeRelative, (</>))
 import Test.Tasty (TestTree, testGroup)
@@ -43,11 +43,32 @@ harnessTests harness =
             <> [canaryTest harness, typecheckProbeTest harness, driverProbeTest harness, helperOrderTest harness, copyTest]
             <> [ sourceChangeTest harness "removing it" RemoveSource (const Nothing)
                , sourceChangeTest harness "appending to it" (AppendToSource appended) (Just . (<> appended))
+               , environmentTest harness
                ]
         )
   where
     appended :: ByteString.ByteString
     appended = Char8.pack "-- changed\n"
+
+{- | Proves that a session links an executable with the plugin registered and that the executable receives exactly the environment that a run gives it.
+The session has no mutable file, and the fixture prints the value of @INFECTOR_ACTIVE@ and the number of its environment's variables.
+-}
+environmentTest :: Harness -> TestTree
+environmentTest harness =
+    testCase "links a fixture with the plugin and runs it with exactly the given environment" . withWorkspace $ \workspace -> do
+        let executable = workspaceRoot workspace </> "environment"
+        session <- writeSessionFile workspace fixture []
+        result <- compile harness (withPlugin workspace O0 [sessionPath session] [fixture </> "Main.hs"]){requestOutput = Executable executable}
+        assertCompiled result
+        runs <- traverse (runExecutable workspace executable) [[], [("INFECTOR_ACTIVE", "0123456789abcdef")], [("INFECTOR_ACTIVE", ""), ("OTHER", "value")]]
+        runs
+            @?= [ (ExitSuccess, "(Nothing,0)\n", "")
+                , (ExitSuccess, "(Just \x22\&0123456789abcdef\x22,1)\n", "")
+                , (ExitSuccess, "(Just \x22\x22,2)\n", "")
+                ]
+  where
+    fixture :: FilePath
+    fixture = "fixtures/harness/environment"
 
 {- | Proves that the helper changes a source file after GHC hashed the file and before the plugin registered after the helper type-checks its module.
 A probe in that plugin's place type-checks the module.
