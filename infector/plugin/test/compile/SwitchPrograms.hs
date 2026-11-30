@@ -145,7 +145,7 @@ uncovered :: Program
 uncovered =
     Program
         { programDirectory = "fixtures/switch/uncovered"
-        , programModules = ["Main.hs", "Uncovered.hs"]
+        , programModules = ["Main.hs", "Synonym.hs", "Uncovered.hs"]
         , programBaseline =
             [ "accepted: 42"
             , "instance method: 42"
@@ -154,6 +154,7 @@ uncovered =
             , "do statement: Just 42"
             , "pattern guard: 42"
             , "let guard: 42"
+            , "pattern synonym builder: 42"
             ]
         }
 
@@ -304,6 +305,7 @@ uncoveredPluses =
     , ("a statement of a do block", operatorAt "Uncovered.hs" PlusToMinus 20 17)
     , ("a pattern guard", operatorAt "Uncovered.hs" PlusToMinus 24 25)
     , ("a let guard", operatorAt "Uncovered.hs" PlusToMinus 29 17)
+    , ("the builder of a pattern synonym", operatorAt "Synonym.hs" PlusToMinus 8 19)
     ]
 
 -- | The site of 'absorbed', which the plugin leaves unswitched when it can't check the source file again.
