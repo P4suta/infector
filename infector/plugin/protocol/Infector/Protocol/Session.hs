@@ -156,4 +156,4 @@ sessionFileName digest = "session-" <> Text.unpack (renderSessionDigest digest) 
 
 -- | Whether a canonical path is one of the session's mutable source files.
 isMutable :: Session -> AbsolutePath -> Bool
-isMutable _ _ = False
+isMutable session path = Set.member path (sessionMutableFiles session)
