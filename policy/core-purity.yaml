@@ -1,7 +1,8 @@
 # The core-purity gate runs HLint with this file on modules under an Infector/Core/ path only.
-# It reports restricted imports and parse errors alone, because the lint gate owns every other hint.
+# It reports restricted imports, restricted functions, and parse errors alone, because the lint gate owns every other hint.
 - ignore: {}
 - warn: {name: Avoid restricted module}
+- warn: {name: Avoid restricted function}
 - error: {name: Parse error}
 
 # System.** also covers pure modules such as System.FilePath, so core modules use their own path types.
@@ -17,5 +18,24 @@
         - GHC.Conc.**
         - GHC.IO.**
         - System.**
+      within: []
+      message: Core modules make pure decisions, so move this effect into an adapter under Infector.Adapter.
+
+# HLint matches these names whatever their scope, so a core module cannot define a function with one of them either.
+- functions:
+    - name:
+        - appendFile
+        - getChar
+        - getContents
+        - getLine
+        - interact
+        - ioError
+        - print
+        - putStr
+        - putStrLn
+        - readFile
+        - readIO
+        - readLn
+        - writeFile
       within: []
       message: Core modules make pure decisions, so move this effect into an adapter under Infector.Adapter.

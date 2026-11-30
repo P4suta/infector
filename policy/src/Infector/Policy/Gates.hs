@@ -78,7 +78,7 @@ lint =
             ]
         }
 
--- | Refuses effect imports in modules under an @Infector/Core/@ directory, whose names start with @Infector.Core.@.
+-- | Refuses effect imports and effectful functions in modules under an @Infector/Core/@ directory, whose names start with @Infector.Core.@.
 corePurity :: Gate
 corePurity =
     Gate
