@@ -42,7 +42,6 @@ import Distribution.PackageDescription (
     condForeignLibs,
     condLibrary,
     condSubLibraries,
-    condTreeData,
     exposedModules,
     foreignLibBuildInfo,
     hsSourceDirs,
@@ -87,9 +86,9 @@ packageSources description =
            | (name, tree) <- condExecutables description
            ]
   where
-    -- The main-is of the executable's own stanza, where Cabal-syntax gives the empty path for a stanza without one.
+    -- The main-is of the executable's own stanza and of every conditional branch, where Cabal-syntax gives the empty path for a stanza without one.
     mainFiles :: CondTree variable constraint Executable -> Set FilePath
-    mainFiles tree = Set.fromList (filter (not . null) [getSymbolicPath (modulePath (condTreeData tree))])
+    mainFiles tree = Set.fromList (filter (not . null) [getSymbolicPath (modulePath stanza) | stanza <- toList tree])
 
     nameText :: UnqualComponentName -> Text
     nameText name = Text.pack (unUnqualComponentName name)
