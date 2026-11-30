@@ -12,7 +12,8 @@ The decisive constraint is that the switch never copies an operand.
 
 ## Decision
 
-The switch replaces only the smallest function-valued piece, so `a + b` becomes `(if g then (-) else (+)) a b`.
+The switch replaces the smallest function-valued piece, the occurrence node, so `a + b` becomes `(if g then (-) else (+)) a b`.
+A generated-span parenthesis around the original keeps coverage data unchanged.
 Condition negation uses `not` or `id`, statement deletion puts `const id` at the head, and literals switch as leaves.
 Two or more mutants at one site nest their conditionals.
 Each operand appears once, so evaluation order and sharing stay as written.
@@ -24,10 +25,10 @@ It copies both operands, so nested mutation sites double the code at every level
 
 ## Consequences
 
-Every catalog operator needs a function-valued head, which rules out mutations that have none.
+Every catalog operator needs a function-valued head or, like `negation-removal` on `NegApp`, a rule of its own.
 
 ## Confirmation
 
-Not yet run: the differential neutrality test compares forced values, exceptions, and termination between instrumented and plain binaries.
-A laziness fixture checks that an unused operand stays unevaluated.
+Experiment 2 switched `+` to `-` in infix, prefix, section, and point-free uses, kept an unused operand unevaluated, and left coverage unchanged.
+Other forms and the neutrality test remain unbuilt.
 Reconsider if a desired operator has no function-valued form.
