@@ -20,11 +20,16 @@ import Infector.Core.BuildPlan (
         SubLibraryComponent,
         TestSuiteComponent
     ),
+    LocalTestSuite (LocalTestSuite),
+    LocalUnit (LocalUnit),
     PackageSource (LocalPackageSource, OtherPackageSource),
     PlanComponent (PlanComponent),
     PlanUnit (PlanUnit, unitSource, unitStyle, unitType),
     UnitId (UnitId),
     decodeBuildPlan,
+    localTestSuites,
+    localUnits,
+    owningUnit,
  )
 import Infector.Core.ManifestFile (JsonType (ArrayType, ObjectType, StringType), MemberStep (ArrayElement, MemberKey))
 import Test.Tasty (TestTree, testGroup)
@@ -38,7 +43,71 @@ buildPlanTests =
         [ readingTests
         , refusalTests
         , leniencyTests
+        , queryTests
         ]
+
+{- | The queries on plans built in the tests, so they don't depend on the reader.
+In the plain plan, the library's @dist-dir@ is a prefix of its suite's @dist-dir@.
+The owner of a file is the unit with the longest prefix.
+-}
+queryTests :: TestTree
+queryTests =
+    testGroup
+        "queries"
+        [ testCase "gives the test suite of the plain plan with its suite id, executable, and dist-dir" $
+            localTestSuites layoutPlan
+                @?= [LocalTestSuite "layout:test:layout-test" (Just (layoutSuiteDistDir <> "/build/layout-test/layout-test")) (Just layoutSuiteDistDir)]
+        , testCase "gives the test suites of local units in either shape, with the dist-dir of a whole-package unit" $
+            localTestSuites customAndStorePlan
+                @?= [ LocalTestSuite "alpha:test:alpha-test" (Just (projectBuild <> "/alpha-0.1.0.0/t/alpha-test/build/alpha-test/alpha-test")) (Just (projectBuild <> "/alpha-0.1.0.0/t/alpha-test"))
+                    , LocalTestSuite "gamma:test:gamma-test" (Just (projectBuild <> "/gamma-0.1.0.0/build/gamma-test/gamma-test")) (Just (projectBuild <> "/gamma-0.1.0.0"))
+                    ]
+        , testCase "gives no test suite of a unit from the store" $
+            localTestSuites (BuildPlan "ghc-9.14.1" [fromStore "tasty-1.5.5-0a1b2c3d" "tasty" [PlanComponent (TestSuiteComponent "tasty-test") (Just "/store/tasty-test") [] []]])
+                @?= []
+        , testCase "gives the local units of the plain plan with their source paths" $
+            localUnits layoutPlan
+                @?= [ LocalUnit (UnitId "layout-0.1.0.0-inplace") "layout" "/work/layout"
+                    , LocalUnit (UnitId "layout-0.1.0.0-inplace-layout-test") "layout" "/work/layout"
+                    ]
+        , testCase "gives the local units of a plan with units from the store and pre-existing units, and none of those" $
+            localUnits customAndStorePlan
+                @?= [ LocalUnit (UnitId "alpha-0.1.0.0-inplace") "alpha" "/work/project/alpha"
+                    , LocalUnit (UnitId "alpha-0.1.0.0-inplace-alpha-test") "alpha" "/work/project/alpha"
+                    , LocalUnit (UnitId "gamma-0.1.0.0-inplace") "gamma" "/work/project/gamma"
+                    ]
+        , testCase "gives no local unit whose source isn't a local directory" $
+            localUnits (BuildPlan "ghc-9.14.1" [(local "layout-0.1.0.0-inplace" "layout" "/work/layout" "/work/layout/dist" []){unitSource = Just (OtherPackageSource "local-tarball")}])
+                @?= []
+        , owns "a file below the suite's dist-dir to the suite, although the library's dist-dir is a prefix too" layoutPlan (layoutSuiteDistDir <> "/build/Main.hi.infector.json") (Just "layout-0.1.0.0-inplace-layout-test")
+        , owns "a file below only the library's dist-dir to the library" layoutPlan (layoutDistDir <> "/build/Layout.hi.infector.json") (Just "layout-0.1.0.0-inplace")
+        , owns "no file in a sibling directory whose name starts with the dist-dir's name" layoutPlan (layoutDistDir <> "-extra/build/Layout.hi.infector.json") Nothing
+        , owns "no file outside every dist-dir" layoutPlan "/work/other/build/Other.hi.infector.json" Nothing
+        , owns "the executable of a whole-package unit's suite to that unit" customAndStorePlan (projectBuild <> "/gamma-0.1.0.0/build/gamma-test/gamma-test") (Just "gamma-0.1.0.0-inplace")
+        , owns "no file of the store, whose units have no dist-dir" customAndStorePlan "/store/ghc-9.14.1-bcbf/hsc2hs-0.68.10-30b82121/bin/hsc2hs" Nothing
+        , owns
+            "a file to a unit whose dist-dir ends with a slash"
+            (BuildPlan "ghc-9.14.1" [local "layout-0.1.0.0-inplace" "layout" "/work/layout" "/work/layout/dist/" []])
+            "/work/layout/dist/build/Layout.hi.infector.json"
+            (Just "layout-0.1.0.0-inplace")
+        , owns
+            "no file to a unit that isn't local, although its dist-dir is a prefix"
+            (BuildPlan "ghc-9.14.1" [(local "layout-0.1.0.0-inplace" "layout" "/work/layout" "/work/layout/dist" []){unitStyle = Just "global"}])
+            "/work/layout/dist/build/Layout.hi.infector.json"
+            Nothing
+        ]
+  where
+    owns :: String -> BuildPlan -> FilePath -> Maybe Text -> TestTree
+    owns description plan path owner = testCase ("owns " <> description) (owningUnit plan path @?= fmap UnitId owner)
+
+    layoutDistDir :: FilePath
+    layoutDistDir = "/work/layout/dist-newstyle/build/aarch64-osx/ghc-9.14.1/layout-0.1.0.0"
+
+    layoutSuiteDistDir :: FilePath
+    layoutSuiteDistDir = layoutDistDir <> "/t/layout-test"
+
+    projectBuild :: FilePath
+    projectBuild = "/work/project/dist-newstyle/build/aarch64-osx/ghc-9.14.1"
 
 -- | Plans that the reader accepts although they lack members or hold members that it doesn't use.
 leniencyTests :: TestTree
