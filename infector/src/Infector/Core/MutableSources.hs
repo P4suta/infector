@@ -21,7 +21,7 @@ import Data.ByteString (ByteString)
 import Data.Foldable (toList)
 import Data.Kind (Type)
 import Data.List (nub)
-import Data.List.NonEmpty (NonEmpty ((:|)))
+import Data.List.NonEmpty (NonEmpty)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -51,6 +51,7 @@ import Distribution.PackageDescription (
     unUnqualComponentName,
  )
 import Distribution.PackageDescription.Parsec (parseGenericPackageDescription, runParseResult)
+import Distribution.Parsec (PError (PError), Position (Position))
 import Distribution.Utils.Path (getSymbolicPath)
 
 {- | Reads the bytes of a package description with Cabal-syntax and gives the sources of each component whose modules may be mutable.
@@ -67,8 +68,11 @@ A description that Cabal-syntax can't read fails with the errors of Cabal-syntax
 -}
 componentSources :: ByteString -> Either PackageDescriptionFailure [ComponentSources]
 componentSources bytes = case snd (runParseResult (parseGenericPackageDescription bytes)) of
-    Left _ -> Left (UnreadablePackageDescription (DescriptionError 0 0 "" :| []))
+    Left (_, errors) -> Left (UnreadablePackageDescription (fmap descriptionError errors))
     Right description -> Right (packageSources description)
+  where
+    descriptionError :: PError -> DescriptionError
+    descriptionError (PError (Position line column) message) = DescriptionError line column (Text.pack message)
 
 -- | The sources of the components whose modules may be mutable, in the order of their kinds and, within a kind, of the description.
 packageSources :: GenericPackageDescription -> [ComponentSources]
