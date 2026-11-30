@@ -5,6 +5,7 @@ module SessionTests (sessionTests, goldenSessionBytes) where
 
 import ContractFiles (readContractFile)
 import Data.ByteString (ByteString)
+import Data.Maybe (isJust)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -29,7 +30,7 @@ import Infector.Protocol.Session (
     SessionRejection (UnrepresentablePath),
     decodeSession,
     encodeSession,
-    isMutable,
+    mutableSourcePath,
     parseAbsolutePath,
     renderAbsolutePath,
     renderSessionDigest,
@@ -58,7 +59,7 @@ propertyTests =
     testGroup
         "properties"
         [ testProperty "decodes the encoding of every session without unrepresentable paths as that session" decodesEncoding
-        , testProperty "says that a path is mutable exactly when the list of mutable files holds it" membershipAgrees
+        , testProperty "gives a path a source path exactly when the list of mutable files holds it" membershipAgrees
         ]
 
 decodesEncoding :: Property
@@ -79,7 +80,7 @@ membershipAgrees = property $ do
     files <- buildMutableFiles root fileTexts
     query <- buildAbsolute queryText
     built <- evalEither (session root files)
-    isMutable built query === Set.member query files
+    isJust (mutableSourcePath built query) === Set.member query files
 
 {- | An absolute path whose segments hold any characters except @/@, a backslash, a line feed, and a carriage return.
 A source path leads from such a root to every such file except the root itself.

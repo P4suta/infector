@@ -18,6 +18,7 @@ import Control.Exception (IOException, displayException)
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import Data.Kind (Type)
+import Data.Maybe (isJust)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import GHC.Fingerprint (Fingerprint, fingerprintFingerprints, fingerprintString)
@@ -36,7 +37,7 @@ import Infector.Protocol.Session (
     SessionDecodeFailure,
     SessionDigest,
     decodeSession,
-    isMutable,
+    mutableSourcePath,
     renderAbsolutePath,
     sessionDigest,
     sessionRoot,
@@ -114,7 +115,7 @@ The manifest names the source file by its path relative to the session root and 
 -}
 moduleAction :: PluginIdentity -> Instructions -> ModuleFacts -> Either PluginFailure ModuleAction
 moduleAction identity instructions facts = case factSource facts of
-    Just source | isMutable session source -> case relativeSourcePath (sessionRoot session) source of
+    Just source | isJust (mutableSourcePath session source) -> case relativeSourcePath (sessionRoot session) source of
         Just path ->
             Right . WriteManifest $
                 Manifest

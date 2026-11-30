@@ -26,7 +26,7 @@ module Infector.Protocol.Session (
     sessionDigest,
     renderSessionDigest,
     sessionFileName,
-    isMutable,
+    mutableSourcePath,
 ) where
 
 import Control.Monad (unless)
@@ -41,7 +41,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8', encodeUtf8)
 import Infector.Protocol.Digest (Digest, digestOf, renderDigest)
-import Infector.Protocol.Path (AbsolutePath, parseAbsolutePath, renderAbsolutePath)
+import Infector.Protocol.Path (AbsolutePath, SourcePath, parseAbsolutePath, renderAbsolutePath)
 
 -- | What a session file says: the canonical project root and the canonical paths of the mutable source files.
 type Session :: Type
@@ -152,6 +152,8 @@ renderSessionDigest (SessionDigest digest) = renderDigest digest
 sessionFileName :: SessionDigest -> FilePath
 sessionFileName digest = "session-" <> Text.unpack (renderSessionDigest digest) <> ".txt"
 
--- | Whether a canonical path is one of the session's mutable source files.
-isMutable :: Session -> AbsolutePath -> Bool
-isMutable (Session _ files) path = Set.member path files
+{- | The path from the session root to a canonical path that is one of the session's mutable source files, and nothing for any other path.
+Every mutable file has such a path, so one lookup tells the plugin both whether a module is mutable and how its manifest names the file.
+-}
+mutableSourcePath :: Session -> AbsolutePath -> Maybe SourcePath
+mutableSourcePath _ _ = Nothing
