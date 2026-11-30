@@ -11,6 +11,7 @@ module Infector.Policy.Gate (
     Environment (..),
     Executable (..),
     Invocation (..),
+    Check (..),
     Attribution (..),
     Discovery (..),
     Output (..),
@@ -21,6 +22,7 @@ module Infector.Policy.Gate (
     plan,
     toolEnvironment,
     judge,
+    assess,
     conclude,
 ) where
 
@@ -81,6 +83,13 @@ data Invocation = Invocation
     , invocationDirectory :: FilePath
     , invocationAttribution :: Attribution
     }
+    deriving stock (Eq, Show)
+
+-- | One step of a gate's run.
+type Check :: Type
+newtype Check
+    = -- | Runs a tool.
+      RunTool Invocation
     deriving stock (Eq, Show)
 
 -- | How the findings of a failing invocation name the offending file.
@@ -151,19 +160,19 @@ data Gate = Gate
     , gateScope :: Scope
     , gateCovers :: Target -> FilePath -> Bool
     -- ^ Selects the files discovered in a target that the gate checks.
-    , gateInvocations :: Environment -> NonEmpty FilePath -> [Invocation]
-    -- ^ Builds the command lines that check the covered files, none when no covered file falls under the gate's rule.
+    , gateChecks :: Environment -> NonEmpty FilePath -> [Check]
+    -- ^ Builds the checks of the covered files, none when no covered file falls under the gate's rule.
     , gateRepairInvocations :: Maybe (Environment -> NonEmpty FilePath -> [Invocation])
     -- ^ Builds the command lines that rewrite the covered files so that the gate accepts them, for a gate whose defects a tool repairs.
     }
 
 -- | Decides what to run for the discovered targets, or why to refuse before running anything.
-plan :: Environment -> Gate -> [Discovery] -> Either Rejection [Invocation]
+plan :: Environment -> Gate -> [Discovery] -> Either Rejection [Check]
 plan environment gate discoveries = do
     present <- traverse existing discoveries
     case nonEmpty [file | (target, files) <- present, file <- files, gateCovers gate target file] of
         Nothing -> Left EmptyCoverage
-        Just covered -> Right (gateInvocations gate environment covered)
+        Just covered -> Right (gateChecks gate environment covered)
   where
     existing :: Discovery -> Either Rejection (Target, [FilePath])
     existing (Absent target) = Left (MissingTarget target)
@@ -181,12 +190,13 @@ judge (Unavailable executable) = Rejected (MissingTool executable)
 judge (Completed ExitSuccess _) = Accepted
 judge (Completed (ExitFailure _) (Output output errors)) = Rejected (Findings (Diagnostic (appendLines output errors)))
 
--- | Interprets every finished invocation of a gate and keeps the findings of each.
-conclude :: [(Invocation, Outcome)] -> Verdict
-conclude = foldr (combine . assess) Accepted
-  where
-    assess :: (Invocation, Outcome) -> Verdict
-    assess (invocation, outcome) = attribute (invocationAttribution invocation) (judge outcome)
+-- | Interprets a finished invocation and names the checked file in findings whose report leaves it out.
+assess :: Invocation -> Outcome -> Verdict
+assess invocation outcome = attribute (invocationAttribution invocation) (judge outcome)
+
+-- | Combines the verdicts of every check of a gate in order and keeps the findings of each.
+conclude :: [Verdict] -> Verdict
+conclude = foldr combine Accepted
 
 -- | Names the checked file in findings whose report leaves it out.
 attribute :: Attribution -> Verdict -> Verdict

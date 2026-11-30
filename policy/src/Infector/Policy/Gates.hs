@@ -22,9 +22,10 @@ import Data.List.NonEmpty qualified as NonEmpty
 import Data.Maybe (mapMaybe)
 import Infector.Policy.Gate (
     Attribution (CheckedFile, ToolNamesFiles),
+    Check (RunTool),
     Environment (repositoryRoot),
     Executable (Executable),
-    Gate (Gate, gateCovers, gateDefaultTargets, gateInvocations, gateName, gateRepairInvocations, gateScope),
+    Gate (Gate, gateChecks, gateCovers, gateDefaultTargets, gateName, gateRepairInvocations, gateScope),
     GateName (GateName),
     Invocation (Invocation),
     Scope (ReceivedFiles, WholeProject),
@@ -44,11 +45,15 @@ repairs :: [Gate]
 repairs = mapMaybe repairing gates
   where
     repairing :: Gate -> Maybe Gate
-    repairing gate = (\repair -> gate{gateInvocations = outsideFixtureRoots repair}) <$> gateRepairInvocations gate
+    repairing gate = (\repair -> gate{gateChecks = runningTools (outsideFixtureRoots repair)}) <$> gateRepairInvocations gate
 
     outsideFixtureRoots :: (Environment -> NonEmpty FilePath -> [Invocation]) -> Environment -> NonEmpty FilePath -> [Invocation]
     outsideFixtureRoots repair environment files =
         maybe [] (repair environment) (nonEmpty (NonEmpty.filter (not . belowFixtureRoot) files))
+
+-- | The checks that run the tools of these invocations.
+runningTools :: (Environment -> NonEmpty FilePath -> [Invocation]) -> Environment -> NonEmpty FilePath -> [Check]
+runningTools invocations environment files = map RunTool (invocations environment files)
 
 -- | Fourmolu in check mode over Haskell sources, which its in-place mode repairs.
 formatHaskell :: Gate
@@ -58,7 +63,7 @@ formatHaskell =
         , gateDefaultTargets = haskellSources
         , gateScope = ReceivedFiles
         , gateCovers = const isHaskellSource
-        , gateInvocations = fourmolu "check"
+        , gateChecks = runningTools (fourmolu "check")
         , gateRepairInvocations = Just (fourmolu "inplace")
         }
 
@@ -74,7 +79,7 @@ formatCabal =
             ]
         , gateScope = ReceivedFiles
         , gateCovers = const (\path -> takeExtension path == ".cabal")
-        , gateInvocations = cabalGild "check"
+        , gateChecks = runningTools (cabalGild "check")
         , gateRepairInvocations = Just (cabalGild "format")
         }
 
@@ -107,7 +112,7 @@ lint =
         , gateDefaultTargets = haskellSources
         , gateScope = ReceivedFiles
         , gateCovers = const isHaskellSource
-        , gateInvocations = \environment sources ->
+        , gateChecks = runningTools $ \environment sources ->
             [ Invocation
                 (Executable "hlint")
                 (["--hint=" <> repositoryRoot environment </> ".hlint.yaml", "--"] <> toList sources)
@@ -125,7 +130,7 @@ corePurity =
         , gateDefaultTargets = haskellSources
         , gateScope = ReceivedFiles
         , gateCovers = const isHaskellSource
-        , gateInvocations = \environment sources ->
+        , gateChecks = runningTools $ \environment sources ->
             case filter isCoreModule (toList sources) of
                 [] -> []
                 coreModules ->
@@ -146,7 +151,7 @@ warnings =
         , gateDefaultTargets = [Target "."]
         , gateScope = WholeProject
         , gateCovers = \target path -> equalFilePath path (targetPath target </> "cabal.project")
-        , gateInvocations = \environment projectFiles ->
+        , gateChecks = runningTools $ \environment projectFiles ->
             [ Invocation
                 (Executable "cabal")
                 ["build", "all"]
@@ -165,7 +170,7 @@ workflowSyntax =
         , gateDefaultTargets = workflowDirectories
         , gateScope = ReceivedFiles
         , gateCovers = const isWorkflowFile
-        , gateInvocations = \environment workflows ->
+        , gateChecks = runningTools $ \environment workflows ->
             [ Invocation
                 (Executable "actionlint")
                 (["-no-color", "-shellcheck=", "-pyflakes=", "--"] <> toList workflows)
@@ -186,7 +191,7 @@ workflowSecurity =
         , gateDefaultTargets = workflowDirectories
         , gateScope = ReceivedFiles
         , gateCovers = const isWorkflowFile
-        , gateInvocations = \environment workflows ->
+        , gateChecks = runningTools $ \environment workflows ->
             [ Invocation
                 (Executable "zizmor")
                 ( [ "--offline"
