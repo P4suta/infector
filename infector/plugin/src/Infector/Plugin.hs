@@ -1,15 +1,17 @@
 {-# LANGUAGE OverloadedStrings #-}
 
--- | The compiler plugin that GHC loads into every module of an instrumented build.
+{- | The compiler plugin that GHC loads into every module of an instrumented build.
+This library doesn't depend on the @ghc@ library, because the internal library @ghc-api@ re-exports the 'Plugin' type.
+-}
 module Infector.Plugin (plugin, identity) where
 
-import GHC.Plugins (Plugin (pluginRecompile), defaultPlugin, purePlugin)
+import Infector.Ghc.Plugin (Plugin, mkPlugin)
 import Infector.Protocol.Digest (digestOf)
 import Infector.Protocol.Manifest (PluginIdentity (PluginIdentity, pluginBuild, pluginVersion))
 
--- | Leaves every module unchanged, and lets GHC skip recompiling a module that nothing else changed.
+-- | The plugin that @-fplugin=Infector.Plugin@ loads, built with this package's identity.
 plugin :: Plugin
-plugin = defaultPlugin{pluginRecompile = purePlugin}
+plugin = mkPlugin identity
 
 {- | The plugin's identity, which every manifest carries.
 Its version equals the version in the package description.

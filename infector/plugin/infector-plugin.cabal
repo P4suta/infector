@@ -14,7 +14,7 @@ library
   hs-source-dirs: src
   exposed-modules: Infector.Plugin
   build-depends:
-    ghc ^>=9.14,
+    infector-plugin:ghc-api,
     infector-plugin:protocol,
 
 library ghc-api
