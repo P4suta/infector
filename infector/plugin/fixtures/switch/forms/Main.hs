@@ -1,0 +1,38 @@
+module Main (main) where
+
+import Forms (
+    alternative,
+    applied,
+    conditional,
+    functionSum,
+    guardSize,
+    infixOperand,
+    lambdaBody,
+    letBody,
+    letStep,
+    nestedStep,
+    parenthesised,
+    scrutinised,
+    variableSum,
+    whereStep,
+ )
+
+main :: IO ()
+main =
+    mapM_
+        putStrLn
+        [ "top-level function: " <> show (functionSum 3 2)
+        , "top-level variable: " <> show variableSum
+        , "guard: " <> guardSize 10
+        , "where binding: " <> show (whereStep 7)
+        , "let binding: " <> show (letStep 7)
+        , "nested bindings: " <> show (nestedStep 7)
+        , "function application: " <> show (applied 3)
+        , "infix operand: " <> show (infixOperand 4)
+        , "parentheses: " <> show (parenthesised 7)
+        , "if: " <> show (conditional 5)
+        , "case scrutinee: " <> scrutinised 4
+        , "case alternative: " <> show (alternative 5)
+        , "let body: " <> show (letBody 3)
+        , "lambda body: " <> show (lambdaBody 7)
+        ]
