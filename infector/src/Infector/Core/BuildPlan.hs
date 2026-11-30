@@ -244,11 +244,19 @@ knownComponentName value = do
     name <- string value
     maybe (Left (PlanFault [] (UnknownName name))) Right (parseComponentName name)
 
--- | The component that a name of @plan.json@ names.
+-- | The component that a name of @plan.json@ names, where a kind and a colon come before a nonempty name.
 parseComponentName :: Text -> Maybe ComponentName
 parseComponentName name = case name of
     "lib" -> Just LibraryComponent
-    _ -> Nothing
+    _ -> case Text.breakOn ":" name of
+        (kind, separatorAndName)
+            | Just component <- Text.stripPrefix ":" separatorAndName
+            , not (Text.null component) ->
+                ($ component) <$> lookup kind namedKinds
+        _ -> Nothing
+  where
+    namedKinds :: [(Text, Text -> ComponentName)]
+    namedKinds = [("exe", ExecutableComponent)]
 
 -- | A defect of a plan at the end of this path from the value read, which is empty when the value read is itself at fault.
 type PlanFault :: Type
