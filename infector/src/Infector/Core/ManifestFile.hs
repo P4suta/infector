@@ -12,18 +12,22 @@ module Infector.Core.ManifestFile (
     JsonType (..),
 ) where
 
-import Data.Aeson (Object, Value (Number, Object), eitherDecodeStrict)
+import Control.Monad ((>=>))
+import Data.Aeson (Object, Value (Number, Object, String), eitherDecodeStrict)
+import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
+import Data.Foldable (toList)
 import Data.Kind (Type)
-import Data.List.NonEmpty (NonEmpty)
+import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Scientific (Scientific)
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Infector.Protocol.Digest (DigestRejection)
-import Infector.Protocol.Manifest (Manifest)
-import Infector.Protocol.MutantIdentity (OperatorIdRejection, SourcePathRejection, SpanRejection)
+import Infector.Protocol.Digest (DigestRejection, parseDigest)
+import Infector.Protocol.Manifest (Manifest (Manifest), ModuleOutcome, PluginIdentity (PluginIdentity), SourceFile (SourceFile))
+import Infector.Protocol.MutantIdentity (OperatorIdRejection, SourcePathRejection, SpanRejection, parseSourcePath)
+import Infector.Protocol.Session (parseSessionDigest)
 
 {- | Reads exactly the bytes that the protocol's @encodeManifest@ writes for some manifest, and returns that manifest.
 Each collection keeps the order of the bytes, which is the order that the encoder writes.
@@ -40,7 +44,8 @@ It also refuses other whitespace, another notation of a number, and a mutant id 
 decodeManifest :: ByteString -> Either ManifestDecodeFailure Manifest
 decodeManifest bytes = do
     value <- first (MalformedJson . Text.pack) (eitherDecodeStrict bytes)
-    schemaObject value *> Left (NonCanonicalEncoding (-1))
+    members <- schemaObject value
+    first invalidMember (manifestHeader members *> member "status" (code parseStatus) members) *> Left (NonCanonicalEncoding (-1))
 
 -- | Why bytes aren't a manifest, one constructor for each step of 'decodeManifest'.
 type ManifestDecodeFailure :: Type
@@ -110,3 +115,68 @@ schemaObject value = case value of
 -- | The number that @encodeManifest@ writes as the member @schema@ of every manifest.
 manifestSchema :: Scientific
 manifestSchema = 1
+
+-- | The members that every manifest holds before its status, as a manifest that still needs its outcome.
+manifestHeader :: Object -> Either MemberFault (ModuleOutcome -> Manifest)
+manifestHeader members =
+    Manifest
+        <$> member "plugin" (objectOf pluginIdentity) members
+        <*> member "session" (digestWith parseSessionDigest) members
+        <*> member "unit" string members
+        <*> member "module" string members
+        <*> member "source" (objectOf sourceFile) members
+
+pluginIdentity :: Object -> Either MemberFault PluginIdentity
+pluginIdentity members = PluginIdentity <$> member "version" string members <*> member "build" (digestWith parseDigest) members
+
+sourceFile :: Object -> Either MemberFault SourceFile
+sourceFile members = SourceFile <$> member "path" (stringWith (first InvalidSourcePath . parseSourcePath)) members <*> member "hash" (digestWith parseDigest) members
+
+-- | What the plugin did with a module, which decides the members that follow the member @status@.
+type Status :: Type
+data Status = InstrumentedStatus | InternalErrorStatus
+
+parseStatus :: Text -> Maybe Status
+parseStatus text = lookup text [("instrumented", InstrumentedStatus), ("internal-error", InternalErrorStatus)]
+
+-- | The member at fault at the end of this path from an object, and what's wrong with it.
+type MemberFault :: Type
+data MemberFault = MemberFault (NonEmpty MemberStep) MemberDefect
+
+-- | The value at fault at the end of this path from the value read, which is empty when that value itself is at fault, and what's wrong with it.
+type ValueFault :: Type
+data ValueFault = ValueFault [MemberStep] MemberDefect
+
+invalidMember :: MemberFault -> ManifestDecodeFailure
+invalidMember (MemberFault path defect) = InvalidMember path defect
+
+-- | Reads the member with this key, which must be present.
+member :: Text -> (Value -> Either ValueFault a) -> Object -> Either MemberFault a
+member key readValue members = optionalMember key readValue members >>= maybe (Left (MemberFault (MemberKey key :| []) MissingMember)) Right
+
+-- | Reads the member with this key when it's present.
+optionalMember :: Text -> (Value -> Either ValueFault a) -> Object -> Either MemberFault (Maybe a)
+optionalMember key readValue members = traverse (first (\(ValueFault path defect) -> MemberFault (MemberKey key :| path) defect) . readValue) (KeyMap.lookup (Key.fromText key) members)
+
+-- | Reads an object with a reader of its members.
+objectOf :: (Object -> Either MemberFault a) -> Value -> Either ValueFault a
+objectOf readMembers value = case value of
+    Object members -> first (\(MemberFault path defect) -> ValueFault (toList path) defect) (readMembers members)
+    _ -> Left (ValueFault [] (WrongJsonType ObjectType))
+
+string :: Value -> Either ValueFault Text
+string value = case value of
+    String text -> Right text
+    _ -> Left (ValueFault [] (WrongJsonType StringType))
+
+-- | Reads a string that this parser accepts.
+stringWith :: (Text -> Either MemberDefect a) -> Value -> Either ValueFault a
+stringWith parse = string >=> first (ValueFault []) . parse
+
+-- | Reads a string of 16 lowercase hexadecimal digits with this parser of the protocol.
+digestWith :: (Text -> Either DigestRejection a) -> Value -> Either ValueFault a
+digestWith parse = stringWith (first InvalidDigest . parse)
+
+-- | Reads a string that's one of the codes that this parser knows.
+code :: (Text -> Maybe a) -> Value -> Either ValueFault a
+code parse = stringWith (\text -> maybe (Left (UnknownCode text)) Right (parse text))
