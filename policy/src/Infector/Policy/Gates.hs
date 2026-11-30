@@ -8,6 +8,7 @@ module Infector.Policy.Gates (
     formatCabal,
     lint,
     corePurity,
+    ghcFreeComponents,
     warnings,
     workflowSyntax,
     workflowSecurity,
@@ -34,11 +35,12 @@ import Infector.Policy.Gate (
     Target (Target, targetPath),
     holds,
  )
+import Infector.Policy.GhcFreeComponents (ghcFreeDiagnostic)
 import System.FilePath (equalFilePath, splitDirectories, takeDirectory, takeExtension, (</>))
 
 -- | Every gate, in the order the developer command runs them.
 gates :: [Gate]
-gates = [formatHaskell, formatCabal, lint, corePurity, warnings, workflowSyntax, workflowSecurity]
+gates = [formatHaskell, formatCabal, lint, corePurity, ghcFreeComponents, warnings, workflowSyntax, workflowSecurity]
 
 {- | The repair of every gate whose defects a tool repairs, in the order of the gate list.
 Each is its gate with the repair in place of the check, and it never rewrites a file below a fixture root.
@@ -142,6 +144,20 @@ corePurity =
                         (repositoryRoot environment)
                         ToolNamesFiles
                     ]
+        , gateRepairInvocations = Nothing
+        }
+
+{- | Keeps the @ghc@ library out of the components of the two product packages that must build without it, which the developer command decides itself.
+It reads each package description with Cabal-syntax and refuses a direct dependency that the rule forbids.
+-}
+ghcFreeComponents :: Gate
+ghcFreeComponents =
+    Gate
+        { gateName = GateName "ghc-free-components"
+        , gateDefaultTargets = [Target "infector/infector.cabal", Target "infector/plugin/infector-plugin.cabal"]
+        , gateScope = ReceivedFiles
+        , gateCovers = const (\path -> takeExtension path == ".cabal")
+        , gateChecks = \_ descriptions -> [DecideFile description ghcFreeDiagnostic | description <- toList descriptions]
         , gateRepairInvocations = Nothing
         }
 
