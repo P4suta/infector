@@ -1,0 +1,143 @@
+{-# LANGUAGE OverloadedStrings #-}
+
+{- | Sessions that compile the plumbing fixtures with the plugin, the session files that they read, and the manifests that they must write.
+Every expected manifest comes from 'encodeManifest' applied to facts that the test gathers without the plugin.
+-}
+module PluginSessions (
+    plumbing,
+    SessionFile (..),
+    writeSession,
+    withPlugin,
+    expectedManifest,
+    manifestSuffix,
+    filesBelow,
+    manifestsBelow,
+    interfaceOf,
+    assertOnlyManifest,
+) where
+
+import Data.ByteString (ByteString)
+import Data.ByteString qualified as ByteString
+import Data.Kind (Type)
+import Data.List (isSuffixOf, sort)
+import Data.Set qualified as Set
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Harness.Session (
+    CompileRequest (CompileRequest, requestOptimisation, requestOutput, requestOutputDirectory, requestPlugin, requestTargets, requestUnitId),
+    CompileResult (resultModules),
+    CompiledModule (compiledInterface, compiledName),
+    Optimisation,
+    Output (NoLink),
+    PluginUse (WithPlugin),
+ )
+import Harness.Workspace (Workspace (workspaceOutput, workspaceRoot, workspaceUnitId))
+import Infector.Plugin (identity, plugin)
+import Infector.Protocol.Digest (digestOf)
+import Infector.Protocol.Manifest (
+    Instrumentation (Instrumentation, instrumentationMutants, instrumentationRejected, instrumentationSkippedRegions),
+    Manifest (Manifest, manifestModule, manifestOutcome, manifestPlugin, manifestSession, manifestSource, manifestUnit),
+    ModuleOutcome (Instrumented),
+    SourceFile (SourceFile, sourceFileHash, sourceFilePath),
+    encodeManifest,
+ )
+import Infector.Protocol.MutantIdentity (parseSourcePath)
+import Infector.Protocol.Session (AbsolutePath, Session (Session), encodeSession, parseAbsolutePath, sessionDigest, sessionFileName)
+import System.Directory (canonicalizePath, doesDirectoryExist, listDirectory)
+import System.FilePath ((</>))
+import Test.Tasty.HUnit (Assertion, assertFailure, (@?=))
+
+-- | A path below the plumbing fixtures, relative to the plugin package directory, which is the session root of these tests.
+plumbing :: FilePath -> FilePath
+plumbing path = "fixtures" </> "plumbing" </> path
+
+-- | A session file that a test wrote, and its exact bytes.
+type SessionFile :: Type
+data SessionFile = SessionFile
+    { sessionPath :: FilePath
+    , sessionBytes :: ByteString
+    }
+
+{- | Writes the session whose root is the plumbing fixture directory and whose mutable files are these plumbing fixtures.
+Every path in it comes from 'canonicalizePath', and the file lies in the workspace root under its content-addressed name.
+-}
+writeSession :: Workspace -> [FilePath] -> IO SessionFile
+writeSession workspace mutable = do
+    root <- canonical (plumbing ".")
+    files <- traverse (canonical . plumbing) mutable
+    bytes <- either (\refusal -> assertFailure ("the session of a test has no session file: " <> show refusal)) pure (encodeSession (Session root (Set.fromList files)))
+    let path = workspaceRoot workspace </> sessionFileName (sessionDigest bytes)
+    ByteString.writeFile path bytes
+    pure SessionFile{sessionPath = path, sessionBytes = bytes}
+
+canonical :: FilePath -> IO AbsolutePath
+canonical path = do
+    resolved <- canonicalizePath path
+    maybe (assertFailure ("canonicalizePath gave a relative path: " <> resolved)) pure (parseAbsolutePath (Text.pack resolved))
+
+-- | A session that compiles these targets without linking, with the plugin and these options, in the workspace's output directory and with its unit id.
+withPlugin :: Workspace -> Optimisation -> [String] -> [FilePath] -> CompileRequest
+withPlugin workspace optimisation options targets =
+    CompileRequest
+        { requestOptimisation = optimisation
+        , requestPlugin = WithPlugin plugin options
+        , requestOutput = NoLink
+        , requestOutputDirectory = workspaceOutput workspace
+        , requestUnitId = workspaceUnitId workspace
+        , requestTargets = targets
+        }
+
+{- | The manifest of an instrumented module without candidates, for the module with this name whose source path relative to the session root is given.
+It carries the plugin's identity, the digest of the session file's bytes, the workspace's unit id, and the digest of the source file's bytes.
+-}
+expectedManifest :: Workspace -> SessionFile -> Text -> Text -> IO ByteString
+expectedManifest workspace session moduleName relativePath = do
+    source <- ByteString.readFile (plumbing (Text.unpack relativePath))
+    path <- either (\rejection -> assertFailure ("the test expects a rejected source path: " <> show rejection)) pure (parseSourcePath relativePath)
+    pure . encodeManifest $
+        Manifest
+            { manifestPlugin = identity
+            , manifestSession = sessionDigest (sessionBytes session)
+            , manifestUnit = Text.pack (workspaceUnitId workspace)
+            , manifestModule = moduleName
+            , manifestSource = SourceFile{sourceFilePath = path, sourceFileHash = digestOf source}
+            , manifestOutcome = Instrumented Instrumentation{instrumentationMutants = [], instrumentationRejected = [], instrumentationSkippedRegions = []}
+            }
+
+-- | What the plugin appends to a module's interface path to name its manifest.
+manifestSuffix :: FilePath
+manifestSuffix = ".infector.json"
+
+-- | Every file below the directory in ascending order, or none when the directory doesn't exist.
+filesBelow :: FilePath -> IO [FilePath]
+filesBelow directory = do
+    exists <- doesDirectoryExist directory
+    if not exists
+        then pure []
+        else do
+            entries <- sort <$> listDirectory directory
+            concat <$> traverse (\entry -> below (directory </> entry)) entries
+  where
+    below :: FilePath -> IO [FilePath]
+    below path = do
+        isDirectory <- doesDirectoryExist path
+        if isDirectory then filesBelow path else pure [path]
+
+-- | Every manifest below the directory.
+manifestsBelow :: FilePath -> IO [FilePath]
+manifestsBelow directory = filter (manifestSuffix `isSuffixOf`) <$> filesBelow directory
+
+-- | The interface path that the session's module graph holds for the module with this name.
+interfaceOf :: CompileResult -> String -> IO FilePath
+interfaceOf result name = case [compiledInterface compiled | compiled <- resultModules result, compiledName compiled == name] of
+    [interface] -> pure interface
+    found -> assertFailure ("expected one module " <> name <> " in the session's module graph, but found the interfaces " <> show found)
+
+-- | Expects that the output directory holds one manifest, the one beside the interface of the module with this name, and that it holds exactly these bytes.
+assertOnlyManifest :: Workspace -> CompileResult -> String -> ByteString -> Assertion
+assertOnlyManifest workspace result moduleName expected = do
+    interface <- interfaceOf result moduleName
+    manifests <- manifestsBelow (workspaceOutput workspace)
+    manifests @?= [interface <> manifestSuffix]
+    written <- ByteString.readFile (interface <> manifestSuffix)
+    written @?= expected
