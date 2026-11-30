@@ -14,6 +14,7 @@ import ModuleIdentityTests (moduleIdentityTests)
 import NeutralityTests (neutralityTests)
 import PluginIdentityTests (pluginIdentityTests)
 import RecompilationTests (recompilationTests)
+import RejectionTests (rejectionTests)
 import Test.Tasty (adjustOption, defaultMain, testGroup)
 import TraversalTests (traversalTests)
 
@@ -33,4 +34,5 @@ main = do
             , traversalTests harness
             , activationTests harness
             , neutralityTests harness
+            , rejectionTests harness
             ]
