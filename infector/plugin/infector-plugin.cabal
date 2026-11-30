@@ -50,6 +50,7 @@ library protocol
     Infector.Protocol.MutantIdentity
     Infector.Protocol.Path
     Infector.Protocol.Session
+    Infector.Protocol.SourceText
     Infector.Protocol.SourceTree
 
   other-modules: Infector.Protocol.Netstring
