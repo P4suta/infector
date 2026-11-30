@@ -103,9 +103,13 @@ data SessionDecodeFailure
       The root line takes no part in this comparison.
       -}
       DuplicateEntry Int
+    | -- | No source path leads from the root to the mutable file on the line with this number, as 'FileWithoutSourcePath' describes.
+      MutableFileWithoutSourcePath Int
     deriving stock (Eq, Show)
 
--- | Reads exactly the bytes that 'encodeSession' writes.
+{- | Reads exactly the bytes that 'encodeSession' writes.
+It refuses what the constructor 'session' refuses, so a decoded session holds no mutable file without a source path from the root.
+-}
 decodeSession :: ByteString -> Either SessionDecodeFailure Session
 decodeSession bytes
     | ByteString.null bytes = Left EmptySessionFile
