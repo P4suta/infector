@@ -190,8 +190,14 @@ localUnits plan =
     ]
 
 {- | The local unit that owns a file: the unit whose style is @local@ and whose @dist-dir@ is the longest prefix of the file's path.
-Paths compare by their components between @/@, so a prefix counts only at a directory boundary, and empty components, such as the one after a final @/@, don't count.
+A path is absolute exactly when it starts with @/@.
+An absolute path is never below a relative @dist-dir@, and a relative path is never below an absolute one, even when their components agree.
+Paths of the same kind compare by their components between @/@, so a prefix counts only at a directory boundary.
+Empty components, such as the one after a final @/@ or between two @/@, don't count.
+The @dist-dir@ @/@ is thus a prefix of every absolute path and of no relative path.
+When two @dist-dir@s have the same number of components, the unit that comes first in the plan wins.
 It gives nothing when no local unit's @dist-dir@ is such a prefix, also for a unit without a @dist-dir@.
+Windows spellings of a path, such as a drive letter or a backslash, are later work.
 -}
 owningUnit :: BuildPlan -> FilePath -> Maybe UnitId
 owningUnit plan path =

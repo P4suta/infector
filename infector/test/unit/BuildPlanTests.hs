@@ -95,10 +95,23 @@ queryTests =
             (BuildPlan "ghc-9.14.1" [(local "layout-0.1.0.0-inplace" "layout" "/work/layout" "/work/layout/dist" []){unitStyle = Just "global"}])
             "/work/layout/dist/build/Layout.hi.infector.json"
             Nothing
+        , owns "no relative file whose components agree with the library's absolute dist-dir" layoutPlan (drop 1 layoutDistDir <> "/build/Layout.hi.infector.json") Nothing
+        , owns "no relative file below an absolute dist-dir whose components agree" (distDirs [("absolute", "/a/b")]) "a/b/M.hi.infector.json" Nothing
+        , owns "no absolute file below a relative dist-dir whose components agree" (distDirs [("relative", "a/b")]) "/a/b/M.hi.infector.json" Nothing
+        , owns "no relative file to the dist-dir /" (distDirs [("root", "/")]) "a/M.hi.infector.json" Nothing
+        , owns
+            "a relative file to a relative dist-dir, although a longer absolute dist-dir has agreeing components"
+            (distDirs [("absolute", "/a/b/c"), ("relative", "a/b")])
+            "a/b/c/M.hi.infector.json"
+            (Just "relative")
         ]
   where
     owns :: String -> BuildPlan -> FilePath -> Maybe Text -> TestTree
     owns description plan path owner = testCase ("owns " <> description) (owningUnit plan path @?= fmap UnitId owner)
+
+    -- A plan of local units with these identifiers and dist-dirs, in this order.
+    distDirs :: [(Text, FilePath)] -> BuildPlan
+    distDirs units = BuildPlan "ghc-9.14.1" [local identifier "layout" "/work/layout" distDir [] | (identifier, distDir) <- units]
 
     layoutDistDir :: FilePath
     layoutDistDir = "/work/layout/dist-newstyle/build/aarch64-osx/ghc-9.14.1/layout-0.1.0.0"
