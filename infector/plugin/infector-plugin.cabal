@@ -71,3 +71,29 @@ test-suite infector-plugin-test
     tasty-hedgehog ^>=1.4.0.2,
     tasty-hunit ^>=0.10.2,
     text ^>=2.1,
+
+test-suite infector-plugin-compile-test
+  import: language
+  type: exitcode-stdio-1.0
+  hs-source-dirs: test/compile
+  main-is: Main.hs
+  other-modules:
+    Harness.FindLibDir
+    Harness.LibDir
+    Harness.Refusal
+    Harness.Session
+    Harness.Workspace
+    HarnessTests
+    Outcomes
+
+  ghc-options: -threaded
+  build-depends:
+    directory ^>=1.3.10,
+    exceptions ^>=0.10.11,
+    filepath ^>=1.5.4,
+    ghc ^>=9.14,
+    process ^>=1.6.26,
+    tasty ^>=1.5.5,
+    tasty-hunit ^>=0.10.2,
+    template-haskell ^>=2.24,
+    temporary ^>=1.3,

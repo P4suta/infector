@@ -1,0 +1,233 @@
+{-# LANGUAGE DerivingStrategies #-}
+
+{- | One in-process GHC session over fixture modules, with an optional static plugin and every log message captured as a value.
+Sessions run one at a time, because GHC keeps process-wide state.
+-}
+module Harness.Session (
+    Harness,
+    newHarness,
+    Optimisation (..),
+    Output (..),
+    PluginUse (..),
+    CompileRequest (..),
+    compile,
+    CompileResult (..),
+    Outcome (..),
+    CompiledModule (..),
+    Diagnostic (..),
+    MessageKind (..),
+    Location (..),
+) where
+
+import Control.Concurrent.MVar (MVar, newMVar, withMVar)
+import Control.Exception (evaluate, throwIO)
+import Control.Monad (unless, void)
+import Control.Monad.Catch (try)
+import Control.Monad.IO.Class (liftIO)
+import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
+import Data.Kind (Type)
+import GHC (
+    LoadHowMuch (LoadAllTargets),
+    SuccessFlag (Failed, Succeeded),
+    getModuleGraph,
+    getSessionDynFlags,
+    guessTarget,
+    load,
+    moduleNameString,
+    runGhc,
+    setSessionDynFlags,
+    setTargets,
+ )
+import GHC.Data.FastString (unpackFS)
+import GHC.Driver.Env (HscEnv (hsc_plugins))
+import GHC.Driver.Monad (modifySession, pushLogHookM)
+import GHC.Driver.Plugins (Plugin, PluginWithArgs (PluginWithArgs), Plugins (staticPlugins), StaticPlugin (StaticPlugin))
+import GHC.Driver.Session (parseDynamicFlagsCmdLine)
+import GHC.Types.Error (MessageClass (MCDiagnostic, MCDump, MCFatal, MCInfo, MCInteractive, MCOutput), Severity (SevError, SevIgnore, SevWarning), isEmptyMessages)
+import GHC.Types.SrcLoc (SrcSpan (RealSrcSpan, UnhelpfulSpan), noLoc, srcSpanFile, srcSpanStartCol, srcSpanStartLine, unLoc)
+import GHC.Unit.Module.Graph (mgModSummaries)
+import GHC.Unit.Module.Location (ml_hs_file)
+import GHC.Unit.Module.ModSummary (ModSummary (ms_location), msHiFilePath, ms_mod_name)
+import GHC.Utils.Logger (LogAction, LogFlags (log_default_user_context), getLogger)
+import GHC.Utils.Outputable (defaultSDocContext, ppr, renderWithContext)
+import GHC.Utils.Panic (GhcException)
+import Harness.LibDir (checkedLibDir)
+import Harness.Refusal (HarnessRefusal (MissingFixtures, UnusableFlags))
+import System.Directory (doesDirectoryExist, getCurrentDirectory)
+
+-- | The checked library directory of the GHC that compiled this suite, and the lock that keeps sessions apart.
+type Harness :: Type
+data Harness = Harness
+    { harnessLibDir :: FilePath
+    , harnessLock :: MVar ()
+    }
+
+{- | Throws a 'HarnessRefusal' when the recorded library directory doesn't belong to the linked @ghc@ library.
+It also throws one when the working directory isn't the plugin package directory, against which every fixture path is relative.
+-}
+newHarness :: IO Harness
+newHarness = do
+    directory <- getCurrentDirectory
+    hasFixtures <- doesDirectoryExist "fixtures"
+    unless hasFixtures (throwIO (MissingFixtures directory))
+    Harness <$> checkedLibDir <*> newMVar ()
+
+type Optimisation :: Type
+data Optimisation = O0 | O1
+    deriving stock (Bounded, Enum, Eq, Show)
+
+-- | What the session writes besides interface files: object files alone, or also an executable linked at this path.
+type Output :: Type
+data Output = NoLink | Executable FilePath
+    deriving stock (Eq, Show)
+
+type PluginUse :: Type
+data PluginUse
+    = WithoutPlugin
+    | -- | The plugin, registered as GHC's only static plugin, with these options.
+      WithPlugin Plugin [String]
+
+type CompileRequest :: Type
+data CompileRequest = CompileRequest
+    { requestOptimisation :: Optimisation
+    , requestPlugin :: PluginUse
+    , requestOutput :: Output
+    , requestOutputDirectory :: FilePath
+    -- ^ An absolute directory that no other session uses.
+    , requestUnitId :: String
+    -- ^ A unit id that no other session of this process uses.
+    , requestTargets :: [FilePath]
+    -- ^ The fixture source files, each the only way for GHC to find its module.
+    }
+
+type CompileResult :: Type
+data CompileResult = CompileResult
+    { resultOutcome :: Outcome
+    , resultModules :: [CompiledModule]
+    -- ^ The modules of the session's module graph, which is empty when the compilation threw.
+    }
+    deriving stock (Show)
+
+{- | Whether every target compiled, with every message that GHC logged.
+A 'GhcException' that escapes 'load' counts as a failure whose last message is an 'ErrorMessage' with the rendered exception, which is what GHC logs for one that it catches while a module compiles.
+-}
+type Outcome :: Type
+data Outcome = Compiled [Diagnostic] | NotCompiled [Diagnostic]
+    deriving stock (Eq, Show)
+
+type CompiledModule :: Type
+data CompiledModule = CompiledModule
+    { compiledName :: String
+    , compiledSource :: Maybe FilePath
+    -- ^ The module's source path as GHC holds it in @ml_hs_file@.
+    , compiledInterface :: FilePath
+    -- ^ The module's interface path, @ml_hi_file@.
+    }
+    deriving stock (Eq, Show)
+
+type Diagnostic :: Type
+data Diagnostic = Diagnostic
+    { diagnosticKind :: MessageKind
+    , diagnosticCode :: Maybe String
+    -- ^ The diagnostic's code, such as @GHC-83865@.
+    , diagnosticLocation :: Maybe Location
+    , diagnosticText :: String
+    }
+    deriving stock (Eq, Show)
+
+type MessageKind :: Type
+data MessageKind = ErrorMessage | WarningMessage | FatalMessage | InformationMessage | OtherMessage
+    deriving stock (Bounded, Enum, Eq, Show)
+
+-- | The file and the 1-based line and column where a message's span starts.
+type Location :: Type
+data Location = Location
+    { locationFile :: FilePath
+    , locationLine :: Int
+    , locationColumn :: Int
+    }
+    deriving stock (Eq, Show)
+
+{- | Compiles the targets in a fresh GHC session with Core, STG, and Cmm Lint, the base package alone, and an empty search path.
+Throws a 'HarnessRefusal' when GHC doesn't accept every flag cleanly.
+-}
+compile :: Harness -> CompileRequest -> IO CompileResult
+compile harness request = withMVar (harnessLock harness) $ \() -> do
+    captured <- newIORef []
+    (loaded, modules) <- runGhc (Just (harnessLibDir harness)) $ do
+        pushLogHookM (const (captureInto captured))
+        logger <- getLogger
+        initial <- getSessionDynFlags
+        (flags, leftovers, warnings) <- parseDynamicFlagsCmdLine logger initial (map noLoc (sessionFlags request))
+        unless (null leftovers && isEmptyMessages warnings) $
+            liftIO (throwIO (UnusableFlags (map unLoc leftovers) (renderWithContext defaultSDocContext (ppr warnings))))
+        void (setSessionDynFlags flags)
+        case requestPlugin request of
+            WithoutPlugin -> pure ()
+            WithPlugin plugin options ->
+                modifySession $ \env -> env{hsc_plugins = (hsc_plugins env){staticPlugins = [StaticPlugin (PluginWithArgs plugin options) False]}}
+        setTargets =<< traverse (\path -> guessTarget path Nothing Nothing) (requestTargets request)
+        loaded <- try @_ @GhcException (load LoadAllTargets)
+        graph <- getModuleGraph
+        pure (loaded, map compiledModule (mgModSummaries graph))
+    diagnostics <- reverse <$> readIORef captured
+    pure CompileResult{resultOutcome = outcomeOf loaded diagnostics, resultModules = modules}
+
+sessionFlags :: CompileRequest -> [String]
+sessionFlags request =
+    [ case requestOptimisation request of
+        O0 -> "-O0"
+        O1 -> "-O1"
+    , "-dcore-lint"
+    , "-dstg-lint"
+    , "-dcmm-lint"
+    , "-hide-all-packages"
+    , "-package"
+    , "base"
+    , "-this-unit-id"
+    , requestUnitId request
+    , "-outputdir"
+    , requestOutputDirectory request
+    , "-i"
+    ]
+        <> case requestOutput request of
+            NoLink -> ["-no-link"]
+            Executable path -> ["-o", path]
+
+outcomeOf :: Either GhcException SuccessFlag -> [Diagnostic] -> Outcome
+outcomeOf loaded diagnostics = case loaded of
+    Right Succeeded -> Compiled diagnostics
+    Right Failed -> NotCompiled diagnostics
+    Left exception -> NotCompiled (diagnostics <> [Diagnostic ErrorMessage Nothing Nothing (show exception)])
+
+compiledModule :: ModSummary -> CompiledModule
+compiledModule summary =
+    CompiledModule
+        { compiledName = moduleNameString (ms_mod_name summary)
+        , compiledSource = ml_hs_file (ms_location summary)
+        , compiledInterface = msHiFilePath summary
+        }
+
+-- | Replaces GHC's whole log action, so that no message reaches the standard streams.
+captureInto :: IORef [Diagnostic] -> LogAction
+captureInto captured flags messageClass site document = do
+    let render = renderWithContext (log_default_user_context flags)
+        (kind, code) = case messageClass of
+            MCDiagnostic severity _ given ->
+                ( case severity of
+                    SevError -> ErrorMessage
+                    SevWarning -> WarningMessage
+                    SevIgnore -> OtherMessage
+                , render . ppr <$> given
+                )
+            MCFatal -> (FatalMessage, Nothing)
+            MCInfo -> (InformationMessage, Nothing)
+            MCOutput -> (OtherMessage, Nothing)
+            MCDump -> (OtherMessage, Nothing)
+            MCInteractive -> (OtherMessage, Nothing)
+        location = case site of
+            RealSrcSpan real _ -> Just (Location (unpackFS (srcSpanFile real)) (srcSpanStartLine real) (srcSpanStartCol real))
+            UnhelpfulSpan _ -> Nothing
+    text <- evaluate (render document)
+    void (evaluate (length text))
+    atomicModifyIORef' captured (\earlier -> (Diagnostic kind code location text : earlier, ()))
