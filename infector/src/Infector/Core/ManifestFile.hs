@@ -18,6 +18,7 @@ import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
+import Data.ByteString qualified as ByteString
 import Data.Foldable (toList)
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)), nonEmpty)
@@ -34,6 +35,7 @@ import Infector.Protocol.Manifest (
     RejectedCandidate (RejectedCandidate),
     SkippedRegion (SkippedRegion),
     SourceFile (SourceFile),
+    encodeManifest,
     parseRejectionReason,
     parseSkipReason,
  )
@@ -66,7 +68,8 @@ decodeManifest :: ByteString -> Either ManifestDecodeFailure Manifest
 decodeManifest bytes = do
     value <- first (MalformedJson . Text.pack) (eitherDecodeStrict bytes)
     members <- schemaObject value
-    first invalidMember (manifestHeader members <*> moduleOutcome members)
+    manifest <- first invalidMember (manifestHeader members <*> moduleOutcome members)
+    canonical bytes manifest
 
 -- | Why bytes aren't a manifest, one constructor for each step of 'decodeManifest'.
 type ManifestDecodeFailure :: Type
@@ -275,3 +278,12 @@ digestWith parse = stringWith (first InvalidDigest . parse)
 -- | Reads a string that's one of the codes that this parser knows.
 code :: (Text -> Maybe a) -> Value -> Either ValueFault a
 code parse = stringWith (\text -> maybe (Left (UnknownCode text)) Right (parse text))
+
+-- | The manifest read, when the bytes are exactly the encoder's bytes for it.
+canonical :: ByteString -> Manifest -> Either ManifestDecodeFailure Manifest
+canonical bytes manifest
+    | bytes == encoded = Right manifest
+    | otherwise = Left (NonCanonicalEncoding (length (takeWhile id (ByteString.zipWith (==) bytes encoded))))
+  where
+    encoded :: ByteString
+    encoded = encodeManifest manifest
