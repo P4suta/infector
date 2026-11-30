@@ -26,8 +26,9 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Infector.Protocol.Digest (DigestRejection, parseDigest)
 import Infector.Protocol.Manifest (
+    Instrumentation (Instrumentation),
     Manifest (Manifest),
-    ModuleOutcome,
+    ModuleOutcome (Instrumented, InternalError),
     MutantRecord (MutantRecord),
     PluginIdentity (PluginIdentity),
     RejectedCandidate (RejectedCandidate),
@@ -65,7 +66,7 @@ decodeManifest :: ByteString -> Either ManifestDecodeFailure Manifest
 decodeManifest bytes = do
     value <- first (MalformedJson . Text.pack) (eitherDecodeStrict bytes)
     members <- schemaObject value
-    first invalidMember (manifestHeader members *> member "status" (code parseStatus) members *> member "mutants" (arrayOf (objectOf mutantRecord)) members *> member "rejected" (arrayOf (objectOf rejectedCandidate)) members *> member "skipped-regions" (arrayOf (objectOf skippedRegion)) members) *> Left (NonCanonicalEncoding (-1))
+    first invalidMember (manifestHeader members <*> moduleOutcome members)
 
 -- | Why bytes aren't a manifest, one constructor for each step of 'decodeManifest'.
 type ManifestDecodeFailure :: Type
@@ -158,6 +159,21 @@ data Status = InstrumentedStatus | InternalErrorStatus
 
 parseStatus :: Text -> Maybe Status
 parseStatus text = lookup text [("instrumented", InstrumentedStatus), ("internal-error", InternalErrorStatus)]
+
+-- | The member @status@ and the members that it decides.
+moduleOutcome :: Object -> Either MemberFault ModuleOutcome
+moduleOutcome members = do
+    status <- member "status" (code parseStatus) members
+    case status of
+        InstrumentedStatus -> Instrumented <$> instrumentation members
+        InternalErrorStatus -> InternalError <$> member "detail" string members
+
+instrumentation :: Object -> Either MemberFault Instrumentation
+instrumentation members =
+    Instrumentation
+        <$> member "mutants" (arrayOf (objectOf mutantRecord)) members
+        <*> member "rejected" (arrayOf (objectOf rejectedCandidate)) members
+        <*> member "skipped-regions" (arrayOf (objectOf skippedRegion)) members
 
 {- | A mutant, whose member @id@ only has to be a mutant id at this step.
 The comparison with the encoder's bytes refuses an id that differs from the id derived from the mutant's key.
