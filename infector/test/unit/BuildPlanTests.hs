@@ -11,10 +11,18 @@ import Data.Text (Text)
 import Infector.Core.BuildPlan (
     BuildPlan (BuildPlan),
     BuildPlanDecodeFailure (BothUnitShapes, MalformedPlanJson, MissingPlanMember, NoUnitShape, UnknownComponentName, WrongPlanMemberType),
-    ComponentName (ExecutableComponent, LibraryComponent, SetupComponent, TestSuiteComponent),
+    ComponentName (
+        BenchmarkComponent,
+        ExecutableComponent,
+        ForeignLibraryComponent,
+        LibraryComponent,
+        SetupComponent,
+        SubLibraryComponent,
+        TestSuiteComponent
+    ),
     PackageSource (LocalPackageSource, OtherPackageSource),
     PlanComponent (PlanComponent),
-    PlanUnit (PlanUnit),
+    PlanUnit (PlanUnit, unitSource, unitStyle, unitType),
     UnitId (UnitId),
     decodeBuildPlan,
  )
@@ -29,7 +37,63 @@ buildPlanTests =
         "build plan"
         [ readingTests
         , refusalTests
+        , leniencyTests
         ]
+
+-- | Plans that the reader accepts although they lack members or hold members that it doesn't use.
+leniencyTests :: TestTree
+leniencyTests =
+    testGroup
+        "lenient"
+        [ accepts
+            "ignores members that it doesn't use"
+            (planWith [unitWith "\"component-name\": \"lib\", \"build-info\": \"build-info.json\", \"flags\": {\"debug\": true}, \"pkg-version\": \"0.1.0.0\""])
+            (bareUnit [PlanComponent LibraryComponent Nothing [] []])
+        , accepts
+            "reads absent dependency lists as empty and an absent bin-file as none"
+            (planWith [unitWith "\"component-name\": \"exe:layout-tool\""])
+            (bareUnit [PlanComponent (ExecutableComponent "layout-tool") Nothing [] []])
+        , accepts
+            "reads a source from a repository, which has no path, as its type"
+            (planWith [unitWith "\"component-name\": \"lib\", \"pkg-src\": {\"type\": \"repo-tar\", \"repo\": {\"type\": \"secure-repo\"}}"])
+            ((bareUnit [PlanComponent LibraryComponent Nothing [] []]){unitSource = Just (OtherPackageSource "repo-tar")})
+        , accepts
+            "drops only a final /. from a local source's path"
+            (planWith [unitWith "\"component-name\": \"lib\", \"pkg-src\": {\"type\": \"local\", \"path\": \"/work/./layout/.\"}"])
+            ((bareUnit [PlanComponent LibraryComponent Nothing [] []]){unitSource = Just (LocalPackageSource "/work/./layout")})
+        , accepts
+            "keeps a final / of a local source's path"
+            (planWith [unitWith "\"component-name\": \"lib\", \"pkg-src\": {\"type\": \"local\", \"path\": \"/work/layout/\"}"])
+            ((bareUnit [PlanComponent LibraryComponent Nothing [] []]){unitSource = Just (LocalPackageSource "/work/layout/")})
+        , accepts
+            "reads every kind of component name in a components object, in the order of the names"
+            (planWith [unitWith "\"components\": {\"test:t\": {}, \"setup\": {}, \"lib\": {}, \"lib:helpers\": {}, \"flib:f\": {}, \"exe:e\": {}, \"bench:b\": {}}"])
+            ( bareUnit
+                [ PlanComponent (BenchmarkComponent "b") Nothing [] []
+                , PlanComponent (ExecutableComponent "e") Nothing [] []
+                , PlanComponent (ForeignLibraryComponent "f") Nothing [] []
+                , PlanComponent LibraryComponent Nothing [] []
+                , PlanComponent (SubLibraryComponent "helpers") Nothing [] []
+                , PlanComponent SetupComponent Nothing [] []
+                , PlanComponent (TestSuiteComponent "t") Nothing [] []
+                ]
+            )
+        , accepts
+            "reads a pre-existing unit with neither shape of components and its depends as a unit without components"
+            (planWith [unitWith "\"type\": \"pre-existing\", \"depends\": [\"rts-1.0.3\"]"])
+            ((bareUnit []){unitType = Just "pre-existing"})
+        ]
+  where
+    accepts :: String -> ByteString -> PlanUnit -> TestTree
+    accepts description bytes unit = testCase description (decodeBuildPlan bytes @?= Right (BuildPlan "ghc-9.14.1" [layoutLibraryUnit, unit]))
+
+-- | The unit of the library @layout@ that every small plan starts with.
+layoutLibraryUnit :: PlanUnit
+layoutLibraryUnit = (bareUnit [PlanComponent LibraryComponent Nothing [] []]){unitType = Just "configured", unitStyle = Just "local"}
+
+-- | A unit of @layout@ with only an id, a package name, and these components.
+bareUnit :: [PlanComponent] -> PlanUnit
+bareUnit = PlanUnit (UnitId "layout-0.1.0.0-inplace") "layout" Nothing Nothing Nothing Nothing
 
 {- | Plans that the reader refuses, each with one fault in a small document.
 A faulty unit sits after a valid one, so the path names its index.
