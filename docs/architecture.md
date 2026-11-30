@@ -1041,6 +1041,13 @@ The subject must be nonempty and at most 72 code points long, and it must have t
 Its type is one of `build`, `chore`, `ci`, `docs`, `feat`, `fix`, `perf`, `refactor`, `revert`, `style`, and `test`.
 An optional scope of lowercase letters, digits, and hyphens in parentheses and an optional `!` follow, then a colon, one space, and a nonempty description.
 A second line, if any, must be empty, and each broken rule gives a line of its own.
+Comment lines are the lines that start with `#`, whatever `core.commentChar` says, and a message whose first line is empty has an empty subject.
+A subject that git writes for a merge passes without any further check.
+Such a subject starts with `Merge branch `, `Merge remote-tracking branch `, `Merge tag `, `Merge commit `, or `Merge pull request `.
+A subject of a commit for autosquash passes the same way, because the commit that it squashes into carries the checked message.
+It starts with the word `fixup`, `squash`, or `amend`, an exclamation mark, and a space.
+Only those prefixes count, so a subject that merely starts with the word Merge gets no exemption.
+Git's default subject of a revert gets none either, so a revert takes the type `revert`.
 The rule is still a stub that finds no defect, so the hook accepts every message until the rule exists.
 The hook checks only new commits, and the history before it holds six subjects longer than 72 code points.
 A check of a range of commits in the hosted gate is later work.
