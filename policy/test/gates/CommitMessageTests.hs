@@ -1,7 +1,7 @@
 {-# LANGUAGE OverloadedStrings #-}
 
-{- | The rule for commit messages on a table of accepted and refused messages, each refused one with every defect in the order of the rules.
-The gate that applies the rule to a message file follows.
+{- | The rule for commit messages on a table of accepted and refused messages, each refused one with every defect in the order of the constructors.
+The diagnostic of a message's bytes and the gate that applies the rule to a message file follow.
 -}
 module CommitMessageTests (commitMessageTests) where
 
@@ -21,10 +21,11 @@ import Infector.Policy.CommitMessage (
         UnknownType
     ),
     commitMessageDefects,
+    commitMessageDiagnostic,
  )
 import Infector.Policy.Gate (
     Diagnostic (Diagnostic),
-    Environment,
+    Environment (repositoryRoot),
     Rejection (Findings, MissingTarget),
     Target (Target),
     Verdict (Accepted, Rejected),
@@ -44,41 +45,72 @@ commitMessageTests =
             [ testGroup "accepted" (map accepted acceptedMessages <> acceptedLengths <> [everyType])
             , testGroup "refused" (map refused refusedMessages <> refusedLengths)
             ]
+        , diagnosticTests
         , gateTests
         ]
 
--- | The gate that applies the rule to a message file, as the command for commit messages runs it.
+{- | The diagnostic of a message's bytes, which holds no path, so each fragment can only come from the explanation of a defect.
+A message that breaks five rules gives five lines.
+-}
+diagnosticTests :: TestTree
+diagnosticTests =
+    testGroup
+        "commitMessageDiagnostic"
+        [ testCase "explains a subject of 73 code points with that number" $
+            assertDiagnostic ["73"] (commitMessageDiagnostic (encodeUtf8 ("docs: " <> Text.replicate 67 "a" <> "\n")))
+        , testCase "explains an unknown type with that type" $
+            assertDiagnostic ["feature"] (commitMessageDiagnostic "feature: repair the gate\n")
+        , testCase "explains each defect of a message that breaks five rules on a line of its own" $ do
+            let diagnostic = commitMessageDiagnostic (encodeUtf8 ("Feature(Gate):" <> Text.replicate 60 "x" <> "\nThe body follows without an empty line.\n"))
+            assertDiagnostic ["74", "Feature", "(Gate)"] diagnostic
+            fmap (\(Diagnostic text) -> length (Text.lines text)) diagnostic @?= Just 5
+        , testCase "gives no diagnostic for a message that passes every rule" $
+            commitMessageDiagnostic "fix: repair the gate\n\nThe body explains the change.\n" @?= Nothing
+        ]
+
+-- | Asserts a diagnostic that contains every fragment.
+assertDiagnostic :: [Text] -> Maybe Diagnostic -> Assertion
+assertDiagnostic fragments diagnostic = case diagnostic of
+    Just (Diagnostic text) ->
+        assertBool ("the diagnostic lacks one of " <> show fragments <> ":\n" <> Text.unpack text) (all (`Text.isInfixOf` text) fragments)
+    Nothing -> assertBool ("expected a diagnostic with " <> show fragments <> ", got none") False
+
+{- | The gate that applies the rule to a message file, as the command for commit messages runs it.
+Each message file lies at the relative path @COMMIT_EDITMSG@ of a scratch directory that stands for the repository root, so no fragment comes from a random directory name.
+-}
 gateTests :: TestTree
 gateTests =
     testGroup
         "commit-message gate"
         [ testCase "refuses a message file whose subject is too long, and names the file and the number of code points" . withMessage ("docs: " <> Text.replicate 67 "a" <> "\n") $
-            \environment message -> runGate environment commitMessage [Target message] >>= assertFindings [Text.pack message, "73"]
+            \environment -> runGate environment commitMessage [Target messageFile] >>= assertFindings [Text.pack messageFile, "73"]
         , testCase "refuses a message file with an unknown type, and names the type" . withMessage "feature: repair the gate\n" $
-            \environment message -> runGate environment commitMessage [Target message] >>= assertFindings [Text.pack message, "feature"]
+            \environment -> runGate environment commitMessage [Target messageFile] >>= assertFindings [Text.pack messageFile, "feature"]
         , testCase "names each defect of a message on a line of its own" . withMessage ("Feature(Gate):" <> Text.replicate 60 "x" <> "\nThe body follows without an empty line.\n") $
-            \environment message -> do
-                verdict <- runGate environment commitMessage [Target message]
-                assertFindings [Text.pack message, "74", "Feature", "(Gate)"] verdict
+            \environment -> do
+                verdict <- runGate environment commitMessage [Target messageFile]
+                assertFindings [Text.pack messageFile, "74", "Feature", "(Gate)"] verdict
                 case verdict of
                     Rejected (Findings (Diagnostic text)) -> length (Text.lines text) @?= 5
                     _ -> pure ()
         , testCase "accepts a message file that passes every rule" . withMessage "fix: repair the gate\n\nThe body explains the change.\n" $
-            \environment message -> runGate environment commitMessage [Target message] >>= (@?= Accepted)
+            \environment -> runGate environment commitMessage [Target messageFile] >>= (@?= Accepted)
         , testCase "rejects a message file that doesn't exist as a missing target" . withScratch $ \scratch -> do
             environment <- locateEnvironment
-            let absent = scratch </> "COMMIT_EDITMSG"
-            verdict <- runGate environment commitMessage [Target absent]
-            verdict @?= Rejected (MissingTarget (Target absent))
+            verdict <- runGate environment{repositoryRoot = scratch} commitMessage [Target messageFile]
+            verdict @?= Rejected (MissingTarget (Target messageFile))
         ]
 
--- | Runs a test with a message file of this content in a fresh directory, given the environment of this checkout and the file's absolute path.
-withMessage :: Text -> (Environment -> FilePath -> Assertion) -> Assertion
+-- | The path of the message file relative to the scratch directory that stands for the repository root.
+messageFile :: FilePath
+messageFile = "COMMIT_EDITMSG"
+
+-- | Runs a test with a message file of this content in a fresh directory, given an environment whose repository root is that directory.
+withMessage :: Text -> (Environment -> Assertion) -> Assertion
 withMessage content test = withScratch $ \scratch -> do
     environment <- locateEnvironment
-    let message = scratch </> "COMMIT_EDITMSG"
-    ByteString.writeFile message (encodeUtf8 content)
-    test environment message
+    ByteString.writeFile (scratch </> messageFile) (encodeUtf8 content)
+    test environment{repositoryRoot = scratch}
 
 acceptedMessages :: [(String, Text)]
 acceptedMessages =
