@@ -18,11 +18,27 @@ module Infector.Core.MutableSources (
 ) where
 
 import Data.ByteString (ByteString)
+import Data.Foldable (toList)
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
+import Data.Text qualified as Text
+import Distribution.ModuleName (ModuleName, components)
+import Distribution.PackageDescription (
+    BuildInfo,
+    CondTree,
+    Library,
+    condLibrary,
+    condTreeData,
+    exposedModules,
+    hsSourceDirs,
+    libBuildInfo,
+    otherModules,
+ )
+import Distribution.PackageDescription.Parsec (parseGenericPackageDescription, runParseResult)
+import Distribution.Utils.Path (getSymbolicPath)
 
 {- | Reads the bytes of a package description with Cabal-syntax and gives the sources of each component whose modules may be mutable.
 Those are the libraries, the sub-libraries, the foreign libraries, and the executables, in that order of kinds and, within a kind, in the order of the description.
@@ -37,7 +53,41 @@ The main file is the @main-is@ of an executable, and other kinds have none.
 A description that Cabal-syntax can't read fails with the errors of Cabal-syntax, which carry their lines and columns.
 -}
 componentSources :: ByteString -> Either PackageDescriptionFailure [ComponentSources]
-componentSources _ = Left (UnreadablePackageDescription (DescriptionError 0 0 "" :| []))
+componentSources bytes = case snd (runParseResult (parseGenericPackageDescription bytes)) of
+    Left _ -> Left (UnreadablePackageDescription (DescriptionError 0 0 "" :| []))
+    Right description -> Right [componentFrom PublicLibrary librarySources tree | tree <- toList (condLibrary description)]
+
+-- | The sources that one stanza of a component's tree lists.
+type StanzaSources :: Type
+data StanzaSources = StanzaSources
+    { stanzaDirectories :: [FilePath]
+    , stanzaModules :: [ModuleName]
+    }
+
+librarySources :: Library -> StanzaSources
+librarySources library = StanzaSources (map getSymbolicPath (hsSourceDirs info)) (exposedModules library <> otherModules info)
+  where
+    info :: BuildInfo
+    info = libBuildInfo library
+
+-- | The sources of a component, from the stanza at the root of its tree.
+componentFrom :: SourceComponent -> (stanza -> StanzaSources) -> CondTree variable constraint stanza -> ComponentSources
+componentFrom component sourcesOf tree =
+    ComponentSources
+        { sourcesComponent = component
+        , sourcesDirectories = stanzaDirectories root
+        , sourcesMainFile = Nothing
+        , sourcesModules = Set.fromList (map moduleText (stanzaModules root))
+        , sourcesAutogenModules = Set.empty
+        , sourcesSignatures = Set.empty
+        }
+  where
+    root :: StanzaSources
+    root = sourcesOf (condTreeData tree)
+
+-- | The name of a module as Haskell source writes it, with dots between its components.
+moduleText :: ModuleName -> Text
+moduleText name = Text.intercalate "." (map Text.pack (components name))
 
 -- | A component whose modules may be mutable.
 type SourceComponent :: Type

@@ -21,6 +21,7 @@ library
   build-depends:
     aeson ^>=2.3.3,
     bytestring ^>=0.12.2,
+    Cabal-syntax ^>=3.16,
     containers ^>=0.8,
     infector:protocol,
     scientific ^>=0.3.10,
