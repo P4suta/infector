@@ -25,6 +25,7 @@ import Infector.Protocol.Session (
         InvalidUtf8,
         MissingFinalLineFeed,
         MissingRoot,
+        MutableFileWithoutSourcePath,
         RelativePath,
         UnsortedEntry,
         WrongHeader
@@ -168,6 +169,14 @@ decoderTests =
             "a repeated mutable file"
             "infector-session 1\n/work/layout\n/work/layout/src/a.hs\n/work/layout/src/a.hs\n"
             (DuplicateEntry 4)
+        , refuses
+            "the root listed as a mutable file"
+            "infector-session 1\n/work/layout\n/work/layout\n/work/layout/src/Layout.hs\n"
+            (MutableFileWithoutSourcePath 3)
+        , refuses
+            "a mutable file whose path from the root holds a backslash"
+            "infector-session 1\n/work/layout\n/work/layout/src/A.hs\n/work/layout/src/Odd\\Name.hs\n"
+            (MutableFileWithoutSourcePath 4)
         ]
   where
     refuses :: String -> ByteString -> SessionDecodeFailure -> TestTree
