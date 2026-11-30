@@ -1,0 +1,550 @@
+# Architecture
+
+This document describes the intended design of infector, a mutation testing tool for Haskell projects that build with Cabal.
+As of this change, the repository contains no product code, so every behavior here is a design commitment and not implemented behavior.
+The design work read the GHC 9.14.1 and cabal-install 3.16 sources and their official documentation.
+Statements that cite those sources come from that reading, and none of them has run as an experiment yet.
+The final section lists the assumptions that still need an experiment, each with its fallback.
+Later work rewrites this document in place, and the records under `docs/adr/` explain the main decisions.
+
+## Product contract
+
+The user runs `infector` in the root of a Cabal project.
+The tool finds the project, builds it once with instrumentation in an isolated build directory, and runs every test suite without an active mutant.
+It then runs each mutant in a fresh process with every suite that reached it and classifies the outcome.
+It never edits a `.cabal` file or test code, adds no dependency, and reads no configuration file.
+Any `exitcode-stdio-1.0` test suite works, whether it uses tasty, hspec, HUnit, QuickCheck, hedgehog, or a hand-written `main`.
+
+The design work found two earlier implementations as of November 2026.
+`sydtest-mutation-plugin` instruments the typechecked syntax tree and embeds all mutants in one build, but its license isn't open source.
+`mutaskell` uses the copyleft `GPL`, evaluates a single module in an interpreter by default, and rebuilds per mutant in its `--exec` mode.
+infector combines a permissive license, independence from test frameworks, an unmodified project, one build, and a checked soundness contract.
+
+The soundness contract has three parts.
+Neutrality means that the instrumented binary with no active mutant shows the same values, exceptions, and termination as the plain binary.
+Fidelity means that the binary with mutant `k` active behaves like the source with exactly that mutant's textual patch applied and compiled normally.
+Validity means that a candidate that doesn't type-check never reaches the build.
+The plugin drops such a candidate inside the compiler with a recorded reason, so a candidate never breaks the user's build.
+
+A campaign completes when the baseline passes and every selected mutant has a terminal result.
+Completion also requires that counters recomputed from the results equal the counters that the engine maintained along the way.
+
+## Pipeline
+
+One `infector run` command passes through a fixed sequence of stages, and each stage hands a concrete artifact to the next.
+The command first takes an exclusive lock on its build directory, by default `dist-infector` in the project root, and holds it until it exits.
+It creates that directory with a `.gitignore` file containing `*`, and it writes nothing in the project outside that directory.
+
+Discovery parses every local package's `.cabal` file and computes the set of mutable source files.
+The CLI writes that set and the project root into a session file inside the build directory, and the plugin later reads it.
+Provisioning then makes sure that a build of the plugin exists for the user's compiler, using an immutable cache entry.
+
+The build stage runs one `cabal test` invocation with compiler flags that load the plugin and with infector itself as the test wrapper.
+GHC compiles every local module with the plugin, and the plugin writes one manifest per instrumented module next to its interface file.
+Cabal then invokes the wrapper once per suite, and the wrapper records the suite's working directory, arguments, and environment without running it.
+The CLI reads Cabal's `plan.json`, collects the manifests, and checks that every mutable file of a built component has one.
+The record [embed every mutant in one build](adr/embed-every-mutant-in-one-build.md) explains why one build carries every mutant.
+
+The baseline runs each suite twice on the instrumented binary with tracing on and no active mutant.
+Both runs must pass, and the union of the guard files they leave behind gives each suite's reached set.
+Selection then applies the operator choice, the scopes, the version-control filter, and the in-source suppression directives to the manifest mutants.
+
+The scheduler runs each selected mutant with the suites that reached it, one fresh process per run.
+Each run sets `INFECTOR_ACTIVE` to the mutant id and `INFECTOR_TRACE` to a fresh directory, and the guard file in that directory witnesses activation.
+The engine appends every event to a journal, so an interrupted campaign resumes from it.
+The report stage reads the final results and writes the terminal summary and the requested report files.
+
+## Instrumentation
+
+The package `infector-plugin` is a GHC compiler plugin, and GHC 9.14.1 is its first supported compiler.
+The plugin embeds every validated mutant of every operator, and the CLI applies the operator selection at run time.
+
+### Stage in the compiler
+
+The plugin rewrites the typechecked syntax tree in `typeCheckResultAction`, which GHC runs after zonking and before desugaring.
+In GHC 9.14.1, the rewritten bindings live in `tcg_binds`, which the source defines as a plain list.
+GHC's own Haskell Program Coverage (HPC) instrumentation inserts its ticks into the same typechecked tree later, which sets the precedent.
+Type information lets the plugin choose type-preserving replacements without affecting type inference of the original program.
+
+Rewriting the renamed tree instead would let mutant branches take part in type inference, so one ill-typed candidate would fail the whole module.
+A Core plugin would see only typed code but would lose exact source spans and the identity of source-level operators.
+The record [instrument the typechecked syntax tree](adr/instrument-the-typechecked-syntax-tree.md) holds the full comparison.
+
+### Switches at the function head
+
+A switch never wraps a whole expression, so the rewritten code never duplicates an operand.
+The plugin places the switch at the smallest function-valued piece of the mutation site.
+The following fragment shows the rewritten form for an operator swap, a condition negation, a statement deletion, and two mutants at one site.
+
+```haskell
+-- a + b
+(if g then (-) else (+)) a b
+
+-- the condition c of an if expression or a guard
+(if g then not else id) c
+
+-- s >> rest, a non-final statement of an expanded do block
+(if g then const id else (>>)) s rest
+
+-- two mutants f1 and f2 of the same function f
+if g1 then f1 else if g2 then f2 else f
+```
+
+Operand selection uses `const` and `id` at the head in the same way as statement deletion.
+A literal switches as a leaf, so `0` becomes `if g then 1 else 0`.
+Each operand appears exactly once, so evaluation order, sharing, and laziness stay as the source wrote them.
+The record [switch at the function head](adr/switch-at-the-function-head.md) explains why the whole-expression form loses.
+
+### Guards and the environment protocol
+
+Each mutant has one guard, a top-level binding of type `Bool` in the same module.
+GHC never inlines a guard, and a guard takes no arguments, so a process evaluates it at most once.
+Each module gets one probe function, and every guard calls it with the guard's own id.
+
+```haskell
+$infector_g_<id> = unsafePerformIO ($infector_probe "<id>")
+```
+
+The probe reads two environment variables.
+`INFECTOR_ACTIVE=<id>` activates the mutant with that id for the whole process.
+`INFECTOR_TRACE=<absolute directory>` makes a guard create an empty file named after its id in that directory.
+With no active mutant, every guard that a run evaluates creates its file, and the files form the run's reached set.
+With an active mutant, only the guard that becomes true creates its file, and that file is the activation witness.
+With neither variable present, a guard evaluates to `False` without any effect.
+
+One file per mutant avoids GHC's in-process file lock, which permits one writing handle per file.
+The record [activate one mutant per process through the environment](adr/activate-one-mutant-per-process-through-the-environment.md) compares the other channels.
+
+### Self-contained synthesis
+
+The synthesized code refers only to entities of the `ghc-internal` package, so user packages need no new dependency.
+The guard and probe use `lookupEnv` from `GHC.Internal.System.Environment`, `unsafePerformIO` from `GHC.Internal.IO.Unsafe`, and `writeFile` from `GHC.Internal.System.IO`.
+They also use `bindIO`, `thenIO`, `returnIO`, and `eqString` from `GHC.Internal.Base`.
+The module `Infector.Ghc.Switch` owns all synthesis, so a small runtime package or a per-module C stub can replace it without touching the traversal.
+The record [synthesize guards without new dependencies](adr/synthesize-guards-without-new-dependencies.md) weighs those replacements.
+
+The GHC 9.14.1 source shows one way to add the guard bindings, and an experiment still has to confirm it.
+The plugin appends the bindings to `tcg_binds` as `VarBind` values.
+It takes their names from `newGlobalBinder` and makes their identifiers with `mkLocalId` and `neverInlinePragma`.
+It builds each right-hand side as Core with `GHC.Core.Make` and embeds that Core in the typechecked tree with the following expression.
+
+```haskell
+XExpr (WrapExpr (WpLet (EvBinds (unitBag (mkGivenEvBind v (EvExpr core))))) (HsVar v))
+```
+
+Adding the bindings later in a Core pass doesn't work.
+The source shows that Core Lint runs right after desugaring.
+It rejects free local identifiers and refuses global identifiers as binders.
+
+### Candidate validation
+
+For the original fragment `F` and each replacement `F_k`, the plugin desugars both alone with `initDsTc` and `dsLExpr`.
+It runs Core Lint on each result with `lintExpr` and `initLintConfig`, and it turns off the fixed-representation check `lf_check_fixed_rep`, as GHC's own post-desugar pass does.
+It then requires `eqType` to hold between the two Core types.
+The plugin wraps every step in `try`, and a diagnostic or an exception at any step rejects the candidate with a recorded reason.
+Comparing types with `hsWrapperType` alone isn't enough, because the source shows that it ignores dictionary arguments.
+When one mutant id occurs at more than one place, every occurrence must pass, or the plugin rewrites none of them.
+The record [validate each candidate before embedding](adr/validate-each-candidate-before-embedding.md) gives the reasons.
+
+### Patch contract
+
+Every mutant carries its source span and its replacement text, and the report diff and the differential test oracle both use that same data.
+Before accepting a candidate, the plugin checks that the replacement spelling resolves to the intended name in the module's scope.
+It also checks that no binding in the enclosing declaration shadows that name.
+Finally, it checks that the source text at the span equals the expected token.
+That last check also filters code that comes from `deriving` clauses, positions that the C preprocessor shifted, and splices.
+When the two operators share a fixity, the patch replaces only the operator token.
+When their fixities differ, the patch replaces the whole expression and adds parentheses, so the displayed patch and the compiled mutant agree.
+
+### Exclusions
+
+The plugin skips compiler-generated code, with one exception for match groups that `do` expansion generates, because those contain user code.
+It skips Template Haskell quotes and all code that splices and quasi-quotes produce.
+The typechecked tree carries no marker for splice output, so the plugin collects splice spans in `parsedResultAction` and skips code inside them.
+It also skips `hs-boot` files, arrow notation, static forms, primitives without bindings, and modules whose canonical source path isn't in the session's mutable set.
+
+The traversal has no wildcard case, and it skips any constructor it doesn't recognize, so unknown syntax stays uninstrumented.
+Any exception inside the plugin returns the original tree unchanged and records `internal-error` as the module status in the manifest.
+
+### Typechecked shapes
+
+The GHC 9.14.1 source shows how three relevant forms arrive in the typechecked tree, and the first experiment dumps them with `-ddump-tc-ast`.
+An infix operator expression arrives as an expansion that keeps the original form beside the applied operator.
+
+```haskell
+ExpandedThingTc (OrigExpr (OpApp ...)) (HsApp (HsApp op a) b)
+```
+
+A `do` block without `ApplicativeDo` arrives expanded into chains of `>>=` and `>>`, with `ExpandedThingTc (OrigStmt ...)` marking each statement.
+The desugarer and the coverage pass both use the expanded side, so the plugin rewrites the expanded side too.
+An overloaded literal needs both its `ol_val` and its witness updated.
+A shape that differs from these expectations never becomes a candidate, and the manifest records `expansion-shape-unrecognised`.
+
+### Mutant identity
+
+A mutant id is 16 lowercase hexadecimal digits, the first 64 bits of a `GHC.Fingerprint` digest.
+The digest covers the project-relative source path, the span, the operator, the variant, the original text, and the replacement text.
+The id uses the path instead of the package and module, so a source file that a library and a test suite both compile yields the same ids in both.
+
+### Manifest
+
+The plugin writes one JSON manifest per instrumented module next to the module's interface file, with a name derived from the interface path, such as `Foo.hi.infector.json`.
+It writes each manifest atomically and orders every collection deterministically.
+A manifest records its schema number, the plugin version and build hash, the session fingerprint, the unit, the module, and the source path and its hash.
+It also records the module status, which is `instrumented`, `skipped`, or `internal-error`.
+
+The `mutants` collection gives each mutant's id, operator, and variant.
+It also gives the span with lines, columns, and offsets, the original text, the replacement text, and the patch offsets and text.
+It ends with the enclosing binding, the declaration path, and the occurrence count.
+The `rejected` collection gives each rejected candidate's operator, variant, span, reason code, and detail.
+The reason codes are `replacement-not-in-scope`, `replacement-shadowed`, `type-mismatch`, `core-lint`, `desugar-diagnostic`, `inside-splice`, and `other-file`.
+They continue with `span-text-mismatch`, `literal-witness-unrecognised`, `section-minus-ambiguity`, `no-binding-id`, `partial-occurrence`, and `expansion-shape-unrecognised`.
+A manifest also lists `skipped_regions` and carries statistics.
+
+### Recompilation
+
+GHC asks a plugin for a recompilation fingerprint through `pluginRecompile`, and the source shows that this hook receives no module.
+The plugin returns one fingerprint over the session file's content and the plugin's own identity, because a per-module answer isn't possible.
+The session file contains only stable data, the project root and the mutable files, and never the selection.
+As a result, changing the operators, scopes, or suppression directives never triggers a rebuild.
+
+### Package layout
+
+The package `infector-plugin` lives at `infector/plugin` inside the `infector` package directory, so the source distribution of `infector` can embed it.
+It has three libraries.
+The internal library `protocol` holds pure code: id derivation, patch rendering, column and offset mapping with GHC's tab rule, and the manifest encoder.
+It depends only on GHC boot packages.
+
+The internal library `ghc-api` is the only code that depends on the `ghc` library.
+It holds the traversal in `Infector.Ghc.Ast`, the synthesis in `Infector.Ghc.Switch`, the validation in `Infector.Ghc.Validate`, the catalog of names, and the plugin record.
+It keeps one source directory per supported GHC series.
+The catalog resolves names with `lookupOrig` and `tcLookupId`, and their definitions live in `GHC.Internal.Classes`, `GHC.Internal.Num`, `GHC.Internal.Real`, and `GHC.Internal.Base`.
+The public library orchestrates the other two and doesn't depend on `ghc`.
+Adding GHC 9.12 or 9.10 means adding another `ghc-api` source directory that passes the same conformance tests.
+
+The package `infector` contains a library and the `infector` executable.
+Its library keeps decisions that depend only on values under `Infector.Core`.
+It keeps effects on files, clocks, the environment, and processes under `Infector.Adapter`.
+The CLI never links the `ghc` library, so one executable serves every supported GHC version.
+The manifest and the session file carry format numbers, and the tests of the plugin and the CLI share the same golden files to keep both sides compatible.
+The planned locations of the central modules and fixtures appear in the following paths.
+
+```text
+infector/plugin/ghc-api/ghc-9.14/Infector/Ghc/Ast.hs
+infector/plugin/ghc-api/ghc-9.14/Infector/Ghc/Switch.hs
+infector/plugin/ghc-api/ghc-9.14/Infector/Ghc/Validate.hs
+infector/src/Infector/Core/Scheduler.hs
+infector/src/Infector/Adapter/Cabal.hs
+infector/src/Infector/Adapter/Process/Posix.hs
+infector/test/e2e/fixtures/plain/
+```
+
+The record [support one compiler release behind a compatibility library](adr/support-one-compiler-release-behind-a-compatibility-library.md) explains the single-series start.
+
+### Operator catalog
+
+Each operator has a stable kebab-case id that names the property it changes.
+The default selection covers seventeen operators.
+`arithmetic-operator` swaps `+` and `-`, and `integral-division` swaps `div` with `mod` and `quot` with `rem`.
+`comparison-boundary` swaps `<` with `<=` and `>` with `>=`, and `comparison-negation` swaps `<` with `>=`, `>` with `<=`, and `==` with `/=`.
+`boolean-connective` swaps `&&` and `||`, and `boolean-constant` swaps `True` and `False`.
+`condition-negation` replaces a condition `c` with `not (c)` in `if` expressions, guards, comprehension filters, and operands of `&&` and `||`.
+
+`extremum` swaps `min` with `max`, `minimum` with `maximum`, and `minBound` with `maxBound`.
+`fold-monoid` swaps `sum` with `product`, `and` with `or`, and `all` with `any`.
+`list-slice` swaps `take` with `drop` and `takeWhile` with `dropWhile`.
+`rounding-direction` swaps `floor` and `ceiling`, `enum-step` swaps `succ` and `pred`, and `parity` swaps `even` and `odd`.
+`tuple-projection` swaps `fst` and `snd` when both components have the same type.
+`integer-literal` turns `0` into `1`, `1` into `0`, and any other `n` into `n+1`.
+`negation-removal` turns `-x` into `x`, and `statement-deletion` deletes a non-final body statement of an expanded `do` block.
+
+Five operators run only on request, because they tend to produce equivalent mutants or change type inference in the patched source.
+The opt-in set consists of `comparison-direction`, `condition-constant`, `string-literal`, `call-bypass`, and `operand-selection`.
+An identifier swap applies at any occurrence of a catalog name, including sections and point-free uses.
+It requires the two identifiers' types to be alpha-equivalent, and the Core check of candidate validation has the final word.
+Static filters drop replacements that change nothing, such as mutating `x + 0`, negating the condition of an `if` with identical branches, or deleting `pure ()`.
+
+## Build integration
+
+The CLI package `infector` drives cabal-install 3.16.
+Statements here about Cabal's behavior come from the cabal-install 3.16 source and documentation, except where a sentence names an experiment.
+The record [drive the user build with compiler flags alone](adr/drive-the-user-build-with-compiler-flags-alone.md) summarizes the choice.
+
+### Compiler flags as the only footprint
+
+The only footprint in the user's build is a set of compiler flags, each passed as its own `--ghc-option=`.
+One invocation builds the instrumented tree and captures the test environment.
+
+```sh
+cabal test <suite targets> \
+  --builddir=dist-infector \
+  --test-wrapper=<path to infector> \
+  --test-show-details=direct \
+  --ghc-option=-package-db=<plugin package db> \
+  --ghc-option=-plugin-package-id=<plugin unit id> \
+  --ghc-option=-fplugin=Infector.Plugin \
+  --ghc-option=-fplugin-opt=Infector.Plugin:<session file> \
+  --ghc-option=-fplugin-trustworthy
+```
+
+Each `--cabal-arg` value joins the same invocation.
+Without `-fplugin-trustworthy`, every plugin call marks the module unsafe for Safe Haskell inference.
+Command-line compiler options apply to local packages only, so dependencies from Hackage keep their store hashes and Cabal reuses their builds.
+The flags belong to Cabal's reconfigure key, so their strings must stay byte-identical between invocations.
+
+### Capturing the test environment
+
+Cabal runs each suite through the wrapper and passes it the suite executable and its arguments.
+When `INFECTOR_CAPTURE_DIR` names a directory, infector checks it before parsing any argument.
+It then records the working directory, the arguments, and the environment to a file in that directory and exits with status 0 without running the suite.
+The wrapper flag also belongs to the reconfigure key, so build and capture must happen in one invocation.
+
+When no capture appears, the CLI derives the environment from `plan.json` and the `.cabal` files, and the report states that it did so.
+A `Setup` script that uses a Cabal library older than 3.0 drops the wrapper flag, which is one known cause.
+
+### Reading the build plan
+
+The build plan lives at `<builddir>/cache/plan.json`.
+For each unit, the CLI reads `id`, `pkg-name`, `style`, `pkg-src.path`, `dist-dir`, `component-name`, `bin-file`, `depends`, and `exe-depends`.
+Whole-package units from Custom or Hooks builds carry a `components` object instead, and the decoder accepts both shapes.
+
+### Mutable source files
+
+Mutable files are the `.hs` and `.lhs` modules of library, sub-library, foreign-library, and executable components of local packages.
+The CLI finds them by parsing the `.cabal` files with `Cabal-syntax` and taking the union over conditional branches.
+Test-suite and benchmark sources never mutate.
+Preprocessed sources, generated modules, signatures, and boot files stay out of the set, each with a recorded reason.
+Both the CLI and the plugin identify a file by its canonical absolute path.
+
+A mutable file of a built component without a manifest is an infrastructure error and never means zero mutants.
+When two components compile the same file, the CLI merges identical manifests and reports conflicting ones as an error.
+A manifest whose source hash differs from the current file is stale.
+
+### Plugin provisioning
+
+The CLI embeds the plugin sources and builds them with the user's GHC.
+It keeps one immutable cache entry per combination of infector version, embedded-source fingerprint, and compiler binary interface tag.
+The entries live under the user cache directory, `$XDG_CACHE_HOME/infector`, which defaults to `~/.cache/infector`.
+An advisory lock from the operating system serializes the construction of an entry.
+The plugin depends only on GHC boot packages, so the build needs no network.
+
+```sh
+cabal --active-repositories=:none build --offline --with-compiler=<path to ghc>
+```
+
+The in-place package database of that build is `<cache>/dist/packagedb/ghc-<version>`, and the CLI reads the plugin's unit id from the same build's `plan.json`.
+
+## Execution engine
+
+The engine follows a functional core behind ports.
+Pure functions under `Infector.Core` make every decision: what to run, deadlines, classification, and state transitions.
+Thin adapters under `Infector.Adapter` perform the effects on files, the clock, the environment, and processes.
+The ports cover the build, the project, manifests, traces, processes, timers, the journal, version control, sources, and the report sink.
+
+### Baseline
+
+The baseline runs each suite twice, alone, on the instrumented binary with tracing on and no active mutant.
+Any failure, or a mix of a pass and a failure, aborts the campaign with exit status 3.
+A suite's reached set is the union over both runs, and its baseline duration is the longer run.
+When `--jobs` exceeds 1, a concurrency check also runs the suites at the same time without mutants.
+A suite that fails there becomes serial, and its runs never overlap any other run.
+
+### Deadlines
+
+A run's deadline is the larger of a floor and a factor times that suite's baseline duration, measured on a monotonic clock.
+The defaults are a factor of 3 and a floor of 5 seconds, and the report records both.
+Expiry is a pure comparison, and tests check it one nanosecond before, exactly at, and after the boundary.
+
+### Process supervision
+
+Each run is a fresh process in its own session and process group.
+The adapter calls `createProcess_` with `new_session = True`, `close_fds = True`, and `delegate_ctlc = False`.
+Standard input comes from `/dev/null`, and standard output and standard error go to separate files, so no pipe can apply back-pressure.
+Each run gets its own `TMPDIR` and `HPCTIXFILE`.
+The adapter removes every inherited variable whose name starts with `INFECTOR_` and then sets the run's own values.
+
+Supervision is a pure state machine with the states running, terminating, killing, sweeping, and reaped.
+A deadline, the output limit, or cancellation moves a run from running to terminating and sends `SIGTERM` to the group.
+After a grace period, the run moves to killing and the group receives `SIGKILL`.
+Sweeping signals the whole group, and only then does the adapter reap the leader.
+A leader that exits on its own also passes through sweeping, so no grandchild process outlives its run.
+
+The adapter observes the leader's exit without reaping it, through `waitid` with `WEXITED` and `WNOWAIT` in a small C shim.
+As a result, the process group id stays reserved until the group has received its signals, and `getProcessStatus` reaps the leader afterward.
+A process that the adapter can't reap is an infrastructure error, and the error names the pending condition.
+A process id, which the system can reuse, never proves ownership of a process, and neither does a lock file.
+The executable links with `-threaded`.
+The record [run test suites as opaque processes](adr/run-test-suites-as-opaque-processes.md) explains why the engine treats each suite as an opaque process.
+
+### Scheduler
+
+The scheduler is a deterministic pure state machine.
+It orders mutants by file, start line, start column, and id.
+Each mutant gets a chain of the suites that reached it.
+The chain orders those suites by baseline duration and then by suite id.
+At most `--jobs` runs are in flight, and at most one of them belongs to any given mutant.
+The first failing suite with an activation witness decides `killed` and stops the chain.
+
+A timeout observed while other runs were in flight gets a confirmation run later in an exclusive phase.
+The engine drops that confirmation when another suite produces `killed` first.
+The engine retries a failed spawn a bounded number of times and then aborts the campaign.
+Cancellation starts nothing new, and the scheduler halts only when no run remains in flight.
+
+Two properties define the scheduler's correctness.
+The same event sequence always yields the same command sequence.
+Final results don't depend on the order in which runs complete, which tests check exhaustively over all permutations for small inputs.
+
+### Journal and resumption
+
+The journal is an append-only JSON Lines file.
+The engine flushes and syncs it after every event.
+Replaying it rebuilds the scheduler state, and a torn last line counts as absent and increments a counter.
+A campaign key identifies the campaign by the tool and plugin identity, the compiler's binary interface, the plan's unit ids, and the manifest digest.
+The key also covers the hashes of the suite executables, the digest of the captured environment, the source identity, and the selection.
+It ends with the timeout policy, the output cap, and the baseline run count.
+A matching key makes `infector run` resume an incomplete campaign or reuse a complete one, and `--fresh` discards the journal.
+A mismatch names each field that differs.
+
+## Result model
+
+Each selected mutant ends with one of seven results.
+`killed` means that a suite failed in a run where the mutant activated.
+`survived` means that the mutant activated and every reaching suite passed.
+`not reached` means that no suite evaluated the mutant's guard during the baseline.
+`not activated` means that the guard never became true in the mutant's own runs, for example because a test cleared the environment or reachability varied between runs.
+`timeout` means that a run exceeded its deadline, and `output limit` means that captured output exceeded its cap.
+
+The results `not activated`, `timeout`, and `output limit` are inconclusive and count neither as killed nor as survived.
+`ignored` marks a mutant that an in-source directive suppressed with its mandatory reason.
+Reports always list ignored mutants, and the score excludes them.
+A failed or unstable baseline, a failed build, and an infrastructure error are campaign failures, not mutant results.
+The record [classify unverifiable runs as inconclusive](adr/classify-unverifiable-runs-as-inconclusive.md) explains the inconclusive class.
+
+When suites disagree about one mutant, the result follows the precedence `killed`, `timeout`, `output limit`, `not activated`, `survived`.
+`survived` requires a passing run with an activation witness in every reaching suite.
+A failing run without a witness doesn't count as `killed`, and the chain continues with the next suite.
+The record [require an activation witness for conclusive results](adr/require-an-activation-witness-for-conclusive-results.md) explains the witness rule.
+
+The score is the number of `killed` mutants divided by the sum of `killed`, `survived`, and `not reached`.
+The score over reached mutants divides `killed` by the sum of `killed` and `survived`.
+A zero denominator yields the value `no data` and never a sentinel number.
+
+The exit status summarizes the campaign.
+Status 0 means that the campaign completed, the gate passed, and nothing remained inconclusive.
+Status 1 means that the campaign completed with `survived` or `not reached` mutants present, or with a score below `--min-score`.
+Status 2 means that the campaign completed and the definitive results pass, but inconclusive results remain.
+Status 3 means that the baseline failed or proved unstable, and status 4 means that the instrumented build failed.
+Status 5 means an infrastructure error, status 64 a usage error, and status 130 an interruption that a later run can resume.
+
+## Reports
+
+The terminal output shows, for each surviving mutant, the source line, the original and replacement text, the reaching suites, and a command that reproduces the run.
+The native JSON report carries a format number and full provenance.
+Provenance covers tool versions, the source identity, the selection, runner bounds, suites and their baselines, and every run of every mutant.
+
+The Stryker report follows `mutation-testing-report-schema` with schema version `"2"`.
+That schema defines the statuses `Killed`, `Survived`, `NoCoverage`, `CompileError`, `RuntimeError`, `Timeout`, `Ignored`, and `Pending`.
+Its positions start at 1 and have an exclusive end.
+infector maps `killed` to `Killed`, `survived` to `Survived`, `not reached` to `NoCoverage`, and `ignored` to `Ignored`.
+The three inconclusive results map to `RuntimeError` with the reason in `statusReason`.
+Stryker counts its own `Timeout` as detected, so this mapping keeps the schema-side score equal to the native score.
+The record [export the Stryker report schema](adr/export-the-stryker-report-schema.md) explains the mapping.
+
+The GitHub report writes GitHub Actions annotations with correct escaping and a cap on their number.
+
+## Command-line surface
+
+The CLI has no configuration file, and every setting is a flag.
+
+```text
+infector run [SCOPE...] [--suite NAME]... [--operators LIST] [--since REF]
+             [--jobs N] [--timeout-factor X] [--timeout-floor DUR]
+             [--min-score PCT] [--report json=PATH|stryker=PATH|github]...
+             [--fresh] [--builddir DIR] [--cabal-arg ARG]...
+infector list [SCOPE...] ...
+infector show ID [--patch]
+```
+
+A scope is a file, a directory, a module, or a package.
+`--suite` narrows the suites, `--operators` chooses the operators, and `--since` narrows the selection to changes since a version-control reference.
+`infector list` builds the instrumented tree and lists the mutants without running any test.
+`infector show` prints a mutant's diff, status, reaching suites, captured output, and reproduce command.
+The output that `--patch` adds to the default diff remains an open design point.
+
+In-source suppression uses whole-line comments with a mandatory reason.
+
+```haskell
+-- infector:ignore-next <reason>
+-- infector:ignore-binding <reason>
+```
+
+`ignore-next` addresses the code that follows the comment, and `ignore-binding` addresses a whole binding.
+An optional operator list in brackets narrows a directive to those operators.
+The exact extent of each directive and the position of the bracketed list remain open design points.
+A directive that matches no mutant appears in the report as stale.
+
+## Verification strategy
+
+Every gate has a rejecting fixture that shows the gate refuses what it should.
+`mise run check` is the fast gate, with formatting, lint, a `-Werror` build, unit tests, property tests, contract tests, and policy fixtures.
+`mise run e2e` copies unmodified fixture Cabal projects to temporary directories and runs the real pipeline with the real `cabal` and GHC.
+The record [write project automation in Haskell](adr/write-project-automation-in-haskell.md) explains why the gates are Haskell programs behind thin `mise` tasks.
+
+The plugin tests run GHC in-process through the `ghc` library, with the plugin installed as a static plugin.
+They compile every fixture with `-dcore-lint`, `-dstg-lint`, and `-dcmm-lint`, at both `-O0` and `-O1`.
+A canary test feeds an invalid replacement past validation and expects compilation to fail, which proves that Lint is active.
+The differential oracle compares forced values, exceptions, and termination within a deadline, and a timeout always counts as a failure, never as agreement.
+The neutrality test compares the instrumented binary without variables with the plain binary.
+The fidelity test compares the binary with a mutant active with the patched source compiled without instrumentation.
+
+The first plugin tests check that a mutant id depends deterministically on every input and that one path compiled in two units yields one id.
+Later tests cover a module without candidates, the single switch in `1 + 2`, neutrality, activation, fidelity, and optimization levels.
+They continue with inlining across modules, preserved laziness, polymorphic functions with dictionaries, and rejection of out-of-scope or shadowed spellings.
+Exclusion fixtures cover Template Haskell, `deriving`, record selectors, linear types, and a `-Wall -Werror` file pragma.
+They also cover Safe Haskell, `Strict`, `RebindableSyntax`, and `OverloadedStrings`.
+Golden manifests, a check that unchanged modules don't recompile, and a check that a changed session file triggers recompilation complete the plugin suite.
+A generated module with 5,000 mutation sites must compile in at most three times its uninstrumented compile time.
+
+Fast pure tests cover the engine logic, including deadline boundaries and completion-order permutations.
+Process supervision has contract tests on real processes.
+They synchronize readiness through FIFOs, deadlines through injected timers, and process exit through the release of a `flock`, and they never sleep.
+
+The end-to-end fixtures cover tasty, hspec, a project with more than one package, and a source directory that a test suite shares with the library.
+They cover `-Werror`, Template Haskell, and data files.
+They also cover a test that starts its own package's executable, a mutant that never terminates, an unstable baseline, a failing baseline, and a broken build.
+A package with coverage turned on and a suite that clears `INFECTOR_ACTIVE` before the mutation site complete the set.
+That last fixture expects `not activated` and exit status 2.
+Each fixture pins an `index-state` and carries a freeze file, and the tests share the store and the plugin cache to run offline.
+As an acceptance demonstration, infector runs on a small published package without modifying it.
+
+The release gate adds the other supported GHC versions, end-to-end runs on Linux and macOS, and a self-mutation campaign.
+In that campaign, infector mutates its own code and runs its own test suite inside a container with a private PID namespace.
+
+## Unverified assumptions and fallbacks
+
+The static checks covered the cabal 3.16 and GHC 9.14.1 sources and the official documentation of both.
+Throwaway experiments outside the project test every assumption that no run has confirmed yet.
+They happen at the start of the work that first proves activation in one build, and their results go into the confirmation sections of the decision records.
+
+The guard bindings might fail as `VarBind` values with embedded Core under `-O0`, `-O1`, `-fexpose-all-unfoldings`, inlining across modules, or linking.
+In that case the plugin builds the right-hand sides directly as typechecked syntax.
+If that also fails, the synthesis module switches its implementation to a runtime package or a C stub.
+
+An experiment with `-ddump-tc-ast` checks the typechecked shapes of operator applications and `do` blocks.
+A shape that differs from the expectation never becomes a candidate, and the manifest records the reason.
+
+If the scope of `--ghc-option` or the reconfiguration behavior differs in practice, the CLI passes a generated project file through `--project-file` instead.
+For build types where `--test-wrapper` captures nothing, the CLI derives the environment from `plan.json` and the `.cabal` files and records that derivation in the report.
+
+If `waitid` with `WNOWAIT` doesn't behave as expected on macOS, the contract tests of the execution engine work decide the replacement.
+The repository foundation work checks with `cabal build --dry-run` that the chosen dependencies support GHC 9.14.1.
+A dependency without support gives way to an alternative with the same role.
+
+## Later work
+
+The plan includes the following work, which has no detailed design yet.
+Optional adapters for tasty and hspec would select individual test cases through each framework's existing command-line arguments, using per-test-case reach records.
+A suite without an adapter keeps suite-level runs.
+Reuse of results across source changes would key each result by mutant id, the hash of the mutable file, and the hashes of the reaching suite executables.
+Support for stack projects, process supervision on Windows through job objects, and a static black-and-white HTML report follow.
+Publication on Hackage waits for a separate decision after the release gate passes.
