@@ -13,6 +13,9 @@ import GoldenKeys (
     negatedCondition,
     plusToMinus,
  )
+import Infector.Protocol.Digest (
+    DigestRejection (EmptyDigest, NonHexadecimalCharacter, UppercaseDigit, WrongDigestLength),
+ )
 import Infector.Protocol.MutantIdentity (
     OperatorIdRejection (EmptyOperatorId, OperatorIdNotKebabCase),
     SourcePathRejection (AbsoluteSourcePath, BackslashInSourcePath, EmptySourcePath),
@@ -20,6 +23,7 @@ import Infector.Protocol.MutantIdentity (
     encodeNetstrings,
     mutantIdOf,
     mutantKeyFields,
+    parseMutantId,
     parseOperatorId,
     parseSourcePath,
     renderMutantId,
@@ -44,7 +48,44 @@ mutantIdentityTests =
         , keyFieldTests
         , netstringTests
         , goldenIdTests
+        , parseMutantIdTests
         ]
+
+parseMutantIdTests :: TestTree
+parseMutantIdTests =
+    testGroup
+        "parseMutantId"
+        ( [ roundTrips "b7a283aa95a37618"
+          , roundTrips "006f52e9102a8d3b"
+          , roundTrips "0000000000000000"
+          , roundTrips "ffffffffffffffff"
+          ]
+            <> [ testCase ("reads the golden id of " <> goldenDescription golden <> " as the id of its key") $ do
+                    key <- buildKey golden
+                    parseMutantId (goldenId golden) @?= Right (mutantIdOf key)
+               | golden <- goldenKeys
+               ]
+            <> [ rejects "" EmptyDigest
+               , rejects "b7a283aa95a3761" (WrongDigestLength 15)
+               , rejects "b7a283aa95a376180" (WrongDigestLength 17)
+               , rejects "B7a283aa95a37618" (UppercaseDigit 0 'B')
+               , rejects "b7a283aa95a3761F" (UppercaseDigit 15 'F')
+               , rejects "b7a283aa95a3761G" (NonHexadecimalCharacter 15 'G')
+               , rejects "b7a283aa95a3761g" (NonHexadecimalCharacter 15 'g')
+               , rejects "b7a283aa 5a37618" (NonHexadecimalCharacter 8 ' ')
+               , rejects "b7a283aa95a3761é" (NonHexadecimalCharacter 15 'é')
+               ]
+        )
+  where
+    roundTrips :: Text -> TestTree
+    roundTrips text =
+        testCase ("reads " <> quoted text <> " and renders it unchanged") $
+            (renderMutantId <$> parseMutantId text) @?= Right text
+
+    rejects :: Text -> DigestRejection -> TestTree
+    rejects text reason =
+        testCase ("rejects " <> quoted text <> " as " <> show reason) $
+            parseMutantId text @?= Left reason
 
 keyFieldTests :: TestTree
 keyFieldTests =
