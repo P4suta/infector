@@ -42,7 +42,7 @@ commitMessageTests =
         "commit messages"
         [ testGroup
             "commitMessageDefects"
-            [ testGroup "accepted" (map accepted acceptedMessages <> acceptedLengths <> [everyType])
+            [ testGroup "accepted" (map accepted acceptedMessages <> acceptedLengths <> [everyType, longMerge])
             , testGroup "refused" (map refused refusedMessages <> refusedLengths)
             ]
         , diagnosticTests
@@ -123,6 +123,14 @@ acceptedMessages =
     , ("comment lines before and after the subject", "# Please enter the commit message for your changes.\nfix: repair the gate\n# On branch main\n")
     , ("a line after git's scissors line that would otherwise be the second line", "fix: repair the gate\n" <> scissors <> "\nthis line follows the scissors line\n")
     , ("a long diff after git's scissors line", "fix: repair the gate\n\n" <> scissors <> "\ndiff --git a/policy b/policy\n+" <> Text.replicate 200 "x" <> "\n")
+    , ("git's subject for merging a branch", "Merge branch 'prove-compile-once-activation'\n")
+    , ("git's subject for merging a remote-tracking branch", "Merge remote-tracking branch 'origin/main'\n")
+    , ("git's subject for merging a tag", "Merge tag 'first-release'\n")
+    , ("git's subject for merging a commit", "Merge commit '1a2b3c4'\n")
+    , ("the subject of a merged pull request", "Merge pull request #12 from contributor/repair-the-gate\n")
+    , ("the subject of a fixup commit", "fixup! fix: repair the gate\n")
+    , ("the subject of a squash commit", "squash! test(policy): pin the gate\n")
+    , ("the subject of an amend commit", "amend! Repair The Gate\n")
     ]
 
 refusedMessages :: [(String, Text, [CommitMessageDefect])]
@@ -144,6 +152,12 @@ refusedMessages =
     , ("a body right after the subject", "fix: repair the gate\nThe body explains the change.\n", [SecondLineNotEmpty])
     , ("a body after a comment line that follows the subject", "fix: repair the gate\n# On branch main\nThe body explains the change.\n", [SecondLineNotEmpty])
     , ("a second line that holds a space", "fix: repair the gate\n \n", [SecondLineNotEmpty])
+    , ("a subject that merely starts with the word Merge", "Merge the parsers\n", [UnknownType "Merge the parsers", MissingSeparator])
+    , ("a subject that starts like a merge without the space after the prefix", "Merge branches 'a' and 'b'\n", [UnknownType "Merge branches 'a' and 'b'", MissingSeparator])
+    , ("an autosquash prefix without its space", "fixup!fix: repair the gate\n", [UnknownType "fixup", InvalidScope "!fix"])
+    , ("an autosquash prefix in other case", "Squash! fix: repair the gate\n", [UnknownType "Squash", InvalidScope "! fix"])
+    , ("git's default subject of a revert", "Revert \"fix: repair the gate\"\n", [UnknownType "Revert \"fix"])
+    , ("a first line that starts with ;, which another comment character would hide", ";Please enter the commit message\nfix: repair the gate\n", [UnknownType ";Please enter the commit message", MissingSeparator, SecondLineNotEmpty])
     ]
 
 -- | The subjects at the limit of 72 code points and one beyond, built by repetition, with their counts checked before the rule.
@@ -186,6 +200,14 @@ everyType =
   where
     types :: [Text]
     types = ["build", "chore", "ci", "docs", "feat", "fix", "perf", "refactor", "revert", "style", "test"]
+
+-- | A merge subject passes without any further check, so neither its length nor a body right after it counts.
+longMerge :: TestTree
+longMerge =
+    testCase "accepts a merge subject beyond 72 code points with a body right after it" $ do
+        let subject = "Merge remote-tracking branch 'origin/" <> Text.replicate 60 "x" <> "'"
+        assertBool ("the subject has " <> show (Text.length subject) <> " code points") (Text.length subject > 72)
+        commitMessageDefects (subject <> "\nThe body follows without an empty line.\n") @?= []
 
 accepted :: (String, Text) -> TestTree
 accepted (description, message) = testCase ("accepts " <> description) (commitMessageDefects message @?= [])
