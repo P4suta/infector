@@ -101,7 +101,7 @@ assembleRepository environment scratch = do
   where
     gateInputs :: [FilePath]
     gateInputs =
-        ["cabal.project", "cabal.project.freeze", "cabal", "fourmolu.yaml", ".hlint.yaml", ".github" </> "workflows", "policy"]
+        ["cabal.project", "cabal.project.freeze", "cabal", "fourmolu.yaml", ".hlint.yaml", ".github" </> "workflows", "policy", "infector"]
 
 -- | Whether a scratch project imports the repository's warning configuration.
 type WarningConfiguration :: Type
