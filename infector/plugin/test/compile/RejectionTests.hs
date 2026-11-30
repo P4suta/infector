@@ -35,8 +35,7 @@ import Test.Tasty.HUnit (assertEqual, testCase, (@?=))
 
 rejectionTests :: Harness -> TestTree
 rejectionTests harness =
-    testGroup
-        "rejections"
+    testGroup "rejections" $
         [ manifestTest
             harness
             "rejects a prefix use and a qualified use as span-text-mismatch with the text at the span, beside an accepted plus sign"
@@ -61,18 +60,18 @@ rejectionTests harness =
             [ rejectedCandidate PlusToMinus beyondFilePlus "" Nothing SpanTextMismatch ""
             , rejectedCandidate PlusToMinus shiftedPlus "e" Nothing SpanTextMismatch ""
             ]
-        , behaviourTest harness
         ]
+            <> [behaviourTest harness optimisation | optimisation <- [minBound .. maxBound]]
 
 {- | With every module of the fixture mutable, a run without a variable prints the baseline.
 The right section and the two spans after the pragmas of the own file each have the id of a would-be plus-to-minus mutant.
 A run with each of those ids prints the baseline too.
 A run with an accepted site's id changes that site's line alone, so each rejected site's line stays unchanged in every run.
 -}
-behaviourTest :: Harness -> TestTree
-behaviourTest harness =
-    testCase "never switches a rejected candidate, while each accepted site switches when active" . withWorkspace $ \workspace -> do
-        _ <- buildInstrumented harness workspace O0 rejections ["OtherFile.hs", "RightSection.hs", "SameFile.hs", "TextMismatch.hs"]
+behaviourTest :: Harness -> Optimisation -> TestTree
+behaviourTest harness optimisation =
+    testCase ("never switches a rejected candidate, while each accepted site switches when active, at " <> show optimisation) . withWorkspace $ \workspace -> do
+        _ <- buildInstrumented harness workspace optimisation rejections ["OtherFile.hs", "RightSection.hs", "SameFile.hs", "TextMismatch.hs"]
         plain <- runProgram workspace []
         plain @?= printing (programBaseline rejections)
         for_ [rightSectionPlus, beyondFilePlus, shiftedPlus] $ \occurrence -> do
