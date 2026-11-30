@@ -63,6 +63,7 @@ test-suite gates
     CommandTests
     CommitMessageTests
     FileDecisionTests
+    GhcFreeComponentsTests
     ReportTests
     StagedPlanTests
 

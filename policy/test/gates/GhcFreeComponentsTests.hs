@@ -1,0 +1,65 @@
+{-# LANGUAGE OverloadedStrings #-}
+
+{- | The decision of the gate that keeps @ghc@ out of product components, applied to the bytes of each fixture.
+Its diagnostic holds no path, so each fragment can only come from the explanation of a forbidden dependency.
+A fixture with one forbidden dependency must give exactly one line, so a rule that also refuses an allowed dependency fails.
+-}
+module GhcFreeComponentsTests (ghcFreeComponentsTests) where
+
+import Data.ByteString qualified as ByteString
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Harness (FixtureKind (AcceptedFixture, RejectedFixture), fixture, locateEnvironment)
+import Infector.Policy.Gate (Diagnostic (Diagnostic))
+import Infector.Policy.Gates (ghcFreeComponents)
+import Infector.Policy.GhcFreeComponents (ghcFreeDiagnostic)
+import System.FilePath ((</>))
+import Test.Tasty (TestTree, testGroup)
+import Test.Tasty.HUnit (Assertion, assertBool, assertFailure, testCase, (@?=))
+
+ghcFreeComponentsTests :: TestTree
+ghcFreeComponentsTests =
+    testGroup
+        "ghcFreeDiagnostic"
+        ( map
+            refusedOnce
+            [ ("plugin-public-library-lists-ghc", "infector-plugin.cabal", ["library", "ghc"])
+            , ("plugin-protocol-lists-ghc-in-a-conditional", "infector-plugin.cabal", ["library protocol", "ghc"])
+            , ("plugin-fast-suite-lists-ghc-through-a-common-stanza", "infector-plugin.cabal", ["test-suite infector-plugin-test", "ghc"])
+            , ("tool-library-lists-plugin", "infector.cabal", ["library", "infector-plugin"])
+            , ("tool-protocol-lists-plugin-protocol", "infector.cabal", ["library protocol", "infector-plugin"])
+            , ("tool-executable-lists-plugin", "infector.cabal", ["executable infector", "infector-plugin"])
+            , ("tool-suite-lists-ghc", "infector.cabal", ["test-suite infector-test", "ghc"])
+            ]
+            <> [ testCase "refuses the bytes of unparsable-description" $
+                    fixtureDiagnostic RejectedFixture "unparsable-description" "infector.cabal" >>= assertRefused []
+               , testCase "refuses the bytes of renamed-package and names the package" $
+                    fixtureDiagnostic RejectedFixture "renamed-package" "infector.cabal" >>= assertRefused ["infector-cli"]
+               , testCase "accepts the bytes of plugin-ghc-only-where-allowed" $
+                    fixtureDiagnostic AcceptedFixture "plugin-ghc-only-where-allowed" "infector-plugin.cabal" >>= (@?= Nothing)
+               , testCase "accepts the bytes of tool-plugin-only-in-end-to-end-suite" $
+                    fixtureDiagnostic AcceptedFixture "tool-plugin-only-in-end-to-end-suite" "infector.cabal" >>= (@?= Nothing)
+               ]
+        )
+
+-- | A test that the decision refuses the bytes of a fixture with one forbidden dependency on exactly one line, which holds every fragment.
+refusedOnce :: (FilePath, FilePath, [Text]) -> TestTree
+refusedOnce (name, file, fragments) =
+    testCase ("refuses the bytes of " <> name <> " on one line that names the component and the package") $ do
+        diagnostic <- fixtureDiagnostic RejectedFixture name file
+        assertRefused fragments diagnostic
+        fmap (\(Diagnostic text) -> length (Text.lines text)) diagnostic @?= Just 1
+
+-- | The decision about the bytes of one file of a fixture.
+fixtureDiagnostic :: FixtureKind -> FilePath -> FilePath -> IO (Maybe Diagnostic)
+fixtureDiagnostic kind name file = do
+    environment <- locateEnvironment
+    directory <- fixture environment ghcFreeComponents kind name
+    ghcFreeDiagnostic <$> ByteString.readFile (directory </> file)
+
+-- | Asserts a diagnostic that holds every fragment.
+assertRefused :: [Text] -> Maybe Diagnostic -> Assertion
+assertRefused fragments diagnostic = case diagnostic of
+    Just (Diagnostic text) ->
+        assertBool ("the diagnostic lacks one of " <> show fragments <> ":\n" <> Text.unpack text) (all (`Text.isInfixOf` text) fragments)
+    Nothing -> assertFailure ("expected a diagnostic with " <> show fragments <> ", got none")

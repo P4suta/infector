@@ -12,6 +12,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.IO qualified as Text
 import FileDecisionTests (fileDecisionTests)
+import GhcFreeComponentsTests (ghcFreeComponentsTests)
 import Harness (
     FixtureKind (AcceptedFixture, RejectedFixture),
     WarningConfiguration (RepositoryWarnings),
@@ -55,6 +56,7 @@ main =
             , fileGateTests lint lintCases
             , fileGateTests corePurity corePurityCases
             , fileGateTests ghcFreeComponents ghcFreeComponentsCases
+            , ghcFreeComponentsTests
             , warningsRefusalTests
             , fileGateTests workflowSyntax workflowSyntaxCases
             , fileGateTests workflowSecurity workflowSecurityCases
