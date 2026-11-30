@@ -1,31 +1,34 @@
 {-# LANGUAGE DerivingStrategies #-}
 {-# LANGUAGE OverloadedStrings #-}
 
-{- | The manifest that the plugin writes for each instrumented module, and its JSON encoding.
+{- | The manifest that the plugin writes for each module whose canonical source path is in the session's mutable set, and its JSON encoding.
+The plugin writes no manifest for any other module.
 Every JSON key is kebab-case, and the documentation of each type names its keys in the order the encoder writes them.
 -}
 module Infector.Protocol.Manifest (
     Manifest (..),
     PluginIdentity (..),
     SourceFile (..),
-    ModuleStatus (..),
+    ModuleOutcome (..),
+    Instrumentation (..),
     MutantRecord (..),
     RejectedCandidate (..),
     RejectionReason (..),
     SkippedRegion (..),
     SkipReason (..),
-    Statistics (..),
     encodeManifest,
 ) where
 
 import Data.ByteString (ByteString)
 import Data.Kind (Type)
+import Data.List.NonEmpty (NonEmpty)
 import Data.Text (Text)
+import Infector.Protocol.Digest (Digest)
 import Infector.Protocol.MutantIdentity (OperatorId, SourcePath, SourceSpan)
 import Infector.Protocol.Session (SessionDigest)
 
-{- | One module's manifest, encoded as an object with the keys @schema@, @plugin@, @session@, @unit@, @module@, @source@, @status@, @detail@, @mutants@, @rejected@, @skipped-regions@, and @statistics@.
-The key @schema@ always holds the number 1, and @detail@ appears only when the status has a detail.
+{- | One mutable module's manifest, encoded as an object with the keys @schema@, @plugin@, @session@, @unit@, @module@, @source@, and @status@, followed by the keys of its outcome.
+The key @schema@ always holds the number 1.
 A span is an object with the keys @start-line@, @start-column@, @end-line@, and @end-column@.
 -}
 type Manifest :: Type
@@ -38,13 +41,7 @@ data Manifest = Manifest
     , manifestModule :: Text
     -- ^ The module name.
     , manifestSource :: SourceFile
-    , manifestStatus :: ModuleStatus
-    , manifestStatusDetail :: Maybe Text
-    -- ^ What explains the status, such as the exception behind an internal error.
-    , manifestMutants :: [MutantRecord]
-    , manifestRejected :: [RejectedCandidate]
-    , manifestSkippedRegions :: [SkippedRegion]
-    , manifestStatistics :: Statistics
+    , manifestOutcome :: ModuleOutcome
     }
     deriving stock (Eq, Show)
 
@@ -52,8 +49,8 @@ data Manifest = Manifest
 type PluginIdentity :: Type
 data PluginIdentity = PluginIdentity
     { pluginVersion :: Text
-    , pluginBuild :: Text
-    -- ^ The build fingerprint that the plugin computed from its own sources.
+    , pluginBuild :: Digest
+    -- ^ The digest that the plugin computes from its own sources while it compiles, written as 16 lowercase hexadecimal digits.
     }
     deriving stock (Eq, Show)
 
@@ -61,22 +58,34 @@ data PluginIdentity = PluginIdentity
 type SourceFile :: Type
 data SourceFile = SourceFile
     { sourceFilePath :: SourcePath
-    , sourceFileHash :: Text
+    , sourceFileHash :: Digest
+    {- ^ The digest of the source file's exact bytes, written as 16 lowercase hexadecimal digits.
+    It is the first eight bytes of the MD5 digest that GHC keeps for the module's source.
+    -}
     }
     deriving stock (Eq, Show)
 
--- | What the plugin did with the module, encoded as the code in each constructor's documentation.
-type ModuleStatus :: Type
-data ModuleStatus
-    = -- | @instrumented@
-      Instrumented
-    | -- | @skipped@
-      Skipped
-    | -- | @internal-error@: an exception inside the plugin left the module unchanged.
-      InternalError
-    deriving stock (Bounded, Enum, Eq, Show)
+-- | What the plugin did with a mutable module.
+type ModuleOutcome :: Type
+data ModuleOutcome
+    = -- | The key @status@ holds @instrumented@, and the keys @mutants@, @rejected@, and @skipped-regions@ follow.
+      Instrumented Instrumentation
+    | {- | The key @status@ holds @internal-error@, and the key @detail@ follows with the rendered exception.
+      The module stayed unchanged, and no collection key appears.
+      -}
+      InternalError Text
+    deriving stock (Eq, Show)
 
-{- | An accepted mutant, encoded with the keys @id@, @operator@, @variant@, @span@, @original@, @replacement@, @binding@, @declaration-path@, and @occurrences@.
+-- | The collections of an instrumented module.
+type Instrumentation :: Type
+data Instrumentation = Instrumentation
+    { instrumentationMutants :: [MutantRecord]
+    , instrumentationRejected :: [RejectedCandidate]
+    , instrumentationSkippedRegions :: [SkippedRegion]
+    }
+    deriving stock (Eq, Show)
+
+{- | An accepted mutant, encoded with the keys @id@, @operator@, @variant@, @span@, @original@, @replacement@, @declaration-path@, and @occurrences@.
 Its id derives from the manifest's source path and the mutant's span, operator, variant, original text, and replacement text.
 -}
 type MutantRecord :: Type
@@ -86,10 +95,10 @@ data MutantRecord = MutantRecord
     , mutantSpan :: SourceSpan
     , mutantOriginal :: Text
     , mutantReplacement :: Text
-    , mutantBinding :: Text
-    -- ^ The top-level binding that encloses the mutant.
-    , mutantDeclarationPath :: [Text]
-    -- ^ The names of the declarations from the top-level binding down to the innermost one that encloses the mutant, encoded as an array of strings.
+    , mutantDeclarationPath :: NonEmpty Text
+    {- ^ The names of the declarations from the top-level binding, which comes first, down to the innermost one that encloses the mutant.
+    It is encoded as an array of strings.
+    -}
     , mutantOccurrences :: Int
     -- ^ How many places of the typechecked syntax tree carry the mutant's span.
     }
@@ -164,15 +173,6 @@ data SkipReason
     | -- | @generated@: code that the compiler generated.
       GeneratedCode
     deriving stock (Bounded, Enum, Eq, Show)
-
--- | The counts of candidates, encoded with the keys @candidates@, @accepted@, and @rejected@.
-type Statistics :: Type
-data Statistics = Statistics
-    { statisticsCandidates :: Int
-    , statisticsAccepted :: Int
-    , statisticsRejected :: Int
-    }
-    deriving stock (Eq, Show)
 
 {- | The manifest as UTF-8 JSON.
 A nonempty object or array puts each member on a line of its own, indented two spaces deeper than the line that opens it, and closes on a line at the opening line's indentation.

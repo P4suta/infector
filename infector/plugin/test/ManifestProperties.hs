@@ -1,40 +1,30 @@
 {-# LANGUAGE DerivingStrategies #-}
 {-# LANGUAGE OverloadedStrings #-}
 
-{- | A property that parses the encoding of generated manifests with aeson and compares the result with a JSON model of the same manifest.
+{- | Properties that parse the encoding of generated manifests with aeson and compare the result with a JSON model of the same manifest.
 The model states the key names, the codes, the derived ids, and the order of each collection without the encoder's help.
 -}
 module ManifestProperties (manifestProperties) where
 
 import Data.Aeson (Value, eitherDecodeStrict, object, (.=))
+import Data.Aeson.Types (Pair)
 import Data.ByteString qualified as ByteString
 import Data.Kind (Type)
 import Data.List (sortOn)
+import Data.List.NonEmpty (NonEmpty)
 import Data.Text (Text)
 import Data.Text.Encoding (encodeUtf8)
 import Generators (buildOperator, buildSourcePath, buildSpan, genKebabCase, genSourcePath, genSpanBounds, genText, genVariant)
 import Hedgehog (Gen, Property, PropertyT, evalEither, forAll, property, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
+import Infector.Protocol.Digest (digestOf, renderDigest)
 import Infector.Protocol.Manifest (
-    Manifest (
-        Manifest,
-        manifestModule,
-        manifestMutants,
-        manifestPlugin,
-        manifestRejected,
-        manifestSession,
-        manifestSkippedRegions,
-        manifestSource,
-        manifestStatistics,
-        manifestStatus,
-        manifestStatusDetail,
-        manifestUnit
-    ),
-    ModuleStatus (Instrumented, InternalError, Skipped),
+    Instrumentation (Instrumentation, instrumentationMutants, instrumentationRejected, instrumentationSkippedRegions),
+    Manifest (Manifest, manifestModule, manifestOutcome, manifestPlugin, manifestSession, manifestSource, manifestUnit),
+    ModuleOutcome (Instrumented, InternalError),
     MutantRecord (
         MutantRecord,
-        mutantBinding,
         mutantDeclarationPath,
         mutantOccurrences,
         mutantOperator,
@@ -72,7 +62,6 @@ import Infector.Protocol.Manifest (
     SkipReason (ArrowNotation, GeneratedCode, SpliceOutput, StaticForm, TemplateQuote),
     SkippedRegion (SkippedRegion, regionReason, regionSpan),
     SourceFile (SourceFile, sourceFileHash, sourceFilePath),
-    Statistics (Statistics, statisticsAccepted, statisticsCandidates, statisticsRejected),
     encodeManifest,
  )
 import Infector.Protocol.MutantIdentity (
@@ -96,24 +85,20 @@ manifestProperties :: TestTree
 manifestProperties =
     testGroup
         "properties"
-        [ testProperty "parses the encoding of every generated manifest as JSON with the same field values" encodingParsesAsModel
+        [ testProperty "parses the encoding of every generated instrumented module as JSON with the same field values" (parsesAsModel genInstrumented)
         ]
 
-encodingParsesAsModel :: Property
-encodingParsesAsModel = property $ do
+-- | Encodes a manifest with generated header fields and the generated outcome, and parses the encoding with aeson.
+parsesAsModel :: PropertyT IO ModuleOutcome -> Property
+parsesAsModel genOutcome = property $ do
     session <- sessionDigest . encodeUtf8 <$> forAll genText
     version <- forAll genText
-    build <- forAll genText
+    build <- digestOf . encodeUtf8 <$> forAll genText
     unit <- forAll genText
     moduleName <- forAll genText
     path <- buildSourcePath =<< forAll genSourcePath
-    hash <- forAll genText
-    status <- forAll Gen.enumBounded
-    detail <- forAll (Gen.maybe genText)
-    mutants <- traverse buildMutant =<< forAll (Gen.list (Range.linear 0 8) genRawMutant)
-    rejected <- traverse buildCandidate =<< forAll (Gen.list (Range.linear 0 8) genRawCandidate)
-    regions <- traverse buildRegion =<< forAll (Gen.list (Range.linear 0 6) ((,) <$> genCrowdedBounds <*> Gen.enumBounded))
-    statistics <- forAll (Statistics <$> count <*> count <*> count)
+    hash <- digestOf . encodeUtf8 <$> forAll genText
+    outcome <- genOutcome
     let manifest =
             Manifest
                 { manifestPlugin = PluginIdentity{pluginVersion = version, pluginBuild = build}
@@ -121,49 +106,50 @@ encodingParsesAsModel = property $ do
                 , manifestUnit = unit
                 , manifestModule = moduleName
                 , manifestSource = SourceFile{sourceFilePath = path, sourceFileHash = hash}
-                , manifestStatus = status
-                , manifestStatusDetail = detail
-                , manifestMutants = mutants
-                , manifestRejected = rejected
-                , manifestSkippedRegions = regions
-                , manifestStatistics = statistics
+                , manifestOutcome = outcome
                 }
         bytes = encodeManifest manifest
     ByteString.takeEnd 2 bytes === "}\n"
     decoded <- evalEither (eitherDecodeStrict @Value bytes)
     decoded === model manifest
-  where
-    count :: Gen Int
-    count = Gen.int (Range.linear 0 100)
+
+genInstrumented :: PropertyT IO ModuleOutcome
+genInstrumented = do
+    mutants <- traverse buildMutant =<< forAll (Gen.list (Range.linear 0 8) genRawMutant)
+    rejected <- traverse buildCandidate =<< forAll (Gen.list (Range.linear 0 8) genRawCandidate)
+    regions <- traverse buildRegion =<< forAll (Gen.list (Range.linear 0 6) ((,) <$> genCrowdedBounds <*> Gen.enumBounded))
+    pure (Instrumented Instrumentation{instrumentationMutants = mutants, instrumentationRejected = rejected, instrumentationSkippedRegions = regions})
 
 -- | The JSON value that the encoding of a manifest must parse as.
 model :: Manifest -> Value
 model manifest =
     object $
         [ "schema" .= (1 :: Int)
-        , "plugin" .= object ["version" .= pluginVersion plugin, "build" .= pluginBuild plugin]
+        , "plugin" .= object ["version" .= pluginVersion plugin, "build" .= renderDigest (pluginBuild plugin)]
         , "session" .= renderSessionDigest (manifestSession manifest)
         , "unit" .= manifestUnit manifest
         , "module" .= manifestModule manifest
-        , "source" .= object ["path" .= renderSourcePath path, "hash" .= sourceFileHash source]
-        , "status" .= statusCode (manifestStatus manifest)
+        , "source" .= object ["path" .= renderSourcePath path, "hash" .= renderDigest (sourceFileHash source)]
         ]
-            <> ["detail" .= detail | Just detail <- [manifestStatusDetail manifest]]
-            <> [ "mutants" .= map (mutantModel path) (sortOn mutantOrder (manifestMutants manifest))
-               , "rejected" .= map candidateModel (sortOn candidateOrder (manifestRejected manifest))
-               , "skipped-regions" .= map regionModel (sortOn regionOrder (manifestSkippedRegions manifest))
-               , "statistics"
-                    .= object
-                        [ "candidates" .= statisticsCandidates statistics
-                        , "accepted" .= statisticsAccepted statistics
-                        , "rejected" .= statisticsRejected statistics
-                        ]
-               ]
+            <> outcomeModel path (manifestOutcome manifest)
   where
     plugin = manifestPlugin manifest
     source = manifestSource manifest
     path = sourceFilePath source
-    statistics = manifestStatistics manifest
+
+-- | The status and the keys that follow it.
+outcomeModel :: SourcePath -> ModuleOutcome -> [Pair]
+outcomeModel path outcome = case outcome of
+    Instrumented instrumentation ->
+        [ "status" .= ("instrumented" :: Text)
+        , "mutants" .= map (mutantModel path) (sortOn mutantOrder (instrumentationMutants instrumentation))
+        , "rejected" .= map candidateModel (sortOn candidateOrder (instrumentationRejected instrumentation))
+        , "skipped-regions" .= map regionModel (sortOn regionOrder (instrumentationSkippedRegions instrumentation))
+        ]
+    InternalError detail ->
+        [ "status" .= ("internal-error" :: Text)
+        , "detail" .= detail
+        ]
 
 mutantModel :: SourcePath -> MutantRecord -> Value
 mutantModel path mutant =
@@ -174,7 +160,6 @@ mutantModel path mutant =
         , "span" .= spanModel (mutantSpan mutant)
         , "original" .= mutantOriginal mutant
         , "replacement" .= mutantReplacement mutant
-        , "binding" .= mutantBinding mutant
         , "declaration-path" .= mutantDeclarationPath mutant
         , "occurrences" .= mutantOccurrences mutant
         ]
@@ -240,12 +225,6 @@ regionOrder region =
   where
     siteSpan = regionSpan region
 
-statusCode :: ModuleStatus -> Text
-statusCode status = case status of
-    Instrumented -> "instrumented"
-    Skipped -> "skipped"
-    InternalError -> "internal-error"
-
 reasonCode :: RejectionReason -> Text
 reasonCode reason = case reason of
     ReplacementNotInScope -> "replacement-not-in-scope"
@@ -277,8 +256,7 @@ data RawMutant = RawMutant
     , rawMutantVariant :: Text
     , rawMutantOriginal :: Text
     , rawMutantReplacement :: Text
-    , rawMutantBinding :: Text
-    , rawMutantDeclarationPath :: [Text]
+    , rawMutantDeclarationPath :: NonEmpty Text
     , rawMutantOccurrences :: Int
     }
     deriving stock (Show)
@@ -303,8 +281,7 @@ genRawMutant =
         <*> genCrowdedVariant
         <*> genCrowdedText
         <*> genCrowdedText
-        <*> genText
-        <*> Gen.list (Range.linear 0 3) genText
+        <*> Gen.nonEmpty (Range.linear 1 3) genText
         <*> Gen.int (Range.linear 1 5)
 
 genRawCandidate :: Gen RawCandidate
@@ -342,7 +319,6 @@ buildMutant raw = do
             , mutantSpan = siteSpan
             , mutantOriginal = rawMutantOriginal raw
             , mutantReplacement = rawMutantReplacement raw
-            , mutantBinding = rawMutantBinding raw
             , mutantDeclarationPath = rawMutantDeclarationPath raw
             , mutantOccurrences = rawMutantOccurrences raw
             }

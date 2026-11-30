@@ -1,12 +1,13 @@
 {-# LANGUAGE OverloadedStrings #-}
 
--- | The manifest encoder: the golden manifest, string escaping, the order of collections, an empty module, and each status.
+-- | The manifest encoder: the golden manifest, string escaping, both outcomes of a module, and the order of collections.
 module ManifestTests (manifestTests) where
 
 import ContractFiles (readContractFile)
 import Data.Aeson (Key, Object, Value, eitherDecodeStrict, withObject, (.:), (.:?))
 import Data.Aeson.Types (Parser, parseEither)
 import Data.ByteString (ByteString)
+import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
@@ -15,25 +16,13 @@ import GoldenKeys (
     emptiedStringLiteral,
     plusToMinus,
  )
+import Infector.Protocol.Digest (Digest, digestOf)
 import Infector.Protocol.Manifest (
-    Manifest (
-        Manifest,
-        manifestModule,
-        manifestMutants,
-        manifestPlugin,
-        manifestRejected,
-        manifestSession,
-        manifestSkippedRegions,
-        manifestSource,
-        manifestStatistics,
-        manifestStatus,
-        manifestStatusDetail,
-        manifestUnit
-    ),
-    ModuleStatus (Instrumented, InternalError, Skipped),
+    Instrumentation (Instrumentation, instrumentationMutants, instrumentationRejected, instrumentationSkippedRegions),
+    Manifest (Manifest, manifestModule, manifestOutcome, manifestPlugin, manifestSession, manifestSource, manifestUnit),
+    ModuleOutcome (Instrumented, InternalError),
     MutantRecord (
         MutantRecord,
-        mutantBinding,
         mutantDeclarationPath,
         mutantOccurrences,
         mutantOperator,
@@ -64,7 +53,6 @@ import Infector.Protocol.Manifest (
     SkipReason (ArrowNotation, GeneratedCode, SpliceOutput, StaticForm, TemplateQuote),
     SkippedRegion (SkippedRegion, regionReason, regionSpan),
     SourceFile (SourceFile, sourceFileHash, sourceFilePath),
-    Statistics (Statistics, statisticsAccepted, statisticsCandidates, statisticsRejected),
     encodeManifest,
  )
 import Infector.Protocol.MutantIdentity (SourceSpan, parseOperatorId, parseSourcePath, sourceSpan)
@@ -83,30 +71,22 @@ manifestTests =
             manifest <- representativeManifest
             encodeManifest manifest @?= expected
         , escapingTests
-        , statusTests
+        , outcomeTests
         , orderingTests
         , manifestProperties
         ]
 
-statusTests :: TestTree
-statusTests =
+outcomeTests :: TestTree
+outcomeTests =
     testGroup
-        "status"
-        [ testCase "encodes a module without candidates with empty arrays" $ do
+        "outcome"
+        [ testCase "encodes an instrumented module without candidates with empty arrays" $ do
             manifest <- emptyModule
-            encodeManifest manifest @?= emptyModuleJson "layout-0.1.0.0-inplace" instrumentedLines
-        , testCase "encodes skipped without a detail" $ do
+            encodeManifest manifest @?= instrumentedJson "layout-0.1.0.0-inplace"
+        , testCase "encodes an internal error with its escaped detail and without any collection" $ do
             manifest <- emptyModule
-            encodeManifest manifest{manifestStatus = Skipped}
-                @?= emptyModuleJson "layout-0.1.0.0-inplace" ["  \"status\": \"skipped\","]
-        , testCase "encodes skipped with its detail right after the status" $ do
-            manifest <- emptyModule
-            encodeManifest manifest{manifestStatus = Skipped, manifestStatusDetail = Just "an hs-boot file"}
-                @?= emptyModuleJson "layout-0.1.0.0-inplace" ["  \"status\": \"skipped\",", "  \"detail\": \"an hs-boot file\","]
-        , testCase "encodes internal-error with its escaped detail right after the status" $ do
-            manifest <- emptyModule
-            encodeManifest manifest{manifestStatus = InternalError, manifestStatusDetail = Just "exception: \"boom\"\n"}
-                @?= emptyModuleJson "layout-0.1.0.0-inplace" ["  \"status\": \"internal-error\",", "  \"detail\": \"exception: \\\"boom\\\"\\n\","]
+            encodeManifest manifest{manifestOutcome = InternalError "exception: \"boom\"\n"}
+                @?= internalErrorJson "exception: \\\"boom\\\"\\n"
         ]
 
 orderingTests :: TestTree
@@ -128,7 +108,7 @@ orderingTests =
                     , ((3, 7, 3, 8), "comparison-boundary", "greater-to-greater-equal", ">", ">=")
                     ]
             manifest <- emptyModule
-            mutantOrder (encodeManifest manifest{manifestMutants = mutants})
+            mutantOrder (encodeManifest manifest{manifestOutcome = Instrumented noCandidates{instrumentationMutants = mutants}})
                 @?= Right
                     [ (1, 20, "integer-literal", "zero-to-one", 1, 21)
                     , (3, 5, "condition-negation", "", 3, 12)
@@ -151,7 +131,7 @@ orderingTests =
                     , ((4, 2, 4, 4), "boolean-connective", "and-to-or", "&&", Just "||", CoreLint)
                     ]
             manifest <- emptyModule
-            rejectedOrder (encodeManifest manifest{manifestRejected = rejected})
+            rejectedOrder (encodeManifest manifest{manifestOutcome = Instrumented noCandidates{instrumentationRejected = rejected}})
                 @?= Right
                     [ (2, 8, "arithmetic-operator", Just "-", "desugar-diagnostic")
                     , (4, 2, "boolean-connective", Nothing, "no-binding-id")
@@ -170,7 +150,7 @@ orderingTests =
                     , ((3, 1, 3, 9), GeneratedCode)
                     ]
             manifest <- emptyModule
-            regionOrder (encodeManifest manifest{manifestSkippedRegions = skipped})
+            regionOrder (encodeManifest manifest{manifestOutcome = Instrumented noCandidates{instrumentationSkippedRegions = skipped}})
                 @?= Right
                     [ (3, 1, 3, 9, "arrow")
                     , (3, 1, 3, 9, "generated")
@@ -192,8 +172,7 @@ mutantAt (siteBounds, operatorText, variant, original, replacement) = do
             , mutantSpan = siteSpan
             , mutantOriginal = original
             , mutantReplacement = replacement
-            , mutantBinding = "layout"
-            , mutantDeclarationPath = ["layout"]
+            , mutantDeclarationPath = "layout" :| []
             , mutantOccurrences = 1
             }
 
@@ -282,66 +261,76 @@ escapingTests =
     escapes (description, text, escaped) =
         testCase ("escapes " <> description) $ do
             manifest <- emptyModule
-            encodeManifest manifest{manifestUnit = text} @?= emptyModuleJson escaped instrumentedLines
+            encodeManifest manifest{manifestUnit = text} @?= instrumentedJson escaped
 
     keeps :: (String, Text) -> TestTree
     keeps (description, text) =
         testCase ("keeps " <> description <> " unescaped") $ do
             manifest <- emptyModule
-            encodeManifest manifest{manifestUnit = text} @?= emptyModuleJson text instrumentedLines
+            encodeManifest manifest{manifestUnit = text} @?= instrumentedJson text
 
--- | A module without candidates, whose unit tests put the text to escape in.
+noCandidates :: Instrumentation
+noCandidates = Instrumentation{instrumentationMutants = [], instrumentationRejected = [], instrumentationSkippedRegions = []}
+
+-- | The digest of the bytes @plugin sources@, which md5 prints as @19d7ec1eb571f50ae93dd6de43e1f90a@.
+pluginBuildDigest :: Digest
+pluginBuildDigest = digestOf "plugin sources"
+
+-- | An instrumented module without candidates, whose unit the escaping tests replace.
 emptyModule :: IO Manifest
 emptyModule = do
     session <- sessionDigest <$> goldenSessionBytes
     path <- valid (parseSourcePath "src/Layout/Empty.hs")
     pure
         Manifest
-            { manifestPlugin = PluginIdentity{pluginVersion = "0", pluginBuild = "0f1e2d3c4b5a6978"}
+            { manifestPlugin = PluginIdentity{pluginVersion = "0", pluginBuild = pluginBuildDigest}
             , manifestSession = session
             , manifestUnit = "layout-0.1.0.0-inplace"
             , manifestModule = "Layout.Empty"
-            , manifestSource = SourceFile{sourceFilePath = path, sourceFileHash = "8c7d6e5f4a3b2c1d"}
-            , manifestStatus = Instrumented
-            , manifestStatusDetail = Nothing
-            , manifestMutants = []
-            , manifestRejected = []
-            , manifestSkippedRegions = []
-            , manifestStatistics = Statistics{statisticsCandidates = 0, statisticsAccepted = 0, statisticsRejected = 0}
+            , -- md5 prints 5c79cd37f82b1b9e0f8f30b64fe7477e for these bytes.
+              manifestSource = SourceFile{sourceFilePath = path, sourceFileHash = digestOf "module Layout.Empty where\n"}
+            , manifestOutcome = Instrumented noCandidates
             }
 
--- | The encoding of 'emptyModule', written by hand, with the unit as it appears between the quotation marks and the lines of the status.
-emptyModuleJson :: Text -> [Text] -> ByteString
-emptyModuleJson unit statusLines =
+-- | The lines that both outcomes of 'emptyModule' start with, written by hand, with the unit as it appears between the quotation marks.
+emptyModuleHeader :: Text -> [Text]
+emptyModuleHeader unit =
+    [ "{"
+    , "  \"schema\": 1,"
+    , "  \"plugin\": {"
+    , "    \"version\": \"0\","
+    , "    \"build\": \"19d7ec1eb571f50a\""
+    , "  },"
+    , "  \"session\": \"800ecb77ff2d1b1b\","
+    , "  \"unit\": \"" <> unit <> "\","
+    , "  \"module\": \"Layout.Empty\","
+    , "  \"source\": {"
+    , "    \"path\": \"src/Layout/Empty.hs\","
+    , "    \"hash\": \"5c79cd37f82b1b9e\""
+    , "  },"
+    ]
+
+-- | The encoding of 'emptyModule' with the unit as it appears between the quotation marks.
+instrumentedJson :: Text -> ByteString
+instrumentedJson unit =
     encodeUtf8 . Text.unlines $
-        [ "{"
-        , "  \"schema\": 1,"
-        , "  \"plugin\": {"
-        , "    \"version\": \"0\","
-        , "    \"build\": \"0f1e2d3c4b5a6978\""
-        , "  },"
-        , "  \"session\": \"800ecb77ff2d1b1b\","
-        , "  \"unit\": \"" <> unit <> "\","
-        , "  \"module\": \"Layout.Empty\","
-        , "  \"source\": {"
-        , "    \"path\": \"src/Layout/Empty.hs\","
-        , "    \"hash\": \"8c7d6e5f4a3b2c1d\""
-        , "  },"
-        ]
-            <> statusLines
-            <> [ "  \"mutants\": [],"
+        emptyModuleHeader unit
+            <> [ "  \"status\": \"instrumented\","
+               , "  \"mutants\": [],"
                , "  \"rejected\": [],"
-               , "  \"skipped-regions\": [],"
-               , "  \"statistics\": {"
-               , "    \"candidates\": 0,"
-               , "    \"accepted\": 0,"
-               , "    \"rejected\": 0"
-               , "  }"
+               , "  \"skipped-regions\": []"
                , "}"
                ]
 
-instrumentedLines :: [Text]
-instrumentedLines = ["  \"status\": \"instrumented\","]
+-- | The encoding of 'emptyModule' after an internal error, with the detail as it appears between the quotation marks.
+internalErrorJson :: Text -> ByteString
+internalErrorJson detail =
+    encodeUtf8 . Text.unlines $
+        emptyModuleHeader "layout-0.1.0.0-inplace"
+            <> [ "  \"status\": \"internal-error\","
+               , "  \"detail\": \"" <> detail <> "\""
+               , "}"
+               ]
 
 {- | Two mutants, one rejected candidate with its replacement and one without, and one skipped region, each collection given out of order.
 The mutants are two golden keys, so their ids in the golden manifest are the ids that md5 computed.
@@ -350,8 +339,8 @@ representativeManifest :: IO Manifest
 representativeManifest = do
     session <- sessionDigest <$> goldenSessionBytes
     path <- valid (parseSourcePath "src/Layout.hs")
-    plus <- mutantOf plusToMinus "rowWidth" ["rowWidth"] 1
-    literal <- mutantOf emptiedStringLiteral "caption" ["caption", "label"] 2
+    plus <- mutantOf plusToMinus ("rowWidth" :| []) 1
+    literal <- mutantOf emptiedStringLiteral ("caption" :| ["label"]) 2
     boundarySpan <- spanOf (12, 20, 12, 21)
     boundaryOperator <- valid (parseOperatorId "comparison-boundary")
     zeroSpan <- spanOf (14, 9, 14, 10)
@@ -359,41 +348,43 @@ representativeManifest = do
     spliceSpan <- spanOf (20, 1, 22, 3)
     pure
         Manifest
-            { manifestPlugin = PluginIdentity{pluginVersion = "0", pluginBuild = "0f1e2d3c4b5a6978"}
+            { manifestPlugin = PluginIdentity{pluginVersion = "0", pluginBuild = pluginBuildDigest}
             , manifestSession = session
             , manifestUnit = "layout-0.1.0.0-inplace"
             , manifestModule = "Layout"
-            , manifestSource = SourceFile{sourceFilePath = path, sourceFileHash = "8c7d6e5f4a3b2c1d"}
-            , manifestStatus = Instrumented
-            , manifestStatusDetail = Nothing
-            , manifestMutants = [literal, plus]
-            , manifestRejected =
-                [ RejectedCandidate
-                    { candidateOperator = zeroOperator
-                    , candidateVariant = "zero-to-one"
-                    , candidateSpan = zeroSpan
-                    , candidateOriginal = "0"
-                    , candidateReplacement = Nothing
-                    , candidateReason = LiteralWitnessUnrecognised
-                    , candidateDetail = ""
-                    }
-                , RejectedCandidate
-                    { candidateOperator = boundaryOperator
-                    , candidateVariant = "less-to-less-equal"
-                    , candidateSpan = boundarySpan
-                    , candidateOriginal = "<"
-                    , candidateReplacement = Just "<="
-                    , candidateReason = CoreLint
-                    , candidateDetail = "Core Lint failed: ‘(<=)’ has the wrong dictionary\n\tat \ESC[1msrc/Layout.hs:12:20\ESC[0m"
-                    }
-                ]
-            , manifestSkippedRegions = [SkippedRegion{regionSpan = spliceSpan, regionReason = SpliceOutput}]
-            , manifestStatistics = Statistics{statisticsCandidates = 4, statisticsAccepted = 2, statisticsRejected = 2}
+            , -- md5 prints 9a033cd03a7ef49c67d8a7fc05b63832 for these bytes.
+              manifestSource = SourceFile{sourceFilePath = path, sourceFileHash = digestOf "module Layout where\n"}
+            , manifestOutcome =
+                Instrumented
+                    Instrumentation
+                        { instrumentationMutants = [literal, plus]
+                        , instrumentationRejected =
+                            [ RejectedCandidate
+                                { candidateOperator = zeroOperator
+                                , candidateVariant = "zero-to-one"
+                                , candidateSpan = zeroSpan
+                                , candidateOriginal = "0"
+                                , candidateReplacement = Nothing
+                                , candidateReason = LiteralWitnessUnrecognised
+                                , candidateDetail = ""
+                                }
+                            , RejectedCandidate
+                                { candidateOperator = boundaryOperator
+                                , candidateVariant = "less-to-less-equal"
+                                , candidateSpan = boundarySpan
+                                , candidateOriginal = "<"
+                                , candidateReplacement = Just "<="
+                                , candidateReason = CoreLint
+                                , candidateDetail = "Core Lint failed: ‘(<=)’ has the wrong dictionary\n\tat \ESC[1msrc/Layout.hs:12:20\ESC[0m"
+                                }
+                            ]
+                        , instrumentationSkippedRegions = [SkippedRegion{regionSpan = spliceSpan, regionReason = SpliceOutput}]
+                        }
             }
 
--- | The mutant of a golden key whose path is @src/Layout.hs@, with its enclosing binding, its declaration path, and its occurrence count.
-mutantOf :: GoldenKey -> Text -> [Text] -> Int -> IO MutantRecord
-mutantOf golden binding declarationPath occurrences = do
+-- | The mutant of a golden key whose path is @src/Layout.hs@, with its declaration path and its occurrence count.
+mutantOf :: GoldenKey -> NonEmpty Text -> Int -> IO MutantRecord
+mutantOf golden declarationPath occurrences = do
     operator <- valid (parseOperatorId (goldenOperator golden))
     keySpan <- spanOf (goldenSpan golden)
     pure
@@ -403,7 +394,6 @@ mutantOf golden binding declarationPath occurrences = do
             , mutantSpan = keySpan
             , mutantOriginal = goldenOriginal golden
             , mutantReplacement = goldenReplacement golden
-            , mutantBinding = binding
             , mutantDeclarationPath = declarationPath
             , mutantOccurrences = occurrences
             }
