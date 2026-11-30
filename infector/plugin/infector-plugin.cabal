@@ -83,6 +83,7 @@ test-suite infector-plugin-test
     ManifestProperties
     ManifestTests
     MutantIdentityTests
+    ReasonCodeTests
     RelativeSourcePathTests
     SessionTests
     SourcePositionModel
