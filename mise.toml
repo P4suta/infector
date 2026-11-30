@@ -32,3 +32,7 @@ run = "cabal run -v0 infector-policy:exe:repository-gates -- format"
 [tasks.test]
 description = "Run the fast policy test suites"
 run = "cabal test infector-policy:test:gates"
+
+[tasks.e2e]
+description = "Run the end-to-end policy test suite on copies of the repository and fixture projects"
+run = "cabal test infector-policy:test:gates-e2e"
