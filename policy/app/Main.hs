@@ -5,15 +5,15 @@ import Data.ByteString qualified as ByteString
 import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty)
 import Data.Text.Encoding (encodeUtf8)
-import Infector.Policy.Command (Command (Check, Staged), parseCommand)
+import Infector.Policy.Command (Command (Check, Format, Staged), parseCommand)
 import Infector.Policy.Gate (Environment (Environment), Gate (gateDefaultTargets, gateName), Target (Target))
-import Infector.Policy.Gates (gates)
+import Infector.Policy.Gates (gates, repairs)
 import Infector.Policy.Report (GateResult (Ran, Skipped), Report (Report), nothingToCheck, reportResults, reportUsageFailure)
 import Infector.Policy.Run (discover, runGate)
 import Infector.Policy.Staged (StagedCheck (CheckCovered, SkipUncovered), StagedPlan (NothingToCheck, StagedChecks), planStaged)
 import System.Directory (getCurrentDirectory)
 import System.Environment (getArgs)
-import System.Exit (ExitCode (ExitFailure), exitWith)
+import System.Exit (exitWith)
 import System.FilePath (getSearchPath)
 import System.IO (stderr, stdout)
 
@@ -25,7 +25,7 @@ main = do
         Left failure -> emit (reportUsageFailure failure)
         Right Check -> emit . reportResults =<< traverse (runOverDefaultTargets environment) gates
         Right (Staged files) -> emit =<< runStaged environment files
-        Right _ -> exitWith (ExitFailure 1)
+        Right Format -> emit . reportResults =<< traverse (runOverDefaultTargets environment) repairs
 
 runOverDefaultTargets :: Environment -> Gate -> IO GateResult
 runOverDefaultTargets environment gate = Ran (gateName gate) <$> runGate environment gate (gateDefaultTargets gate)
