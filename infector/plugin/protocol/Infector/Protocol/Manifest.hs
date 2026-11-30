@@ -13,6 +13,8 @@ module Infector.Protocol.Manifest (
     Instrumentation (..),
     MutantRecord (..),
     mutantRecordId,
+    MutantOrder,
+    mutantOrder,
     RejectedCandidate (..),
     RejectionReason (..),
     renderRejectionReason,
@@ -261,17 +263,26 @@ mutantRecordId path mutant =
             , keyReplacement = mutantReplacement mutant
             }
 
-mutantOrder :: MutantRecord -> (Int, Int, Text, Text, Int, Int, Text, Text)
+{- | The place of a mutant in the order in which the encoder writes a manifest's mutants.
+It compares the start line, start column, operator, variant, end line, end column, original text, and replacement text, and texts by code point.
+-}
+type MutantOrder :: Type
+newtype MutantOrder = MutantOrder (Int, Int, Text, Text, Int, Int, Text, Text)
+    deriving stock (Eq, Ord)
+
+-- | The place of a mutant in the order of a manifest's mutants, as the key of a sort.
+mutantOrder :: MutantRecord -> MutantOrder
 mutantOrder mutant =
-    ( spanStartLine site
-    , spanStartColumn site
-    , renderOperatorId (mutantOperator mutant)
-    , mutantVariant mutant
-    , spanEndLine site
-    , spanEndColumn site
-    , mutantOriginal mutant
-    , mutantReplacement mutant
-    )
+    MutantOrder
+        ( spanStartLine site
+        , spanStartColumn site
+        , renderOperatorId (mutantOperator mutant)
+        , mutantVariant mutant
+        , spanEndLine site
+        , spanEndColumn site
+        , mutantOriginal mutant
+        , mutantReplacement mutant
+        )
   where
     site :: SourceSpan
     site = mutantSpan mutant
