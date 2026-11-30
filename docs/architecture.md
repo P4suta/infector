@@ -127,6 +127,10 @@ The record [switch at the function head](adr/switch-at-the-function-head.md) exp
 
 Each mutant has one guard, a top-level binding of type `Bool` in the same module.
 GHC never inlines a guard, and a guard takes no arguments, so a process evaluates it at most once.
+At `-O1` in experiment 2, each guard compiled to a top-level thunk without arguments that uses `runRW#` and `noDuplicate#` and carries the pragma `[InlPrag=[~]]`.
+Importing modules referred to a guard by name and never copied its body, even with `-fexpose-all-unfoldings`.
+Inlining an instrumented function into another module worked at `-O1` and higher levels, and at `-O0` the interface carried no unfolding, so GHC inlined nothing.
+After a fixture deleted a guard's trace file, 1,001 further uses of that guard in the same process didn't recreate the file.
 Each module gets one probe function, and every guard calls it with the guard's own id.
 
 ```haskell
@@ -139,19 +143,23 @@ The probe reads two environment variables.
 With no active mutant, every guard that a run evaluates creates its file, and the files form the run's reached set.
 With an active mutant, only the guard that becomes true creates its file, and that file is the activation witness.
 With neither variable present, a guard evaluates to `False` without any effect.
+Experiment 2 observed each of these behaviors, and code that no run evaluated left no file.
 
 One file per mutant avoids GHC's in-process file lock, which permits one writing handle per file.
+In experiment 2, two threads forced 200 guards in opposite orders in 100 runs with `+RTS -N4`, and every run left exactly 200 files and no lock error.
 The record [activate one mutant per process through the environment](adr/activate-one-mutant-per-process-through-the-environment.md) compares the other channels.
 
 ### Self-contained synthesis
 
 The synthesized code refers only to entities of the `ghc-internal` package, so user packages need no new dependency.
 The guard and probe use `lookupEnv` from `GHC.Internal.System.Environment`, `unsafePerformIO` from `GHC.Internal.IO.Unsafe`, and `writeFile` from `GHC.Internal.System.IO`.
-They also use `bindIO`, `thenIO`, `returnIO`, and `eqString` from `GHC.Internal.Base`.
+They also use `bindIO`, `thenIO`, `returnIO`, `eqString`, and `++` from `GHC.Internal.Base`, and `unpackCString#` from `GHC.Internal.CString`, which `mkStringExpr` emits for string literals.
+They need the wired-in constructors of `Maybe`, `Bool`, the unit type, and `Char`, and the `IO` type constructor, and `ghc-internal` defines each of them.
+In experiment 2, an instrumented module built with `-hide-all-packages -package base`, and its interface listed only `base` as a package dependency.
 The module `Infector.Ghc.Switch` owns all synthesis, so a small runtime package or a per-module C stub can replace it without touching the traversal.
 The record [synthesize guards without new dependencies](adr/synthesize-guards-without-new-dependencies.md) weighs those replacements.
 
-The GHC 9.14.1 source shows one way to add the guard bindings, and an experiment still has to confirm it.
+Experiment 2 confirmed the way to add the guard bindings that the GHC 9.14.1 source suggests.
 The plugin appends the bindings to `tcg_binds` as `VarBind` values.
 It takes their names from `newGlobalBinder` and makes their identifiers with `mkLocalId` and `neverInlinePragma`.
 It builds each right-hand side as Core with `GHC.Core.Make` and embeds that Core in the typechecked tree with the following expression.
@@ -160,6 +168,9 @@ It builds each right-hand side as Core with `GHC.Core.Make` and embeds that Core
 XExpr (WrapExpr (WpLet (EvBinds (unitBag (mkGivenEvBind v (EvExpr core))))) (HsVar v))
 ```
 
+The guards and the probe passed `-dcore-lint`, `-dstg-lint`, and `-dcmm-lint` at `-O0`, `-O1`, and `-O1 -fexpose-all-unfoldings`, and the program linked and ran, so the synthesis needs no fallback.
+The instrumented modules also passed `-fwrite-ide-info -fvalidate-ide-info` with valid scopes and no round-trip errors.
+
 Adding the bindings later in a Core pass doesn't work.
 The source shows that Core Lint runs right after desugaring.
 It rejects free local identifiers and refuses global identifiers as binders.
@@ -167,11 +178,20 @@ It rejects free local identifiers and refuses global identifiers as binders.
 ### Candidate validation
 
 For the original fragment `F` and each replacement `F_k`, the plugin desugars both alone with `initDsTc` and `dsLExpr`.
-It runs Core Lint on each result with `lintExpr` and `initLintConfig`, and it turns off the fixed-representation check `lf_check_fixed_rep`, as GHC's own post-desugar pass does.
+It runs Core Lint on each result with `lintExpr`.
+The Lint configuration comes from `initLintConfig` applied to the fragment's free variables, which `exprFreeVarsList` returns, so those variables are in scope during Lint.
+In experiment 2, Lint with an empty variable list rejected every valid original fragment.
+The plugin turns off the fixed-representation check `lf_check_fixed_rep`, as GHC's own post-desugar pass does.
 It then requires `eqType` to hold between the two Core types.
 The plugin wraps every step in `try`, and a diagnostic or an exception at any step rejects the candidate with a recorded reason.
 Comparing types with `hsWrapperType` alone isn't enough, because the source shows that it ignores dictionary arguments.
 When one mutant id occurs at more than one place, every occurrence must pass, or the plugin rewrites none of them.
+
+Experiment 2 showed that each check catches what the other misses.
+Replacing `+` with `/` or `==` with `<` failed Lint through a dictionary mismatch while `eqType` held.
+Replacing `+` with `negate` failed `eqType` while Lint passed, and replacing `+` with `-` passed both.
+An ill-typed occurrence embedded without validation failed compilation under `-dcore-lint`, but without that flag it compiled, linked, and ran.
+Validation is cheap: 10,000 validations took 36 to 38 ms with one `initDsTc` per fragment, and 18 to 19 ms with one `initDsTc` for the whole batch.
 The record [validate each candidate before embedding](adr/validate-each-candidate-before-embedding.md) gives the reasons.
 
 ### Patch contract
@@ -661,10 +681,6 @@ In that campaign, infector mutates its own code and runs its own test suite insi
 The static checks covered the cabal 3.16 and GHC 9.14.1 sources and the official documentation of both.
 The experiments of 2026-11-30 then tested the assumptions that the reading left open, and the confirmation sections of the decision records state their results.
 Each assumption that follows remains unverified and comes with its fallback or the work that checks it.
-
-The guard bindings might fail as `VarBind` values with embedded Core under `-O0`, `-O1`, `-fexpose-all-unfoldings`, inlining across modules, or linking.
-In that case the plugin builds the right-hand sides directly as typechecked syntax.
-If that also fails, the synthesis module switches its implementation to a runtime package or a C stub.
 
 Only the swap of `+` to `-` ran as a head switch.
 The condition switch, `const id` at the head of a statement deletion or an operand selection, the rule for `NegApp`, literal leaves, and two or more mutants at one site remain unbuilt.
