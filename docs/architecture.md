@@ -58,6 +58,9 @@ The session file is UTF-8 text whose first line is `infector-session 1` and whos
 Each further line names one mutable file, and every path in the file is absolute and canonical.
 The mutable files appear in ascending byte order without repetition, and every line ends with a line feed.
 The CLI refuses a path that contains a line feed or a carriage return, because no line can hold it.
+Every mutable file has a source path from the root, the project-relative path that the section on mutant identity defines.
+The root itself thus can't be a mutable file, and neither can a file whose path from the root holds a backslash in a segment.
+The session constructor in `protocol` and the session file's decoder both refuse such a file, so the plugin finds a mutable file's source path in one lookup.
 The file's name is `session-<digest>.txt`, where the digest is the first eight bytes of the MD5 digest of the file's exact bytes in 16 lowercase hexadecimal digits.
 Provisioning then makes sure that a build of the plugin exists for the user's compiler, using an immutable cache entry.
 
