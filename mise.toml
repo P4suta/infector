@@ -34,9 +34,9 @@ description = "Rewrite the files whose defects a formatter repairs"
 run = "cabal run -v0 infector-policy:exe:repository-gates -- format"
 
 [tasks.test]
-description = "Run the fast policy and plugin test suites"
-# Keep going so that a failing suite never hides the result of the other.
-run = "cabal test --keep-going infector-policy:test:gates infector-plugin:test:infector-plugin-test"
+description = "Run the fast policy and plugin test suites and the plugin's compile suite"
+# Keep going so that a failing suite never hides the result of another.
+run = "cabal test --keep-going infector-policy:test:gates infector-plugin:test:infector-plugin-test infector-plugin:test:infector-plugin-compile-test"
 
 [tasks.e2e]
 description = "Run the end-to-end policy and infector test suites on copies of the repository and fixture projects"
