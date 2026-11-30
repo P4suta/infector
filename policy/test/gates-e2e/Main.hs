@@ -11,7 +11,7 @@ import Data.Kind (Type)
 import Data.List (sort)
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Data.Text.Encoding (decodeUtf8Lenient)
+import Data.Text.Encoding (decodeUtf8Lenient, encodeUtf8)
 import Harness (
     FixtureKind (AcceptedFixture, RejectedFixture),
     WarningConfiguration (CompilerDefaults, RepositoryWarnings),
@@ -31,7 +31,7 @@ import Infector.Policy.Gate (
     Target (Target),
     Verdict (Accepted),
  )
-import Infector.Policy.Gates (fixtureRoots, formatCabal, formatHaskell, gates, warnings)
+import Infector.Policy.Gates (commitMessage, fixtureRoots, formatCabal, formatHaskell, gates, warnings)
 import Infector.Policy.Report (GateResult (Ran), Report (reportStandardOutput), nothingToCheck, reportResults)
 import Infector.Policy.Run (runGate)
 import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, findExecutable, listDirectory)
@@ -162,7 +162,46 @@ main =
                     assertStream StandardOutput "" run
                     assertContains StandardError ["verify", usageText] run
                 ]
+            , testGroup
+                "commit-message"
+                [ testCase "accepts the message file that git passes to the hook when the message passes every rule" . withScratch $ \scratch -> do
+                    repository <- messageRepository scratch "fix: repair the gate\n\nThe body explains the change.\n"
+                    run <- runRepositoryGates repository ["commit-message", commitMessageFile]
+                    assertExit ExitSuccess run
+                    assertStream StandardOutput (acceptedLine commitMessage) run
+                    assertStream StandardError "" run
+                , testCase "rejects a subject of 73 code points with status 1 and names the gate and the number" . withScratch $ \scratch -> do
+                    repository <- messageRepository scratch ("docs: " <> Text.replicate 67 "a" <> "\n")
+                    run <- runRepositoryGates repository ["commit-message", commitMessageFile]
+                    assertExit (ExitFailure 1) run
+                    assertContains StandardOutput [gateNameText (gateName commitMessage), "73"] run
+                    assertStream StandardError "" run
+                , testCase "rejects a message file that doesn't exist with status 1 and names the file" . withScratch $ \scratch -> do
+                    repository <- messageRepository scratch "fix: repair the gate\n"
+                    run <- runRepositoryGates repository ["commit-message", "COMMIT_EDITMSG"]
+                    assertExit (ExitFailure 1) run
+                    assertContains StandardOutput [gateNameText (gateName commitMessage), "COMMIT_EDITMSG"] run
+                    assertStream StandardError "" run
+                ]
             ]
+
+-- | The path, relative to the repository root, at which git passes the message to the hook for commit messages.
+commitMessageFile :: FilePath
+commitMessageFile = ".git" </> "COMMIT_EDITMSG"
+
+{- | A scratch directory with the files that identify the repository root and a message at the path that git passes to its hook, which returns the directory.
+The command for commit messages reads nothing else, so the directory holds no other file of the repository.
+-}
+messageRepository :: FilePath -> Text -> IO FilePath
+messageRepository scratch message = do
+    environment <- locateEnvironment
+    let repository = scratch </> "repository"
+    createDirectoryIfMissing True (repository </> "policy")
+    createDirectoryIfMissing True (repository </> ".git")
+    copyTree (repositoryRoot environment </> "cabal.project") (repository </> "cabal.project")
+    copyTree (repositoryRoot environment </> packageDescription) (repository </> packageDescription)
+    ByteString.writeFile (repository </> commitMessageFile) (encodeUtf8 message)
+    pure repository
 
 rejects :: FilePath -> Text -> TestTree
 rejects name file =
