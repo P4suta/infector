@@ -1180,7 +1180,7 @@ Their decision runs on the sources that the tests build, with a set of existing 
 It pins the search of the directories first and the order of `.hs` before `.lhs` within a directory, and each reason for a left-out module.
 Further tests pin the main files of a branch, a nested branch included, and the decision of a main file by existence first and then by its suffix.
 Others pin a signature that only a branch lists, one path for a module that two components list, and a directory's spelling in its paths.
-Until the reader and the queries follow the rules of main files and owning units, 13 tests of `infector-test` fail.
+Until `componentSources`, `mutableSources`, and `owningUnit` follow the rules of main files and owning units, 13 tests of `infector-test` fail.
 Five of them test `owningUnit` with absolute and relative paths.
 Four test the main files of conditional branches, and four test the suffix of a main file.
 The arguments of the cabal invocation have one exact vector and two properties over generated paths with spaces and characters beyond ASCII.
