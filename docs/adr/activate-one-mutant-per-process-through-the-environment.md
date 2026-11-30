@@ -1,0 +1,32 @@
+---
+status: proposed
+date: 2026-11-30
+---
+
+# Activate one mutant per process through the environment
+
+## Context
+
+Test suites are opaque executables that infector must run without changing test code.
+The decisive constraint is a channel that reaches every guard in any `exitcode-stdio-1.0` suite.
+
+## Decision
+
+`INFECTOR_ACTIVE=<id>` activates one mutant for the whole process.
+`INFECTOR_TRACE=<directory>` makes a guard create an empty file named after its id: every evaluated guard in the baseline, only the true guard otherwise.
+With neither variable set, a guard is `False`.
+
+## Alternatives
+
+Command-line arguments collide with each framework's own parser.
+A shared trace file fails because GHC permits one writing handle per file within a process.
+
+## Consequences
+
+A test that clears the environment never activates the mutant, so conclusive results need an activation witness.
+Every mutant run pays one process start.
+
+## Confirmation
+
+Not yet run: the first end-to-end test checks that the captured suite exits nonzero with the killed mutant's id in `INFECTOR_ACTIVE` and exits zero without it.
+Reconsider if process start-up dominates campaign time.
