@@ -257,7 +257,13 @@ parseComponentName name = case name of
         _ -> Nothing
   where
     namedKinds :: [(Text, Text -> ComponentName)]
-    namedKinds = [("lib", SubLibraryComponent), ("flib", ForeignLibraryComponent), ("exe", ExecutableComponent), ("test", TestSuiteComponent)]
+    namedKinds =
+        [ ("lib", SubLibraryComponent)
+        , ("flib", ForeignLibraryComponent)
+        , ("exe", ExecutableComponent)
+        , ("test", TestSuiteComponent)
+        , ("bench", BenchmarkComponent)
+        ]
 
 -- | A defect of a plan at the end of this path from the value read, which is empty when the value read is itself at fault.
 type PlanFault :: Type
