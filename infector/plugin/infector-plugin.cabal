@@ -78,6 +78,7 @@ test-suite infector-plugin-compile-test
   hs-source-dirs: test/compile
   main-is: Main.hs
   other-modules:
+    FatalFailureTests
     Harness.FindLibDir
     Harness.LibDir
     Harness.Refusal

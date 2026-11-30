@@ -7,6 +7,7 @@ module PluginSessions (
     plumbing,
     SessionFile (..),
     writeSession,
+    sessionFileBytes,
     withPlugin,
     expectedManifest,
     manifestSuffix,
@@ -63,12 +64,17 @@ Every path in it comes from 'canonicalizePath', and the file lies in the workspa
 -}
 writeSession :: Workspace -> [FilePath] -> IO SessionFile
 writeSession workspace mutable = do
-    root <- canonical (plumbing ".")
-    files <- traverse (canonical . plumbing) mutable
-    bytes <- either (\refusal -> assertFailure ("the session of a test has no session file: " <> show refusal)) pure (encodeSession (Session root (Set.fromList files)))
+    bytes <- sessionFileBytes mutable
     let path = workspaceRoot workspace </> sessionFileName (sessionDigest bytes)
     ByteString.writeFile path bytes
     pure SessionFile{sessionPath = path, sessionBytes = bytes}
+
+-- | The bytes of the session file whose root is the plumbing fixture directory and whose mutable files are these plumbing fixtures.
+sessionFileBytes :: [FilePath] -> IO ByteString
+sessionFileBytes mutable = do
+    root <- canonical (plumbing ".")
+    files <- traverse (canonical . plumbing) mutable
+    either (\refusal -> assertFailure ("the session of a test has no session file: " <> show refusal)) pure (encodeSession (Session root (Set.fromList files)))
 
 canonical :: FilePath -> IO AbsolutePath
 canonical path = do

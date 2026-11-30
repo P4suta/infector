@@ -3,6 +3,7 @@ The suite refuses to start unless it runs in the plugin package directory with t
 -}
 module Main (main) where
 
+import FatalFailureTests (fatalFailureTests)
 import Harness.Session (newHarness)
 import HarnessTests (harnessTests)
 import ManifestTests (manifestTests)
@@ -12,4 +13,11 @@ import Test.Tasty (defaultMain, testGroup)
 main :: IO ()
 main = do
     harness <- newHarness
-    defaultMain (testGroup "infector-plugin compile" [harnessTests harness, manifestTests harness, moduleIdentityTests harness])
+    defaultMain $
+        testGroup
+            "infector-plugin compile"
+            [ harnessTests harness
+            , manifestTests harness
+            , moduleIdentityTests harness
+            , fatalFailureTests harness
+            ]
