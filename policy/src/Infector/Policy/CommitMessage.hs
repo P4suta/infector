@@ -39,9 +39,17 @@ data CommitMessageDefect
 
 {- | The defects of a commit message in the order of the constructors of 'CommitMessageDefect', or none when the message passes every rule.
 
-Lines that start with @#@ don't count, and neither does anything from git's scissors line on.
+Lines that start with @#@ don't count, whatever @core.commentChar@ says, and neither does anything from git's scissors line on.
 That line is @# ------------------------ >8 ------------------------@, which @git commit --verbose@ writes before the diff.
 The first line that counts is the subject, and the second one must be empty, or the message has 'SecondLineNotEmpty'.
+A message whose first line is empty thus has an empty subject, although git drops leading empty lines when it stores a message.
+
+Two kinds of subject that git writes itself pass the rule without any further check, the second line included.
+A merge has a subject that starts with @Merge branch @, @Merge remote-tracking branch @, @Merge tag @, @Merge commit @, or @Merge pull request @.
+A commit for autosquash has a subject that starts with the word @fixup@, @squash@, or @amend@, an exclamation mark, and a space.
+The commit that it squashes into carries the checked message.
+Only those prefixes count, so a subject that merely starts with the word @Merge@ gets no exemption.
+Git's default subject of a revert, @Revert@ followed by the quoted subject, gets none either, so a revert takes the type @revert@.
 
 An empty subject has 'EmptySubject', and the other rules of the subject don't apply to it.
 A subject of more than 72 Unicode code points has 'SubjectTooLong' with its number of code points.
