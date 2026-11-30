@@ -39,7 +39,23 @@ traceTests harness =
             <> [ inactiveTest harness "an active mutant whose site the run never reaches" (mutantIdFor MinusToPlus neverCalledMinus)
                , inactiveTest harness "an active id that no mutant has" (pure "0123456789abcdef")
                ]
-            <> [emptyActiveTest harness, emptyTraceTest harness, missingDirectoryTest harness]
+            <> [emptyActiveTest harness, emptyTraceTest harness, missingDirectoryTest harness, onceOnlyTest harness]
+
+{- | A guard evaluates at most once per process, so a file that the run removes after the guard's first evaluation never comes back.
+@FIXTURE_REMOVE@ names the file of the repeated site, and the program removes that file between the site's first call and its thousand further calls.
+The files of the two other sites stay.
+-}
+onceOnlyTest :: Harness -> TestTree
+onceOnlyTest harness =
+    testCase "creates the file of a site that the run evaluates many times once, so a removed file stays removed" . withWorkspace $ \workspace -> do
+        buildTraced harness workspace O0
+        directory <- traceDirectory workspace "once"
+        repeatedId <- siteId tracedRepeated
+        run <- runProgram workspace [("INFECTOR_TRACE", directory), ("FIXTURE_REMOVE", directory </> repeatedId)]
+        run @?= printing (programBaseline traced)
+        others <- emptyFiles <$> traverse siteId [tracedTaken, tracedBranch]
+        files <- listing directory
+        files @?= others
 
 {- | A guard that can't create its file raises, so a run whose trace directory doesn't exist fails and names the directory on standard error.
 The test doesn't pin the exception's wording beyond the path.
