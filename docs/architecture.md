@@ -345,8 +345,8 @@ The plugin normalizes the file names in source spans the same way, and the proje
 The plugin writes one JSON manifest for each module whose canonical source path is in the session's mutable set, and for no other module.
 The manifest lies next to the module's interface file, with a name derived from the interface path, such as `Foo.hi.infector.json`.
 The plugin writes each manifest atomically and orders every collection deterministically.
-A manifest records its schema number, the plugin's build fingerprint, the session digest, the unit, the module, the source path, and the source hash.
-The build fingerprint is the digest that the plugin computes from its own sources while it compiles.
+A manifest records its schema number, the plugin's version and build fingerprint, the session digest, the unit, the module, the source path, and the source hash.
+The build fingerprint is the digest of the plugin package's own sources, which the plugin computes while it compiles, and the section on package layout defines it.
 The source hash is the digest of the source file's exact bytes, the first eight bytes of the MD5 digest that GHC keeps for the module's source.
 The manifest writes each of them as 16 lowercase hexadecimal digits, like a mutant id.
 
@@ -356,7 +356,7 @@ After an internal error, the manifest carries the rendered exception as its `det
 Experiment 3 showed that the interface path `ml_hi_file` is absolute and keeps the spelling of an absolute `--builddir`, and that a relative `--builddir` resolves from the project root.
 For that reason the CLI canonicalizes manifest paths before it matches them.
 
-During its own compilation, the plugin computes its build fingerprint from its sources, and that fingerprint is the plugin's identity.
+During its own compilation, the plugin computes its build fingerprint from its sources, and that fingerprint together with the plugin's version is the plugin's identity.
 The campaign key takes the plugin identity from the manifests.
 Manifests of one campaign that disagree about it are an infrastructure error, whose diagnostic names mixed instrumentation as the cause and the build directory to remove.
 
@@ -394,17 +394,42 @@ A changed mutable set changes that path and with it the compiler flags, so cabal
 
 The package `infector-plugin` lives at `infector/plugin` inside the `infector` package directory, so the source distribution of `infector` can embed it.
 It has three libraries.
-The internal library `protocol` holds pure code: id derivation, patch rendering, column and offset mapping with GHC's tab rule, and the manifest encoder.
+The internal library `protocol` holds pure code: id derivation, patch rendering, column and offset mapping with GHC's tab rule, the digest of the build fingerprint, and the manifest encoder.
 It also encodes and decodes the session file.
 It depends only on GHC boot packages.
 
-The internal library `ghc-api` is the only code that depends on the `ghc` library.
-It holds the traversal in `Infector.Ghc.Ast`, the synthesis in `Infector.Ghc.Switch`, the validation in `Infector.Ghc.Validate`, the catalog of names, and the plugin record.
+The internal library `ghc-api` is the only library that depends on the `ghc` library.
+It holds the traversal in `Infector.Ghc.Ast`, the synthesis in `Infector.Ghc.Switch`, the validation in `Infector.Ghc.Validate`, and the catalog of names.
+It also exports `mkPlugin`, which builds the plugin record, and it re-exports the `Plugin` type.
 It keeps one source directory per supported GHC series.
 The catalog resolves names with `lookupOrig` and `tcLookupId`, and their definitions live in `GHC.Internal.Classes`, `GHC.Internal.Num`, `GHC.Internal.Real`, and `GHC.Internal.Base`.
 The prototype of experiment 2 resolved `+`, `-`, `negate`, `/`, `==`, and `<` this way.
-The public library orchestrates the other two and doesn't depend on `ghc`.
 Adding GHC 9.12 or 9.10 means adding another `ghc-api` source directory that passes the same conformance tests.
+
+The public library defines `plugin` by applying `mkPlugin` to the plugin's identity, which consists of its version and its build fingerprint.
+It holds the Template Haskell splice that computes the build fingerprint.
+It still doesn't depend on the `ghc` library, because `ghc-api` re-exports the `Plugin` type.
+The splice sits in the public library because cabal rebuilds that library after any of its dependencies changes, so every change to the package's sources changes the digest.
+In experiment 7, a splice in `ghc-api` kept a stale digest after an edit to the public library.
+With the splice in the public library, an edit to `protocol`, to `ghc-api`, or to the public library each changed the digest.
+In the same experiment, the public library defined `plugin` through `mkPlugin` from the internal library without `ghc` in its `build-depends`.
+In experiment 6, a user build loaded the three libraries through `-package-db`, `-plugin-package-id`, `-fplugin`, and `-fplugin-trustworthy` without any further flag.
+On macOS, GHC loaded the shared libraries of the internal libraries by their absolute paths in that experiment.
+
+The build fingerprint is a 64-bit digest, the first eight bytes of an MD5 digest like a mutant id.
+Its input covers the package description file and every Haskell source file under the source directories of the package's libraries, whether a stanza lists the file or not.
+The input holds two netstrings per file: the file's path relative to the package directory, and then the file's exact bytes.
+The files appear in ascending order of those paths.
+A pure function in `protocol` computes the digest from the list of paths and contents, and the splice only finds and reads the files.
+The splice reads each file by its relative path from GHC's working directory, and it registers every file with `addDependentFile` under its absolute path.
+
+Experiment 7 measured such a splice under cabal.
+GHC's working directory during a cabal build was the package directory, also when a parent project listed the package as a subdirectory.
+Two builds with different build directories gave the same digest.
+After a change to a listed file, GHC recompiled the splice's module, but only when cabal started GHC for that component.
+On its own, cabal never noticed a file that no stanza lists, and the splice picked up such a file only at the next rebuild of the public library.
+Cabal compiled each module once with `-dynamic-too`, so the splice ran once per clean build, and the static and dynamic objects carried the same digest.
+The splice added about 5 to 15 ms of compile time.
 
 The package `infector` contains a library and the `infector` executable.
 Its library keeps decisions that depend only on values under `Infector.Core`.
@@ -606,7 +631,7 @@ Experiment 3 also showed that every build of a plugin has the same unit id, `<na
 Cabal didn't notice a plugin rebuilt in place and stayed at `Up to date`.
 GHC records the plugin's shared library as a file usage, yet only components that cabal rebuilt for other reasons picked up the new plugin.
 One build then mixes two instrumentations.
-For that reason the plugin's identity is its build fingerprint, which every manifest carries and the campaign key takes from the manifests.
+For that reason the plugin's identity includes its build fingerprint, which every manifest carries and the campaign key takes from the manifests.
 The plugin computes that fingerprint itself while it compiles, and the CLI names a cache entry by a digest of its own.
 The CLI never recomputes the plugin's build fingerprint and never requires the two digests to be equal.
 It compares the build fingerprints of a campaign's manifests with each other and puts their common value into the campaign key.
