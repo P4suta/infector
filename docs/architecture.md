@@ -10,8 +10,8 @@ Experiment 1 dumped the typechecked syntax tree of eighteen small modules with `
 Experiment 2 built a prototype plugin that switched `+` to `-` behind guards and validated each candidate.
 Experiment 3 injected a do-nothing plugin through compiler flags into a Cabal project of three packages.
 Experiment 4 captured the test environment of that project through `--test-wrapper`.
-A sentence that names an experiment reports its measured result, and a sentence that names the source reports a reading that no experiment has checked.
-The remaining sentences state the design.
+Each measured result names its experiment in its own sentence or at the start of its paragraph or subsection.
+A sentence that names the source reports a reading that no experiment has checked, and the remaining sentences state the design.
 The final section lists the assumptions that remain unverified and gives each its fallback or the work that checks it.
 Later work rewrites this document in place, and the records under `docs/adr/` explain the main decisions.
 
@@ -41,8 +41,8 @@ Completion also requires that counters recomputed from the results equal the cou
 
 One `infector run` command passes through a fixed sequence of stages, and each stage hands a concrete artifact to the next.
 The command first takes an exclusive lock on its build directory, by default `dist-infector` in the project root, and holds it until it exits.
-Cabal doesn't lock a build directory itself, so infector can't treat that lock as optional.
 In experiment 4, two concurrent cabal invocations on one build directory raced, one of them failed in `ghc-pkg`, and the race reset cabal's record of a unit.
+That race shows that cabal doesn't lock a build directory itself, so infector can't treat its own lock as optional.
 The command creates that directory with a `.gitignore` file containing `*`, and it writes nothing in the project outside that directory.
 
 Discovery parses every local package's `.cabal` file and computes the set of mutable source files.
@@ -95,6 +95,7 @@ HsPar (HsIf (HsVar g) <mutant occurrence> (HsPar <original occurrence>))
 ```
 
 Every new node below the outer parenthesis node carries a generated span, including the inner parenthesis node around the original occurrence.
+
 In experiment 2, the mutant occurrence kept the original's wrapper of type and dictionary applications and changed only the identifier beneath it.
 That one rule covered infix and prefix uses, both kinds of section, and the point-free use in `foldr (+) 0`.
 The switch for `a + b` at `Int` desugared to the following Core expression.
@@ -103,7 +104,7 @@ The switch for `a + b` at `Int` desugared to the following Core expression.
 (case g of {False -> + @Int $fNumInt; True -> - @Int $fNumInt}) a b
 ```
 
-With the original occurrence placed directly in the conditional, HPC added one alternative box per site and changed the output of `hpc report`.
+In experiment 2, with the original occurrence placed directly in the conditional, HPC added one alternative box per site and changed the output of `hpc report`.
 With the original occurrence under the generated-span parenthesis node, the coverage mix entries and the report matched the plain build exactly, which is why the design keeps that node.
 A module that turns on the `Strict` extension also built and switched correctly.
 
@@ -131,15 +132,16 @@ The record [switch at the function head](adr/switch-at-the-function-head.md) exp
 
 Each mutant has one guard, a top-level binding of type `Bool` in the same module.
 GHC never inlines a guard, and a guard takes no arguments, so a process evaluates it at most once.
-At `-O1` in experiment 2, each guard compiled to a top-level thunk without arguments that uses `runRW#` and `noDuplicate#` and carries the pragma `[InlPrag=[~]]`.
-Importing modules referred to a guard by name and never copied its body, even with `-fexpose-all-unfoldings`.
-Inlining an instrumented function into another module worked at `-O1` and higher levels, and at `-O0` the interface carried no unfolding, so GHC inlined nothing.
-After a fixture deleted a guard's trace file, 1,001 further uses of that guard in the same process didn't recreate the file.
 Each module gets one probe function, and every guard calls it with the guard's own id.
 
 ```haskell
 $infector_g_<id> = unsafePerformIO ($infector_probe "<id>")
 ```
+
+At `-O1` in experiment 2, each guard compiled to a top-level thunk without arguments that uses `runRW#` and `noDuplicate#` and carries the pragma `[InlPrag=[~]]`.
+Importing modules referred to a guard by name and never copied its body, even with `-fexpose-all-unfoldings`.
+Inlining an instrumented function into another module worked at `-O1` and higher levels, and at `-O0` the interface carried no unfolding, so GHC inlined nothing.
+After a fixture deleted a guard's trace file, 1,001 further uses of that guard in the same process didn't recreate the file.
 
 The probe reads two environment variables.
 `INFECTOR_ACTIVE=<id>` activates the mutant with that id for the whole process.
@@ -147,7 +149,7 @@ The probe reads two environment variables.
 With no active mutant, every guard that a run evaluates creates its file, and the files form the run's reached set.
 With an active mutant, only the guard that becomes true creates its file, and that file is the activation witness.
 With neither variable present, a guard evaluates to `False` without any effect.
-Experiment 2 observed each of these behaviors, and code that no run evaluated left no file.
+In experiment 2, a baseline run left one file per evaluated guard and none for unevaluated code, and an active run left only the active guard's file.
 
 One file per mutant avoids GHC's in-process file lock, which permits one writing handle per file.
 In experiment 2, two threads forced 200 guards in opposite orders in 100 runs with `+RTS -N4`, and every run left exactly 200 files and no lock error.
@@ -172,7 +174,7 @@ It builds each right-hand side as Core with `GHC.Core.Make` and embeds that Core
 XExpr (WrapExpr (WpLet (EvBinds (unitBag (mkGivenEvBind v (EvExpr core))))) (HsVar v))
 ```
 
-The guards and the probe passed `-dcore-lint`, `-dstg-lint`, and `-dcmm-lint` at `-O0`, `-O1`, and `-O1 -fexpose-all-unfoldings`, and the program linked and ran, so the synthesis needs no fallback.
+In experiment 2, the guards and the probe passed `-dcore-lint`, `-dstg-lint`, and `-dcmm-lint` at `-O0`, `-O1`, and `-O1 -fexpose-all-unfoldings`, and the program linked and ran, so the synthesis needs no fallback.
 The instrumented modules also passed `-fwrite-ide-info -fvalidate-ide-info` with valid scopes and no round-trip errors.
 
 Adding the bindings later in a Core pass doesn't work.
@@ -322,8 +324,8 @@ The plugin writes one JSON manifest per instrumented module next to the module's
 It writes each manifest atomically and orders every collection deterministically.
 A manifest records its schema number, the plugin identity that names its cache entry, the session fingerprint, the unit, the module, and the source path and its hash.
 It also records the module status, which is `instrumented`, `skipped`, or `internal-error`.
-Experiment 3 showed that the interface path `ml_hi_file` is absolute and keeps the spelling of an absolute `--builddir`.
-A relative `--builddir` resolved from the project root, so the CLI canonicalizes manifest paths before it matches them.
+Experiment 3 showed that the interface path `ml_hi_file` is absolute and keeps the spelling of an absolute `--builddir`, and that a relative `--builddir` resolves from the project root.
+For that reason the CLI canonicalizes manifest paths before it matches them.
 
 The `mutants` collection gives each mutant's id, operator, and variant.
 It also gives the span with lines, columns, and offsets, the original text, the replacement text, and the patch offsets and text.
@@ -447,12 +449,12 @@ The `Setup` executable of the Custom package compiled without the plugin flags.
 The options `-package-db=<path>` and `-plugin-package-id=<id>` each worked as one `--ghc-option=`.
 Repeated `--ghc-option` values reached GHC in reverse order, which is why the plugin takes a single option.
 
-On the GHC command line, a package's own options came first, then `-hide-all-packages`, then the command-line options, so `-Werror` in a package's `ghc-options` did no harm.
+In experiment 3, a package's own options came first on the GHC command line, then `-hide-all-packages`, then the command-line options, so `-Werror` in a package's `ghc-options` did no harm.
 A `package` stanza in the user's `cabal.project` comes after the command-line options, though.
 In experiment 3, `ghc-options: -fclear-plugins` in such a stanza turned the plugin off for that package without any error.
 The manifest completeness check reports the resulting missing manifests as an infrastructure error whose diagnostic names a `package` stanza as the cause.
 
-Coverage through `--enable-coverage` worked together with the flags.
+In experiment 3, coverage through `--enable-coverage` worked together with the flags.
 The C compile calls of the package with C sources also received the flags and succeeded, and GHC loaded the plugin there for about 170 ms extra per C file.
 Each shared-library link with the flags printed `Warning: ignoring unrecognised input '<x>.dyn_o'` for every object, and `-Werror` didn't turn that warning into an error.
 The linked libraries were complete and exported the same symbols, so build-log warnings never fail a campaign.
@@ -475,15 +477,15 @@ With a nonzero wrapper status, cabal reported the suite as failed and exited wit
 The wrapper ran in the package directory with its physical spelling.
 Its arguments were the absolute path of the suite executable, equal to `bin-file`, followed by the `--test-option` values in order.
 
-Cabal set `<pkg>_datadir` to `<package directory>/.` for every local package of the project, not only the suite's own, and `HASKELL_DIST_DIR` to the unit's `dist-dir`.
+In experiment 4, cabal set `<pkg>_datadir` to `<package directory>/.` for every local package of the project, not only the suite's own, and `HASKELL_DIST_DIR` to the unit's `dist-dir`.
 It set `HPCTIXFILE` to `<dist-dir>/hpc/vanilla/tix/<suite>.tix` only under coverage, and it put the `bin` directories of `build-tool-depends` executables in front of `PATH`.
 It set no library path variable, because the suites linked Haskell libraries statically.
 A variable set for the cabal process, such as `INFECTOR_CAPTURE_DIR`, reached the wrapper unchanged.
 The captured executable, run with the captured directory and environment, passed a test that reads data files, and without `<pkg>_datadir` that test failed.
 Under `--enable-coverage`, a wrapper that didn't run the suite still made cabal report a pass without a coverage error.
 
-The wrapper flag belongs to the reconfigure key.
-In experiment 4, adding `--test-wrapper` after a `cabal build` with the same plugin flags reconfigured every local unit, libraries included, while `--test-show-details` didn't count.
+Experiment 4 showed that the wrapper flag belongs to the reconfigure key.
+Adding `--test-wrapper` after a `cabal build` with the same plugin flags reconfigured every local unit, libraries included, while `--test-show-details` didn't count.
 With a plugin that returned a fingerprint, no module recompiled during that reconfigure.
 A `cabal build` with the identical wrapper flag avoided that reconfigure and didn't run the wrapper, and repeating the same `cabal test` rebuilt nothing.
 One `cabal test` invocation builds and captures, and every other invocation on the build directory carries the identical wrapper flag.
@@ -497,15 +499,17 @@ The source shows that a `Setup` script that uses a Cabal library older than 3.0 
 The build plan lives at `<builddir>/cache/plan.json`.
 For each unit, the CLI reads `id`, `pkg-name`, `style`, `pkg-src.path`, `dist-dir`, `component-name`, `bin-file`, `depends`, and `exe-depends`.
 Experiment 3 found that not every unit carries every field, so the decoder accepts missing fields.
-A store unit has the `style` value `global` and no `dist-dir`, and a unit from the global package database has the `type` value `pre-existing` and no `style`.
+In that experiment, a store unit had the `style` value `global` and no `dist-dir`, and a unit from the global package database had the `type` value `pre-existing` and no `style`.
 
-A local unit of one component carries a `component-name` such as `lib` or `test:<suite>`, and an executable or a suite also carries `bin-file`.
-Whole-package units from Custom or Hooks builds carry a `components` object instead, and the decoder accepts both shapes.
-In the Custom package of experiment 3, that object had the keys `lib`, `test:<suite>`, and `setup`, each with its own `depends` and `exe-depends`, and `bin-file` sat inside the suite's entry.
+Whole-package units from Custom or Hooks builds carry a `components` object instead of a `component-name`.
+The decoder accepts both shapes, including a `setup` entry in that object and a `bin-file` inside a suite's entry, and it normalizes `pkg-src.path`.
+
+In experiment 3, a local unit of one component carried a `component-name` such as `lib` or `test:<suite>`, and an executable or a suite also carried `bin-file`.
+The `components` object of the Custom package had the keys `lib`, `test:<suite>`, and `setup`, each with its own `depends` and `exe-depends`, and `bin-file` sat inside the suite's entry.
 Its dependency lists omitted dependencies inside the package.
-The value of `pkg-src.path` ends in `/.` when the project says `packages: .`, so the decoder normalizes it.
-Local unit ids look like `alpha-0.1.0.0-inplace` and `alpha-0.1.0.0-inplace-alpha-test`.
-A `dist-dir` has the form `<builddir>/build/<arch>-<os>/ghc-<version>/<package>-<version>`, with `/t/<suite>` appended for a suite.
+The value of `pkg-src.path` ended in `/.` where the project said `packages: .`.
+Local unit ids looked like `alpha-0.1.0.0-inplace` and `alpha-0.1.0.0-inplace-alpha-test`.
+A `dist-dir` had the form `<builddir>/build/<arch>-<os>/ghc-<version>/<package>-<version>`, with `/t/<suite>` appended for a suite.
 
 ### Mutable source files
 
@@ -530,7 +534,7 @@ The plugin depends only on GHC boot packages, so the build needs no store entry 
 
 Experiment 3 showed that those dependencies alone don't keep cabal off the network.
 With the normal cabal directory, `--active-repositories=:none` and `--offline` built the plugin with the network blocked.
-With an empty `CABAL_DIR`, cabal first tried to download the root metadata of every configured secure repository.
+With an empty `CABAL_DIR`, the build failed, because cabal first tried to download the root metadata of every configured secure repository.
 A configuration file without any `repository` stanza avoided that bootstrap, and the build then needed only GHC's global package database.
 Provisioning passes such a configuration file and an explicit build directory inside the cache entry.
 
@@ -540,7 +544,7 @@ cabal --config-file=<configuration without repositories> \
   --with-compiler=<path to ghc> --builddir=<cache entry>/dist
 ```
 
-The in-place package database is `<builddir>/packagedb/ghc-<version>`, and the build produced both a shared and a static library by default.
+In experiment 3, the in-place package database was `<builddir>/packagedb/ghc-<version>`, and the build produced both a shared and a static library by default.
 The CLI reads the plugin's unit id from the same build's `plan.json`, in the `install-plan` element whose `pkg-name` names the plugin, whose `style` is `local`, and whose `component-name` is `lib`.
 
 Experiment 3 also showed that every build of a plugin has the same unit id, `<name>-<version>-inplace`, whatever its flags or sources, so the unit id identifies nothing.
@@ -785,7 +789,7 @@ In that campaign, infector mutates its own code and runs its own test suite insi
 ## Unverified assumptions and fallbacks
 
 The static checks covered the cabal 3.16 and GHC 9.14.1 sources and the official documentation of both.
-The experiments of 2026-11-30 then tested the assumptions that the reading left open, and the confirmation sections of the decision records state their results.
+The experiments of 2026-11-30 then tested the assumptions that the reading left open, and the preceding sections state their results.
 Each assumption that follows remains unverified and comes with its fallback or the work that checks it.
 
 Only the swap of `+` to `-` ran as a head switch.
