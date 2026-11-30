@@ -7,11 +7,13 @@ module FatalFailureTests (fatalFailureTests) where
 
 import Data.ByteString qualified as ByteString
 import Data.List (isInfixOf)
+import Data.Text qualified as Text
+import Data.Text.Encoding (encodeUtf8)
 import Harness.Session (Diagnostic (diagnosticKind, diagnosticText), Harness, MessageKind (ErrorMessage, FatalMessage), Optimisation (O0), compile)
 import Harness.Workspace (Workspace (workspaceOutput, workspaceRoot), withWorkspace)
 import Outcomes (assertNotCompiled)
 import PluginSessions (manifestSuffix, manifestsBelow, plumbing, sessionFileBytes, sessionPath, withPlugin, writeSession)
-import System.Directory (createDirectoryIfMissing)
+import System.Directory (canonicalizePath, createDirectoryIfMissing)
 import System.FilePath ((</>))
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, assertBool, assertFailure, testCase, (@?=))
@@ -33,6 +35,12 @@ fatalFailureTests harness =
             rest <- maybe (assertFailure "a session file doesn't start with its header") pure (ByteString.stripPrefix "infector-session 1\n" valid)
             let path = workspaceRoot workspace </> "session-undecodable.txt"
             ByteString.writeFile path ("infector-session 2\n" <> rest)
+            pure ([path], [path])
+        , stops harness "when the session file lists its root as a mutable file, and names it" $ \workspace -> do
+            root <- canonicalizePath (plumbing ".")
+            mutable <- canonicalizePath (plumbing "Mutable.hs")
+            let path = workspaceRoot workspace </> "session-root-listed.txt"
+            ByteString.writeFile path (encodeUtf8 (Text.unlines ["infector-session 1", Text.pack root, Text.pack root, Text.pack mutable]))
             pure ([path], [path])
         , unwritableManifestTest harness
         ]
