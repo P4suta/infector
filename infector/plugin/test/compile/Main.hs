@@ -19,6 +19,7 @@ import RecompilationTests (recompilationTests)
 import RejectionTests (rejectionTests)
 import SeparateFormTests (separateFormTests)
 import Test.Tasty (adjustOption, defaultMain, testGroup)
+import TraceTests (traceTests)
 import TraversalTests (traversalTests)
 import UncoveredTests (uncoveredTests)
 
@@ -43,4 +44,5 @@ main = do
             , nonCandidateTests harness
             , uncoveredTests harness
             , absorbedFailureTests harness
+            , traceTests harness
             ]

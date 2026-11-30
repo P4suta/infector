@@ -135,6 +135,7 @@ test-suite infector-plugin-compile-test
     SourceTreeModel
     SwitchBuilds
     SwitchPrograms
+    TraceTests
     TraversalTests
     UncoveredTests
 
