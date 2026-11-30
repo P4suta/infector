@@ -30,7 +30,7 @@ type Digest :: Type
 newtype Digest = Digest Word64
     deriving stock (Eq, Ord, Show)
 
--- | Why a text is not exactly 16 lowercase hexadecimal digits.
+-- | Why a text isn't exactly 16 lowercase hexadecimal digits.
 type DigestRejection :: Type
 data DigestRejection
     = EmptyDigest
@@ -38,7 +38,7 @@ data DigestRejection
       WrongDigestLength Int
     | -- | The character at this zero-based index is a hexadecimal digit from A to F in uppercase.
       UppercaseDigit Int Char
-    | -- | The character at this zero-based index is not a hexadecimal digit.
+    | -- | The character at this zero-based index isn't a hexadecimal digit.
       NonHexadecimalCharacter Int Char
     deriving stock (Eq, Show)
 
