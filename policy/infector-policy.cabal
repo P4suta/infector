@@ -1,0 +1,45 @@
+cabal-version: 3.12
+name: infector-policy
+version: 0
+synopsis: Repository gates for developing infector
+license: MIT OR Apache-2.0
+build-type: Simple
+
+common language
+  default-language: GHC2021
+  build-depends: base ^>=4.22
+
+common suite
+  import: language
+  hs-source-dirs: test/common
+  other-modules: Harness
+  build-depends:
+    directory ^>=1.3.10,
+    filepath ^>=1.5.4,
+    infector-policy,
+    tasty ^>=1.5.5,
+    tasty-hunit ^>=0.10.2,
+    temporary ^>=1.3,
+    text ^>=2.1,
+
+library
+  import: language
+  hs-source-dirs: src
+  exposed-modules:
+    Infector.Policy.Gate
+    Infector.Policy.Gates
+    Infector.Policy.Run
+
+  build-depends: text ^>=2.1
+
+test-suite gates
+  import: suite
+  type: exitcode-stdio-1.0
+  hs-source-dirs: test/gates
+  main-is: Main.hs
+
+test-suite gates-e2e
+  import: suite
+  type: exitcode-stdio-1.0
+  hs-source-dirs: test/gates-e2e
+  main-is: Main.hs

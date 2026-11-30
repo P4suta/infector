@@ -1,0 +1,203 @@
+{-# LANGUAGE OverloadedStrings #-}
+
+module Main (main) where
+
+import Data.Kind (Type)
+import Data.List.NonEmpty (NonEmpty ((:|)))
+import Data.List.NonEmpty qualified as NonEmpty
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Data.Text.IO qualified as Text
+import Harness (
+    FixtureKind (AcceptedFixture, RejectedFixture),
+    WarningConfiguration (RepositoryWarnings),
+    assembleProject,
+    assertFindings,
+    copyTree,
+    fixture,
+    locateEnvironment,
+    withScratch,
+ )
+import Infector.Policy.Gate (
+    Environment (toolSearchPath),
+    Executable (Executable),
+    Gate (gateName),
+    GateName (gateNameText),
+    Outcome (Completed, Unavailable),
+    Output (Output),
+    Rejection (EmptyCoverage, MissingTarget, MissingTool),
+    Target (Target),
+    Verdict (Accepted, Rejected),
+    judge,
+ )
+import Infector.Policy.Gates (corePurity, formatCabal, formatHaskell, lint, warnings)
+import Infector.Policy.Run (runGate)
+import System.Directory (createDirectory)
+import System.Exit (ExitCode (ExitFailure, ExitSuccess))
+import System.FilePath ((</>))
+import Test.Tasty (TestTree, defaultMain, testGroup)
+import Test.Tasty.HUnit (testCase, (@?=))
+
+main :: IO ()
+main =
+    defaultMain $
+        testGroup
+            "gates"
+            [ judgeTests
+            , fileGateTests formatHaskell formatHaskellCases
+            , fileGateTests formatCabal formatCabalCases
+            , fileGateTests lint lintCases
+            , fileGateTests corePurity corePurityCases
+            , warningsRefusalTests
+            ]
+
+judgeTests :: TestTree
+judgeTests =
+    testGroup
+        "judge"
+        [ testCase "accepts a successful exit whatever the tool printed" $
+            judge (Completed ExitSuccess (Output "Up to date\n" "note: cached\n")) @?= Accepted
+        , testCase "rejects a failing exit and keeps standard output and standard error" $
+            assertFindings
+                ["reported on standard output", "reported on standard error"]
+                (judge (Completed (ExitFailure 1) (Output "reported on standard output\n" "reported on standard error\n")))
+        , testCase "rejects an unavailable executable as a missing tool" $
+            judge (Unavailable (Executable "fourmolu")) @?= Rejected (MissingTool (Executable "fourmolu"))
+        ]
+
+-- | A rejected fixture case and the fragments its diagnostic must contain.
+type RejectedCase :: Type
+data RejectedCase = RejectedCase FilePath [Text]
+
+-- | The fixture cases and boundary inputs of a gate that checks individual files.
+type FileGateCases :: Type
+data FileGateCases = FileGateCases
+    { rejectedCases :: [RejectedCase]
+    , acceptedCases :: NonEmpty FilePath
+    , uncoveredFile :: (FilePath, Text)
+    -- ^ A file that the gate does not cover, with its content.
+    , requiredTool :: Maybe Executable
+    }
+
+fileGateTests :: Gate -> FileGateCases -> TestTree
+fileGateTests gate cases =
+    testGroup (Text.unpack (gateNameText (gateName gate))) $
+        map rejectedTest (rejectedCases cases)
+            <> map acceptedTest (NonEmpty.toList (acceptedCases cases))
+            <> [emptyCoverageTest, missingTargetTest]
+            <> foldMap (pure . missingToolTest) (requiredTool cases)
+  where
+    rejectedTest (RejectedCase name fragments) =
+        testCase ("rejects " <> name <> " and names it") $ do
+            environment <- locateEnvironment
+            directory <- fixture environment gate RejectedFixture name
+            runGate environment gate [Target directory] >>= assertFindings fragments
+    acceptedTest name =
+        testCase ("accepts " <> name) $ do
+            environment <- locateEnvironment
+            directory <- fixture environment gate AcceptedFixture name
+            verdict <- runGate environment gate [Target directory]
+            verdict @?= Accepted
+    emptyCoverageTest =
+        testCase "rejects targets without a covered input as empty coverage" . withScratch $ \scratch -> do
+            environment <- locateEnvironment
+            let (fileName, content) = uncoveredFile cases
+            Text.writeFile (scratch </> fileName) content
+            verdict <- runGate environment gate [Target scratch]
+            verdict @?= Rejected EmptyCoverage
+    missingTargetTest =
+        testCase "rejects a target that does not exist" . withScratch $ \scratch -> do
+            environment <- locateEnvironment
+            accepted <- fixture environment gate AcceptedFixture (NonEmpty.head (acceptedCases cases))
+            let absent = Target (scratch </> "absent")
+            verdict <- runGate environment gate [absent, Target accepted]
+            verdict @?= Rejected (MissingTarget absent)
+    missingToolTest executable =
+        testCase "rejects as a missing tool when the tool search path lacks it" . withScratch $ \scratch -> do
+            environment <- locateEnvironment
+            accepted <- fixture environment gate AcceptedFixture (NonEmpty.head (acceptedCases cases))
+            verdict <- runGate environment{toolSearchPath = [scratch]} gate [Target accepted]
+            verdict @?= Rejected (MissingTool executable)
+
+haskellModule :: (FilePath, Text)
+haskellModule = ("Main.hs", "module Main (main) where\n\nmain :: IO ()\nmain = pure ()\n")
+
+plainNotes :: (FilePath, Text)
+plainNotes = ("notes.txt", "Scoreboard notes\n")
+
+formatHaskellCases :: FileGateCases
+formatHaskellCases =
+    FileGateCases
+        { rejectedCases = [RejectedCase "irregular-spacing" ["Scoreboard.hs"]]
+        , acceptedCases = "canonical-layout" :| []
+        , uncoveredFile = plainNotes
+        , requiredTool = Just (Executable "fourmolu")
+        }
+
+formatCabalCases :: FileGateCases
+formatCabalCases =
+    FileGateCases
+        { rejectedCases = [RejectedCase "irregular-layout" ["scoreboard.cabal"]]
+        , acceptedCases = "canonical-layout" :| []
+        , uncoveredFile = haskellModule
+        , requiredTool = Just (Executable "cabal-gild")
+        }
+
+lintCases :: FileGateCases
+lintCases =
+    FileGateCases
+        { rejectedCases = [RejectedCase "concat-of-map" ["Wordlist.hs"]]
+        , acceptedCases = "concat-map" :| []
+        , uncoveredFile = plainNotes
+        , requiredTool = Just (Executable "hlint")
+        }
+
+corePurityCases :: FileGateCases
+corePurityCases =
+    FileGateCases
+        { rejectedCases =
+            [ RejectedCase "system-io" ["ConsoleReport.hs", "System.IO"]
+            , RejectedCase "system-io-unsafe" ["HiddenEffect.hs", "System.IO.Unsafe"]
+            , RejectedCase "system-process" ["ProcessLaunch.hs", "System.Process"]
+            , RejectedCase "system-directory" ["SourceListing.hs", "System.Directory"]
+            , RejectedCase "system-environment" ["ArgumentReader.hs", "System.Environment"]
+            , RejectedCase "system-exit" ["EarlyExit.hs", "System.Exit"]
+            , RejectedCase "data-ioref" ["MutableCounter.hs", "Data.IORef"]
+            , RejectedCase "control-concurrent" ["ForkedWorker.hs", "Control.Concurrent"]
+            , RejectedCase "control-concurrent-mvar" ["SharedTally.hs", "Control.Concurrent.MVar"]
+            , RejectedCase "data-time-clock" ["Timestamp.hs", "Data.Time.Clock"]
+            , RejectedCase "system-random" ["RandomPick.hs", "System.Random"]
+            , RejectedCase "debug-trace" ["TracedScore.hs", "Debug.Trace"]
+            ]
+        , acceptedCases = "pure-core" :| ["effectful-adapter"]
+        , uncoveredFile = plainNotes
+        , requiredTool = Nothing
+        }
+
+-- | Refusals of the warnings gate that need no build; the e2e suite runs the builds.
+warningsRefusalTests :: TestTree
+warningsRefusalTests =
+    testGroup
+        "warnings"
+        [ testCase "rejects a target without a cabal project as empty coverage" . withScratch $ \scratch -> do
+            environment <- locateEnvironment
+            package <- fixture environment warnings AcceptedFixture "annotated"
+            copyTree package (scratch </> "annotated")
+            verdict <- runGate environment warnings [Target scratch]
+            verdict @?= Rejected EmptyCoverage
+        , testCase "rejects a target that does not exist" . withScratch $ \scratch -> do
+            environment <- locateEnvironment
+            package <- fixture environment warnings AcceptedFixture "annotated"
+            project <- assembleProject environment RepositoryWarnings package scratch
+            let absent = Target (scratch </> "absent")
+            verdict <- runGate environment warnings [absent, Target project]
+            verdict @?= Rejected (MissingTarget absent)
+        , testCase "rejects as a missing tool when the tool search path lacks cabal" . withScratch $ \scratch -> do
+            environment <- locateEnvironment
+            package <- fixture environment warnings AcceptedFixture "annotated"
+            project <- assembleProject environment RepositoryWarnings package scratch
+            let emptyToolDirectory = scratch </> "tools"
+            createDirectory emptyToolDirectory
+            verdict <- runGate environment{toolSearchPath = [emptyToolDirectory]} warnings [Target project]
+            verdict @?= Rejected (MissingTool (Executable "cabal"))
+        ]

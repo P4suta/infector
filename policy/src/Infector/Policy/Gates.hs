@@ -1,0 +1,59 @@
+{-# LANGUAGE OverloadedStrings #-}
+
+-- | The repository's gates, each defined once for the developer command and the policy tests.
+module Infector.Policy.Gates (
+    gates,
+    formatHaskell,
+    formatCabal,
+    lint,
+    corePurity,
+    warnings,
+) where
+
+import Data.List.NonEmpty (NonEmpty ((:|)))
+import Data.Text (Text)
+import Infector.Policy.Gate (
+    Environment (..),
+    Executable (..),
+    Gate (..),
+    GateName (..),
+    Invocation (..),
+    Target (..),
+ )
+
+-- | Every gate, in the order the developer command runs them.
+gates :: [Gate]
+gates = [formatHaskell, formatCabal, lint, corePurity, warnings]
+
+-- | Fourmolu in check mode over Haskell sources.
+formatHaskell :: Gate
+formatHaskell = stub "format-haskell" "fourmolu" haskellSources
+
+-- | cabal-gild in check mode over package descriptions.
+formatCabal :: Gate
+formatCabal = stub "format-cabal" "cabal-gild" [Target "policy/infector-policy.cabal"]
+
+-- | HLint with the project configuration over Haskell sources.
+lint :: Gate
+lint = stub "lint" "hlint" haskellSources
+
+-- | Refuses effect imports in modules whose names start with @Infector.Core.@.
+corePurity :: Gate
+corePurity = stub "core-purity" "hlint" haskellSources
+
+-- | Builds each target project with cabal, whose warning configuration decides which diagnostics fail the build.
+warnings :: Gate
+warnings = stub "warnings" "cabal" [Target "."]
+
+haskellSources :: [Target]
+haskellSources = [Target "policy/src", Target "policy/test"]
+
+stub :: Text -> FilePath -> [Target] -> Gate
+stub name executable targets =
+    Gate
+        { gateName = GateName name
+        , gateDefaultTargets = targets
+        , gateCovers = const False
+        , gateInvocations = \environment _ ->
+            Invocation (Executable executable) [] (repositoryRoot environment) :| []
+        }
