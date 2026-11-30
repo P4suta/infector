@@ -4,20 +4,23 @@ The suite refuses to start unless it runs in the plugin package directory with t
 module Main (main) where
 
 import FatalFailureTests (fatalFailureTests)
+import FixedSeed (fixedSeed)
 import Harness.Session (newHarness)
 import HarnessTests (harnessTests)
 import ManifestTests (manifestTests)
 import ModuleIdentityTests (moduleIdentityTests)
-import Test.Tasty (defaultMain, testGroup)
+import RecompilationTests (recompilationTests)
+import Test.Tasty (adjustOption, defaultMain, testGroup)
 
 main :: IO ()
 main = do
     harness <- newHarness
-    defaultMain $
+    defaultMain . adjustOption fixedSeed $
         testGroup
             "infector-plugin compile"
             [ harnessTests harness
             , manifestTests harness
             , moduleIdentityTests harness
             , fatalFailureTests harness
+            , recompilationTests
             ]

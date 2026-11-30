@@ -76,10 +76,14 @@ test-suite infector-plugin-test
 test-suite infector-plugin-compile-test
   import: language
   type: exitcode-stdio-1.0
-  hs-source-dirs: test/compile
+  hs-source-dirs:
+    test/compile
+    test/common
+
   main-is: Main.hs
   other-modules:
     FatalFailureTests
+    FixedSeed
     Harness.FindLibDir
     Harness.LibDir
     Harness.Refusal
@@ -90,6 +94,7 @@ test-suite infector-plugin-compile-test
     ModuleIdentityTests
     Outcomes
     PluginSessions
+    RecompilationTests
 
   ghc-options: -threaded
   build-depends:
@@ -99,10 +104,12 @@ test-suite infector-plugin-compile-test
     exceptions ^>=0.10.11,
     filepath ^>=1.5.4,
     ghc ^>=9.14,
+    hedgehog ^>=1.7,
     infector-plugin,
     infector-plugin:protocol,
     process ^>=1.6.26,
     tasty ^>=1.5.5,
+    tasty-hedgehog ^>=1.4.0.2,
     tasty-hunit ^>=0.10.2,
     template-haskell ^>=2.24,
     temporary ^>=1.3,
