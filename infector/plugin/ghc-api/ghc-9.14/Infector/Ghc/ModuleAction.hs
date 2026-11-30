@@ -11,6 +11,7 @@ module Infector.Ghc.ModuleAction (
     ModuleAction (..),
     moduleAction,
     manifestPath,
+    recompilationFingerprint,
 ) where
 
 import Control.Exception (IOException, displayException)
@@ -19,12 +20,13 @@ import Data.ByteString (ByteString)
 import Data.Kind (Type)
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Infector.Protocol.Digest (Digest)
+import GHC.Fingerprint (Fingerprint, fingerprintFingerprints, fingerprintString)
+import Infector.Protocol.Digest (Digest, renderDigest)
 import Infector.Protocol.Manifest (
     Instrumentation (Instrumentation, instrumentationMutants, instrumentationRejected, instrumentationSkippedRegions),
     Manifest (Manifest, manifestModule, manifestOutcome, manifestPlugin, manifestSession, manifestSource, manifestUnit),
     ModuleOutcome (Instrumented),
-    PluginIdentity,
+    PluginIdentity (pluginBuild),
     SourceFile (SourceFile, sourceFileHash, sourceFilePath),
  )
 import Infector.Protocol.MutantIdentity (relativeSourcePath)
@@ -131,3 +133,9 @@ moduleAction identity instructions facts = case factSource facts of
 -- | The path of a module's manifest: its interface path with @.infector.json@ appended.
 manifestPath :: FilePath -> FilePath
 manifestPath interface = interface <> ".infector.json"
+
+{- | The fingerprint that GHC compares to decide whether a module compiles again, which GHC asks for without naming a module.
+It covers the identity's build fingerprint and every option in order.
+-}
+recompilationFingerprint :: PluginIdentity -> [String] -> Fingerprint
+recompilationFingerprint identity options = fingerprintFingerprints (map fingerprintString (Text.unpack (renderDigest (pluginBuild identity)) : options))

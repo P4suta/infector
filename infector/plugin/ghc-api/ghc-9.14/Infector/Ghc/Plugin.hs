@@ -10,7 +10,7 @@ import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Text qualified as Text
-import GHC.Driver.Plugins (CommandLineOption, Plugin (pluginRecompile, typeCheckResultAction), defaultPlugin, purePlugin)
+import GHC.Driver.Plugins (CommandLineOption, Plugin (pluginRecompile, typeCheckResultAction), PluginRecompile (MaybeRecompile), defaultPlugin)
 import GHC.Tc.Types (TcGblEnv, TcM)
 import GHC.Unit.Module.Location (ml_hs_file)
 import GHC.Unit.Module.ModSummary (ModSummary (ms_hs_hash, ms_location), msHiFilePath, ms_mod_name, ms_unitid)
@@ -24,6 +24,7 @@ import Infector.Ghc.ModuleAction (
     instructionsFromFile,
     manifestPath,
     moduleAction,
+    recompilationFingerprint,
     renderPluginFailure,
     sessionFileOption,
  )
@@ -41,7 +42,11 @@ It writes a manifest for each module whose canonical source path is in the sessi
 Its recompilation fingerprint covers the option and the identity's build fingerprint.
 -}
 mkPlugin :: PluginIdentity -> Plugin
-mkPlugin identity = defaultPlugin{typeCheckResultAction = recordModule identity, pluginRecompile = purePlugin}
+mkPlugin identity =
+    defaultPlugin
+        { typeCheckResultAction = recordModule identity
+        , pluginRecompile = pure . MaybeRecompile . recompilationFingerprint identity
+        }
 
 -- | Reads the plugin's instructions, gathers the facts about the module, and performs what 'moduleAction' decides, leaving the module unchanged.
 recordModule :: PluginIdentity -> [CommandLineOption] -> ModSummary -> TcGblEnv -> TcM TcGblEnv
