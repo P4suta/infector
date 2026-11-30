@@ -755,11 +755,15 @@ The fidelity test compares the binary with a mutant active with the patched sour
 The first plugin tests check that a mutant id depends deterministically on every input and that one path compiled in two units yields one id.
 Later tests cover a module without candidates, the single switch in `1 + 2`, neutrality, activation, fidelity, and optimization levels.
 They continue with inlining across modules, preserved laziness, polymorphic functions with dictionaries, and rejection of out-of-scope or shadowed spellings.
+The inlining tests compile at `-O1` or higher, because at `-O0` the interface carries no unfolding.
+A coverage test expects the mix entries and the `hpc report` output of an instrumented build to equal those of the plain build.
 Exclusion fixtures cover Template Haskell, `deriving`, record selectors, linear types, and a `-Wall -Werror` file pragma.
 They also cover Safe Haskell, `Strict`, `RebindableSyntax`, and `OverloadedStrings`.
 Golden manifests and a check that unchanged modules don't recompile complete the plugin suite.
 A last check expects a changed mutable set to change the session file's path and to recompile every module.
-A generated module with 5,000 mutation sites must compile in at most three times its uninstrumented compile time.
+A generated module with 5,000 mutation sites must compile in at most three times its uninstrumented compile time at the default optimization level, `-O1`.
+Experiment 2 measured such a module at 2.2 times the plain compile time at `-O1` and 4.5 times at `-O0`, with an object file about four times as large.
+The design accepts the cost at `-O0` as known and records it.
 
 Fast pure tests cover the engine logic, including deadline boundaries and completion-order permutations.
 Process supervision has contract tests on real processes.
@@ -768,6 +772,7 @@ They synchronize readiness through FIFOs, deadlines through injected timers, and
 The end-to-end fixtures cover tasty, hspec, a project with more than one package, and a source directory that a test suite shares with the library.
 They cover `-Werror`, Template Haskell, and data files.
 They also cover a test that starts its own package's executable, a mutant that never terminates, an unstable baseline, a failing baseline, and a broken build.
+A project whose `cabal.project` turns the plugin off in a `package` stanza expects an infrastructure error that names the stanza.
 A package with coverage turned on and a suite that clears `INFECTOR_ACTIVE` before the mutation site complete the set.
 That last fixture expects `not activated` and exit status 2.
 Each fixture pins an `index-state` and carries a freeze file, and the tests share the store and the plugin cache to run offline.
