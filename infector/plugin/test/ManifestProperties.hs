@@ -86,6 +86,7 @@ manifestProperties =
     testGroup
         "properties"
         [ testProperty "parses the encoding of every generated instrumented module as JSON with the same field values" (parsesAsModel genInstrumented)
+        , testProperty "parses the encoding of every generated internal error as JSON with the same field values" (parsesAsModel genInternalError)
         ]
 
 -- | Encodes a manifest with generated header fields and the generated outcome, and parses the encoding with aeson.
@@ -119,6 +120,9 @@ genInstrumented = do
     rejected <- traverse buildCandidate =<< forAll (Gen.list (Range.linear 0 8) genRawCandidate)
     regions <- traverse buildRegion =<< forAll (Gen.list (Range.linear 0 6) ((,) <$> genCrowdedBounds <*> Gen.enumBounded))
     pure (Instrumented Instrumentation{instrumentationMutants = mutants, instrumentationRejected = rejected, instrumentationSkippedRegions = regions})
+
+genInternalError :: PropertyT IO ModuleOutcome
+genInternalError = InternalError <$> forAll genText
 
 -- | The JSON value that the encoding of a manifest must parse as.
 model :: Manifest -> Value
