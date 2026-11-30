@@ -4,9 +4,11 @@
 module Main (main) where
 
 import Control.Monad (unless, (>=>))
+import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Foldable (for_, traverse_)
 import Data.Kind (Type)
+import Data.List (sort)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8Lenient)
@@ -20,12 +22,12 @@ import Harness (
     locateEnvironment,
     withScratch,
  )
-import Infector.Policy.Gate (Gate (gateName), Target (Target), Verdict (Accepted))
-import Infector.Policy.Gates (gates, warnings)
+import Infector.Policy.Gate (Gate (gateName), GateName (gateNameText), Target (Target), Verdict (Accepted))
+import Infector.Policy.Gates (fixtureRoots, formatHaskell, gates, warnings)
 import Infector.Policy.Report (GateResult (Ran), Report (reportStandardOutput), reportResults)
 import Infector.Policy.Run (runGate)
-import System.Directory (findExecutable)
-import System.Exit (ExitCode (ExitSuccess))
+import System.Directory (doesDirectoryExist, findExecutable, listDirectory)
+import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath ((</>))
 import System.IO (IOMode (WriteMode), hClose, withBinaryFile)
 import System.Process (
@@ -36,7 +38,7 @@ import System.Process (
     withCreateProcess,
  )
 import Test.Tasty (TestTree, defaultMain, testGroup)
-import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
+import Test.Tasty.HUnit (Assertion, assertBool, assertFailure, testCase, (@?=))
 
 main :: IO ()
 main =
@@ -63,6 +65,28 @@ main =
                     assertExit ExitSuccess run
                     assertContains StandardOutput (map acceptedLine gates) run
                     assertStream StandardError "" run
+                , testCase "staged rejects a Haskell source with a formatting defect and names the gate and the file" . withScratch $ \scratch -> do
+                    repository <- scratchRepository scratch
+                    _ <- appendBlankLines repository haskellSource
+                    run <- runRepositoryGates repository ["staged", haskellSource]
+                    assertExit (ExitFailure 1) run
+                    assertContains StandardOutput [gateNameText (gateName formatHaskell), Text.pack haskellSource] run
+                    assertStream StandardError "" run
+                , testCase "format restores a Haskell source with a formatting defect, which staged then accepts, and leaves fixtures alone" . withScratch $ \scratch -> do
+                    repository <- scratchRepository scratch
+                    fixturesBefore <- fixtureSnapshot repository
+                    original <- appendBlankLines repository haskellSource
+                    formatted <- runRepositoryGates repository ["format"]
+                    assertExit ExitSuccess formatted
+                    assertStream StandardError "" formatted
+                    checked <- runRepositoryGates repository ["staged", haskellSource]
+                    assertExit ExitSuccess checked
+                    assertContains StandardOutput [acceptedLine formatHaskell] checked
+                    assertStream StandardError "" checked
+                    repaired <- ByteString.readFile (repository </> haskellSource)
+                    assertBool "format left the source different from its content before the defect" (repaired == original)
+                    fixturesAfter <- fixtureSnapshot repository
+                    assertBool "format rewrote a file below a fixture root" (fixturesAfter == fixturesBefore)
                 ]
             ]
 
@@ -82,6 +106,29 @@ scratchRepository :: FilePath -> IO FilePath
 scratchRepository scratch = do
     environment <- locateEnvironment
     assembleRepository environment scratch
+
+haskellSource :: FilePath
+haskellSource = "policy" </> "src" </> "Infector" </> "Policy" </> "Gate.hs"
+
+-- | Appends blank lines, which the formatters remove, to a file of the scratch repository and returns its earlier content.
+appendBlankLines :: FilePath -> FilePath -> IO ByteString
+appendBlankLines repository path = do
+    original <- ByteString.readFile (repository </> path)
+    ByteString.writeFile (repository </> path) (original <> "\n\n")
+    pure original
+
+-- | Every file below the fixture roots of the scratch repository with its content.
+fixtureSnapshot :: FilePath -> IO [(FilePath, ByteString)]
+fixtureSnapshot repository = concat <$> traverse (snapshot . (repository </>)) fixtureRoots
+  where
+    snapshot :: FilePath -> IO [(FilePath, ByteString)]
+    snapshot path = do
+        isDirectory <- doesDirectoryExist path
+        if isDirectory
+            then do
+                entries <- sort <$> listDirectory path
+                concat <$> traverse (snapshot . (path </>)) entries
+            else (\content -> [(path, content)]) <$> ByteString.readFile path
 
 -- | The report line of a gate that accepted its files.
 acceptedLine :: Gate -> Text
