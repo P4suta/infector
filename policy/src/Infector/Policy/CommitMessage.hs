@@ -93,10 +93,12 @@ subjectDefects subject
         [SubjectTooLong (Text.length subject) | Text.length subject > maximumSubjectLength]
             <> [UnknownType commitType | commitType `notElem` commitTypes]
             <> [InvalidScope qualifier | not (validQualifier qualifier)]
+            <> [MissingSeparator | not (separated fromColon)]
   where
-    -- The text before the first colon, or the whole subject without one.
+    -- The text before the first colon, or the whole subject without one, and the text from that colon on.
     subjectHead :: Text
-    subjectHead = Text.takeWhile (/= ':') subject
+    fromColon :: Text
+    (subjectHead, fromColon) = Text.break (== ':') subject
 
     commitType :: Text
     qualifier :: Text
@@ -111,6 +113,10 @@ validQualifier qualifier = case Text.stripPrefix "(" qualifier of
   where
     isScopeCharacter :: Char -> Bool
     isScopeCharacter character = isAsciiLower character || isDigit character || character == '-'
+
+-- | Whether the text from the subject's first colon on is the colon and one space, followed by nothing or by a character other than a space.
+separated :: Text -> Bool
+separated fromColon = maybe False (not . Text.isPrefixOf " ") (Text.stripPrefix ": " fromColon)
 
 -- | The most Unicode code points that a subject may have.
 maximumSubjectLength :: Int
