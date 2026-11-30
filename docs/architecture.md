@@ -365,6 +365,7 @@ A changed mutable set changes that path and with it the compiler flags, so cabal
 The package `infector-plugin` lives at `infector/plugin` inside the `infector` package directory, so the source distribution of `infector` can embed it.
 It has three libraries.
 The internal library `protocol` holds pure code: id derivation, patch rendering, column and offset mapping with GHC's tab rule, and the manifest encoder.
+It also encodes and decodes the session file.
 It depends only on GHC boot packages.
 
 The internal library `ghc-api` is the only code that depends on the `ghc` library.
@@ -380,6 +381,7 @@ Its library keeps decisions that depend only on values under `Infector.Core`.
 It keeps effects on files, clocks, the environment, and processes under `Infector.Adapter`.
 The CLI never links the `ghc` library, so one executable serves every supported GHC version.
 The manifest and the session file carry format numbers, and the tests of the plugin and the CLI share the same golden files to keep both sides compatible.
+Those golden files live in `infector/plugin/fixtures/contract/`.
 The planned locations of the central modules and fixtures appear in the following paths.
 
 ```text
