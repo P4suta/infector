@@ -1,0 +1,9 @@
+infector-session 1
+/work/layout
+/work/layout/app/main.hs
+/work/layout/src-extra/Extra.hs
+/work/layout/src/Layout.hs
+/work/layout/src/Layout/Grid.hs
+/work/layout/src/Layout/Zeta.hs
+/work/layout/src/Layout/Ébauche.hs
+/work/layout/src/ZipList.hs
