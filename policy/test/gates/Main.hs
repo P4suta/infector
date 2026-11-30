@@ -168,8 +168,19 @@ corePurityCases =
             , RejectedCase "data-time-clock" ["Timestamp.hs", "Data.Time.Clock"]
             , RejectedCase "system-random" ["RandomPick.hs", "System.Random"]
             , RejectedCase "debug-trace" ["TracedScore.hs", "Debug.Trace"]
+            , RejectedCase "data-time" ["RunClock.hs", "Data.Time"]
+            , RejectedCase "data-time-clock-posix" ["EpochStamp.hs", "Data.Time.Clock.POSIX"]
+            , RejectedCase "system-timeout" ["BoundedRun.hs", "System.Timeout"]
+            , RejectedCase "system-directory-os-path" ["HomeProbe.hs", "System.Directory.OsPath"]
+            , RejectedCase "ghc-io" ["BackdoorEffect.hs", "GHC.IO"]
+            , RejectedCase "ghc-conc" ["WorkerCount.hs", "GHC.Conc"]
+            , RejectedCase "foreign-ptr" ["CallbackRelease.hs", "Foreign.Ptr"]
+            , RejectedCase "control-monad-io-class" ["LiftedAction.hs", "Control.Monad.IO.Class"]
+            , RejectedCase "control-exception" ["GuardedRun.hs", "Control.Exception"]
+            , RejectedCase "prelude-put-str-ln" ["SurvivorReport.hs", "putStrLn"]
+            , RejectedCase "prelude-read-file" ["ManifestLoad.hs", "readFile"]
             ]
-        , acceptedCases = "pure-core" :| ["effectful-adapter"]
+        , acceptedCases = "pure-core" :| ["effectful-adapter", "nearby-pure-imports", "prelude-like-names"]
         , uncoveredFile = plainNotes
         , requiredTool = Nothing
         }
