@@ -33,6 +33,18 @@ mutableSourcesTests =
         , decisionTests
         , mainFileUnionTests
         , mainFileSuffixTests
+        , readAndDecidedTests
+        ]
+
+-- | The mutable files and the left-out modules of a package description, read and then decided.
+readAndDecidedTests :: TestTree
+readAndDecidedTests =
+    testGroup
+        "read and decided"
+        [ testCase "leaves a signature out as a signature when only a conditional branch lists it" $ do
+            bytes <- readToolFixture "package-descriptions/conditional-signature/conditional-signature.cabal"
+            fmap (mutableSources (`Set.member` Set.fromList ["src/Uses.hs", "src/Str.hsig"])) (componentSources bytes)
+                @?= Right (MutableSources (Set.singleton "src/Uses.hs") (Set.singleton (LeftOutModule PublicLibrary "Str" Signature)))
         ]
 
 {- | The decision on an existing main file by the suffix of its @main-is@, compared case-sensitively.

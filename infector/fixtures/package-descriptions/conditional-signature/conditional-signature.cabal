@@ -1,0 +1,15 @@
+cabal-version: 3.0
+name: conditional-signature
+version: 0.1.0.0
+build-type: Simple
+
+flag indefinite
+  default: False
+
+library
+  exposed-modules: Uses
+  hs-source-dirs: src
+  build-depends: base
+
+  if flag(indefinite)
+    signatures: Str
