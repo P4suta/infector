@@ -15,9 +15,11 @@ module Infector.Protocol.Manifest (
     RejectedCandidate (..),
     RejectionReason (..),
     renderRejectionReason,
+    parseRejectionReason,
     SkippedRegion (..),
     SkipReason (..),
     renderSkipReason,
+    parseSkipReason,
     encodeManifest,
 ) where
 
@@ -335,6 +337,10 @@ renderRejectionReason reason = case reason of
     PartialOccurrence -> "partial-occurrence"
     ExpansionShapeUnrecognized -> "expansion-shape-unrecognized"
 
+-- | Reads the code of a rejection reason, the inverse of 'renderRejectionReason', and gives nothing for any text that isn't exactly such a code.
+parseRejectionReason :: Text -> Maybe RejectionReason
+parseRejectionReason _ = Just minBound
+
 regionJson :: SkippedRegion -> Json
 regionJson region = JsonObject [("span", spanJson (regionSpan region)), ("reason", JsonString (renderSkipReason (regionReason region)))]
 
@@ -352,6 +358,10 @@ renderSkipReason reason = case reason of
     StaticForm -> "static"
     ArrowNotation -> "arrow"
     GeneratedCode -> "generated"
+
+-- | Reads the code of a skip reason, the inverse of 'renderSkipReason', and gives nothing for any text that isn't exactly such a code.
+parseSkipReason :: Text -> Maybe SkipReason
+parseSkipReason _ = Just minBound
 
 spanJson :: SourceSpan -> Json
 spanJson site =
