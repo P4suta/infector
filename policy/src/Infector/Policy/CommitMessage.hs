@@ -63,9 +63,13 @@ A subject whose first colon isn't followed by one space and then the end of the 
 When the subject has a colon, the description is the text after the colon without its leading spaces, and an empty description gives 'EmptyDescription'.
 -}
 commitMessageDefects :: Text -> [CommitMessageDefect]
-commitMessageDefects message = case Text.lines message of
+commitMessageDefects message = case countedLines message of
     subject : _ -> subjectDefects subject
     [] -> [EmptySubject]
+
+-- | The lines of a message that count, without the comment lines.
+countedLines :: Text -> [Text]
+countedLines = filter (not . Text.isPrefixOf "#") . Text.lines
 
 -- | The defects of the subject alone.
 subjectDefects :: Text -> [CommitMessageDefect]
