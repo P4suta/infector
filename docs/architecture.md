@@ -65,7 +65,7 @@ The build stage runs one `cabal test` invocation with compiler flags that load t
 GHC compiles every local module with the plugin, and the plugin writes one manifest per instrumented module next to its interface file.
 Cabal then invokes the wrapper once per suite, and the wrapper records the suite's working directory and arguments without running it.
 Of the environment, the wrapper records only the variables that cabal added or changed.
-The CLI reads Cabal's `plan.json`, collects the manifests, and checks that every mutable file of a built component has one.
+The CLI reads Cabal's `plan.json`, collects the manifests from the build directory of each local unit, and checks that every mutable file of a built component has one.
 The record [embed every mutant in one build](adr/embed-every-mutant-in-one-build.md) explains why one build carries every mutant.
 
 The baseline runs each suite twice on the instrumented binary with tracing on and no active mutant.
@@ -343,7 +343,7 @@ The plugin normalizes the file names in source spans the same way, and the proje
 ### Manifest
 
 The plugin writes one JSON manifest for each module whose canonical source path is in the session's mutable set, and for no other module.
-The manifest lies next to the module's interface file, with a name derived from the interface path, such as `Foo.hi.infector.json`.
+The manifest lies next to the module's interface file, at the interface path `ml_hi_file` with `.infector.json` appended, such as `Foo.hi.infector.json`.
 The plugin writes each manifest atomically and orders every collection deterministically.
 A manifest records its schema number, the plugin's version and build fingerprint, the session digest, the unit, the module, the source path, and the source hash.
 The build fingerprint is the digest of the plugin package's own sources, which the plugin computes while it compiles, and the section on package layout defines it.
@@ -353,8 +353,10 @@ The manifest writes each of them as 16 lowercase hexadecimal digits, like a muta
 A mutable module ends with the status `instrumented` or `internal-error`.
 The manifest of an instrumented module lists `mutants`, `rejected`, and `skipped-regions`.
 After an internal error, the manifest carries the rendered exception as its `detail` and no collection.
-Experiment 3 showed that the interface path `ml_hi_file` is absolute and keeps the spelling of an absolute `--builddir`, and that a relative `--builddir` resolves from the project root.
-For that reason the CLI canonicalizes manifest paths before it matches them.
+Experiment 6 showed that `ml_hi_file` is relative to the package directory when the build directory lies inside the package directory, and absolute when it lies outside.
+A relative interface path starts at GHC's working directory, the package directory, so the manifest lands beside the interface file in both cases.
+The CLI never relies on a manifest path that the plugin reported.
+It finds the manifests by walking the `dist-dir` of each local unit that `plan.json` names.
 
 During its own compilation, the plugin computes its build fingerprint from its sources, and that fingerprint together with the plugin's version is the plugin's identity.
 The campaign key takes the plugin identity from the manifests.
