@@ -32,8 +32,8 @@ import Infector.Protocol.Manifest (
     SourceFile (SourceFile, sourceFileHash, sourceFilePath),
     encodeManifest,
  )
-import Infector.Protocol.MutantIdentity (parseOperatorId, parseSourcePath, sourceSpan)
-import Infector.Protocol.Session (sessionDigest)
+import Infector.Protocol.MutantIdentity (parseMutantId, parseOperatorId, parseSourcePath, sourceSpan)
+import Infector.Protocol.Session (parseSessionDigest, sessionDigest)
 import ManifestFileProperties (manifestFileProperties)
 import SharedContractFiles (readSharedContractFile)
 import Test.Tasty (TestTree, testGroup)
@@ -173,6 +173,33 @@ memberTests =
             "refuses a unit that is a number as a member that must be a string"
             (replaceOnce "\"unit\": \"layout-0.1.0.0-inplace\"" "\"unit\": 0")
             (InvalidMember (MemberKey "unit" :| []) (WrongJsonType StringType))
+        , testCase "refuses a mutant id in uppercase as an invalid digest at that id, before the comparison with the derived id" $ do
+            rejection <- refusal (parseMutantId "B7A283AA95A37618")
+            assertGoldenEditRefused
+                (replaceOnce "\"id\": \"b7a283aa95a37618\"" "\"id\": \"B7A283AA95A37618\"")
+                (InvalidMember (MemberKey "mutants" :| [ArrayElement 0, MemberKey "id"]) (InvalidDigest rejection))
+        , testCase "refuses a session digest of 15 digits as an invalid digest" $ do
+            rejection <- refusal (parseSessionDigest "800ecb77ff2d1b1")
+            assertGoldenEditRefused
+                (replaceOnce "\"session\": \"800ecb77ff2d1b1b\"" "\"session\": \"800ecb77ff2d1b1\"")
+                (InvalidMember (MemberKey "session" :| []) (InvalidDigest rejection))
+        , testCase "refuses a source hash with a letter beyond f as an invalid digest" $ do
+            rejection <- refusal (parseDigest "9a033cd03a7ef49z")
+            assertGoldenEditRefused
+                (replaceOnce "\"hash\": \"9a033cd03a7ef49c\"" "\"hash\": \"9a033cd03a7ef49z\"")
+                (InvalidMember (MemberKey "source" :| [MemberKey "hash"]) (InvalidDigest rejection))
+        , refusesGoldenEdit
+            "refuses a replacement of a rejected candidate that holds null as a member that must be a string"
+            (replaceOnce "\"replacement\": \"<=\"" "\"replacement\": null")
+            (InvalidMember (MemberKey "rejected" :| [ArrayElement 0, MemberKey "replacement"]) (WrongJsonType StringType))
+        , refusesGoldenEdit
+            "refuses occurrences with a fraction as a member that must be an integer"
+            (replaceOnce "\"occurrences\": 2" "\"occurrences\": 2.5")
+            (InvalidMember (MemberKey "mutants" :| [ArrayElement 1, MemberKey "occurrences"]) (WrongJsonType IntegerType))
+        , refusesGoldenEdit
+            "refuses occurrences with an exponent beyond the range of Int as a member that must be an integer"
+            (replaceOnce "\"occurrences\": 2" "\"occurrences\": 2e1000000000")
+            (InvalidMember (MemberKey "mutants" :| [ArrayElement 1, MemberKey "occurrences"]) (WrongJsonType IntegerType))
         , testCase "refuses an invalid digest in reordered members as an invalid digest, because the members come before the encoding" $ do
             rejection <- refusal (parseDigest "19D7EC1EB571F50A")
             assertGoldenEditRefused
