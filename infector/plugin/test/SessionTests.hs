@@ -10,6 +10,18 @@ import Data.Text (Text)
 import Infector.Protocol.Session (
     AbsolutePath,
     Session (Session),
+    SessionDecodeFailure (
+        CarriageReturnInLine,
+        DuplicateEntry,
+        EmptySessionFile,
+        InvalidUtf8,
+        MissingFinalLineFeed,
+        MissingRoot,
+        RelativePath,
+        UnsortedEntry,
+        WrongHeader
+    ),
+    SessionRefusal (UnrepresentablePath),
     decodeSession,
     encodeSession,
     parseAbsolutePath,
@@ -27,6 +39,60 @@ sessionTests =
         "session file"
         [ absolutePathTests
         , goldenSessionTests
+        , decoderTests
+        , encoderTests
+        ]
+
+decoderTests :: TestTree
+decoderTests =
+    testGroup
+        "decodeSession"
+        [ testCase "decodes a file without mutable files" $ do
+            root <- absolute "/work/layout"
+            decodeSession "infector-session 1\n/work/layout\n" @?= Right (Session root Set.empty)
+        , refuses "an empty file" "" EmptySessionFile
+        , refuses "bytes that are not UTF-8" "infector-session 1\n/work/\xFF\n" InvalidUtf8
+        , refuses "a last line without a line feed" "infector-session 1\n/work/layout" MissingFinalLineFeed
+        , refuses "another format number" "infector-session 2\n/work/layout\n" WrongHeader
+        , refuses "a header with a trailing space" "infector-session 1 \n/work/layout\n" WrongHeader
+        , refuses "a header without a root" "infector-session 1\n" MissingRoot
+        , refuses "a relative root" "infector-session 1\nwork/layout\n" (RelativePath 2)
+        , refuses "a relative mutable file" "infector-session 1\n/work/layout\nsrc/Layout.hs\n" (RelativePath 3)
+        , refuses "a carriage return in the root" "infector-session 1\n/work/lay\rout\n" (CarriageReturnInLine 2)
+        , refuses "a mutable file followed by a carriage return" "infector-session 1\n/work/layout\n/work/layout/src/Layout.hs\r\n" (CarriageReturnInLine 3)
+        , refuses
+            "mutable files out of byte order"
+            "infector-session 1\n/work/layout\n/work/layout/src/b.hs\n/work/layout/src/a.hs\n"
+            (UnsortedEntry 4)
+        , refuses
+            "a directory listed before a file that shares its name, which byte order puts after it"
+            "infector-session 1\n/work/layout\n/work/layout/src/Layout/Grid.hs\n/work/layout/src/Layout.hs\n"
+            (UnsortedEntry 4)
+        , refuses
+            "a repeated mutable file"
+            "infector-session 1\n/work/layout\n/work/layout/src/a.hs\n/work/layout/src/a.hs\n"
+            (DuplicateEntry 4)
+        ]
+  where
+    refuses :: String -> ByteString -> SessionDecodeFailure -> TestTree
+    refuses description bytes failure =
+        testCase ("refuses " <> description <> " as " <> show failure) $
+            decodeSession bytes @?= Left failure
+
+encoderTests :: TestTree
+encoderTests =
+    testGroup
+        "encodeSession"
+        [ testCase "encodes a session without mutable files as the header and the root" $ do
+            root <- absolute "/work/layout"
+            encodeSession (Session root Set.empty) @?= Right "infector-session 1\n/work/layout\n"
+        , testCase "refuses a root that contains a line feed" $ do
+            root <- absolute "/work/lay\nout"
+            encodeSession (Session root Set.empty) @?= Left (UnrepresentablePath root)
+        , testCase "refuses a mutable file that contains a carriage return" $ do
+            root <- absolute "/work/layout"
+            file <- absolute "/work/layout/src/Lay\rout.hs"
+            encodeSession (Session root (Set.singleton file)) @?= Left (UnrepresentablePath file)
         ]
 
 absolutePathTests :: TestTree
