@@ -129,6 +129,7 @@ test-suite infector-plugin-compile-test
     SwitchBuilds
     SwitchPrograms
     TraversalTests
+    UncoveredTests
 
   ghc-options: -threaded
   build-depends:

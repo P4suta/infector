@@ -19,6 +19,7 @@ import RecompilationTests (recompilationTests)
 import RejectionTests (rejectionTests)
 import Test.Tasty (adjustOption, defaultMain, testGroup)
 import TraversalTests (traversalTests)
+import UncoveredTests (uncoveredTests)
 
 main :: IO ()
 main = do
@@ -38,5 +39,6 @@ main = do
             , neutralityTests harness
             , rejectionTests harness
             , nonCandidateTests harness
+            , uncoveredTests harness
             , absorbedFailureTests harness
             ]
