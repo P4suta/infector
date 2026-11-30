@@ -1,0 +1,113 @@
+{- | Builds of the switch fixture programs with and without the plugin, the runs of their executables, and the manifests that a build must write.
+Each build links the program's executable at the same path in its workspace, so a test needs one workspace per build.
+-}
+module SwitchBuilds (
+    buildPlain,
+    buildInstrumented,
+    buildWith,
+    runProgram,
+    printing,
+    activeEnvironment,
+    moduleManifest,
+) where
+
+import Data.ByteString (ByteString)
+import Data.ByteString qualified as ByteString
+import Data.Text (Text)
+import Data.Text qualified as Text
+import GHC.Driver.Plugins (Plugin)
+import Harness.Session (
+    CompileRequest (CompileRequest, requestOptimisation, requestOutput, requestOutputDirectory, requestPlugin, requestTargets, requestUnitId),
+    CompileResult,
+    Harness,
+    Optimisation,
+    Output (Executable),
+    PluginUse (WithPlugin, WithoutPlugin),
+    compile,
+ )
+import Harness.Workspace (Workspace (workspaceOutput, workspaceRoot, workspaceUnitId), runExecutable)
+import Infector.Plugin (plugin)
+import Infector.Protocol.Manifest (
+    Instrumentation (Instrumentation, instrumentationMutants, instrumentationRejected, instrumentationSkippedRegions),
+    ModuleOutcome (Instrumented),
+    MutantRecord,
+    RejectedCandidate,
+ )
+import Outcomes (assertCompiled)
+import PluginSessions (SessionFile (sessionPath), manifestOf, writeSessionFile)
+import SwitchPrograms (Program (programDirectory, programModules))
+import System.Exit (ExitCode (ExitSuccess))
+import System.FilePath ((</>))
+import Test.Tasty.HUnit (Assertion)
+
+-- | Compiles the program and links its executable without the plugin, and expects the compilation to succeed.
+buildPlain :: Harness -> Workspace -> Optimisation -> Program -> Assertion
+buildPlain harness workspace optimisation program = do
+    result <-
+        compile
+            harness
+            CompileRequest
+                { requestOptimisation = optimisation
+                , requestPlugin = WithoutPlugin
+                , requestOutput = Executable (executableIn workspace)
+                , requestOutputDirectory = workspaceOutput workspace
+                , requestUnitId = workspaceUnitId workspace
+                , requestTargets = targetsOf program
+                }
+    assertCompiled result
+
+-- | 'buildWith' the plugin alone.
+buildInstrumented :: Harness -> Workspace -> Optimisation -> Program -> [FilePath] -> IO (CompileResult, SessionFile)
+buildInstrumented = buildWith WithPlugin
+
+{- | Compiles the program and links its executable with the plugin, registered the given way with its options, and expects the compilation to succeed.
+The session's root is the program's directory, and its mutable files are these files of the program.
+-}
+buildWith :: (Plugin -> [String] -> PluginUse) -> Harness -> Workspace -> Optimisation -> Program -> [FilePath] -> IO (CompileResult, SessionFile)
+buildWith use harness workspace optimisation program mutable = do
+    session <- writeSessionFile workspace (programDirectory program) (map (programDirectory program </>) mutable)
+    result <-
+        compile
+            harness
+            CompileRequest
+                { requestOptimisation = optimisation
+                , requestPlugin = use plugin [sessionPath session]
+                , requestOutput = Executable (executableIn workspace)
+                , requestOutputDirectory = workspaceOutput workspace
+                , requestUnitId = workspaceUnitId workspace
+                , requestTargets = targetsOf program
+                }
+    assertCompiled result
+    pure (result, session)
+
+-- | Runs the executable that the workspace's build linked, with exactly this environment.
+runProgram :: Workspace -> [(String, String)] -> IO (ExitCode, String, String)
+runProgram workspace = runExecutable workspace (executableIn workspace)
+
+-- | What a run that prints these lines and exits successfully gives back: the lines, each ended by a line feed, and nothing on standard error.
+printing :: [String] -> (ExitCode, String, String)
+printing printed = (ExitSuccess, unlines printed, "")
+
+-- | The environment of a run that activates the mutant with this id.
+activeEnvironment :: String -> [(String, String)]
+activeEnvironment mutant = [("INFECTOR_ACTIVE", mutant)]
+
+{- | The manifest of an instrumented module of the program with these mutants and rejected candidates and without skipped regions.
+The module has this name and this file of the program as its source.
+-}
+moduleManifest :: Workspace -> SessionFile -> Program -> Text -> FilePath -> [MutantRecord] -> [RejectedCandidate] -> IO ByteString
+moduleManifest workspace session program moduleName file mutants rejected = do
+    source <- ByteString.readFile (programDirectory program </> file)
+    manifestOf
+        workspace
+        session
+        moduleName
+        source
+        (Text.pack file)
+        (Instrumented Instrumentation{instrumentationMutants = mutants, instrumentationRejected = rejected, instrumentationSkippedRegions = []})
+
+targetsOf :: Program -> [FilePath]
+targetsOf program = map (programDirectory program </>) (programModules program)
+
+executableIn :: Workspace -> FilePath
+executableIn workspace = workspaceRoot workspace </> "program"

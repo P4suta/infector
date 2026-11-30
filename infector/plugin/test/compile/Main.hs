@@ -3,6 +3,7 @@ The suite refuses to start unless it runs in the plugin package directory with t
 -}
 module Main (main) where
 
+import BaselineTests (baselineTests)
 import FatalFailureTests (fatalFailureTests)
 import FixedSeed (fixedSeed)
 import Harness.Session (newHarness)
@@ -20,6 +21,7 @@ main = do
         testGroup
             "infector-plugin compile"
             [ harnessTests harness
+            , baselineTests harness
             , manifestTests harness
             , moduleIdentityTests harness
             , fatalFailureTests harness

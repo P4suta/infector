@@ -104,6 +104,7 @@ test-suite infector-plugin-compile-test
 
   main-is: Main.hs
   other-modules:
+    BaselineTests
     FatalFailureTests
     FixedSeed
     Harness.FindLibDir
@@ -120,6 +121,8 @@ test-suite infector-plugin-compile-test
     PluginSessions
     RecompilationTests
     SourceTreeModel
+    SwitchBuilds
+    SwitchPrograms
 
   ghc-options: -threaded
   build-depends:

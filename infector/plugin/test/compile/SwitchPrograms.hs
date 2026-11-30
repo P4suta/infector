@@ -1,0 +1,347 @@
+{-# LANGUAGE DerivingStrategies #-}
+{-# LANGUAGE OverloadedStrings #-}
+
+{- | The fixture programs below @fixtures/switch@, the lines that each prints, and the plus and minus signs in their sources.
+Each position comes from the span that GHC 9.14.1 reported for the occurrence in its dump of the parsed syntax tree.
+Each printed line comes from arithmetic by hand, and the baseline tests check the lines that a program prints without the plugin.
+-}
+module SwitchPrograms (
+    Program (..),
+    forms,
+    activation,
+    rejections,
+    notCandidates,
+    absorbed,
+    Variant (..),
+    Occurrence (..),
+    operatorAt,
+    Site (..),
+    formSites,
+    activationSites,
+    rejectionSites,
+    nonCandidateSites,
+    absorbedSite,
+    prefixPlus,
+    qualifiedPlus,
+    rightSectionPlus,
+    ownPlus,
+    outsidePlus,
+    namedOccurrences,
+    activeLines,
+    mutantRecord,
+    rejectedCandidate,
+    occurrenceSpan,
+    mutantIdFor,
+) where
+
+import Data.Kind (Type)
+import Data.List.NonEmpty (NonEmpty ((:|)))
+import Data.Maybe (fromMaybe)
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Infector.Protocol.Manifest (
+    MutantRecord (MutantRecord, mutantDeclarationPath, mutantOccurrences, mutantOperator, mutantOriginal, mutantReplacement, mutantSpan, mutantVariant),
+    RejectedCandidate (RejectedCandidate, candidateDetail, candidateOperator, candidateOriginal, candidateReason, candidateReplacement, candidateSpan, candidateVariant),
+    RejectionReason,
+ )
+import Infector.Protocol.MutantIdentity (
+    MutantKey (MutantKey, keyOperator, keyOriginal, keyPath, keyReplacement, keySpan, keyVariant),
+    OperatorId,
+    SourceSpan,
+    mutantIdOf,
+    parseOperatorId,
+    parseSourcePath,
+    renderMutantId,
+    sourceSpan,
+ )
+import Test.Tasty.HUnit (assertFailure)
+
+-- | A fixture program: its directory, the files of its modules, and the lines that it prints without an active mutant.
+type Program :: Type
+data Program = Program
+    { programDirectory :: FilePath
+    -- ^ The directory, relative to the plugin package directory or absolute, which is also the root of every session that compiles the program.
+    , programModules :: [FilePath]
+    -- ^ The file of each module, relative to the directory, @Main.hs@ among them.
+    , programBaseline :: [String]
+    }
+
+forms :: Program
+forms =
+    Program
+        { programDirectory = "fixtures/switch/forms"
+        , programModules = ["Forms.hs", "Main.hs"]
+        , programBaseline =
+            [ "top-level function: 5"
+            , "top-level variable: 42"
+            , "guard: big"
+            , "where binding: 8"
+            , "let binding: 6"
+            , "nested bindings: 8"
+            , "function application: 7"
+            , "infix operand: True"
+            , "parentheses: 8"
+            , "if: 4"
+            , "case scrutinee: five"
+            , "case alternative: 4"
+            , "let body: 7"
+            , "lambda body: 6"
+            ]
+        }
+
+activation :: Program
+activation =
+    Program
+        { programDirectory = "fixtures/switch/activation"
+        , programModules = ["Arithmetic.hs", "Main.hs"]
+        , programBaseline =
+            [ "inlined: 42"
+            , "polymorphic at Int: 5"
+            , "polymorphic at Double: 1.75"
+            , "monomorphic at Double: 3.0"
+            , "difference: 6"
+            , "two sites: 13"
+            ]
+        }
+
+rejections :: Program
+rejections =
+    Program
+        { programDirectory = "fixtures/switch/rejections"
+        , programModules = ["Main.hs", "OtherFile.hs", "RightSection.hs", "TextMismatch.hs"]
+        , programBaseline =
+            [ "prefix use: 5"
+            , "qualified use: 5"
+            , "plain use: 5"
+            , "right section: [2,3]"
+            , "left section: [11,12]"
+            , "before pragma: 8"
+            , "after pragma: 9"
+            ]
+        }
+
+notCandidates :: Program
+notCandidates =
+    Program
+        { programDirectory = "fixtures/switch/not-candidates"
+        , programModules = ["Main.hs", "Negation.hs", "Outside.hs", "OwnPlus.hs"]
+        , programBaseline = ["negated: -7", "incremented: 8", "own sum: 12", "difference: 6", "outside sum: 7"]
+        }
+
+absorbed :: Program
+absorbed =
+    Program
+        { programDirectory = "fixtures/switch/absorbed"
+        , programModules = ["Absorbed.hs", "Main.hs"]
+        , programBaseline = ["absorbed sum: 5"]
+        }
+
+-- | The two variants of the operator @arithmetic-operator@.
+type Variant :: Type
+data Variant = PlusToMinus | MinusToPlus
+    deriving stock (Eq, Show)
+
+{- | A span of source text on one line of a file of a program, and the text that it covers.
+The file is relative to the program's directory, so it's also the source path that a manifest gives the file.
+-}
+type Occurrence :: Type
+data Occurrence = Occurrence
+    { occurrenceFile :: FilePath
+    , occurrenceLine :: Int
+    , occurrenceStartColumn :: Int
+    , occurrenceEndColumn :: Int
+    -- ^ One past the last character.
+    , occurrenceText :: Text
+    }
+    deriving stock (Eq, Show)
+
+-- | The one-character operator of the variant at this line and column.
+operatorAt :: FilePath -> Variant -> Int -> Int -> Occurrence
+operatorAt file variant line column = Occurrence file line column (column + 1) (original variant)
+
+{- | An occurrence that the plugin is to switch, as the manifest lists it, and the lines that its activation changes.
+Each change gives the zero-based index of a printed line and the line printed in its place.
+-}
+type Site :: Type
+data Site = Site
+    { siteDescription :: String
+    , siteVariant :: Variant
+    , siteOccurrence :: Occurrence
+    , siteDeclarationPath :: NonEmpty Text
+    , siteChanges :: [(Int, String)]
+    }
+
+{- | One site per form that the traversal covers in this cycle.
+The sites follow the order of the lines that 'forms' prints, and each changes the line at its own index.
+-}
+formSites :: [Site]
+formSites =
+    zipWith
+        (\index site -> site index)
+        [0 ..]
+        [ formSite "the right-hand side of a top-level function" PlusToMinus 19 21 ("functionSum" :| []) "top-level function: 1"
+        , formSite "the right-hand side of a top-level variable" PlusToMinus 22 18 ("variableSum" :| []) "top-level variable: 38"
+        , formSite "a guard" PlusToMinus 26 9 ("guardSize" :| []) "guard: small"
+        , formSite "a function bound in where" PlusToMinus 32 16 ("whereStep" :| ["step"]) "where binding: 6"
+        , formSite "a function bound in let" MinusToPlus 35 33 ("letStep" :| ["decrement"]) "let binding: 8"
+        , formSite "a function bound in let inside a function bound in where" PlusToMinus 40 31 ("nestedStep" :| ["outer", "inner"]) "nested bindings: 6"
+        , formSite "an argument of a function application" MinusToPlus 43 20 ("applied" :| []) "function application: 13"
+        , formSite "an operand of an infix application" PlusToMinus 46 20 ("infixOperand" :| []) "infix operand: False"
+        , formSite "parentheses" PlusToMinus 49 22 ("parenthesised" :| []) "parentheses: 6"
+        , formSite "a branch of an if expression" MinusToPlus 52 33 ("conditional" :| []) "if: 6"
+        , formSite "a case scrutinee" PlusToMinus 55 24 ("scrutinised" :| []) "case scrutinee: other"
+        , formSite "a case alternative" MinusToPlus 62 12 ("alternative" :| []) "case alternative: 6"
+        , formSite "a let body" PlusToMinus 65 42 ("letBody" :| []) "let body: 5"
+        , formSite "a lambda body" MinusToPlus 68 22 ("lambdaBody" :| []) "lambda body: 8"
+        ]
+  where
+    formSite :: String -> Variant -> Int -> Int -> NonEmpty Text -> String -> Int -> Site
+    formSite description variant line column path changed index =
+        Site description variant (operatorAt "Forms.hs" variant line column) path [(index, changed)]
+
+-- | The sites of 'activation'.
+activationSites :: [Site]
+activationSites =
+    [ Site "the function that the other module inlines at O1" PlusToMinus (arithmetic PlusToMinus 4 15) ("inlined" :| []) [(0, "inlined: 40")]
+    , Site
+        "the function with a Num constraint, used at Int and at Double"
+        PlusToMinus
+        (arithmetic PlusToMinus 8 24)
+        ("polymorphicSum" :| [])
+        [(1, "polymorphic at Int: 1"), (2, "polymorphic at Double: 1.25")]
+    , Site "the function at Double" PlusToMinus (arithmetic PlusToMinus 11 19) ("doubleSum" :| []) [(3, "monomorphic at Double: 2.0")]
+    , Site "the minus sign" MinusToPlus (arithmetic MinusToPlus 14 20) ("difference" :| []) [(4, "difference: 14")]
+    , Site "the plus sign of two sites in one function" PlusToMinus (arithmetic PlusToMinus 17 20) ("twoSites" :| []) [(5, "two sites: 5")]
+    , Site "the minus sign of two sites in one function" MinusToPlus (arithmetic MinusToPlus 17 24) ("twoSites" :| []) [(5, "two sites: 15")]
+    ]
+  where
+    arithmetic :: Variant -> Int -> Int -> Occurrence
+    arithmetic = operatorAt "Arithmetic.hs"
+
+-- | The accepted sites of 'rejections', one in each module.
+rejectionSites :: [Site]
+rejectionSites =
+    [ Site "the plain plus sign" PlusToMinus (operatorAt "TextMismatch.hs" PlusToMinus 13 18) ("plainUse" :| []) [(2, "plain use: 1")]
+    , Site "the plus sign of the left section" PlusToMinus (operatorAt "RightSection.hs" PlusToMinus 7 23) ("leftSection" :| []) [(4, "left section: [9,8]")]
+    , Site "the plus sign before the LINE pragma" PlusToMinus (operatorAt "OtherFile.hs" PlusToMinus 4 20) ("beforePragma" :| []) [(5, "before pragma: 6")]
+    ]
+
+-- | The accepted sites of 'notCandidates': the plus sign beside the negation and the Prelude's minus sign beside the module's own plus sign.
+nonCandidateSites :: [Site]
+nonCandidateSites =
+    [ Site "the plus sign beside the negation" PlusToMinus (operatorAt "Negation.hs" PlusToMinus 7 19) ("incremented" :| []) [(1, "incremented: 6")]
+    , Site "the Prelude's minus sign" MinusToPlus (operatorAt "OwnPlus.hs" MinusToPlus 12 20) ("difference" :| []) [(3, "difference: 14")]
+    ]
+
+-- | The site of 'absorbed', which the plugin leaves unswitched when it can't check the source file again.
+absorbedSite :: Site
+absorbedSite = Site "the plus sign" PlusToMinus (operatorAt "Absorbed.hs" PlusToMinus 4 21) ("absorbedSum" :| []) [(0, "absorbed sum: 1")]
+
+-- | The prefix use of the plus sign in 'rejections', whose span covers the parentheses around it.
+prefixPlus :: Occurrence
+prefixPlus = Occurrence "TextMismatch.hs" 7 17 20 "(+)"
+
+-- | The qualified use @P.+@ in 'rejections', whose span covers the qualifier.
+qualifiedPlus :: Occurrence
+qualifiedPlus = Occurrence "TextMismatch.hs" 10 22 25 "P.+"
+
+-- | The plus sign of the right section in 'rejections'.
+rightSectionPlus :: Occurrence
+rightSectionPlus = operatorAt "RightSection.hs" PlusToMinus 4 21
+
+-- | The use of the module's own operator named @+@ in 'notCandidates'.
+ownPlus :: Occurrence
+ownPlus = operatorAt "OwnPlus.hs" PlusToMinus 9 16
+
+-- | The plus sign of the module of 'notCandidates' that no session makes mutable.
+outsidePlus :: Occurrence
+outsidePlus = operatorAt "Outside.hs" PlusToMinus 4 20
+
+-- | Every occurrence that a test names, with the program whose sources hold it.
+namedOccurrences :: [(Program, [Occurrence])]
+namedOccurrences =
+    [ (forms, map siteOccurrence formSites)
+    , (activation, map siteOccurrence activationSites)
+    , (rejections, map siteOccurrence rejectionSites <> [prefixPlus, qualifiedPlus, rightSectionPlus])
+    , (notCandidates, map siteOccurrence nonCandidateSites <> [ownPlus, outsidePlus])
+    , (absorbed, [siteOccurrence absorbedSite])
+    ]
+
+-- | The lines that the program prints when the site's mutant is active.
+activeLines :: Program -> Site -> [String]
+activeLines program site = [fromMaybe line (lookup index (siteChanges site)) | (index, line) <- zip [0 ..] (programBaseline program)]
+
+-- | The mutant that the manifest lists for the site.
+mutantRecord :: Site -> IO MutantRecord
+mutantRecord site = do
+    operator <- arithmeticOperator
+    span' <- occurrenceSpan (siteOccurrence site)
+    pure
+        MutantRecord
+            { mutantOperator = operator
+            , mutantVariant = variantName (siteVariant site)
+            , mutantSpan = span'
+            , mutantOriginal = original (siteVariant site)
+            , mutantReplacement = replacement (siteVariant site)
+            , mutantDeclarationPath = siteDeclarationPath site
+            , mutantOccurrences = 1
+            }
+
+-- | A candidate of @arithmetic-operator@ that the manifest lists as rejected at the occurrence, with this original text, replacement, reason, and detail.
+rejectedCandidate :: Variant -> Occurrence -> Text -> Maybe Text -> RejectionReason -> Text -> IO RejectedCandidate
+rejectedCandidate variant occurrence originalText replacementText reason detail = do
+    operator <- arithmeticOperator
+    span' <- occurrenceSpan occurrence
+    pure
+        RejectedCandidate
+            { candidateOperator = operator
+            , candidateVariant = variantName variant
+            , candidateSpan = span'
+            , candidateOriginal = originalText
+            , candidateReplacement = replacementText
+            , candidateReason = reason
+            , candidateDetail = detail
+            }
+
+occurrenceSpan :: Occurrence -> IO SourceSpan
+occurrenceSpan occurrence =
+    either
+        (\rejection -> assertFailure ("the test expects a rejected span: " <> show rejection))
+        pure
+        (sourceSpan (occurrenceLine occurrence) (occurrenceStartColumn occurrence) (occurrenceLine occurrence) (occurrenceEndColumn occurrence))
+
+{- | The id that the mutant of this variant at the one-character operator has, derived the way that the manifest's encoder derives it.
+A test gives it to @INFECTOR_ACTIVE@, also for an occurrence that the plugin mustn't switch.
+-}
+mutantIdFor :: Variant -> Occurrence -> IO String
+mutantIdFor variant occurrence = do
+    operator <- arithmeticOperator
+    path <- either (\rejection -> assertFailure ("the test expects a rejected source path: " <> show rejection)) pure (parseSourcePath (Text.pack (occurrenceFile occurrence)))
+    span' <- occurrenceSpan occurrence
+    pure . Text.unpack . renderMutantId . mutantIdOf $
+        MutantKey
+            { keyPath = path
+            , keySpan = span'
+            , keyOperator = operator
+            , keyVariant = variantName variant
+            , keyOriginal = original variant
+            , keyReplacement = replacement variant
+            }
+
+arithmeticOperator :: IO OperatorId
+arithmeticOperator = either (\rejection -> assertFailure ("the test expects a rejected operator id: " <> show rejection)) pure (parseOperatorId "arithmetic-operator")
+
+variantName :: Variant -> Text
+variantName variant = case variant of
+    PlusToMinus -> "plus-to-minus"
+    MinusToPlus -> "minus-to-plus"
+
+original :: Variant -> Text
+original variant = case variant of
+    PlusToMinus -> "+"
+    MinusToPlus -> "-"
+
+replacement :: Variant -> Text
+replacement variant = case variant of
+    PlusToMinus -> "-"
+    MinusToPlus -> "+"
