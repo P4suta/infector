@@ -312,8 +312,14 @@ A shape that differs from these never becomes a candidate, and the manifest reco
 
 ### Mutant identity
 
-A mutant id is 16 lowercase hexadecimal digits, the first 64 bits of a `GHC.Fingerprint` digest.
-The digest covers the project-relative source path, the span, the operator, the variant, the original text, and the replacement text.
+A mutant id is 16 lowercase hexadecimal digits, the first eight bytes of the MD5 digest that `GHC.Fingerprint` computes over a byte string.
+The byte string is the netstring encoding of nine fields in a fixed order.
+The fields are the project-relative source path with `/` separators, the start line, the start column, the end line, and the end column.
+The operator id, the variant, the original text, and the replacement text follow.
+Lines and columns count from 1, and the end column lies one past the last character.
+Each field is UTF-8 text, and each number is its decimal digits.
+A netstring is the decimal length of a field in bytes, a colon, those bytes, and a comma, so no two lists of fields share an encoding.
+`fingerprintString` hashes four bytes for each character, so it computes a different digest.
 The id uses the path instead of the package and module, so a source file that a library and a test suite both compile yields the same ids in both.
 
 The plugin identifies a module by its canonical path, the real path of GHC's working directory joined with `ml_hs_file`, and it never uses `ms_hspp_file`.
