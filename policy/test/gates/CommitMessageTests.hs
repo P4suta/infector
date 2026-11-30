@@ -1,12 +1,15 @@
 {-# LANGUAGE OverloadedStrings #-}
 
--- | The rule for commit messages on a table of accepted and refused messages, each refused one with every defect in the order of the rules.
+{- | The rule for commit messages on a table of accepted and refused messages, each refused one with every defect in the order of the rules.
+The gate that applies the rule to a message file follows.
+-}
 module CommitMessageTests (commitMessageTests) where
 
 import Data.ByteString qualified as ByteString
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
+import Harness (assertFindings, locateEnvironment, withScratch)
 import Infector.Policy.CommitMessage (
     CommitMessageDefect (
         EmptyDescription,
@@ -19,16 +22,63 @@ import Infector.Policy.CommitMessage (
     ),
     commitMessageDefects,
  )
+import Infector.Policy.Gate (
+    Diagnostic (Diagnostic),
+    Environment,
+    Rejection (Findings, MissingTarget),
+    Target (Target),
+    Verdict (Accepted, Rejected),
+ )
+import Infector.Policy.Gates (commitMessage)
+import Infector.Policy.Run (runGate)
+import System.FilePath ((</>))
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (assertBool, testCase, (@?=))
+import Test.Tasty.HUnit (Assertion, assertBool, testCase, (@?=))
 
 commitMessageTests :: TestTree
 commitMessageTests =
     testGroup
-        "commitMessageDefects"
-        [ testGroup "accepted" (map accepted acceptedMessages <> acceptedLengths <> [everyType])
-        , testGroup "refused" (map refused refusedMessages <> refusedLengths)
+        "commit messages"
+        [ testGroup
+            "commitMessageDefects"
+            [ testGroup "accepted" (map accepted acceptedMessages <> acceptedLengths <> [everyType])
+            , testGroup "refused" (map refused refusedMessages <> refusedLengths)
+            ]
+        , gateTests
         ]
+
+-- | The gate that applies the rule to a message file, as the command for commit messages runs it.
+gateTests :: TestTree
+gateTests =
+    testGroup
+        "commit-message gate"
+        [ testCase "refuses a message file whose subject is too long, and names the file and the number of code points" . withMessage ("docs: " <> Text.replicate 67 "a" <> "\n") $
+            \environment message -> runGate environment commitMessage [Target message] >>= assertFindings [Text.pack message, "73"]
+        , testCase "refuses a message file with an unknown type, and names the type" . withMessage "feature: repair the gate\n" $
+            \environment message -> runGate environment commitMessage [Target message] >>= assertFindings [Text.pack message, "feature"]
+        , testCase "names each defect of a message on a line of its own" . withMessage ("Feature(Gate):" <> Text.replicate 60 "x" <> "\nThe body follows without an empty line.\n") $
+            \environment message -> do
+                verdict <- runGate environment commitMessage [Target message]
+                assertFindings [Text.pack message, "74", "Feature", "(Gate)"] verdict
+                case verdict of
+                    Rejected (Findings (Diagnostic text)) -> length (Text.lines text) @?= 5
+                    _ -> pure ()
+        , testCase "accepts a message file that passes every rule" . withMessage "fix: repair the gate\n\nThe body explains the change.\n" $
+            \environment message -> runGate environment commitMessage [Target message] >>= (@?= Accepted)
+        , testCase "rejects a message file that doesn't exist as a missing target" . withScratch $ \scratch -> do
+            environment <- locateEnvironment
+            let absent = scratch </> "COMMIT_EDITMSG"
+            verdict <- runGate environment commitMessage [Target absent]
+            verdict @?= Rejected (MissingTarget (Target absent))
+        ]
+
+-- | Runs a test with a message file of this content in a fresh directory, given the environment of this checkout and the file's absolute path.
+withMessage :: Text -> (Environment -> FilePath -> Assertion) -> Assertion
+withMessage content test = withScratch $ \scratch -> do
+    environment <- locateEnvironment
+    let message = scratch </> "COMMIT_EDITMSG"
+    ByteString.writeFile message (encodeUtf8 content)
+    test environment message
 
 acceptedMessages :: [(String, Text)]
 acceptedMessages =
