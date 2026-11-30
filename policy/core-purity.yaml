@@ -4,19 +4,18 @@
 - warn: {name: Avoid restricted module}
 - error: {name: Parse error}
 
+# System.** also covers pure modules such as System.FilePath, so core modules use their own path types.
 - modules:
     - name:
-        - Control.Concurrent
         - Control.Concurrent.**
+        - Control.Exception.**
+        - Control.Monad.IO.Class
         - Data.IORef
-        - Data.Time.Clock
+        - Data.Time.**
         - Debug.Trace
-        - System.Directory
-        - System.Environment
-        - System.Exit
-        - System.IO
-        - System.IO.Unsafe
-        - System.Process
-        - System.Random
+        - Foreign.**
+        - GHC.Conc.**
+        - GHC.IO.**
+        - System.**
       within: []
       message: Core modules make pure decisions, so move this effect into an adapter under Infector.Adapter.
