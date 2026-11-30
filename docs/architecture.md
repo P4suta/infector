@@ -1091,6 +1091,13 @@ An extra or a missing final line feed, occurrences written as `2.0`, and collect
 Each such failure must give the offset of the first byte where the variant and the encoder's bytes differ.
 Two cases check the order of the steps.
 Schema 2 beside an unknown status fails at the schema, and an invalid digest in reordered members fails at the member.
+Further tests pin outcomes that the contract leaves to the implementation.
+A mutant id in uppercase fails at that id, before the comparison with the derived id.
+A replacement of `null`, occurrences with a fraction, and occurrences with an exponent beyond the range of `Int` fail with the wrong JSON type.
+A span without a position, a missing collection, and an internal error without its detail fail as missing members at their paths.
+A member that occurs twice fails in both orders, because aeson keeps the first value and either the member step or the comparison refuses the bytes.
+A UTF-8 byte order mark fails as malformed JSON, since aeson 2.3.3 doesn't skip it.
+A leading space and schema written as `1.0` fail as non-canonical encodings.
 Two properties read the encodings of generated manifests.
 The equality of manifests compares collections in order, while the encoder sorts them, so the first property compares encodings for collections in any order.
 The second generates collections in which each start line exceeds the one before, so the encoder keeps their order, and it expects the generated manifest itself.
