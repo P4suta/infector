@@ -26,6 +26,8 @@ data Command
       Staged (NonEmpty FilePath)
     | -- | Rewrites the default targets of every gate whose defects a tool repairs.
       Format
+    | -- | Runs the gate for commit messages over this message file, which git passes to the hook for commit messages.
+      CommitMessage FilePath
     deriving stock (Eq, Show)
 
 -- | Why the developer command refuses to run, which it reports with the usage text and exit status 64.
@@ -39,6 +41,8 @@ data UsageFailure
       UnexpectedArguments Command (NonEmpty String)
     | -- | The staged command received no file.
       MissingStagedFiles
+    | -- | The command for commit messages received no file.
+      MissingCommitMessageFile
     | -- | The current directory lacks these repository root files.
       MissingRootFiles (NonEmpty FilePath)
     deriving stock (Eq, Show)
@@ -60,6 +64,7 @@ commandName :: Command -> Text
 commandName Check = "check"
 commandName (Staged _) = "staged"
 commandName Format = "format"
+commandName (CommitMessage _) = "commit-message"
 
 -- | The synopsis of every command, printed to standard error with a usage failure.
 usageText :: Text

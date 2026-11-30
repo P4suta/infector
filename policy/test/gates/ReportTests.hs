@@ -9,7 +9,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Infector.Policy.Command (
     Command (Check),
-    UsageFailure (MissingCommand, MissingRootFiles, MissingStagedFiles, UnexpectedArguments, UnknownCommand),
+    UsageFailure (MissingCommand, MissingCommitMessageFile, MissingRootFiles, MissingStagedFiles, UnexpectedArguments, UnknownCommand),
     usageText,
  )
 import Infector.Policy.Gate (
@@ -119,6 +119,8 @@ usageFailureTests =
             assertUsageFailure ["check", "policy/src", "policy/test"] (UnexpectedArguments Check ("policy/src" :| ["policy/test"]))
         , testCase "refuses staged without a file" $
             assertUsageFailure ["staged"] MissingStagedFiles
+        , testCase "refuses commit-message without a file" $
+            assertUsageFailure ["commit-message"] MissingCommitMessageFile
         , testCase "names every missing root file" $
             assertUsageFailure
                 ["cabal.project", "policy/infector-policy.cabal"]
@@ -127,7 +129,7 @@ usageFailureTests =
             let explanations = map (reportStandardError . reportUsageFailure) everyKindOfUsageFailure
             assertBool ("two usage failures share an explanation: " <> show explanations) (nub explanations == explanations)
         , testCase "names every command in the usage text" $
-            assertContains "the usage text" ["check", "staged", "format"] usageText
+            assertContains "the usage text" ["check", "staged", "format", "commit-message"] usageText
         ]
 
 everyKindOfUsageFailure :: [UsageFailure]
@@ -136,6 +138,7 @@ everyKindOfUsageFailure =
     , UnknownCommand "verify"
     , UnexpectedArguments Check ("policy/src" :| [])
     , MissingStagedFiles
+    , MissingCommitMessageFile
     , MissingRootFiles ("cabal.project" :| [])
     ]
 

@@ -2,8 +2,8 @@ module CommandTests (commandTests) where
 
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Infector.Policy.Command (
-    Command (Check, Format, Staged),
-    UsageFailure (MissingCommand, MissingStagedFiles, UnexpectedArguments, UnknownCommand),
+    Command (Check, CommitMessage, Format, Staged),
+    UsageFailure (MissingCommand, MissingCommitMessageFile, MissingStagedFiles, UnexpectedArguments, UnknownCommand),
     parseCommand,
  )
 import Test.Tasty (TestTree, testGroup)
@@ -33,7 +33,18 @@ commandTests =
         , testCase "refuses arguments after format and names all of them" $
             parseCommand ["format", "policy/src", "policy/test"]
                 @?= Left (UnexpectedArguments Format ("policy/src" :| ["policy/test"]))
+        , testCase "reads commit-message with the message file that git passes to its hook" $
+            parseCommand ["commit-message", commitMessageFile]
+                @?= Right (CommitMessage commitMessageFile)
+        , testCase "refuses commit-message without a file" $
+            parseCommand ["commit-message"] @?= Left MissingCommitMessageFile
+        , testCase "refuses a second file after commit-message and names it" $
+            parseCommand ["commit-message", commitMessageFile, "notes.txt"]
+                @?= Left (UnexpectedArguments (CommitMessage commitMessageFile) ("notes.txt" :| []))
         ]
+
+commitMessageFile :: FilePath
+commitMessageFile = ".git/COMMIT_EDITMSG"
 
 gateSource :: FilePath
 gateSource = "policy/src/Infector/Policy/Gate.hs"

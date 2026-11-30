@@ -6,9 +6,9 @@ import Data.ByteString qualified as ByteString
 import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty)
 import Data.Text.Encoding (encodeUtf8)
-import Infector.Policy.Command (Command (Check, Format, Staged), parseCommand, repositoryRootFiles, requireRepositoryRoot)
+import Infector.Policy.Command (Command (Check, CommitMessage, Format, Staged), parseCommand, repositoryRootFiles, requireRepositoryRoot)
 import Infector.Policy.Gate (Environment (Environment), Gate (gateDefaultTargets, gateName), Target (Target))
-import Infector.Policy.Gates (gates, repairs)
+import Infector.Policy.Gates (commitMessage, gates, repairs)
 import Infector.Policy.Report (GateResult (Ran, Skipped), Report (Report), nothingToCheck, reportResults, reportUsageFailure)
 import Infector.Policy.Run (discover, runGate)
 import Infector.Policy.Staged (StagedCheck (CheckCovered, SkipUncovered), StagedPlan (NothingToCheck, StagedChecks), planStaged)
@@ -29,6 +29,7 @@ main = do
         Right Check -> emit . reportResults =<< traverse (runOverDefaultTargets environment) gates
         Right (Staged files) -> emit =<< runStaged environment files
         Right Format -> emit . reportResults =<< traverse (runOverDefaultTargets environment) repairs
+        Right (CommitMessage path) -> emit . reportResults . pure . Ran (gateName commitMessage) =<< runGate environment commitMessage [Target path]
 
 runOverDefaultTargets :: Environment -> Gate -> IO GateResult
 runOverDefaultTargets environment gate = Ran (gateName gate) <$> runGate environment gate (gateDefaultTargets gate)
