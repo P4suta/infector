@@ -24,9 +24,9 @@ import Harness (
  )
 import Infector.Policy.Gate (Gate (gateName), GateName (gateNameText), Target (Target), Verdict (Accepted))
 import Infector.Policy.Gates (fixtureRoots, formatCabal, formatHaskell, gates, warnings)
-import Infector.Policy.Report (GateResult (Ran), Report (reportStandardOutput), reportResults)
+import Infector.Policy.Report (GateResult (Ran), Report (reportStandardOutput), nothingToCheck, reportResults)
 import Infector.Policy.Run (runGate)
-import System.Directory (doesDirectoryExist, findExecutable, listDirectory)
+import System.Directory (doesDirectoryExist, doesFileExist, findExecutable, listDirectory)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath ((</>))
 import System.IO (IOMode (WriteMode), hClose, withBinaryFile)
@@ -100,6 +100,20 @@ main =
                     assertContains StandardOutput [acceptedLine formatCabal] accepted
                     repaired <- ByteString.readFile (repository </> packageDescription)
                     assertBool "format left the package description different from its content before the defect" (repaired == original)
+                , testCase "staged exempts a defective file below a fixture root and says that nothing remains to check" . withScratch $ \scratch -> do
+                    repository <- scratchRepository scratch
+                    present <- doesFileExist (repository </> defectiveFixture)
+                    assertBool ("the scratch repository lacks the fixture " <> defectiveFixture) present
+                    run <- runRepositoryGates repository ["staged", defectiveFixture]
+                    assertExit ExitSuccess run
+                    assertStream StandardOutput (reportStandardOutput nothingToCheck) run
+                    assertStream StandardError "" run
+                , testCase "staged ignores a path that no longer exists and says that nothing remains to check" . withScratch $ \scratch -> do
+                    repository <- scratchRepository scratch
+                    run <- runRepositoryGates repository ["staged", removedSource]
+                    assertExit ExitSuccess run
+                    assertStream StandardOutput (reportStandardOutput nothingToCheck) run
+                    assertStream StandardError "" run
                 ]
             ]
 
@@ -125,6 +139,12 @@ haskellSource = "policy" </> "src" </> "Infector" </> "Policy" </> "Gate.hs"
 
 packageDescription :: FilePath
 packageDescription = "policy" </> "infector-policy.cabal"
+
+defectiveFixture :: FilePath
+defectiveFixture = "policy" </> "fixtures" </> "format-haskell" </> "rejected" </> "irregular-spacing" </> "Scoreboard.hs"
+
+removedSource :: FilePath
+removedSource = "policy" </> "src" </> "Infector" </> "Policy" </> "Removed.hs"
 
 -- | Appends blank lines, which the formatters remove, to a file of the scratch repository and returns its earlier content.
 appendBlankLines :: FilePath -> FilePath -> IO ByteString
