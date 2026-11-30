@@ -4,8 +4,15 @@ This document describes the intended design of infector, a mutation testing tool
 No product code exists yet, so every product behavior here is a design commitment and not implemented behavior.
 The repository's own gates do exist, and the section on verification strategy describes them as implemented.
 The design work read the GHC 9.14.1 and cabal-install 3.16 sources and their official documentation.
-Statements that cite those sources come from that reading, and none of them has run as an experiment yet.
-The final section lists the assumptions that still need an experiment, each with its fallback.
+
+Four throwaway experiments outside the repository then tested that reading on 2026-11-30, on macOS arm64 with GHC 9.14.1 and cabal-install 3.16.1.0.
+Experiment 1 dumped the typechecked syntax tree of eighteen small modules with `-ddump-tc-ast`.
+Experiment 2 built a prototype plugin that switched `+` to `-` behind guards and validated each candidate.
+Experiment 3 injected a do-nothing plugin through compiler flags into a Cabal project of three packages.
+Experiment 4 captured the test environment of that project through `--test-wrapper`.
+A sentence that names an experiment reports its measured result, and a sentence that names the source reports a reading that no experiment has checked.
+The remaining sentences state the design.
+The final section lists the assumptions that remain unverified, each with its fallback.
 Later work rewrites this document in place, and the records under `docs/adr/` explain the main decisions.
 
 ## Product contract
@@ -65,6 +72,7 @@ The plugin embeds every validated mutant of every operator, and the CLI applies 
 The plugin rewrites the typechecked syntax tree in `typeCheckResultAction`, which GHC runs after zonking and before desugaring.
 In GHC 9.14.1, the rewritten bindings live in `tcg_binds`, which the source defines as a plain list.
 GHC's own Haskell Program Coverage (HPC) instrumentation inserts its ticks into the same typechecked tree later, which sets the precedent.
+The prototype plugin of experiment 2 rewrote `tcg_binds` in that hook, and its output compiled, linked, and ran.
 Type information lets the plugin choose type-preserving replacements without affecting type inference of the original program.
 
 Rewriting the renamed tree instead would let mutant branches take part in type inference, so one ill-typed candidate would fail the whole module.
@@ -75,12 +83,30 @@ The record [instrument the typechecked syntax tree](adr/instrument-the-typecheck
 
 A switch never wraps a whole expression, so the rewritten code never duplicates an operand.
 The plugin places the switch at the smallest function-valued piece of the mutation site.
-The following fragment shows the rewritten form for an operator swap, a condition negation, a statement deletion, and two mutants at one site.
+For an operator or identifier swap, that piece is the located node of the occurrence itself, whatever syntax surrounds it.
+The switch replaces that node with a parenthesis node at the occurrence's own location, and the parenthesis node holds a conditional on the guard.
 
 ```haskell
--- a + b
-(if g then (-) else (+)) a b
+HsPar (HsIf (HsVar g) <mutant occurrence> (HsPar <original occurrence>))
+```
 
+Every new node below the outer parenthesis node carries a generated span, including the inner parenthesis node around the original occurrence.
+In experiment 2, the mutant occurrence kept the original's wrapper of type and dictionary applications and changed only the identifier beneath it.
+That one rule covered infix and prefix uses, both kinds of section, and the point-free use in `foldr (+) 0`.
+The switch for `a + b` at `Int` desugared to the following Core expression.
+
+```haskell
+(case g of {False -> + @Int $fNumInt; True -> - @Int $fNumInt}) a b
+```
+
+With the original occurrence placed directly in the conditional, HPC added one alternative box per site and changed the output of `hpc report`.
+With the original occurrence under the generated-span parenthesis node, the coverage mix entries and the report matched the plain build exactly, which is why the design keeps that node.
+A module that turns on the `Strict` extension also built and switched correctly.
+
+Only the swap of `+` to `-` ran as a switch in the experiments.
+The following fragment shows the planned forms for a condition negation, a statement deletion, and two mutants at one site in source notation.
+
+```haskell
 -- the condition c of an if expression or a guard
 (if g then not else id) c
 
@@ -94,6 +120,7 @@ if g1 then f1 else if g2 then f2 else f
 Operand selection uses `const` and `id` at the head in the same way as statement deletion.
 A literal switches as a leaf, so `0` becomes `if g then 1 else 0`.
 Each operand appears exactly once, so evaluation order, sharing, and laziness stay as the source wrote them.
+In experiment 2, an unused `undefined` operand stayed unevaluated with no active mutant, and a mutant that forced it crashed, which shows that the site was live.
 The record [switch at the function head](adr/switch-at-the-function-head.md) explains why the whole-expression form loses.
 
 ### Guards and the environment protocol
@@ -153,6 +180,8 @@ Every mutant carries its source span and its replacement text, and the report di
 Before accepting a candidate, the plugin checks that the replacement spelling resolves to the intended name in the module's scope.
 It also checks that no binding in the enclosing declaration shadows that name.
 Finally, it checks that the source text at the span equals the expected token.
+Experiment 1 showed that an occurrence span includes the parentheses of a prefix use such as `(+)`, the backticks of an infix identifier, and a qualifier.
+The expected token at such a span includes that decoration.
 That last check also filters code that comes from `deriving` clauses, positions that the C preprocessor shifted, and splices.
 When the two operators share a fixity, the patch replaces only the operator token.
 When their fixities differ, the patch replaces the whole expression and adds parentheses, so the displayed patch and the compiled mutant agree.
@@ -160,6 +189,7 @@ When their fixities differ, the patch replaces the whole expression and adds par
 ### Exclusions
 
 The plugin skips compiler-generated code, with one exception for match groups that `do` expansion generates, because those contain user code.
+The generated `>>` occurrences of an expanded `do` block are a second exception, because `statement-deletion` switches them and takes each statement's span from the original statement.
 It skips Template Haskell quotes and all code that splices and quasi-quotes produce.
 The typechecked tree carries no marker for splice output, so the plugin collects splice spans in `parsedResultAction` and skips code inside them.
 It also skips `hs-boot` files, arrow notation, static forms, primitives without bindings, and modules whose canonical source path isn't in the session's mutable set.
@@ -169,17 +199,86 @@ Any exception inside the plugin returns the original tree unchanged and records 
 
 ### Typechecked shapes
 
-The GHC 9.14.1 source shows how three relevant forms arrive in the typechecked tree, and the first experiment dumps them with `-ddump-tc-ast`.
-An infix operator expression arrives as an expansion that keeps the original form beside the applied operator.
+In GHC 9.14.1, experiment 1 measured the following shapes.
+Every top-level binding with a signature arrives as an `AbsBinds` node around one `FunBind`, whose match group holds the matches and their guarded right-hand sides.
 
 ```haskell
-ExpandedThingTc (OrigExpr (OpApp ...)) (HsApp (HsApp op a) b)
+XHsBindsLR (AbsBinds [] [] [ABE poly mono wrap prags] [TcEvBinds] [FunBind ...] True)
+MG (MatchGroupTc ... FromSource) [Match FunRhs pats (GRHSs (GRHS [guards] body :| []) EmptyLocalBinds)]
 ```
 
-A `do` block without `ApplicativeDo` arrives expanded into chains of `>>=` and `>>`, with `ExpandedThingTc (OrigStmt ...)` marking each statement.
-The desugarer and the coverage pass both use the expanded side, so the plugin rewrites the expanded side too.
+An occurrence of a class method arrives as a `WrapExpr` node whose wrapper applies the type and then the dictionary.
+The dictionary is a local evidence variable such as `$dNum`, never the global instance.
+
+```haskell
+XExpr (WrapExpr (WpCompose (WpEvApp (EvExpr (Var $dNum))) (WpTyApp t)) (HsVar (L span id)))
+```
+
+A method with type variables of its own, such as `foldr`, `>>`, `>>=`, or `return`, carries two nested `WrapExpr` nodes.
+A polymorphic function that isn't a method, such as `fst`, has one `WrapExpr` that applies only a type.
+A monomorphic function such as `not` or `&&` arrives as a bare `HsVar`.
+
+An infix operator expression keeps the renamed original beside an expansion that applies the operator occurrence to the operands.
+
+```haskell
+ExpandedThingTc (OrigExpr (OpApp (Fixity 6 InfixL) a op b))
+  (HsApp (L generated (HsApp (L opSpan <wrapped +>) a)) b)
+```
+
+The operator occurrence carries the span of its token.
+That span includes both backticks in ``a `div` b`` and the whole qualified token in `a P.+ b`, whose renamed side keeps the user's qualifier.
+A right section expands through a generated `rightSection` head that takes the operator occurrence as an argument, and a left section expands to the operator occurrence applied to its one operand.
+
+```haskell
+-- (+ 1)
+ExpandedThingTc (OrigExpr (SectionR op lit)) (HsApp (HsApp <generated rightSection> <wrapped +>) lit)
+-- (1 +)
+ExpandedThingTc (OrigExpr (SectionL lit op)) (HsApp <wrapped +> lit)
+```
+
+Prefix and point-free uses such as `(+) a b` and `foldr (+) 0` arrive as a plain `HsApp` spine without an expansion.
+The span of such an occurrence includes its parentheses, and no `HsPar` node appears.
+Applications of identifiers such as `min a b`, `fst p`, `not c`, and `subtract 1` also arrive as a plain `HsApp` spine.
+
+Negation `-x` arrives as a `NegApp` node, which holds `negate` in its syntax operator with a generated span, so no operator occurrence exists.
+
+```haskell
+NegApp x (SyntaxExprTc <wrapped negate with a generated span> ...)
+```
+
+An `if` expression arrives as `HsIf c x y`.
+A guard arrives as a `BodyStmt` of type `Bool` with the condition's span, and `otherwise` arrives as a `BodyStmt` over `HsVar otherwise`.
+
+```haskell
+GRHS [BodyStmt Bool <cond> NoSyntaxExprTc NoSyntaxExprTc] body
+```
+
+A literal arrives as `HsOverLit`, and its witness takes at least three shapes.
+A literal of known type has the short-cut witness `HsLit (HsInt ...)`.
+A literal used as an operand, even at `Int`, and a polymorphic literal apply `fromInteger` to a type, a dictionary, and an `HsInteger` literal.
+A string literal has `HsString` as its witness, either directly or through `fromString`.
+
+```haskell
+HsOverLit (OverLit (OverLitTc False (HsLit (HsInt ...)) Int) (HsIntegral ...))
+fromInteger @t $dNum (HsLit (XLit (HsInteger ...)))
+fromString @s $d (HsLit (HsString ...))
+```
+
 An overloaded literal needs both its `ol_val` and its witness updated.
-A shape that differs from these expectations never becomes a candidate, and the manifest records `expansion-shape-unrecognised`.
+
+A `do` block without `ApplicativeDo` arrives as an `ExpandedThingTc (OrigExpr (HsDo ...))`, and every statement is its own `ExpandedThingTc (OrigStmt ...)`.
+A body statement `s` becomes the first argument of `>>`, and a bind uses `>>=` with a generated lambda whose origin is `Generated (DoExpansion (DoExpr Nothing)) DoPmc`.
+
+```haskell
+HsApp (HsApp <wrapped (>>)> s) rest
+```
+
+The `>>` and `>>=` occurrences carry generated spans and two nested `WrapExpr` nodes, so a statement's span and identity come from the original statement kept beside the expansion.
+A `do` block with `ApplicativeDo` stays an `HsDo` with an `ApplicativeStmt` and contains no `>>`.
+A list comprehension also stays an `HsDo`, and its filter is a `BodyStmt` that carries the filter's span.
+
+The desugarer and the coverage pass both use the expanded side, so the plugin rewrites the expanded side too.
+A shape that differs from these never becomes a candidate, and the manifest records `expansion-shape-unrecognised`.
 
 ### Mutant identity
 
@@ -257,7 +356,9 @@ The default selection covers seventeen operators.
 `rounding-direction` swaps `floor` and `ceiling`, `enum-step` swaps `succ` and `pred`, and `parity` swaps `even` and `odd`.
 `tuple-projection` swaps `fst` and `snd` when both components have the same type.
 `integer-literal` turns `0` into `1`, `1` into `0`, and any other `n` into `n+1`.
-`negation-removal` turns `-x` into `x`, and `statement-deletion` deletes a non-final body statement of an expanded `do` block.
+`negation-removal` turns `-x` into `x` through a rule of its own on the `NegApp` node, because the `negate` that it removes sits in a syntax operator and not in an occurrence node.
+`statement-deletion` deletes a non-final body statement only in a `do` block that GHC expands.
+It never applies to a `do` block under `ApplicativeDo` or to a comprehension, because both keep their statements without `>>`.
 
 Five operators run only on request, because they tend to produce equivalent mutants or change type inference in the patched source.
 The opt-in set consists of `comparison-direction`, `condition-constant`, `string-literal`, `call-bypass`, and `operand-selection`.
@@ -558,15 +659,18 @@ In that campaign, infector mutates its own code and runs its own test suite insi
 ## Unverified assumptions and fallbacks
 
 The static checks covered the cabal 3.16 and GHC 9.14.1 sources and the official documentation of both.
-Throwaway experiments outside the project test every assumption that no run has confirmed yet.
-They happen at the start of the work that first proves activation in one build, and their results go into the confirmation sections of the decision records.
+The experiments of 2026-11-30 then tested the assumptions that the reading left open, and the confirmation sections of the decision records state their results.
+Each assumption that follows remains unverified and comes with its fallback or the work that checks it.
 
 The guard bindings might fail as `VarBind` values with embedded Core under `-O0`, `-O1`, `-fexpose-all-unfoldings`, inlining across modules, or linking.
 In that case the plugin builds the right-hand sides directly as typechecked syntax.
 If that also fails, the synthesis module switches its implementation to a runtime package or a C stub.
 
-An experiment with `-ddump-tc-ast` checks the typechecked shapes of operator applications and `do` blocks.
-A shape that differs from the expectation never becomes a candidate, and the manifest records the reason.
+Only the swap of `+` to `-` ran as a head switch.
+The condition switch, `const id` at the head of a statement deletion or an operand selection, the rule for `NegApp`, literal leaves, and two or more mutants at one site remain unbuilt.
+Experiment 1 measured the shapes that they rewrite, but no experiment ran them.
+The plugin tests check each of these forms with Core Lint at `-O0` and `-O1`, the neutrality and fidelity tests, and the coverage comparison.
+An operator whose form fails those tests produces no candidate until a form passes.
 
 If the scope of `--ghc-option` or the reconfiguration behavior differs in practice, the CLI passes a generated project file through `--project-file` instead.
 For build types where `--test-wrapper` captures nothing, the CLI derives the environment from `plan.json` and the `.cabal` files and records that derivation in the report.
