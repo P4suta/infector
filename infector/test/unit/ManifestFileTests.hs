@@ -1,6 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 
--- | The manifest reader: the manifests that it reads, and the bytes that it refuses at each of its four steps.
+-- | The manifest reader: the manifests that it reads, the bytes that it refuses at each of its four steps, and its round trips through the encoder.
 module ManifestFileTests (manifestFileTests) where
 
 import Control.Monad ((>=>))
@@ -25,6 +25,7 @@ import Infector.Protocol.Manifest (
  )
 import Infector.Protocol.MutantIdentity (parseSourcePath, sourceSpan)
 import Infector.Protocol.Session (sessionDigest)
+import ManifestFileProperties (manifestFileProperties)
 import SharedContractFiles (readSharedContractFile)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, assertBool, assertFailure, testCase, (@?=))
@@ -38,6 +39,7 @@ manifestFileTests =
         , schemaTests
         , memberTests
         , nonCanonicalTests
+        , manifestFileProperties
         ]
 
 acceptedTests :: TestTree

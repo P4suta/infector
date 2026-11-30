@@ -47,12 +47,15 @@ test-suite infector-test
   type: exitcode-stdio-1.0
   hs-source-dirs:
     test/unit
+    plugin/test/protocol
     plugin/test/common
 
   main-is: Main.hs
   other-modules:
     EncodingEdits
     FixedSeed
+    Generators
+    ManifestFileProperties
     ManifestFileTests
     SharedContractFiles
 
@@ -64,6 +67,7 @@ test-suite infector-test
     tasty ^>=1.5.5,
     tasty-hedgehog ^>=1.4.0.2,
     tasty-hunit ^>=0.10.2,
+    text ^>=2.1,
 
 test-suite infector-e2e
   import: language
