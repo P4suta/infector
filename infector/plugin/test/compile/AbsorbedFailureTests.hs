@@ -2,13 +2,16 @@
 
 {- | Failures that the plugin absorbs while it inspects a mutable module: the module compiles unchanged, and its manifest records @internal-error@.
 A helper plugin removes or changes a copy of the absorbed fixture's source file after GHC hashed it and before the plugin reads the file again.
+In the third case, the test appends a comment that isn't UTF-8 before the session starts, and GHC 9.14.1 compiles such a comment.
 -}
 module AbsorbedFailureTests (absorbedFailureTests) where
 
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.ByteString.Char8 qualified as Char8
-import Harness.Session (Harness, Optimisation (O0), PluginUse (WithHelper))
+import Data.Kind (Type)
+import GHC.Driver.Plugins (Plugin)
+import Harness.Session (Harness, Optimisation (O0), PluginUse (WithHelper, WithPlugin))
 import Harness.SourceChange (SourceChange (AppendToSource, RemoveSource), changingSource)
 import Harness.Workspace (Workspace (workspaceOutput), copyFixture, withWorkspace)
 import Infector.Protocol.Manifest (ModuleOutcome (InternalError))
@@ -23,21 +26,40 @@ absorbedFailureTests :: Harness -> TestTree
 absorbedFailureTests harness =
     testGroup
         "absorbed failures"
-        [ absorbedTest harness "when it can't read the source file again" RemoveSource
-        , absorbedTest harness "when the digest of the source file's bytes differs from the source hash" (AppendToSource (Char8.pack "-- changed\n"))
+        [ absorbedTest harness "when it can't read the source file again" (afterHashing RemoveSource)
+        , absorbedTest harness "when the digest of the source file's bytes differs from the source hash" (afterHashing (AppendToSource (Char8.pack "-- changed\n")))
+        , absorbedTest harness "when the source file isn't UTF-8 in a comment that GHC accepts" notUtf8
         ]
 
-{- | The session compiles a copy of the absorbed fixture, whose source file the helper changes, and the compilation succeeds.
-The one manifest is to record @internal-error@ with the source hash of the original bytes, and the executable is to behave like the build without the plugin.
+-- | How a test breaks the source file of its copy of the fixture.
+type Breakage :: Type
+data Breakage = Breakage
+    { breakBeforeSession :: FilePath -> IO ()
+    -- ^ What the test does to the file before the session starts, so that the source hash covers the result.
+    , registerPlugin :: Plugin -> [String] -> PluginUse
+    -- ^ How the session registers the plugin, alone or after a helper that changes the file after GHC hashed it.
+    }
+
+-- | A helper changes the file after GHC hashed it, and the file stays as the fixture holds it before the session.
+afterHashing :: SourceChange -> Breakage
+afterHashing change = Breakage{breakBeforeSession = const (pure ()), registerPlugin = WithHelper (changingSource "Absorbed" change)}
+
+-- | The test appends a line comment that holds the byte 0xFF, which no UTF-8 text holds, before the session starts.
+notUtf8 :: Breakage
+notUtf8 = Breakage{breakBeforeSession = \source -> ByteString.appendFile source (ByteString.pack [0x2D, 0x2D, 0x20, 0xFF, 0x0A]), registerPlugin = WithPlugin}
+
+{- | The session compiles a copy of the absorbed fixture, whose source file the breakage changes, and the compilation succeeds.
+The one manifest is to record @internal-error@ with the source hash of the bytes that GHC read, and the executable is to behave like the build without the plugin.
 That includes a run with the id that the fixture's plus sign would have as a mutant.
 -}
-absorbedTest :: Harness -> String -> SourceChange -> TestTree
-absorbedTest harness description change =
+absorbedTest :: Harness -> String -> Breakage -> TestTree
+absorbedTest harness description breakage =
     testCase ("compiles the module unchanged and records internal-error " <> description) . withWorkspace $ \plainWorkspace -> withWorkspace $ \workspace -> do
         buildPlain harness plainWorkspace O0 absorbed
         copy <- copyFixture workspace (programDirectory absorbed)
+        breakBeforeSession breakage (copy </> "Absorbed.hs")
         source <- ByteString.readFile (copy </> "Absorbed.hs")
-        (result, session) <- buildWith (WithHelper (changingSource "Absorbed" change)) harness workspace O0 absorbed{programDirectory = copy} ["Absorbed.hs"]
+        (result, session) <- buildWith (registerPlugin breakage) harness workspace O0 absorbed{programDirectory = copy} ["Absorbed.hs"]
         interface <- interfaceOf result "Absorbed"
         manifests <- manifestsBelow (workspaceOutput workspace)
         manifests @?= [interface <> manifestSuffix]
