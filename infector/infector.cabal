@@ -50,11 +50,19 @@ test-suite infector-test
     plugin/test/common
 
   main-is: Main.hs
-  other-modules: FixedSeed
+  other-modules:
+    FixedSeed
+    ManifestFileTests
+    SharedContractFiles
+
   build-depends:
+    bytestring ^>=0.12.2,
     hedgehog ^>=1.7,
+    infector,
+    infector:protocol,
     tasty ^>=1.5.5,
     tasty-hedgehog ^>=1.4.0.2,
+    tasty-hunit ^>=0.10.2,
 
 test-suite infector-e2e
   import: language
