@@ -11,7 +11,7 @@ module Infector.Policy.Command (
 ) where
 
 import Data.Kind (Type)
-import Data.List.NonEmpty (NonEmpty)
+import Data.List.NonEmpty (NonEmpty, nonEmpty)
 import Data.Text (Text)
 
 -- | What the developer command does.
@@ -42,7 +42,15 @@ data UsageFailure
 
 -- | Reads the arguments that follow the program name.
 parseCommand :: [String] -> Either UsageFailure Command
-parseCommand _ = Left (UnknownCommand "")
+parseCommand [] = Left MissingCommand
+parseCommand (word : arguments) = case word of
+    "check" -> withoutArguments Check
+    "format" -> withoutArguments Format
+    "staged" -> maybe (Left MissingStagedFiles) (Right . Staged) (nonEmpty arguments)
+    _ -> Left (UnknownCommand word)
+  where
+    withoutArguments :: Command -> Either UsageFailure Command
+    withoutArguments command = maybe (Right command) (Left . UnexpectedArguments command) (nonEmpty arguments)
 
 -- | The synopsis of every command, printed to standard error with a usage failure.
 usageText :: Text
