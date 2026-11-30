@@ -1034,6 +1034,7 @@ The static checks covered the cabal 3.16 and GHC 9.14.1 sources and the official
 The experiments of 2026-11-30 then tested the assumptions that the reading left open, and the preceding sections state their results.
 Each assumption that follows remains unverified and comes with its fallback or the work that checks it.
 Every experiment ran on macOS arm64, and Linux stays unverified until the hosted gate or a container run exercises it.
+That run also checks how GHC loads the shared libraries of the plugin's internal libraries, which it loaded by absolute path on macOS in experiment 6.
 
 Only the swap of `+` to `-` ran as a head switch.
 The condition switch, `const id` at the head of a statement deletion or an operand selection, the rule for `NegApp`, literal leaves, and two or more mutants at one site remain unbuilt.
@@ -1051,6 +1052,16 @@ Under `RebindableSyntax`, literals, `if` expressions, and `do` blocks can resolv
 An operator that resolves to a user's function doesn't match a catalog name.
 The design expects derived code to arrive as compiler-generated code or to fail the span-text check.
 The exclusion fixtures for `deriving` and `RebindableSyntax` check both expectations, and a shape that differs never becomes a candidate.
+
+No experiment ran the fingerprint splice under the Haskell Language Server or with GHC's `-working-dir` flag.
+In both cases GHC's working directory may differ from the package directory, so the splice's relative paths may not resolve.
+A campaign uses only plugins that cabal built, where experiment 7 measured the working directory, so the open case concerns only work on the plugin's own sources.
+
+No experiment checked the interface path under cabal's default build directory `dist-newstyle`.
+The design doesn't depend on its spelling, because the manifest lands beside the interface file either way and the CLI walks each unit's `dist-dir`.
+
+No experiment raised a fatal plugin error inside the in-process harness, so whether `load` returns `Failed` or throws there remains open.
+If the harness can't observe the error, the suite's fallback compiles with the real `ghc`, where experiment 10 observed it.
 
 A change to the session file's content alone would never reach GHC while the flags stay identical.
 That statement comes from cabal's measured behavior, and no experiment tested it directly.
