@@ -35,13 +35,14 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Foldable (for_)
 import Data.Kind (Type)
+import Data.Maybe (isNothing)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8', encodeUtf8)
 import Infector.Protocol.Digest (Digest, digestOf, renderDigest)
-import Infector.Protocol.Path (AbsolutePath, SourcePath, parseAbsolutePath, renderAbsolutePath)
+import Infector.Protocol.Path (AbsolutePath, SourcePath, parseAbsolutePath, relativeSourcePath, renderAbsolutePath)
 
 -- | What a session file says: the canonical project root and the canonical paths of the mutable source files.
 type Session :: Type
@@ -55,7 +56,9 @@ When one file both holds a line break and has no source path from the root, 'Unr
 session :: AbsolutePath -> Set AbsolutePath -> Either SessionRejection Session
 session root files = do
     representable root
-    for_ files representable
+    for_ files $ \file -> do
+        representable file
+        when (isNothing (relativeSourcePath root file)) (Left (FileWithoutSourcePath file))
     Right (Session root files)
   where
     representable :: AbsolutePath -> Either SessionRejection ()
