@@ -168,8 +168,8 @@ renderSessionDigest (SessionDigest digest) = renderDigest digest
 sessionFileName :: SessionDigest -> FilePath
 sessionFileName digest = "session-" <> Text.unpack (renderSessionDigest digest) <> ".txt"
 
-{- | The path from the session root to a canonical path that is one of the session's mutable source files, and nothing for any other path.
-Every mutable file has such a path, so one lookup tells the plugin both whether a module is mutable and how its manifest names the file.
+{- | The path from the session root to a canonical path that's one of the session's mutable source files, and nothing for any other path.
+Every mutable file has such a path, so one lookup answers both whether a module is mutable and how its manifest names the file.
 -}
 mutableSourcePath :: Session -> AbsolutePath -> Maybe SourcePath
 mutableSourcePath (Session _ files) path = Map.lookup path files
