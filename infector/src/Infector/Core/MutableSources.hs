@@ -238,10 +238,14 @@ componentDecisions exists sources =
 
     -- The directories in their order, and within one directory the suffix .hs before .lhs.
     candidates :: Text -> [FilePath]
-    candidates name = [directoryPrefix directory <> modulePathOf name <> suffix | directory <- sourcesDirectories sources, suffix <- [".hs", ".lhs"]]
+    candidates name = [directoryPrefix directory <> modulePathOf name <> suffix | directory <- sourcesDirectories sources, suffix <- haskellSuffixes]
 
     inDirectories :: FilePath -> [FilePath]
     inDirectories path = [directoryPrefix directory <> path | directory <- sourcesDirectories sources]
+
+-- | The suffixes of Haskell source files, in the order of the search within one directory.
+haskellSuffixes :: [FilePath]
+haskellSuffixes = [".hs", ".lhs"]
 
 -- | The suffixes of the files that a preprocessor turns into a module.
 preprocessorSuffixes :: [FilePath]
