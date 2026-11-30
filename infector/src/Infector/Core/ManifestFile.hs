@@ -11,11 +11,14 @@ module Infector.Core.ManifestFile (
     JsonType (..),
 ) where
 
+import Data.Aeson (Value, eitherDecodeStrict)
+import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty)
 import Data.Scientific (Scientific)
 import Data.Text (Text)
+import Data.Text qualified as Text
 import Infector.Protocol.Digest (DigestRejection)
 import Infector.Protocol.Manifest (Manifest)
 import Infector.Protocol.MutantIdentity (OperatorIdRejection, SourcePathRejection, SpanRejection)
@@ -33,7 +36,7 @@ That comparison alone refuses a member that the encoder doesn't write for the st
 It also refuses other whitespace, another notation of a number, and a mutant id that differs from the id derived from the mutant's key.
 -}
 decodeManifest :: ByteString -> Either ManifestDecodeFailure Manifest
-decodeManifest _ = Left (NonCanonicalEncoding (-1))
+decodeManifest bytes = first (MalformedJson . Text.pack) (eitherDecodeStrict @Value bytes) *> Left (NonCanonicalEncoding (-1))
 
 -- | Why bytes aren't a manifest, one constructor for each step of 'decodeManifest'.
 type ManifestDecodeFailure :: Type
