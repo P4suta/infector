@@ -33,6 +33,7 @@ library protocol
     Infector.Protocol.Manifest
     Infector.Protocol.MutantIdentity
     Infector.Protocol.Session
+    Infector.Protocol.SourceTree
 
   build-depends:
     bytestring ^>=0.12.2,
