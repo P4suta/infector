@@ -3,6 +3,7 @@
 module Main (main) where
 
 import CommandTests (commandTests)
+import CommitMessageTests (commitMessageTests)
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
@@ -57,6 +58,7 @@ main =
             , fileGateTests workflowSyntax workflowSyntaxCases
             , fileGateTests workflowSecurity workflowSecurityCases
             , fileDecisionTests
+            , commitMessageTests
             , commandTests
             , stagedPlanTests
             , reportTests

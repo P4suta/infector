@@ -60,6 +60,7 @@ test-suite gates
   main-is: Main.hs
   other-modules:
     CommandTests
+    CommitMessageTests
     FileDecisionTests
     ReportTests
     StagedPlanTests
