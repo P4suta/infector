@@ -3,6 +3,7 @@ The suite refuses to start unless it runs in the plugin package directory with t
 -}
 module Main (main) where
 
+import ActivationTests (activationTests)
 import BaselineTests (baselineTests)
 import FatalFailureTests (fatalFailureTests)
 import FixedSeed (fixedSeed)
@@ -29,4 +30,5 @@ main = do
             , recompilationTests
             , pluginIdentityTests
             , traversalTests harness
+            , activationTests harness
             ]
