@@ -57,8 +57,7 @@ recordModule identity options summary env = env <$ liftIO perform
     perform = do
         instructions <- readInstructions options
         facts <- moduleFacts summary
-        action <- orStop (moduleAction identity instructions facts)
-        case action of
+        case moduleAction identity instructions facts of
             LeaveUnchanged -> pure ()
             WriteManifest manifest -> writeManifest (manifestPath (msHiFilePath summary)) (encodeManifest manifest)
 

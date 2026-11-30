@@ -18,7 +18,6 @@ import Control.Exception (IOException, displayException)
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import Data.Kind (Type)
-import Data.Maybe (isJust)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import GHC.Fingerprint (Fingerprint, fingerprintFingerprints, fingerprintString)
@@ -30,7 +29,6 @@ import Infector.Protocol.Manifest (
     PluginIdentity (pluginBuild),
     SourceFile (SourceFile, sourceFileHash, sourceFilePath),
  )
-import Infector.Protocol.MutantIdentity (relativeSourcePath)
 import Infector.Protocol.Session (
     AbsolutePath,
     Session,
@@ -38,9 +36,7 @@ import Infector.Protocol.Session (
     SessionDigest,
     decodeSession,
     mutableSourcePath,
-    renderAbsolutePath,
     sessionDigest,
-    sessionRoot,
  )
 
 -- | Why the plugin stops the compilation: it can't read its instructions or write its record.
@@ -52,8 +48,6 @@ data PluginFailure
       UnreadableSession FilePath IOException
     | -- | The bytes of the session file at this path don't decode for this reason.
       UndecodableSession FilePath SessionDecodeFailure
-    | -- | The session file at this path lists its own root, this canonical path, as a mutable source file, so no project-relative path names that file.
-      MutableRoot FilePath AbsolutePath
     | -- | Writing the manifest at this path failed with this exception.
       UnwritableManifest FilePath IOException
     deriving stock (Show)
@@ -65,7 +59,6 @@ renderPluginFailure failure =
         WrongOptionCount options -> "expected exactly one plugin option, the path of the session file, but received " <> show (length options) <> ": " <> show options
         UnreadableSession path exception -> "can't read the session file " <> path <> ": " <> displayException exception
         UndecodableSession path reason -> "can't decode the session file " <> path <> ": " <> show reason
-        MutableRoot path root -> "the session file " <> path <> " lists its project root " <> Text.unpack (renderAbsolutePath root) <> " as a mutable source file"
         UnwritableManifest path exception -> "can't write the manifest " <> path <> ": " <> displayException exception
 
 -- | The path of the session file, which is the plugin's only option.
@@ -77,15 +70,14 @@ sessionFileOption options = case options of
 -- | A session file that the plugin read and decoded.
 type Instructions :: Type
 data Instructions = Instructions
-    { instructionsPath :: FilePath
-    , instructionsDigest :: SessionDigest
+    { instructionsDigest :: SessionDigest
     -- ^ The digest of the bytes that the plugin read.
     , instructionsSession :: Session
     }
 
 -- | The instructions that the bytes read from the session file at this path hold.
 instructionsFromFile :: FilePath -> ByteString -> Either PluginFailure Instructions
-instructionsFromFile path bytes = Instructions path (sessionDigest bytes) <$> first (UndecodableSession path) (decodeSession bytes)
+instructionsFromFile path bytes = Instructions (sessionDigest bytes) <$> first (UndecodableSession path) (decodeSession bytes)
 
 -- | What the plugin knows about a module before it decides what to do with it.
 type ModuleFacts :: Type
@@ -110,27 +102,22 @@ data ModuleAction
     | -- | The module is mutable, and the plugin writes this manifest beside its interface file.
       WriteManifest Manifest
 
-{- | The manifest of a module whose canonical source path is in the session's mutable set, and nothing for any other module.
-The manifest names the source file by its path relative to the session root and records the module as instrumented without candidates.
+{- | The manifest of a module whose canonical source path is one of the session's mutable files, and nothing for any other module.
+The manifest names the source file by the source path that the session holds for it and records the module as instrumented without candidates.
 -}
-moduleAction :: PluginIdentity -> Instructions -> ModuleFacts -> Either PluginFailure ModuleAction
-moduleAction identity instructions facts = case factSource facts of
-    Just source | isJust (mutableSourcePath session source) -> case relativeSourcePath (sessionRoot session) source of
-        Just path ->
-            Right . WriteManifest $
-                Manifest
-                    { manifestPlugin = identity
-                    , manifestSession = instructionsDigest instructions
-                    , manifestUnit = factUnit facts
-                    , manifestModule = factModule facts
-                    , manifestSource = SourceFile{sourceFilePath = path, sourceFileHash = factSourceHash facts}
-                    , manifestOutcome = Instrumented Instrumentation{instrumentationMutants = [], instrumentationRejected = [], instrumentationSkippedRegions = []}
-                    }
-        Nothing -> Left (MutableRoot (instructionsPath instructions) source)
-    _ -> Right LeaveUnchanged
-  where
-    session :: Session
-    session = instructionsSession instructions
+moduleAction :: PluginIdentity -> Instructions -> ModuleFacts -> ModuleAction
+moduleAction identity instructions facts = case mutableSourcePath (instructionsSession instructions) =<< factSource facts of
+    Nothing -> LeaveUnchanged
+    Just path ->
+        WriteManifest
+            Manifest
+                { manifestPlugin = identity
+                , manifestSession = instructionsDigest instructions
+                , manifestUnit = factUnit facts
+                , manifestModule = factModule facts
+                , manifestSource = SourceFile{sourceFilePath = path, sourceFileHash = factSourceHash facts}
+                , manifestOutcome = Instrumented Instrumentation{instrumentationMutants = [], instrumentationRejected = [], instrumentationSkippedRegions = []}
+                }
 
 -- | The path of a module's manifest: its interface path with @.infector.json@ appended.
 manifestPath :: FilePath -> FilePath
