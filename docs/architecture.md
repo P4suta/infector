@@ -12,7 +12,7 @@ Experiment 3 injected a do-nothing plugin through compiler flags into a Cabal pr
 Experiment 4 captured the test environment of that project through `--test-wrapper`.
 A sentence that names an experiment reports its measured result, and a sentence that names the source reports a reading that no experiment has checked.
 The remaining sentences state the design.
-The final section lists the assumptions that remain unverified, each with its fallback.
+The final section lists the assumptions that remain unverified and gives each its fallback or the work that checks it.
 Later work rewrites this document in place, and the records under `docs/adr/` explain the main decisions.
 
 ## Product contract
@@ -794,12 +794,23 @@ Experiment 1 measured the shapes that they rewrite, but no experiment ran them.
 The plugin tests check each of these forms with Core Lint at `-O0` and `-O1`, the neutrality and fidelity tests, and the coverage comparison.
 An operator whose form fails those tests produces no candidate until a form passes.
 
+No experiment compiled code from Template Haskell splices, quotes, or quasi-quotes.
+The collection of splice spans in `parsedResultAction` and the span-text check that filters splice output both rest on the source reading.
+The Template Haskell exclusion fixtures of the plugin tests and the end-to-end fixture with Template Haskell check them.
+
+No experiment compiled a module with `RebindableSyntax` or code from a `deriving` clause.
+Under `RebindableSyntax`, literals, `if` expressions, and `do` blocks can resolve to the user's own functions, so their shapes may differ from the measured ones.
+An operator that resolves to a user's function doesn't match a catalog name.
+The design expects derived code to arrive as compiler-generated code or to fail the span-text check.
+The exclusion fixtures for `deriving` and `RebindableSyntax` check both expectations, and a shape that differs never becomes a candidate.
+
 A change to the session file's content alone would never reach GHC while the flags stay identical.
 That statement comes from cabal's measured behavior, and no experiment tested it directly.
 The content-addressed session file makes the question moot, because every change to the content also changes the flags.
 
 If `waitid` with `WNOWAIT` doesn't behave as expected on macOS, the contract tests of the execution engine work decide the replacement.
-The repository foundation work checks with `cabal build --dry-run` that the chosen dependencies support GHC 9.14.1.
+
+The product's future dependencies must support GHC 9.14.1, and the work that introduces each dependency checks that support with `cabal build --dry-run`.
 A dependency without support gives way to an alternative with the same role.
 
 ## Later work
