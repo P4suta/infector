@@ -176,13 +176,14 @@ guard visit context statement = case statement of
     RecStmt{} -> pure statement
     XStmtLR{} -> pure statement
 
--- | The bindings of a @where@ or @let@ clause below the declarations with these names, outermost first.
+{- | The bindings of a @where@ or @let@ clause below the declarations with these names, outermost first.
+The type checker holds value bindings as 'NValBinds' alone, so the traversal skips the renamer's form 'ValBinds' like every other form that it doesn't cover.
+-}
 localBinds :: (Occurrence -> TcM (LHsExpr GhcTc)) -> [Text] -> HsLocalBindsLR GhcTc GhcTc -> TcM (HsLocalBindsLR GhcTc GhcTc)
 localBinds visit enclosing binds = case binds of
-    HsValBinds extension values ->
-        HsValBinds extension <$!> case values of
-            ValBinds valuesExtension group signatures -> (\rewritten -> ValBinds valuesExtension rewritten signatures) <$!> traverse (binding visit enclosing) group
-            XValBindsLR (NValBinds groups signatures) -> (\rewritten -> XValBindsLR (NValBinds rewritten signatures)) <$!> traverse (\(flag, group) -> (flag,) <$!> traverse (binding visit enclosing) group) groups
+    HsValBinds extension (XValBindsLR (NValBinds groups signatures)) ->
+        (\rewritten -> HsValBinds extension (XValBindsLR (NValBinds rewritten signatures))) <$!> traverse (\(flag, group) -> (flag,) <$!> traverse (binding visit enclosing) group) groups
+    HsValBinds _ ValBinds{} -> pure binds
     HsIPBinds{} -> pure binds
     EmptyLocalBinds{} -> pure binds
 
