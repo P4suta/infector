@@ -26,8 +26,9 @@ import Infector.Core.ManifestFile (
  )
 import Infector.Protocol.Digest (digestOf, parseDigest)
 import Infector.Protocol.Manifest (
+    Instrumentation (Instrumentation),
     Manifest (Manifest, manifestModule, manifestOutcome, manifestPlugin, manifestSession, manifestSource, manifestUnit),
-    ModuleOutcome (InternalError),
+    ModuleOutcome (Instrumented, InternalError),
     PluginIdentity (PluginIdentity, pluginBuild, pluginVersion),
     SourceFile (SourceFile, sourceFileHash, sourceFilePath),
     encodeManifest,
@@ -200,6 +201,39 @@ memberTests =
             "refuses occurrences with an exponent beyond the range of Int as a member that must be an integer"
             (replaceOnce "\"occurrences\": 2" "\"occurrences\": 2e1000000000")
             (InvalidMember (MemberKey "mutants" :| [ArrayElement 1, MemberKey "occurrences"]) (WrongJsonType IntegerType))
+        , refusesGoldenEdit
+            "refuses a span without its end column as a missing member inside the span"
+            (replaceOnce "\"end-line\": 6,\n        \"end-column\": 29\n" "\"end-line\": 6\n")
+            (InvalidMember (MemberKey "mutants" :| [ArrayElement 0, MemberKey "span", MemberKey "end-column"]) MissingMember)
+        , testCase "refuses a span that starts at column 0 as an invalid span" $ do
+            rejection <- refusal (sourceSpan 20 0 22 3)
+            assertGoldenEditRefused
+                (replaceOnce "\"start-column\": 1," "\"start-column\": 0,")
+                (InvalidMember (MemberKey "skipped-regions" :| [ArrayElement 0, MemberKey "span"]) (InvalidSpan rejection))
+        , refusesGoldenEdit
+            "refuses a number in a declaration path as an element that must be a string"
+            (replaceOnce "        \"caption\",\n" "        7,\n")
+            (InvalidMember (MemberKey "mutants" :| [ArrayElement 1, MemberKey "declaration-path", ArrayElement 0]) (WrongJsonType StringType))
+        , testCase "refuses a string among the mutants as an element that must be an object" $
+            assertEditRefused
+                withoutCandidates
+                (replaceOnce "\"mutants\": []," "\"mutants\": [\n    \"not a mutant\"\n  ],")
+                (InvalidMember (MemberKey "mutants" :| [ArrayElement 0]) (WrongJsonType ObjectType))
+        , testCase "refuses an instrumented module without skipped regions as a missing member" $
+            assertEditRefused
+                withoutCandidates
+                (replaceOnce "  \"rejected\": [],\n  \"skipped-regions\": []\n" "  \"rejected\": []\n")
+                (InvalidMember (MemberKey "skipped-regions" :| []) MissingMember)
+        , testCase "refuses rejected candidates in an object as a member that must be an array" $
+            assertEditRefused
+                withoutCandidates
+                (replaceOnce "\"rejected\": []," "\"rejected\": {},")
+                (InvalidMember (MemberKey "rejected" :| []) (WrongJsonType ArrayType))
+        , testCase "refuses an internal error without its detail as a missing member" $
+            assertEditRefused
+                (encodeManifest . (\manifest -> manifest{manifestOutcome = InternalError "boom"}) <$> internalErrorManifest)
+                (replaceOnce "  \"status\": \"internal-error\",\n  \"detail\": \"boom\"\n" "  \"status\": \"internal-error\"\n")
+                (InvalidMember (MemberKey "detail" :| []) MissingMember)
         , testCase "refuses an invalid digest in reordered members as an invalid digest, because the members come before the encoding" $ do
             rejection <- refusal (parseDigest "19D7EC1EB571F50A")
             assertGoldenEditRefused
@@ -268,8 +302,12 @@ refusesGoldenEdit :: String -> (ByteString -> IO ByteString) -> ManifestDecodeFa
 refusesGoldenEdit description edit failure = testCase description (assertGoldenEditRefused edit failure)
 
 assertGoldenEditRefused :: (ByteString -> IO ByteString) -> ManifestDecodeFailure -> Assertion
-assertGoldenEditRefused edit failure = do
-    variant <- edit =<< goldenBytes
+assertGoldenEditRefused = assertEditRefused goldenBytes
+
+-- | Asserts that the reader refuses an edit of these bytes with exactly this failure.
+assertEditRefused :: IO ByteString -> (ByteString -> IO ByteString) -> ManifestDecodeFailure -> Assertion
+assertEditRefused original edit failure = do
+    variant <- edit =<< original
     decodeManifest variant @?= Left failure
 
 -- | The rejection of a value that the protocol refuses, or a failed assertion when the protocol accepts the value.
@@ -293,6 +331,10 @@ internalErrorManifest = do
             , manifestSource = SourceFile{sourceFilePath = path, sourceFileHash = digestOf "module Layout.Broken where\n"}
             , manifestOutcome = InternalError "source changed: \"src/Layout/Broken.hs\" \\ Größe\n\tat \ESC[1m‘Layout.Broken’\ESC[0m\NUL"
             }
+
+-- | The encoding of an instrumented module whose three collections are empty.
+withoutCandidates :: IO ByteString
+withoutCandidates = encodeManifest . (\manifest -> manifest{manifestOutcome = Instrumented (Instrumentation [] [] [])}) <$> internalErrorManifest
 
 valid :: (Show rejection) => Either rejection a -> IO a
 valid = either (\rejection -> assertFailure ("a manifest fixture holds a rejected field: " <> show rejection)) pure
