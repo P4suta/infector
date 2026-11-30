@@ -5,6 +5,7 @@ module SessionTests (sessionTests, goldenSessionBytes) where
 
 import ContractFiles (readContractFile)
 import Data.ByteString (ByteString)
+import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -63,8 +64,8 @@ decodesEncoding = property $ do
     rootText <- forAll genAbsolutePath
     fileTexts <- forAll (Gen.list (Range.linear 0 12) genAbsolutePath)
     root <- buildAbsolute rootText
-    files <- traverse buildAbsolute fileTexts
-    let session = Session root (Set.fromList files)
+    files <- buildMutableFiles root fileTexts
+    let session = Session root files
     bytes <- evalEither (encodeSession session)
     decodeSession bytes === Right session
 
@@ -74,16 +75,22 @@ membershipAgrees = property $ do
     fileTexts <- forAll (Gen.list (Range.linear 0 12) genAbsolutePath)
     queryText <- forAll (Gen.choice (genAbsolutePath : [Gen.element fileTexts | not (null fileTexts)]))
     root <- buildAbsolute rootText
-    files <- traverse buildAbsolute fileTexts
+    files <- buildMutableFiles root fileTexts
     query <- buildAbsolute queryText
-    isMutable (Session root (Set.fromList files)) query === (query `elem` files)
+    isMutable (Session root files) query === Set.member query files
 
--- | An absolute path whose segments hold any characters except @/@, a line feed, and a carriage return.
+{- | An absolute path whose segments hold any characters except @/@, a backslash, a line feed, and a carriage return.
+A source path leads from such a root to every such file except the root itself.
+-}
 genAbsolutePath :: Gen Text
 genAbsolutePath = ("/" <>) . Text.intercalate "/" <$> Gen.list (Range.linear 0 4) segment
   where
     segment :: Gen Text
-    segment = Gen.text (Range.linear 1 8) (Gen.filter (`notElem` ['/', '\n', '\r']) (Gen.frequency [(8, Gen.alphaNum), (1, Gen.element ['.', '-', ' ', 'É']), (1, Gen.unicode)]))
+    segment = Gen.text (Range.linear 1 8) (Gen.filter (`notElem` ['/', '\\', '\n', '\r']) (Gen.frequency [(8, Gen.alphaNum), (1, Gen.element ['.', '-', ' ', 'É']), (1, Gen.unicode)]))
+
+-- | The generated mutable files without the root, so that each has a source path from the root.
+buildMutableFiles :: AbsolutePath -> [Text] -> PropertyT IO (Set AbsolutePath)
+buildMutableFiles root fileTexts = Set.delete root . Set.fromList <$> traverse buildAbsolute fileTexts
 
 buildAbsolute :: Text -> PropertyT IO AbsolutePath
 buildAbsolute = evalMaybe . parseAbsolutePath
