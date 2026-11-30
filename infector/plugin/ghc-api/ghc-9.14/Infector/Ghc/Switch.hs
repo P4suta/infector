@@ -12,9 +12,9 @@ import Control.Monad.IO.Class (liftIO)
 import Data.Kind qualified as Kind
 import Data.Text qualified as Text
 import GHC.Builtin.Names (ioTyConName)
-import GHC.Builtin.Types (boolTy, falseDataConId, justDataCon, manyDataConTy, maybeTyCon, nothingDataCon, stringTy)
-import GHC.Core (Alt (Alt), AltCon (DataAlt), CoreExpr, Expr (Type, Var))
-import GHC.Core.Make (mkCoreApps, mkCoreLams, mkStringExpr, mkWildCase)
+import GHC.Builtin.Types (boolTy, charTy, falseDataConId, justDataCon, manyDataConTy, maybeTyCon, nothingDataCon, stringTy, trueDataConId, unitTy)
+import GHC.Core (Alt (Alt), AltCon (DataAlt), Bind (NonRec), CoreExpr, Expr (Type, Var))
+import GHC.Core.Make (mkCharExpr, mkConsExpr, mkCoreApps, mkCoreLams, mkCoreLet, mkIfThenElse, mkNilExpr, mkStringExpr, mkWildCase)
 import GHC.Core.Seq (seqExpr)
 import GHC.Core.TyCon (TyCon)
 import GHC.Core.Type (Type, mkTyConApp, mkVisFunTyMany, unrestricted)
@@ -76,9 +76,12 @@ type Internals :: Kind.Type
 data Internals = Internals
     { internalLookupEnv :: Id
     , internalUnsafePerformIO :: Id
+    , internalWriteFile :: Id
     , internalBindIO :: Id
+    , internalThenIO :: Id
     , internalReturnIO :: Id
     , internalEqString :: Id
+    , internalAppend :: Id
     , internalIO :: TyCon
     }
 
@@ -86,34 +89,70 @@ lookupInternals :: TcM Internals
 lookupInternals = do
     lookupEnv <- internal "GHC.Internal.System.Environment" "lookupEnv"
     unsafePerformIO <- internal "GHC.Internal.IO.Unsafe" "unsafePerformIO"
+    fileWriter <- internal "GHC.Internal.System.IO" "writeFile"
     bindIO <- internal "GHC.Internal.Base" "bindIO"
+    thenIO <- internal "GHC.Internal.Base" "thenIO"
     returnIO <- internal "GHC.Internal.Base" "returnIO"
     eqString <- internal "GHC.Internal.Base" "eqString"
+    append <- internal "GHC.Internal.Base" "++"
     io <- tcLookupTyCon ioTyConName
     pure
         Internals
             { internalLookupEnv = lookupEnv
             , internalUnsafePerformIO = unsafePerformIO
+            , internalWriteFile = fileWriter
             , internalBindIO = bindIO
+            , internalThenIO = thenIO
             , internalReturnIO = returnIO
             , internalEqString = eqString
+            , internalAppend = append
             , internalIO = io
             }
 
--- | The probe of type @String -> IO Bool@, which gives @True@ for an id exactly when @INFECTOR_ACTIVE@ holds that id.
+{- | The probe of type @String -> IO Bool@, which gives @True@ for an id exactly when @INFECTOR_ACTIVE@ holds that id.
+When @INFECTOR_TRACE@ names a directory and no mutant is active, the probe creates the empty file named after the id in that directory before it returns.
+A failure to create the file raises from the probe.
+-}
 probeExpression :: Internals -> TcM CoreExpr
 probeExpression internals = do
     mutant <- newSysLocalId (fsLit "mutant") manyDataConTy stringTy
     active <- newSysLocalId (fsLit "active") manyDataConTy maybeString
+    trace <- newSysLocalId (fsLit "trace") manyDataConTy maybeString
+    hit <- newSysLocalId (fsLit "hit") manyDataConTy boolTy
+    record <- newSysLocalId (fsLit "record") manyDataConTy boolTy
+    activeName <- mkStringExpr "INFECTOR_ACTIVE"
+    traceName <- mkStringExpr "INFECTOR_TRACE"
+    hitBody <- matchValue active boolTy (Var falseDataConId) (\value -> apply (internalEqString internals) [Var value, Var mutant])
+    recordBody <- matchValue active boolTy (Var trueDataConId) (const (Var falseDataConId))
+    let answer :: CoreExpr
+        answer = apply (internalReturnIO internals) [Type boolTy, Var hit]
+
+        created :: Id -> CoreExpr
+        created directory =
+            apply
+                (internalThenIO internals)
+                [ Type unitTy
+                , Type boolTy
+                , apply (internalWriteFile internals) [apply (internalAppend internals) [Type charTy, Var directory, mkConsExpr charTy (mkCharExpr '/') (Var mutant)], mkNilExpr charTy]
+                , answer
+                ]
+
+        lookedUp :: CoreExpr -> Id -> CoreExpr -> CoreExpr
+        lookedUp name variable continuation = apply (internalBindIO internals) [Type maybeString, Type boolTy, apply (internalLookupEnv internals) [name], mkCoreLams [variable] continuation]
+    traced <- matchValue trace (mkTyConApp (internalIO internals) [boolTy]) answer (\directory -> mkIfThenElse (Var record) (created directory) answer)
+    pure (mkCoreLams [mutant] (lookedUp activeName active (lookedUp traceName trace (mkCoreLet (NonRec hit hitBody) (mkCoreLet (NonRec record recordBody) traced)))))
+
+{- | The Core that matches a variable that holds what @lookupEnv@ gave and that gives a value of this type.
+It gives the first expression for @Nothing@ and the function's expression for the string of @Just@.
+-}
+matchValue :: Id -> Type -> CoreExpr -> (Id -> CoreExpr) -> TcM CoreExpr
+matchValue variable result absent present = do
     value <- newSysLocalId (fsLit "value") manyDataConTy stringTy
-    variable <- mkStringExpr "INFECTOR_ACTIVE"
-    let matched =
-            mkWildCase
-                (Var active)
-                (unrestricted maybeString)
-                boolTy
-                [Alt (DataAlt nothingDataCon) [] (Var falseDataConId), Alt (DataAlt justDataCon) [value] (mkCoreApps (Var (internalEqString internals)) [Var value, Var mutant])]
-    pure (mkCoreLams [mutant] (mkCoreApps (Var (internalBindIO internals)) [Type maybeString, Type boolTy, mkCoreApps (Var (internalLookupEnv internals)) [variable], mkCoreLams [active] (mkCoreApps (Var (internalReturnIO internals)) [Type boolTy, matched])]))
+    pure (mkWildCase (Var variable) (unrestricted maybeString) result [Alt (DataAlt nothingDataCon) [] absent, Alt (DataAlt justDataCon) [value] (present value)])
+
+-- | The function applied to the arguments.
+apply :: Id -> [CoreExpr] -> CoreExpr
+apply function = mkCoreApps (Var function)
 
 -- | What @lookupEnv@ gives for an environment variable: its value, or nothing when the variable is absent.
 maybeString :: Type
