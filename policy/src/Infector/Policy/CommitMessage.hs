@@ -67,9 +67,13 @@ commitMessageDefects message = case countedLines message of
     subject : _ -> subjectDefects subject
     [] -> [EmptySubject]
 
--- | The lines of a message that count, without the comment lines.
+-- | The lines of a message that count, which are the lines before git's scissors line without the comment lines.
 countedLines :: Text -> [Text]
-countedLines = filter (not . Text.isPrefixOf "#") . Text.lines
+countedLines = filter (not . Text.isPrefixOf "#") . takeWhile (/= scissorsLine) . Text.lines
+
+-- | The line that @git commit --verbose@ writes before the diff, from which on git drops the rest of the message.
+scissorsLine :: Text
+scissorsLine = "# ------------------------ >8 ------------------------"
 
 -- | The defects of the subject alone.
 subjectDefects :: Text -> [CommitMessageDefect]
