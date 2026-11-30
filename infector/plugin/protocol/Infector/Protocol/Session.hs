@@ -152,7 +152,7 @@ renderSessionDigest (SessionDigest digest) = renderDigest digest
 
 -- | The name of the file that holds the session with this digest, @session-<digest>.txt@.
 sessionFileName :: SessionDigest -> FilePath
-sessionFileName _ = ""
+sessionFileName digest = "session-" <> Text.unpack (renderSessionDigest digest) <> ".txt"
 
 -- | Whether a canonical path is one of the session's mutable source files.
 isMutable :: Session -> AbsolutePath -> Bool
