@@ -29,6 +29,7 @@ library
     Infector.Policy.Command
     Infector.Policy.Gate
     Infector.Policy.Gates
+    Infector.Policy.Report
     Infector.Policy.Run
     Infector.Policy.Staged
 
