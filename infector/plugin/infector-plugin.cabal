@@ -43,7 +43,10 @@ library protocol
 test-suite infector-plugin-test
   import: language
   type: exitcode-stdio-1.0
-  hs-source-dirs: test/protocol
+  hs-source-dirs:
+    test/protocol
+    test/common
+
   main-is: Main.hs
   other-modules:
     ContractFiles
@@ -55,6 +58,8 @@ test-suite infector-plugin-test
     ManifestTests
     MutantIdentityTests
     SessionTests
+    SourceTreeDigestTests
+    SourceTreeModel
 
   build-depends:
     aeson ^>=2.3.3,
