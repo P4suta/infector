@@ -53,7 +53,7 @@ digestOf bytes = Digest high
 For the fingerprint of some bytes, such as the source hash that GHC keeps for a module, it equals 'digestOf' of those bytes.
 -}
 fingerprintDigest :: Fingerprint -> Digest
-fingerprintDigest _ = Digest 0
+fingerprintDigest (Fingerprint high _) = Digest high
 
 -- | The 16 lowercase hexadecimal digits of a digest, in digest order.
 renderDigest :: Digest -> Text
