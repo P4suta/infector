@@ -20,7 +20,7 @@ import Infector.Ghc.ModuleAction (
     Instructions,
     ModuleAction (LeaveUnchanged, WriteManifest),
     ModuleFacts (ModuleFacts, factModule, factSource, factSourceHash, factUnit),
-    PluginFailure (UnreadableSession),
+    PluginFailure (UnreadableSession, UnwritableManifest),
     instructionsFromFile,
     manifestPath,
     moduleAction,
@@ -54,7 +54,7 @@ recordModule identity options summary env = env <$ liftIO perform
         action <- orStop (moduleAction identity instructions facts)
         case action of
             LeaveUnchanged -> pure ()
-            WriteManifest manifest -> writeAtomically (manifestPath (msHiFilePath summary)) (encodeManifest manifest)
+            WriteManifest manifest -> writeManifest (manifestPath (msHiFilePath summary)) (encodeManifest manifest)
 
 -- | The instructions in the session file that the plugin's option names.
 readInstructions :: [CommandLineOption] -> IO Instructions
@@ -77,6 +77,10 @@ moduleFacts summary = do
 -- | The canonical path of a source file that GHC names relative to its working directory or absolutely: the real path, with every symbolic link resolved.
 sourcePath :: FilePath -> IO (Maybe AbsolutePath)
 sourcePath file = parseAbsolutePath . Text.pack <$> canonicalizePath file
+
+-- | Writes the manifest's bytes at this path, or stops the compilation when that fails.
+writeManifest :: FilePath -> ByteString -> IO ()
+writeManifest path bytes = orStop . first (UnwritableManifest path) =<< try (writeAtomically path bytes)
 
 {- | Replaces the file at the path with the bytes, after creating its directory when that is missing.
 The bytes go to a temporary file in the same directory, which a rename then moves to the path, and a failed write removes the temporary file.

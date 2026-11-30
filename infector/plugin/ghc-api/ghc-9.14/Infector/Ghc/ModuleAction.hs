@@ -50,6 +50,8 @@ data PluginFailure
       UndecodableSession FilePath SessionDecodeFailure
     | -- | The session file at this path lists its own root, this canonical path, as a mutable source file, so no project-relative path names that file.
       MutableRoot FilePath AbsolutePath
+    | -- | Writing the manifest at this path failed with this exception.
+      UnwritableManifest FilePath IOException
     deriving stock (Show)
 
 -- | The message of the error that stops the compilation, which starts with @infector:@ and names the file at fault.
@@ -60,6 +62,7 @@ renderPluginFailure failure =
         UnreadableSession path exception -> "can't read the session file " <> path <> ": " <> displayException exception
         UndecodableSession path reason -> "can't decode the session file " <> path <> ": " <> show reason
         MutableRoot path root -> "the session file " <> path <> " lists its project root " <> Text.unpack (renderAbsolutePath root) <> " as a mutable source file"
+        UnwritableManifest path exception -> "can't write the manifest " <> path <> ": " <> displayException exception
 
 -- | The path of the session file, which is the plugin's only option.
 sessionFileOption :: [String] -> Either PluginFailure FilePath
