@@ -17,6 +17,7 @@ import NonCandidateTests (nonCandidateTests)
 import PluginIdentityTests (pluginIdentityTests)
 import RecompilationTests (recompilationTests)
 import RejectionTests (rejectionTests)
+import SeparateFormTests (separateFormTests)
 import Test.Tasty (adjustOption, defaultMain, testGroup)
 import TraversalTests (traversalTests)
 import UncoveredTests (uncoveredTests)
@@ -35,6 +36,7 @@ main = do
             , recompilationTests
             , pluginIdentityTests
             , traversalTests harness
+            , separateFormTests harness
             , activationTests harness
             , neutralityTests harness
             , rejectionTests harness
