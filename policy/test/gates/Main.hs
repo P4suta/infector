@@ -10,6 +10,7 @@ import Data.Maybe (isJust)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.IO qualified as Text
+import FileDecisionTests (fileDecisionTests)
 import Harness (
     FixtureKind (AcceptedFixture, RejectedFixture),
     WarningConfiguration (RepositoryWarnings),
@@ -55,6 +56,7 @@ main =
             , warningsRefusalTests
             , fileGateTests workflowSyntax workflowSyntaxCases
             , fileGateTests workflowSecurity workflowSecurityCases
+            , fileDecisionTests
             , commandTests
             , stagedPlanTests
             , reportTests

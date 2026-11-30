@@ -59,8 +59,11 @@ test-suite gates
   main-is: Main.hs
   other-modules:
     CommandTests
+    FileDecisionTests
     ReportTests
     StagedPlanTests
+
+  build-depends: bytestring ^>=0.12.2
 
 test-suite gates-e2e
   import: suite

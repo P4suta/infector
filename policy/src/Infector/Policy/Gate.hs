@@ -26,6 +26,7 @@ module Infector.Policy.Gate (
     conclude,
 ) where
 
+import Data.ByteString (ByteString)
 import Data.Kind (Type)
 import Data.List (intercalate, isPrefixOf)
 import Data.List.NonEmpty (NonEmpty, nonEmpty)
@@ -87,10 +88,13 @@ data Invocation = Invocation
 
 -- | One step of a gate's run.
 type Check :: Type
-newtype Check
+data Check
     = -- | Runs a tool.
       RunTool Invocation
-    deriving stock (Eq, Show)
+    | {- | Reads the file at this path, relative to the repository root unless absolute, and decides about its bytes in the developer command itself.
+      The decision gives the diagnostic of a refused file, which the gate's findings name with the file's path, or nothing for an accepted file.
+      -}
+      DecideFile FilePath (ByteString -> Maybe Diagnostic)
 
 -- | How the findings of a failing invocation name the offending file.
 type Attribution :: Type
