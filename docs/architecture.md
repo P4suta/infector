@@ -1030,7 +1030,6 @@ Outside the fixtures, the rule checks the library of `infector` below `infector/
 In `infector-plugin`, only `library ghc-api` and `test-suite infector-plugin-compile-test` may list `ghc`.
 In `infector`, no component may list `ghc`, and no library or executable may list `infector-plugin`, so the CLI never links the `ghc` library.
 The gate takes the union over conditional branches, and it refuses a description that it can't read or that names another package.
-Its decision is still a stub that accepts every description, so the gate accepts the repository and its rejected fixtures fail.
 `warnings` builds the Cabal project at the repository root and refuses any build failure.
 The project policy in `cabal/warnings.project` turns on every GHC warning except four and makes each one an error, so a warning fails that build.
 `workflow-syntax` refuses any actionlint finding in a workflow file, with actionlint's shellcheck and pyflakes integrations turned off.
@@ -1048,7 +1047,6 @@ A subject of a commit for autosquash passes the same way, because the commit tha
 It starts with the word `fixup`, `squash`, or `amend`, an exclamation mark, and a space.
 Only those prefixes count, so a subject that merely starts with the word Merge gets no exemption.
 Git's default subject of a revert gets none either, so a revert takes the type `revert`.
-The rule is still a stub that finds no defect, so the hook accepts every message until the rule exists.
 The hook checks only new commits, and the history before it holds six subjects longer than 72 code points.
 A check of a range of commits in the hosted gate is later work.
 
