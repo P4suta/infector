@@ -202,14 +202,14 @@ formSites =
 -- | The sites of 'activation'.
 activationSites :: [Site]
 activationSites =
-    [ Site "the function that the other module inlines at O1" PlusToMinus (arithmetic PlusToMinus 4 15) ("inlined" :| []) [(0, "inlined: 40")]
+    [ Site "the plus sign of the INLINE function, which the other module inlines at O1," PlusToMinus (arithmetic PlusToMinus 4 15) ("inlined" :| []) [(0, "inlined: 40")]
     , Site
-        "the function with a Num constraint, used at Int and at Double"
+        "the plus sign under a Num constraint, used at Int and at Double,"
         PlusToMinus
         (arithmetic PlusToMinus 8 24)
         ("polymorphicSum" :| [])
         [(1, "polymorphic at Int: 1"), (2, "polymorphic at Double: 1.25")]
-    , Site "the function at Double" PlusToMinus (arithmetic PlusToMinus 11 19) ("doubleSum" :| []) [(3, "monomorphic at Double: 2.0")]
+    , Site "the plus sign at Double" PlusToMinus (arithmetic PlusToMinus 11 19) ("doubleSum" :| []) [(3, "monomorphic at Double: 2.0")]
     , Site "the minus sign" MinusToPlus (arithmetic MinusToPlus 14 20) ("difference" :| []) [(4, "difference: 14")]
     , Site "the plus sign of two sites in one function" PlusToMinus (arithmetic PlusToMinus 17 20) ("twoSites" :| []) [(5, "two sites: 5")]
     , Site "the minus sign of two sites in one function" MinusToPlus (arithmetic MinusToPlus 17 24) ("twoSites" :| []) [(5, "two sites: 15")]

@@ -8,13 +8,25 @@ module ActivationTests (activationTests) where
 import Harness.Session (Harness, Optimisation)
 import Harness.Workspace (withWorkspace)
 import PluginSessions (assertOnlyManifest)
-import SwitchBuilds (buildInstrumented, moduleManifest)
-import SwitchPrograms (activation, activationSites, mutantRecord)
+import SwitchBuilds (activeEnvironment, buildInstrumented, moduleManifest, printing, runProgram)
+import SwitchPrograms (
+    Site (siteDescription, siteOccurrence, siteVariant),
+    activation,
+    activationSites,
+    activeLines,
+    mutantIdFor,
+    mutantRecord,
+ )
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (testCase)
+import Test.Tasty.HUnit (testCase, (@?=))
 
 activationTests :: Harness -> TestTree
-activationTests harness = testGroup "activation" [manifestTest harness optimisation | optimisation <- [minBound .. maxBound]]
+activationTests harness =
+    testGroup
+        "activation"
+        ( [manifestTest harness optimisation | optimisation <- [minBound .. maxBound]]
+            <> [siteTest harness optimisation site | optimisation <- [minBound .. maxBound], site <- activationSites]
+        )
 
 -- | The manifest of @Arithmetic@ lists its six mutants, the same at both optimisation levels.
 manifestTest :: Harness -> Optimisation -> TestTree
@@ -23,3 +35,14 @@ manifestTest harness optimisation =
         (result, session) <- buildInstrumented harness workspace optimisation activation ["Arithmetic.hs"]
         mutants <- traverse mutantRecord activationSites
         assertOnlyManifest workspace result "Arithmetic" =<< moduleManifest workspace session activation "Arithmetic" "Arithmetic.hs" mutants []
+
+{- | The executable with the site's id in @INFECTOR_ACTIVE@ prints the lines that the site decides with the other operator and every other line unchanged.
+The site under the @Num@ constraint decides two lines, its uses at @Int@ and at @Double@.
+-}
+siteTest :: Harness -> Optimisation -> Site -> TestTree
+siteTest harness optimisation site =
+    testCase ("switches " <> siteDescription site <> " alone at " <> show optimisation) . withWorkspace $ \workspace -> do
+        _ <- buildInstrumented harness workspace optimisation activation ["Arithmetic.hs"]
+        mutant <- mutantIdFor (siteVariant site) (siteOccurrence site)
+        run <- runProgram workspace (activeEnvironment mutant)
+        run @?= printing (activeLines activation site)
