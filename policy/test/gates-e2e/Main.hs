@@ -18,15 +18,23 @@ import Harness (
     assembleProject,
     assembleRepository,
     assertFindings,
+    copyTree,
     fixture,
     locateEnvironment,
     withScratch,
  )
-import Infector.Policy.Gate (Gate (gateName), GateName (gateNameText), Target (Target), Verdict (Accepted))
+import Infector.Policy.Command (usageText)
+import Infector.Policy.Gate (
+    Environment (repositoryRoot),
+    Gate (gateName),
+    GateName (gateNameText),
+    Target (Target),
+    Verdict (Accepted),
+ )
 import Infector.Policy.Gates (fixtureRoots, formatCabal, formatHaskell, gates, warnings)
 import Infector.Policy.Report (GateResult (Ran), Report (reportStandardOutput), nothingToCheck, reportResults)
 import Infector.Policy.Run (runGate)
-import System.Directory (doesDirectoryExist, doesFileExist, findExecutable, listDirectory)
+import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, findExecutable, listDirectory)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath ((</>))
 import System.IO (IOMode (WriteMode), hClose, withBinaryFile)
@@ -114,6 +122,21 @@ main =
                     assertExit ExitSuccess run
                     assertStream StandardOutput (reportStandardOutput nothingToCheck) run
                     assertStream StandardError "" run
+                , testCase "check refuses a directory without cabal.project with status 64 and names the file" . withScratch $ \scratch -> do
+                    environment <- locateEnvironment
+                    let directory = scratch </> "elsewhere"
+                    createDirectoryIfMissing True (directory </> "policy")
+                    copyTree (repositoryRoot environment </> packageDescription) (directory </> packageDescription)
+                    run <- runRepositoryGates directory ["check"]
+                    assertExit (ExitFailure 64) run
+                    assertStream StandardOutput "" run
+                    assertContains StandardError ["cabal.project", usageText] run
+                , testCase "an unknown command exits with status 64 and the usage text" . withScratch $ \scratch -> do
+                    repository <- scratchRepository scratch
+                    run <- runRepositoryGates repository ["verify"]
+                    assertExit (ExitFailure 64) run
+                    assertStream StandardOutput "" run
+                    assertContains StandardError ["verify", usageText] run
                 ]
             ]
 
