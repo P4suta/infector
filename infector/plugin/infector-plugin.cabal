@@ -31,7 +31,10 @@ test-suite infector-plugin-test
   type: exitcode-stdio-1.0
   hs-source-dirs: test
   main-is: Main.hs
-  other-modules: DigestTests
+  other-modules:
+    DigestTests
+    MutantIdentityTests
+
   build-depends:
     bytestring ^>=0.12.2,
     infector-plugin:protocol,

@@ -2,7 +2,8 @@
 module Main (main) where
 
 import DigestTests (digestTests)
+import MutantIdentityTests (mutantIdentityTests)
 import Test.Tasty (defaultMain, testGroup)
 
 main :: IO ()
-main = defaultMain (testGroup "infector-plugin" [digestTests])
+main = defaultMain (testGroup "infector-plugin" [digestTests, mutantIdentityTests])
