@@ -15,6 +15,7 @@ module Infector.Protocol.Manifest (
     mutantRecordId,
     MutantOrder,
     mutantOrder,
+    mutantKeyMembers,
     RejectedCandidate (..),
     RejectionReason (..),
     renderRejectionReason,
@@ -239,16 +240,24 @@ outcomeJson path outcome = case outcome of
 
 mutantJson :: SourcePath -> MutantRecord -> Json
 mutantJson path mutant =
-    JsonObject
-        [ ("id", JsonString (renderMutantId (mutantRecordId path mutant)))
-        , ("operator", JsonString (renderOperatorId (mutantOperator mutant)))
-        , ("variant", JsonString (mutantVariant mutant))
-        , ("span", spanJson (mutantSpan mutant))
-        , ("original", JsonString (mutantOriginal mutant))
-        , ("replacement", JsonString (mutantReplacement mutant))
-        , ("declaration-path", JsonArray (map JsonString (toList (mutantDeclarationPath mutant))))
-        , ("occurrences", JsonNumber (mutantOccurrences mutant))
-        ]
+    JsonObject $
+        mutantKeyMembers path mutant
+            <> [ ("declaration-path", JsonArray (map JsonString (toList (mutantDeclarationPath mutant))))
+               , ("occurrences", JsonNumber (mutantOccurrences mutant))
+               ]
+
+{- | The members of a mutant's id and key fields, which the manifest and the native report share, for a mutant of the module at this source path.
+They're @id@, @operator@, @variant@, @span@, @original@, and @replacement@, in that order.
+-}
+mutantKeyMembers :: SourcePath -> MutantRecord -> [(Text, Json)]
+mutantKeyMembers path mutant =
+    [ ("id", JsonString (renderMutantId (mutantRecordId path mutant)))
+    , ("operator", JsonString (renderOperatorId (mutantOperator mutant)))
+    , ("variant", JsonString (mutantVariant mutant))
+    , ("span", spanJson (mutantSpan mutant))
+    , ("original", JsonString (mutantOriginal mutant))
+    , ("replacement", JsonString (mutantReplacement mutant))
+    ]
 
 -- | The id of a mutant of the module at this source path, derived from the path and the record's span, operator, variant, original text, and replacement text.
 mutantRecordId :: SourcePath -> MutantRecord -> MutantId
