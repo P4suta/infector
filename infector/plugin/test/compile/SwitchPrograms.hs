@@ -27,6 +27,8 @@ module SwitchPrograms (
     prefixPlus,
     qualifiedPlus,
     rightSectionPlus,
+    beyondFilePlus,
+    shiftedPlus,
     ownPlus,
     outsidePlus,
     namedOccurrences,
@@ -112,7 +114,7 @@ rejections :: Program
 rejections =
     Program
         { programDirectory = "fixtures/switch/rejections"
-        , programModules = ["Main.hs", "OtherFile.hs", "RightSection.hs", "TextMismatch.hs"]
+        , programModules = ["Main.hs", "OtherFile.hs", "RightSection.hs", "SameFile.hs", "TextMismatch.hs"]
         , programBaseline =
             [ "prefix use: 5"
             , "qualified use: 5"
@@ -121,6 +123,9 @@ rejections =
             , "left section: [11,12]"
             , "before pragma: 8"
             , "after pragma: 9"
+            , "before own pragmas: 8"
+            , "beyond file: 9"
+            , "shifted text: 10"
             ]
         }
 
@@ -237,6 +242,12 @@ rejectionSites =
     [ Site "the plain plus sign" PlusToMinus (operatorAt "TextMismatch.hs" PlusToMinus 13 18) ("plainUse" :| []) [(2, "plain use: 1")]
     , Site "the plus sign of the left section" PlusToMinus (operatorAt "RightSection.hs" PlusToMinus 7 23) ("leftSection" :| []) [(4, "left section: [9,8]")]
     , Site "the plus sign before the LINE pragma" PlusToMinus (operatorAt "OtherFile.hs" PlusToMinus 4 20) ("beforePragma" :| []) [(5, "before pragma: 6")]
+    , Site
+        "the plus sign before the LINE pragmas that name the module's own file"
+        PlusToMinus
+        (operatorAt "SameFile.hs" PlusToMinus 4 24)
+        ("beforeOwnPragmas" :| [])
+        [(7, "before own pragmas: 6")]
     ]
 
 {- | The accepted site of 'notCandidates', the plus sign beside the negation.
@@ -275,6 +286,18 @@ qualifiedPlus = Occurrence "TextMismatch.hs" 10 22 25 "P.+"
 rightSectionPlus :: Occurrence
 rightSectionPlus = operatorAt "RightSection.hs" PlusToMinus 4 21
 
+{- | The plus sign in 'rejections' after a line pragma that names the module's own file by another spelling and a line beyond its end.
+GHC reports it at line 200, which the file doesn't have, so its span covers no text.
+-}
+beyondFilePlus :: Occurrence
+beyondFilePlus = Occurrence "SameFile.hs" 200 18 19 ""
+
+{- | The plus sign in 'rejections' after a line pragma that names the module's own file by another spelling and its first line.
+GHC reports it at line 1 and column 19 of the file, where the letter @e@ stands.
+-}
+shiftedPlus :: Occurrence
+shiftedPlus = Occurrence "SameFile.hs" 1 19 20 "e"
+
 -- | The use of the module's own operator named @+@ in 'notCandidates'.
 ownPlus :: Occurrence
 ownPlus = operatorAt "OwnPlus.hs" PlusToMinus 9 16
@@ -288,7 +311,7 @@ namedOccurrences :: [(Program, [Occurrence])]
 namedOccurrences =
     [ (forms, map siteOccurrence formSites)
     , (activation, map siteOccurrence activationSites)
-    , (rejections, map siteOccurrence rejectionSites <> [prefixPlus, qualifiedPlus, rightSectionPlus])
+    , (rejections, map siteOccurrence rejectionSites <> [prefixPlus, qualifiedPlus, rightSectionPlus, shiftedPlus])
     , (notCandidates, map siteOccurrence nonCandidateSites <> [ownPlus, outsidePlus])
     , (uncovered, siteOccurrence uncoveredSite : map snd uncoveredPluses)
     , (absorbed, [siteOccurrence absorbedSite])

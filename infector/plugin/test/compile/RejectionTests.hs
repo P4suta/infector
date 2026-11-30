@@ -62,7 +62,7 @@ A run with an accepted site's id changes that site's line alone, so each rejecte
 behaviourTest :: Harness -> TestTree
 behaviourTest harness =
     testCase "never switches a rejected candidate, while each accepted site switches when active" . withWorkspace $ \workspace -> do
-        _ <- buildInstrumented harness workspace O0 rejections ["OtherFile.hs", "RightSection.hs", "TextMismatch.hs"]
+        _ <- buildInstrumented harness workspace O0 rejections ["OtherFile.hs", "RightSection.hs", "SameFile.hs", "TextMismatch.hs"]
         plain <- runProgram workspace []
         plain @?= printing (programBaseline rejections)
         rightSection <- mutantIdFor PlusToMinus rightSectionPlus
