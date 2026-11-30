@@ -967,6 +967,8 @@ The gates already cover the sources of the product packages.
 `mise run check` already runs the fast suite `infector-plugin-test`, which tests the implemented `protocol` library.
 The `test` task, and with it `mise run check`, also runs the compile suite `infector-plugin-compile-test` with the harness that the next paragraph describes.
 Its harness tests compile, link, and run a fixture without the plugin, capture a type error with its code and location, and show how a fatal plugin error surfaces.
+In those tests, a `ProgramError` that a plugin throws in `typeCheckResultAction` made GHC log an error without a location, and `load` returned `Failed`.
+A `CmdLineError` that a plugin throws in `driverPlugin` escaped `load`, and the harness reports it as a failed compilation whose last message is an error without a location.
 Its plugin tests cover the manifest of a mutable module at `-O0` and `-O1`, module identity by real path, the atomic write of a manifest, and the fatal failures.
 They also cover the recompilation fingerprint and the plugin identity, and they fail until the plugin implements that behavior.
 Later work adds the product's other unit tests, property tests, and contract tests to the same command.
@@ -1066,9 +1068,6 @@ A campaign uses only plugins that cabal built, where experiment 7 measured the w
 
 No experiment checked the interface path under cabal's default build directory `dist-newstyle`.
 The design doesn't depend on its spelling, because the manifest lands beside the interface file either way and the CLI walks each unit's `dist-dir`.
-
-No experiment raised a fatal plugin error inside the in-process harness, so whether `load` returns `Failed` or throws there remains open.
-If the harness can't observe the error, the suite's fallback compiles with the real `ghc`, where experiment 10 observed it.
 
 A change to the session file's content alone would never reach GHC while the flags stay identical.
 That statement comes from cabal's measured behavior, and no experiment tested it directly.
