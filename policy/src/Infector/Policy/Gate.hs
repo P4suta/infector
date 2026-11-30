@@ -22,7 +22,8 @@ module Infector.Policy.Gate (
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty)
 import Data.Text (Text)
-import System.Exit (ExitCode)
+import Data.Text qualified as Text
+import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 
 -- | The stable name of a gate, which also names its fixture directory.
 type GateName :: Type
@@ -126,4 +127,12 @@ plan _ _ _ = Left EmptyCoverage
 
 -- | Interprets a finished invocation.
 judge :: Outcome -> Verdict
-judge _ = Rejected (Findings (Diagnostic "infector-policy: judge is a stub"))
+judge (Unavailable executable) = Rejected (MissingTool executable)
+judge (Completed ExitSuccess _) = Accepted
+judge (Completed (ExitFailure _) output) = Rejected (Findings (Diagnostic (report output)))
+
+-- | Joins both streams so that the last line of standard output stays a line of its own.
+report :: Output -> Text
+report (Output output errors)
+    | Text.null output || "\n" `Text.isSuffixOf` output = output <> errors
+    | otherwise = output <> "\n" <> errors
