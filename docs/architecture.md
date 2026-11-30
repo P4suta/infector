@@ -251,12 +251,16 @@ The traversal has no wildcard case, and it skips any constructor it doesn't reco
 The plugin's first rewriting work embeds one operator, `arithmetic-operator`, with the variants `plus-to-minus` and `minus-to-plus`.
 A candidate is an occurrence of `+` or `-` whose resolved name is the class method of `Num` from `GHC.Internal.Num`, so an operator that a module defines with the same spelling is never one.
 Unary negation `-x` holds no occurrence of `-`, as the section on typechecked shapes shows.
-The traversal reaches the right-hand sides and guards of top-level function and variable bindings with a user-written name, and the `where` and `let` bindings inside them.
+The traversal reaches the right-hand sides and boolean guards of top-level function and variable bindings with a user-written name, and the `where` and `let` bindings inside them.
+A local function binding that GHC doesn't generalise arrives without an abstraction, and the traversal enters it too.
+Under `MonoLocalBinds`, a local function that uses a variable of its enclosing function is such a binding.
 Inside an expression, it descends into function applications, infix applications, parentheses, `if` expressions, the scrutinee and the alternatives of `case` expressions, `let` expressions, lambda bodies, and both kinds of section.
 GHC 9.14 keeps `\case` in the constructor of a plain lambda, so the traversal treats its alternatives like those of other lambdas.
+Under `LexicalNegation`, `(- 1)` is a right section of `-`, and the plugin switches its operator, because the patched `(+ 1)` is a section too.
 It skips every other form without descending into it.
 Instance and class declarations, pattern bindings, and the other expression forms thus stay uninstrumented until later work widens the traversal.
-Lists and the statements of `do` blocks are such forms.
+Lists, the statements of `do` blocks, pattern guards, and `let` guards are such forms.
+The traversal also skips a function binding whose name GHC derived, such as the builder of a pattern synonym, whose `where` clause the user wrote.
 An occurrence in a skipped form appears nowhere in the manifest, neither as a mutant nor as a rejected candidate nor in a skipped region.
 
 The plugin reads the module's source file again as the section on source positions describes.
