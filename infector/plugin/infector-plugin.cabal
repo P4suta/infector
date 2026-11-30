@@ -34,13 +34,16 @@ test-suite infector-plugin-test
   hs-source-dirs: test
   main-is: Main.hs
   other-modules:
+    ContractFiles
     DigestTests
     Generators
     GoldenKeys
     MutantIdentityTests
+    SessionTests
 
   build-depends:
     bytestring ^>=0.12.2,
+    containers ^>=0.8,
     hedgehog ^>=1.7,
     infector-plugin:protocol,
     tasty ^>=1.5.5,
