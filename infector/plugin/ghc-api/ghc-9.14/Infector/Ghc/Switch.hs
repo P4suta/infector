@@ -9,13 +9,15 @@ module Infector.Ghc.Switch (
 
 import Control.Exception (evaluate)
 import Control.Monad.IO.Class (liftIO)
+import Data.Kind qualified as Kind
 import Data.Text qualified as Text
 import GHC.Builtin.Names (ioTyConName)
 import GHC.Builtin.Types (boolTy, falseDataConId, justDataCon, manyDataConTy, maybeTyCon, nothingDataCon, stringTy)
 import GHC.Core (Alt (Alt), AltCon (DataAlt), CoreExpr, Expr (Type, Var))
 import GHC.Core.Make (mkCoreApps, mkCoreLams, mkStringExpr, mkWildCase)
 import GHC.Core.Seq (seqExpr)
-import GHC.Core.Type (mkTyConApp, mkVisFunTyMany, unrestricted)
+import GHC.Core.TyCon (TyCon)
+import GHC.Core.Type (Type, mkTyConApp, mkVisFunTyMany, unrestricted)
 import GHC.Data.Bag (unitBag)
 import GHC.Data.FastString (fsLit)
 import GHC.Hs (GhcTc, HsBindLR (VarBind), HsExpr (HsIf, HsPar, HsVar, XExpr), LHsBind, LHsExpr, XXExprGhcTc (WrapExpr))
@@ -62,15 +64,45 @@ It evaluates the Core of every binding before it returns the bindings.
 -}
 guardBindings :: Module -> [(MutantId, Id)] -> TcM [LHsBind GhcTc]
 guardBindings owner guards = do
+    internals <- lookupInternals
+    probeName <- newGlobalBinder owner (mkVarOcc "$infector_probe") generatedSrcSpan
+    let probe = mkLocalId probeName manyDataConTy (mkVisFunTyMany stringTy (mkTyConApp (internalIO internals) [boolTy]))
+    probeBody <- probeExpression internals
+    guardBodies <- traverse (\(identity, guard) -> (,) guard <$> guardBody internals probe identity) guards
+    traverse (uncurry embedded) ((probe, probeBody) : guardBodies)
+
+-- | The entities of @ghc-internal@ that the probe and the guards use.
+type Internals :: Kind.Type
+data Internals = Internals
+    { internalLookupEnv :: Id
+    , internalUnsafePerformIO :: Id
+    , internalBindIO :: Id
+    , internalReturnIO :: Id
+    , internalEqString :: Id
+    , internalIO :: TyCon
+    }
+
+lookupInternals :: TcM Internals
+lookupInternals = do
     lookupEnv <- internal "GHC.Internal.System.Environment" "lookupEnv"
     unsafePerformIO <- internal "GHC.Internal.IO.Unsafe" "unsafePerformIO"
     bindIO <- internal "GHC.Internal.Base" "bindIO"
     returnIO <- internal "GHC.Internal.Base" "returnIO"
     eqString <- internal "GHC.Internal.Base" "eqString"
     io <- tcLookupTyCon ioTyConName
-    probeName <- newGlobalBinder owner (mkVarOcc "$infector_probe") generatedSrcSpan
-    let probe = mkLocalId probeName manyDataConTy (mkVisFunTyMany stringTy (mkTyConApp io [boolTy]))
-        maybeString = mkTyConApp maybeTyCon [stringTy]
+    pure
+        Internals
+            { internalLookupEnv = lookupEnv
+            , internalUnsafePerformIO = unsafePerformIO
+            , internalBindIO = bindIO
+            , internalReturnIO = returnIO
+            , internalEqString = eqString
+            , internalIO = io
+            }
+
+-- | The probe of type @String -> IO Bool@, which gives @True@ for an id exactly when @INFECTOR_ACTIVE@ holds that id.
+probeExpression :: Internals -> TcM CoreExpr
+probeExpression internals = do
     mutant <- newSysLocalId (fsLit "mutant") manyDataConTy stringTy
     active <- newSysLocalId (fsLit "active") manyDataConTy maybeString
     value <- newSysLocalId (fsLit "value") manyDataConTy stringTy
@@ -80,16 +112,18 @@ guardBindings owner guards = do
                 (Var active)
                 (unrestricted maybeString)
                 boolTy
-                [Alt (DataAlt nothingDataCon) [] (Var falseDataConId), Alt (DataAlt justDataCon) [value] (mkCoreApps (Var eqString) [Var value, Var mutant])]
-        probeBody = mkCoreLams [mutant] (mkCoreApps (Var bindIO) [Type maybeString, Type boolTy, mkCoreApps (Var lookupEnv) [variable], mkCoreLams [active] (mkCoreApps (Var returnIO) [Type boolTy, matched])])
-    guardBodies <- traverse (\(identity, guard) -> (,) guard <$> guardBody unsafePerformIO probe identity) guards
-    traverse (uncurry embedded) ((probe, probeBody) : guardBodies)
+                [Alt (DataAlt nothingDataCon) [] (Var falseDataConId), Alt (DataAlt justDataCon) [value] (mkCoreApps (Var (internalEqString internals)) [Var value, Var mutant])]
+    pure (mkCoreLams [mutant] (mkCoreApps (Var (internalBindIO internals)) [Type maybeString, Type boolTy, mkCoreApps (Var (internalLookupEnv internals)) [variable], mkCoreLams [active] (mkCoreApps (Var (internalReturnIO internals)) [Type boolTy, matched])]))
+
+-- | What @lookupEnv@ gives for an environment variable: its value, or nothing when the variable is absent.
+maybeString :: Type
+maybeString = mkTyConApp maybeTyCon [stringTy]
 
 -- | @unsafePerformIO (probe "<id>")@ for the mutant's id.
-guardBody :: Id -> Id -> MutantId -> TcM CoreExpr
-guardBody unsafePerformIO probe mutant = do
+guardBody :: Internals -> Id -> MutantId -> TcM CoreExpr
+guardBody internals probe mutant = do
     identity <- mkStringExpr (Text.unpack (renderMutantId mutant))
-    pure (mkCoreApps (Var unsafePerformIO) [Type boolTy, mkCoreApps (Var probe) [identity]])
+    pure (mkCoreApps (Var (internalUnsafePerformIO internals)) [Type boolTy, mkCoreApps (Var probe) [identity]])
 
 {- | A top-level binding of the binder to the Core expression, embedded in the typechecked syntax tree as the right-hand side of an evidence binding.
 It evaluates the expression before it returns the binding.
