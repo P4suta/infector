@@ -10,6 +10,7 @@ module Infector.Policy.CommitMessage (
 ) where
 
 import Data.ByteString (ByteString)
+import Data.Char (isAsciiLower, isDigit)
 import Data.Foldable (toList)
 import Data.Kind (Type)
 import Data.List.NonEmpty (nonEmpty)
@@ -91,13 +92,25 @@ subjectDefects subject
     | otherwise =
         [SubjectTooLong (Text.length subject) | Text.length subject > maximumSubjectLength]
             <> [UnknownType commitType | commitType `notElem` commitTypes]
+            <> [InvalidScope qualifier | not (validQualifier qualifier)]
   where
     -- The text before the first colon, or the whole subject without one.
     subjectHead :: Text
     subjectHead = Text.takeWhile (/= ':') subject
 
     commitType :: Text
-    commitType = Text.takeWhile (`notElem` ['(', '!']) subjectHead
+    qualifier :: Text
+    (commitType, qualifier) = Text.break (`elem` ['(', '!']) subjectHead
+
+-- | Whether the text between the type and the colon is an optional scope in parentheses followed by an optional @!@.
+validQualifier :: Text -> Bool
+validQualifier qualifier = case Text.stripPrefix "(" qualifier of
+    Nothing -> qualifier `elem` ["", "!"]
+    Just afterOpening -> case Text.span isScopeCharacter afterOpening of
+        (scope, afterScope) -> not (Text.null scope) && afterScope `elem` [")", ")!"]
+  where
+    isScopeCharacter :: Char -> Bool
+    isScopeCharacter character = isAsciiLower character || isDigit character || character == '-'
 
 -- | The most Unicode code points that a subject may have.
 maximumSubjectLength :: Int
