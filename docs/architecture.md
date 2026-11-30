@@ -52,8 +52,8 @@ Provisioning then makes sure that a build of the plugin exists for the user's co
 
 The build stage runs one `cabal test` invocation with compiler flags that load the plugin and with infector itself as the test wrapper.
 GHC compiles every local module with the plugin, and the plugin writes one manifest per instrumented module next to its interface file.
-Cabal then invokes the wrapper once per suite, and the wrapper hands the suite's working directory, arguments, and environment to the CLI without running it.
-The CLI keeps only the environment variables that cabal added or changed.
+Cabal then invokes the wrapper once per suite, and the wrapper records the suite's working directory and arguments without running it.
+Of the environment, the wrapper records only the variables that cabal added or changed.
 The CLI reads Cabal's `plan.json`, collects the manifests, and checks that every mutable file of a built component has one.
 The record [embed every mutant in one build](adr/embed-every-mutant-in-one-build.md) explains why one build carries every mutant.
 
@@ -467,9 +467,15 @@ The Custom package relinked its shared library on every `cabal test`.
 
 Cabal runs each suite through the wrapper and passes it the suite executable and its arguments.
 When `INFECTOR_CAPTURE_DIR` names a directory, infector checks it before parsing any argument.
-It then hands the working directory, the arguments, and its environment to the CLI through a raw capture in that directory and exits with status 0 without running the suite.
-That environment holds the user's entire environment, secrets included, so the capture never persists it.
-The CLI keeps only the variables that cabal added or changed relative to the environment that the CLI gave cabal, and it removes the raw capture.
+The wrapper's environment holds the user's entire environment, secrets included, so the inherited environment never touches the disk.
+
+Before starting cabal, the CLI puts a fresh random salt into the environment of the cabal process.
+Beside the salt it puts the list of salted fingerprints of its own environment entries, one fingerprint for each `NAME=VALUE` entry.
+The wrapper fingerprints each of its own entries with the same salt and keeps only the entries whose fingerprint isn't in that list.
+Apart from the variables that infector itself added for the capture, those entries are exactly the variables that cabal added or changed.
+The wrapper writes them, the working directory, and the argument vector to a file in `INFECTOR_CAPTURE_DIR` and exits with status 0 without running the suite.
+It writes nothing else, so no raw capture exists to delete.
+
 Those variables are the `<pkg>_datadir` variable of every local package, `HASKELL_DIST_DIR`, `HPCTIXFILE` under coverage, and the directories that cabal added to `PATH`.
 The campaign key covers only that difference.
 infector reads a captured `HPCTIXFILE` only as the sign that the build has coverage turned on.
