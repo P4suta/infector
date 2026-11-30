@@ -41,6 +41,8 @@ Completion also requires that counters recomputed from the results equal the cou
 
 One `infector run` command passes through a fixed sequence of stages, and each stage hands a concrete artifact to the next.
 The command first takes an exclusive lock on its build directory, by default `dist-infector` in the project root, and holds it until it exits.
+Cabal doesn't lock a build directory itself, so infector can't treat that lock as optional.
+In experiment 4, two concurrent cabal invocations on one build directory raced, one of them failed in `ghc-pkg`, and the race reset cabal's record of a unit.
 It creates that directory with a `.gitignore` file containing `*`, and it writes nothing in the project outside that directory.
 
 Discovery parses every local package's `.cabal` file and computes the set of mutable source files.
