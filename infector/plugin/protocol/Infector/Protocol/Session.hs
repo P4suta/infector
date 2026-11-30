@@ -42,7 +42,7 @@ import Data.Set (Set)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8', encodeUtf8)
-import Infector.Protocol.Digest (Digest, DigestRejection (WrongDigestLength), digestOf, renderDigest)
+import Infector.Protocol.Digest (Digest, DigestRejection, digestOf, parseDigest, renderDigest)
 import Infector.Protocol.Path (AbsolutePath, SourcePath, parseAbsolutePath, relativeSourcePath, renderAbsolutePath)
 
 -- | What a session file says: the canonical project root, and the canonical path of each mutable source file with its source path from that root.
@@ -169,7 +169,7 @@ renderSessionDigest (SessionDigest digest) = renderDigest digest
 It refuses every other text with the rejection that @parseDigest@ gives for that text.
 -}
 parseSessionDigest :: Text -> Either DigestRejection SessionDigest
-parseSessionDigest _ = Left (WrongDigestLength (-1))
+parseSessionDigest text = SessionDigest <$> parseDigest text
 
 -- | The name of the file that holds the session with this digest, @session-<digest>.txt@.
 sessionFileName :: SessionDigest -> FilePath
