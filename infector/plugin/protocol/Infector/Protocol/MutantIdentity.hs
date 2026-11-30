@@ -32,6 +32,7 @@ module Infector.Protocol.MutantIdentity (
 import Data.ByteString (ByteString)
 import Data.Kind (Type)
 import Data.Text (Text)
+import Data.Text qualified as Text
 import Infector.Protocol.Digest (Digest, DigestRejection, digestOf, parseDigest)
 
 -- | A source file's path relative to the canonical project root, with @/@ between its directories on every platform.
@@ -51,10 +52,14 @@ data SourcePathRejection
 
 -- | Accepts a nonempty relative path that separates its directories with @/@ alone.
 parseSourcePath :: Text -> Either SourcePathRejection SourcePath
-parseSourcePath _ = Right (SourcePath "")
+parseSourcePath path
+    | Text.null path = Left EmptySourcePath
+    | "/" `Text.isPrefixOf` path = Left AbsoluteSourcePath
+    | Text.elem '\\' path = Left BackslashInSourcePath
+    | otherwise = Right (SourcePath path)
 
 renderSourcePath :: SourcePath -> Text
-renderSourcePath _ = "/"
+renderSourcePath (SourcePath path) = path
 
 -- | A source span with 1-based lines and columns as GHC reports them, whose end column lies one past the last character.
 type SourceSpan :: Type
