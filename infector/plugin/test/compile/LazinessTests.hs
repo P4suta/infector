@@ -43,7 +43,8 @@ witnessFirstTest harness =
         _ <- buildInstrumented harness workspace O0 laziness ["Lazy.hs"]
         directory <- traceDirectory workspace "witness"
         mutant <- siteId ignoringSite
-        (code, _, _) <- runProgram workspace [("INFECTOR_ACTIVE", mutant), ("INFECTOR_TRACE", directory)]
+        (code, _, errors) <- runProgram workspace [("INFECTOR_ACTIVE", mutant), ("INFECTOR_TRACE", directory)]
         assertBool ("expected the mutant to fail the run, but it exited with " <> show code) (code /= ExitSuccess)
+        assertBool ("expected standard error to name undefined, but it holds: " <> errors) ("undefined" `isInfixOf` errors)
         files <- listing directory
         files @?= emptyFiles [mutant]
