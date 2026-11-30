@@ -24,13 +24,27 @@ import Data.ByteString qualified as ByteString
 import Data.ByteString.Builder (Builder)
 import Data.ByteString.Builder qualified as Builder
 import Data.Char (ord)
+import Data.Foldable (toList)
 import Data.Kind (Type)
-import Data.List (intersperse)
+import Data.List (intersperse, sortOn)
 import Data.List.NonEmpty (NonEmpty)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Infector.Protocol.Digest (Digest, renderDigest)
-import Infector.Protocol.MutantIdentity (OperatorId, SourcePath, SourceSpan, renderSourcePath)
+import Infector.Protocol.MutantIdentity (
+    MutantKey (MutantKey, keyOperator, keyOriginal, keyPath, keyReplacement, keySpan, keyVariant),
+    OperatorId,
+    SourcePath,
+    SourceSpan,
+    mutantIdOf,
+    renderMutantId,
+    renderOperatorId,
+    renderSourcePath,
+    spanEndColumn,
+    spanEndLine,
+    spanStartColumn,
+    spanStartLine,
+ )
 import Infector.Protocol.Session (SessionDigest, renderSessionDigest)
 
 {- | One mutable module's manifest, encoded as an object with the keys @schema@, @plugin@, @session@, @unit@, @module@, @source@, and @status@, followed by the keys of its outcome.
@@ -215,7 +229,7 @@ manifestJson manifest =
         , ("module", JsonString (manifestModule manifest))
         , ("source", JsonObject [("path", JsonString (renderSourcePath (sourceFilePath source))), ("hash", JsonString (renderDigest (sourceFileHash source)))])
         ]
-            <> outcomeJson (manifestOutcome manifest)
+            <> outcomeJson (sourceFilePath source) (manifestOutcome manifest)
   where
     plugin :: PluginIdentity
     plugin = manifestPlugin manifest
@@ -223,15 +237,63 @@ manifestJson manifest =
     source :: SourceFile
     source = manifestSource manifest
 
-outcomeJson :: ModuleOutcome -> [(Text, Json)]
-outcomeJson outcome = case outcome of
-    Instrumented _ ->
+outcomeJson :: SourcePath -> ModuleOutcome -> [(Text, Json)]
+outcomeJson path outcome = case outcome of
+    Instrumented instrumentation ->
         [ ("status", JsonString "instrumented")
-        , ("mutants", JsonArray [])
+        , ("mutants", JsonArray (map (mutantJson path) (sortOn mutantOrder (instrumentationMutants instrumentation))))
         , ("rejected", JsonArray [])
         , ("skipped-regions", JsonArray [])
         ]
     InternalError detail -> [("status", JsonString "internal-error"), ("detail", JsonString detail)]
+
+mutantJson :: SourcePath -> MutantRecord -> Json
+mutantJson path mutant =
+    JsonObject
+        [ ("id", JsonString (renderMutantId (mutantIdOf key)))
+        , ("operator", JsonString (renderOperatorId (mutantOperator mutant)))
+        , ("variant", JsonString (mutantVariant mutant))
+        , ("span", spanJson (mutantSpan mutant))
+        , ("original", JsonString (mutantOriginal mutant))
+        , ("replacement", JsonString (mutantReplacement mutant))
+        , ("declaration-path", JsonArray (map JsonString (toList (mutantDeclarationPath mutant))))
+        , ("occurrences", JsonNumber (mutantOccurrences mutant))
+        ]
+  where
+    key :: MutantKey
+    key =
+        MutantKey
+            { keyPath = path
+            , keySpan = mutantSpan mutant
+            , keyOperator = mutantOperator mutant
+            , keyVariant = mutantVariant mutant
+            , keyOriginal = mutantOriginal mutant
+            , keyReplacement = mutantReplacement mutant
+            }
+
+mutantOrder :: MutantRecord -> (Int, Int, Text, Text, Int, Int, Text, Text)
+mutantOrder mutant =
+    ( spanStartLine site
+    , spanStartColumn site
+    , renderOperatorId (mutantOperator mutant)
+    , mutantVariant mutant
+    , spanEndLine site
+    , spanEndColumn site
+    , mutantOriginal mutant
+    , mutantReplacement mutant
+    )
+  where
+    site :: SourceSpan
+    site = mutantSpan mutant
+
+spanJson :: SourceSpan -> Json
+spanJson site =
+    JsonObject
+        [ ("start-line", JsonNumber (spanStartLine site))
+        , ("start-column", JsonNumber (spanStartColumn site))
+        , ("end-line", JsonNumber (spanEndLine site))
+        , ("end-column", JsonNumber (spanEndColumn site))
+        ]
 
 renderJson :: Json -> ByteString
 renderJson json = ByteString.toStrict (Builder.toLazyByteString (jsonAt 0 json <> "\n"))
