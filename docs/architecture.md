@@ -1001,16 +1001,34 @@ That executable must fail with the killed mutant's id in `INFECTOR_ACTIVE` and p
 ### Planned product verification
 
 The rest of this section describes the verification of the plugin and of the `infector` executable.
-The `protocol` library and the plugin's plumbing hold working code, the plugin rewrites nothing yet, and the executable still holds only a stub.
+The `protocol` library and the plugin's plumbing hold working code except for the column mapping, the plugin rewrites nothing yet, and the executable still holds only a stub.
 The gates already cover the sources of the product packages.
-`mise run check` already runs the fast suite `infector-plugin-test`, which tests the implemented `protocol` library.
+`mise run check` already runs the fast suite `infector-plugin-test`, which tests the `protocol` library.
+The tests of the column mapping in that suite fail until the mapping exists.
+They check the positions that GHC reported for experiment 8's files, spans at the edges of lines and files, and positions that don't exist.
+Two properties compare the mapping with a model of GHC's position rule that the tests hold.
 The `test` task, and with it `mise run check`, also runs the compile suite `infector-plugin-compile-test` with the harness that the next paragraph describes.
 Its harness tests compile, link, and run a fixture without the plugin, capture a type error with its code and location, and show how a fatal plugin error surfaces.
 In those tests, a `ProgramError` that a plugin throws in `typeCheckResultAction` made GHC log an error without a location, and `load` returned `Failed`.
 A `CmdLineError` that a plugin throws in `driverPlugin` escaped `load`, and the harness reports it as a failed compilation whose last message is an error without a location.
+Further harness tests register a helper plugin before the plugin, copy a fixture into a session's workspace, and change a source file after GHC hashed it.
+Another links an executable with the plugin and runs it with exactly the environment that the test gives it.
 Its plugin tests cover the manifest of a mutable module at `-O0` and `-O1`, module identity by real path, the atomic write of a manifest, and the fatal failures.
 They also cover the recompilation fingerprint and the plugin identity.
 Later work adds the product's other unit tests, property tests, and contract tests to the same command.
+
+The switch tests of the compile suite fail until the plugin switches the arithmetic operator.
+Their fixture programs live under `infector/plugin/fixtures/switch`, and each prints one line per site, so a test compares whole outputs.
+Baseline tests build each program without the plugin and check its printed lines and the text at each span that a test names, so they pass already.
+The traversal tests expect one mutant per traversal form in exact manifest bytes, with its declaration path, and an activation that changes that form's line alone.
+The activation tests run every site at `-O0` and `-O1`.
+The sites include a function that another module inlines at `-O1`, a function with a `Num` constraint used at `Int` and at `Double`, both variants, and two sites in one function.
+An unknown id and an empty `INFECTOR_ACTIVE` change nothing.
+Without variables, the instrumented executable prints what the executable built without the plugin prints at both levels.
+The rejection tests expect the exact entries of `span-text-mismatch`, `section-minus-ambiguity`, and `other-file` beside an accepted site of the same module, and a rejected site never switches.
+Unary negation, a module's own operator named `+`, and a module outside the mutable set yield no candidate.
+A helper plugin removes or changes a copy of a fixture's source file after GHC hashed it, and the module then compiles unchanged with an `internal-error` manifest.
+Every test that expects nothing to change also expects a change in the same session, so a plugin that switches nothing fails it.
 Further end-to-end tests are to copy other unmodified fixture Cabal projects to temporary directories and run the real pipeline with the real `cabal` and GHC.
 
 The compile suite runs GHC in-process through the `ghc` library and registers `Infector.Plugin.plugin` as a static plugin.
@@ -1048,8 +1066,10 @@ Runtime linker errors bypassed the log hook and went to the process's standard e
 If the in-process harness proves unworkable, the fallback compiles fixtures with the real `ghc` and the workspace's plugin package database, as experiment 2 did.
 
 The first plugin tests check that a mutant id depends deterministically on every input and that one path compiled in two units yields one id.
-Later tests cover a module without candidates, the single switch in `1 + 2`, neutrality, activation, fidelity, and optimization levels.
-They continue with inlining across modules, preserved laziness, polymorphic functions with dictionaries, and rejection of out-of-scope or shadowed spellings.
+The manifest tests cover a module without candidates.
+The switch tests cover a switch in a top-level constant, neutrality, activation, and optimization levels.
+They also cover inlining across modules and polymorphic functions with dictionaries.
+Later tests add fidelity, preserved laziness, and rejection of out-of-scope or shadowed spellings.
 The inlining tests compile at `-O1` or higher, because at `-O0` the interface carries no unfolding.
 A coverage test expects the mix entries and the `hpc report` output of an instrumented build to equal those of the plain build.
 Exclusion fixtures cover Template Haskell, `deriving`, record selectors, linear types, and a `-Wall -Werror` file pragma.
