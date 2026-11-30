@@ -12,6 +12,7 @@ import HarnessTests (harnessTests)
 import ManifestTests (manifestTests)
 import ModuleIdentityTests (moduleIdentityTests)
 import NeutralityTests (neutralityTests)
+import NonCandidateTests (nonCandidateTests)
 import PluginIdentityTests (pluginIdentityTests)
 import RecompilationTests (recompilationTests)
 import RejectionTests (rejectionTests)
@@ -35,4 +36,5 @@ main = do
             , activationTests harness
             , neutralityTests harness
             , rejectionTests harness
+            , nonCandidateTests harness
             ]

@@ -118,6 +118,7 @@ test-suite infector-plugin-compile-test
     ManifestTests
     ModuleIdentityTests
     NeutralityTests
+    NonCandidateTests
     Outcomes
     PluginIdentityTests
     PluginSessions
