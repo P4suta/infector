@@ -86,7 +86,13 @@ scissorsLine = "# ------------------------ >8 ------------------------"
 
 -- | The defects of the subject alone.
 subjectDefects :: Text -> [CommitMessageDefect]
-subjectDefects subject = [EmptySubject | Text.null subject]
+subjectDefects subject
+    | Text.null subject = [EmptySubject]
+    | otherwise = [SubjectTooLong (Text.length subject) | Text.length subject > maximumSubjectLength]
+
+-- | The most Unicode code points that a subject may have.
+maximumSubjectLength :: Int
+maximumSubjectLength = 72
 
 -- | One line that explains a defect, with the number of code points of a long subject and the text of an unknown type or an invalid scope.
 describeCommitMessageDefect :: CommitMessageDefect -> Text
