@@ -7,6 +7,10 @@ import ContractFiles (readContractFile)
 import Data.ByteString (ByteString)
 import Data.Set qualified as Set
 import Data.Text (Text)
+import Data.Text qualified as Text
+import Hedgehog (Gen, Property, PropertyT, evalEither, evalMaybe, forAll, property, (===))
+import Hedgehog.Gen qualified as Gen
+import Hedgehog.Range qualified as Range
 import Infector.Protocol.Session (
     AbsolutePath,
     Session (Session),
@@ -24,6 +28,7 @@ import Infector.Protocol.Session (
     SessionRefusal (UnrepresentablePath),
     decodeSession,
     encodeSession,
+    isMutable,
     parseAbsolutePath,
     renderAbsolutePath,
     renderSessionDigest,
@@ -32,6 +37,7 @@ import Infector.Protocol.Session (
  )
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
+import Test.Tasty.Hedgehog (testProperty)
 
 sessionTests :: TestTree
 sessionTests =
@@ -41,7 +47,46 @@ sessionTests =
         , goldenSessionTests
         , decoderTests
         , encoderTests
+        , propertyTests
         ]
+
+propertyTests :: TestTree
+propertyTests =
+    testGroup
+        "properties"
+        [ testProperty "decodes the encoding of every session without unrepresentable paths as that session" decodesEncoding
+        , testProperty "says that a path is mutable exactly when the list of mutable files holds it" membershipAgrees
+        ]
+
+decodesEncoding :: Property
+decodesEncoding = property $ do
+    rootText <- forAll genAbsolutePath
+    fileTexts <- forAll (Gen.list (Range.linear 0 12) genAbsolutePath)
+    root <- buildAbsolute rootText
+    files <- traverse buildAbsolute fileTexts
+    let session = Session root (Set.fromList files)
+    bytes <- evalEither (encodeSession session)
+    decodeSession bytes === Right session
+
+membershipAgrees :: Property
+membershipAgrees = property $ do
+    rootText <- forAll genAbsolutePath
+    fileTexts <- forAll (Gen.list (Range.linear 0 12) genAbsolutePath)
+    queryText <- forAll (Gen.choice (genAbsolutePath : [Gen.element fileTexts | not (null fileTexts)]))
+    root <- buildAbsolute rootText
+    files <- traverse buildAbsolute fileTexts
+    query <- buildAbsolute queryText
+    isMutable (Session root (Set.fromList files)) query === (query `elem` files)
+
+-- | An absolute path whose segments hold any characters except @/@, a line feed, and a carriage return.
+genAbsolutePath :: Gen Text
+genAbsolutePath = ("/" <>) . Text.intercalate "/" <$> Gen.list (Range.linear 0 4) segment
+  where
+    segment :: Gen Text
+    segment = Gen.text (Range.linear 1 8) (Gen.filter (`notElem` ['/', '\n', '\r']) (Gen.frequency [(8, Gen.alphaNum), (1, Gen.element ['.', '-', ' ', 'É']), (1, Gen.unicode)]))
+
+buildAbsolute :: Text -> PropertyT IO AbsolutePath
+buildAbsolute = evalMaybe . parseAbsolutePath
 
 decoderTests :: TestTree
 decoderTests =
