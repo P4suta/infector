@@ -1,0 +1,6 @@
+name = "infector"
+summary = "Mutation testing for Haskell projects that builds once and changes no project or test file"
+install = "# No release exists yet, and the command-line interface doesn't exist yet."
+usage = "# The command-line interface doesn't exist yet, and no release exists yet."
+copyright = "Yasunobu"
+license = "MIT OR Apache-2.0"
