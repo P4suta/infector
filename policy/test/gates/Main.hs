@@ -33,6 +33,7 @@ import Infector.Policy.Gate (
  )
 import Infector.Policy.Gates (corePurity, formatCabal, formatHaskell, lint, warnings, workflowSecurity, workflowSyntax)
 import Infector.Policy.Run (runGate)
+import ReportTests (reportTests)
 import StagedPlanTests (stagedPlanTests)
 import System.Directory (createDirectory)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
@@ -55,6 +56,7 @@ main =
             , fileGateTests workflowSecurity workflowSecurityCases
             , commandTests
             , stagedPlanTests
+            , reportTests
             ]
 
 judgeTests :: TestTree

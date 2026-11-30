@@ -53,6 +53,7 @@ test-suite gates
   main-is: Main.hs
   other-modules:
     CommandTests
+    ReportTests
     StagedPlanTests
 
 test-suite gates-e2e
