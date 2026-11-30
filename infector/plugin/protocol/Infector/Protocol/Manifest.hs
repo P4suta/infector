@@ -12,6 +12,7 @@ module Infector.Protocol.Manifest (
     ModuleOutcome (..),
     Instrumentation (..),
     MutantRecord (..),
+    mutantRecordId,
     RejectedCandidate (..),
     RejectionReason (..),
     renderRejectionReason,
@@ -32,6 +33,7 @@ import Data.Text (Text)
 import Infector.Protocol.Digest (Digest, renderDigest)
 import Infector.Protocol.Json (Json (JsonArray, JsonNumber, JsonObject, JsonString), renderJson)
 import Infector.Protocol.MutantIdentity (
+    MutantId,
     MutantKey (MutantKey, keyOperator, keyOriginal, keyPath, keyReplacement, keySpan, keyVariant),
     OperatorId,
     SourcePath,
@@ -236,7 +238,7 @@ outcomeJson path outcome = case outcome of
 mutantJson :: SourcePath -> MutantRecord -> Json
 mutantJson path mutant =
     JsonObject
-        [ ("id", JsonString (renderMutantId (mutantIdOf key)))
+        [ ("id", JsonString (renderMutantId (mutantRecordId path mutant)))
         , ("operator", JsonString (renderOperatorId (mutantOperator mutant)))
         , ("variant", JsonString (mutantVariant mutant))
         , ("span", spanJson (mutantSpan mutant))
@@ -245,9 +247,11 @@ mutantJson path mutant =
         , ("declaration-path", JsonArray (map JsonString (toList (mutantDeclarationPath mutant))))
         , ("occurrences", JsonNumber (mutantOccurrences mutant))
         ]
-  where
-    key :: MutantKey
-    key =
+
+-- | The id of a mutant of the module at this source path, derived from the path and the record's span, operator, variant, original text, and replacement text.
+mutantRecordId :: SourcePath -> MutantRecord -> MutantId
+mutantRecordId path mutant =
+    mutantIdOf
         MutantKey
             { keyPath = path
             , keySpan = mutantSpan mutant
