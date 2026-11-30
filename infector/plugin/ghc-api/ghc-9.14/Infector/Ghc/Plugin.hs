@@ -4,33 +4,49 @@ module Infector.Ghc.Plugin (
     mkPlugin,
 ) where
 
-import Control.Exception (bracketOnError, try)
+import Control.Exception (SomeAsyncException, bracketOnError, evaluate, fromException, throwIO, try, tryJust)
 import Control.Monad.IO.Class (liftIO)
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
+import Data.Maybe (fromMaybe, isJust)
 import Data.Text qualified as Text
+import GHC.Data.IOEnv (getEnv, runIOEnv)
 import GHC.Driver.Plugins (CommandLineOption, Plugin (pluginRecompile, typeCheckResultAction), PluginRecompile (MaybeRecompile), defaultPlugin)
+import GHC.Tc.Errors.Types (TcRnMessage)
 import GHC.Tc.Types (TcGblEnv, TcM)
+import GHC.Tc.Utils.Monad (tryTc)
+import GHC.Types.Error (Messages, getErrorMessages)
 import GHC.Unit.Module.Location (ml_hs_file)
 import GHC.Unit.Module.ModSummary (ModSummary (ms_hs_hash, ms_location), msHiFilePath, ms_mod_name, ms_unitid)
 import GHC.Unit.Types (unitIdString)
+import GHC.Utils.Error (pprMsgEnvelopeBagWithLocDefault)
+import GHC.Utils.Outputable (defaultSDocContext, renderWithContext)
 import GHC.Utils.Panic (GhcException (ProgramError), throwGhcExceptionIO)
 import Infector.Ghc.ModuleAction (
+    InspectionFailure (TypecheckerErrors, UnexpectedException, UnreadableSource),
     Instructions,
-    ModuleAction (LeaveUnchanged, WriteManifest),
+    ModuleAction (Inspect, LeaveUnchanged),
     ModuleFacts (ModuleFacts, factModule, factSource, factSourceHash, factUnit),
+    MutableModule (mutableFile, mutableManifest),
     PluginFailure (UnreadableSession, UnwritableManifest),
+    checkedSource,
     instructionsFromFile,
     manifestPath,
     moduleAction,
     recompilationFingerprint,
+    renderInspectionFailure,
     renderPluginFailure,
     sessionFileOption,
  )
 import Infector.Protocol.Digest (fingerprintDigest)
-import Infector.Protocol.Manifest (PluginIdentity, encodeManifest)
-import Infector.Protocol.Session (AbsolutePath, parseAbsolutePath)
+import Infector.Protocol.Manifest (
+    Instrumentation (Instrumentation, instrumentationMutants, instrumentationRejected, instrumentationSkippedRegions),
+    ModuleOutcome (Instrumented, InternalError),
+    PluginIdentity,
+    encodeManifest,
+ )
+import Infector.Protocol.Session (AbsolutePath, parseAbsolutePath, renderAbsolutePath)
 import Language.Haskell.Syntax.Module.Name (moduleNameString)
 import System.Directory (canonicalizePath, createDirectoryIfMissing, removeFile, renameFile)
 import System.FilePath (takeDirectory, takeFileName)
@@ -40,6 +56,7 @@ import System.IO (Handle, hClose, openBinaryTempFileWithDefaultPermissions)
 It takes exactly one option, the path of the session file.
 It stops the compilation with a message that starts with @infector:@ when it can't read its option, read or decode that file, or write a manifest.
 It writes a manifest for each module whose canonical source path is in the session's mutable set and for no other module.
+Every other failure while it inspects a mutable module leaves the module unchanged, and the manifest records it as an internal error.
 Its recompilation fingerprint covers the option and the identity's build fingerprint.
 -}
 mkPlugin :: PluginIdentity -> Plugin
@@ -49,17 +66,54 @@ mkPlugin identity =
         , pluginRecompile = pure . MaybeRecompile . recompilationFingerprint identity
         }
 
--- | Reads the plugin's instructions, gathers the facts about the module, and performs what 'moduleAction' decides, leaving the module unchanged.
+-- | Reads the plugin's instructions, gathers the facts about the module, and performs what 'moduleAction' decides.
 recordModule :: PluginIdentity -> [CommandLineOption] -> ModSummary -> TcGblEnv -> TcM TcGblEnv
-recordModule identity options summary env = env <$ liftIO perform
+recordModule identity options summary env = do
+    instructions <- liftIO (readInstructions options)
+    facts <- liftIO (moduleFacts summary)
+    case moduleAction identity instructions facts of
+        LeaveUnchanged -> pure env
+        Inspect target -> do
+            inspected <- absorbing (inspect target env)
+            let (result, manifest) = either (\failure -> (env, encodeManifest (mutableManifest target (InternalError (renderInspectionFailure failure))))) id inspected
+            liftIO (writeManifest (manifestPath (msHiFilePath summary)) manifest)
+            pure result
+
+{- | The module after the plugin's inspection, and the bytes of its manifest, both evaluated.
+The plugin reads the module's source file again and checks it before it looks at the module.
+-}
+inspect :: MutableModule -> TcGblEnv -> TcM (TcGblEnv, ByteString)
+inspect target env = do
+    bytes <- liftIO (readSource (mutableFile target))
+    _ <- either (liftIO . throwIO) pure (checkedSource target bytes)
+    manifest <- liftIO (evaluate (encodeManifest (mutableManifest target (Instrumented Instrumentation{instrumentationMutants = [], instrumentationRejected = [], instrumentationSkippedRegions = []}))))
+    pure (env, manifest)
+
+-- | The bytes of the source file at this canonical path.
+readSource :: AbsolutePath -> IO ByteString
+readSource file = either (throwIO . UnreadableSource file) pure =<< try (ByteString.readFile (Text.unpack (renderAbsolutePath file)))
+
+{- | The result of the action, or the failure that it raised or reported.
+Every synchronous exception and every error that the action reports to the type checker is such a failure, and the action's errors never reach the module's own messages.
+Asynchronous exceptions pass through.
+-}
+absorbing :: TcM a -> TcM (Either InspectionFailure a)
+absorbing action = do
+    environment <- getEnv
+    attempt <- liftIO (tryJust synchronous (runIOEnv environment (tryTc action)))
+    pure $ case attempt of
+        Left exception -> Left (fromMaybe (UnexpectedException exception) (fromException exception))
+        Right (Nothing, messages) -> Left (TypecheckerErrors (renderedErrors messages))
+        Right (Just value, messages)
+            | null (getErrorMessages messages) -> Right value
+            | otherwise -> Left (TypecheckerErrors (renderedErrors messages))
   where
-    perform :: IO ()
-    perform = do
-        instructions <- readInstructions options
-        facts <- moduleFacts summary
-        case moduleAction identity instructions facts of
-            LeaveUnchanged -> pure ()
-            WriteManifest manifest -> writeManifest (manifestPath (msHiFilePath summary)) (encodeManifest manifest)
+    synchronous exception
+        | isJust (fromException @SomeAsyncException exception) = Nothing
+        | otherwise = Just exception
+
+renderedErrors :: Messages TcRnMessage -> [String]
+renderedErrors = map (renderWithContext defaultSDocContext) . pprMsgEnvelopeBagWithLocDefault . getErrorMessages
 
 -- | The instructions in the session file that the plugin's option names.
 readInstructions :: [CommandLineOption] -> IO Instructions

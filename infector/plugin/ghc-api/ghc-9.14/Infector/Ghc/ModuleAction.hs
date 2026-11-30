@@ -9,23 +9,27 @@ module Infector.Ghc.ModuleAction (
     instructionsFromFile,
     ModuleFacts (..),
     ModuleAction (..),
+    MutableModule (..),
     moduleAction,
+    InspectionFailure (..),
+    renderInspectionFailure,
+    checkedSource,
     manifestPath,
     recompilationFingerprint,
 ) where
 
-import Control.Exception (IOException, displayException)
+import Control.Exception (Exception, IOException, SomeException, displayException)
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import Data.Kind (Type)
+import Data.List (intercalate)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import GHC.Fingerprint (Fingerprint, fingerprintFingerprints, fingerprintString)
-import Infector.Protocol.Digest (Digest, renderDigest)
+import Infector.Protocol.Digest (Digest, digestOf, renderDigest)
 import Infector.Protocol.Manifest (
-    Instrumentation (Instrumentation, instrumentationMutants, instrumentationRejected, instrumentationSkippedRegions),
     Manifest (Manifest, manifestModule, manifestOutcome, manifestPlugin, manifestSession, manifestSource, manifestUnit),
-    ModuleOutcome (Instrumented),
+    ModuleOutcome,
     PluginIdentity (pluginBuild),
     SourceFile (SourceFile, sourceFileHash, sourceFilePath),
  )
@@ -36,8 +40,10 @@ import Infector.Protocol.Session (
     SessionDigest,
     decodeSession,
     mutableSourcePath,
+    renderAbsolutePath,
     sessionDigest,
  )
+import Infector.Protocol.SourceText (SourceText, sourceText)
 
 -- | Why the plugin stops the compilation: it can't read its instructions or write its record.
 type PluginFailure :: Type
@@ -99,25 +105,79 @@ type ModuleAction :: Type
 data ModuleAction
     = -- | The module isn't mutable, so the plugin leaves it unchanged and writes no manifest for it.
       LeaveUnchanged
-    | -- | The module is mutable, and the plugin writes this manifest beside its interface file.
-      WriteManifest Manifest
+    | -- | The module is mutable, so the plugin inspects it and writes its manifest beside its interface file.
+      Inspect MutableModule
 
-{- | The manifest of a module whose canonical source path is one of the session's mutable files, and nothing for any other module.
-The manifest names the source file by the source path that the session holds for it and records the module as instrumented without candidates.
+-- | A module whose canonical source path is one of the session's mutable files.
+type MutableModule :: Type
+data MutableModule = MutableModule
+    { mutableFile :: AbsolutePath
+    -- ^ The canonical path of the module's source file.
+    , mutableSourceFile :: SourceFile
+    -- ^ The source path that the session holds for the file, and the source hash that GHC keeps for the module.
+    , mutableManifest :: ModuleOutcome -> Manifest
+    -- ^ The module's manifest with this outcome.
+    }
+
+{- | The inspection of a module whose canonical source path is one of the session's mutable files, and nothing for any other module.
+The manifest names the source file by the source path that the session holds for it.
 -}
 moduleAction :: PluginIdentity -> Instructions -> ModuleFacts -> ModuleAction
-moduleAction identity instructions facts = case mutableSourcePath (instructionsSession instructions) =<< factSource facts of
-    Nothing -> LeaveUnchanged
-    Just path ->
-        WriteManifest
-            Manifest
-                { manifestPlugin = identity
-                , manifestSession = instructionsDigest instructions
-                , manifestUnit = factUnit facts
-                , manifestModule = factModule facts
-                , manifestSource = SourceFile{sourceFilePath = path, sourceFileHash = factSourceHash facts}
-                , manifestOutcome = Instrumented Instrumentation{instrumentationMutants = [], instrumentationRejected = [], instrumentationSkippedRegions = []}
-                }
+moduleAction identity instructions facts = maybe LeaveUnchanged Inspect $ do
+    file <- factSource facts
+    path <- mutableSourcePath (instructionsSession instructions) file
+    let source = SourceFile{sourceFilePath = path, sourceFileHash = factSourceHash facts}
+    pure
+        MutableModule
+            { mutableFile = file
+            , mutableSourceFile = source
+            , mutableManifest = \outcome ->
+                Manifest
+                    { manifestPlugin = identity
+                    , manifestSession = instructionsDigest instructions
+                    , manifestUnit = factUnit facts
+                    , manifestModule = factModule facts
+                    , manifestSource = source
+                    , manifestOutcome = outcome
+                    }
+            }
+
+-- | Why the plugin leaves a mutable module unchanged and records an internal error in its manifest.
+type InspectionFailure :: Type
+data InspectionFailure
+    = -- | Reading the source file at this canonical path again failed with this exception.
+      UnreadableSource AbsolutePath IOException
+    | -- | The bytes read again from the source file at this canonical path have this digest, which differs from the source hash.
+      ChangedSource AbsolutePath Digest
+    | -- | The bytes read again from the source file at this canonical path aren't UTF-8.
+      UndecodableSource AbsolutePath
+    | -- | The type checker reported these rendered errors while the plugin inspected or rewrote the module.
+      TypecheckerErrors [String]
+    | -- | Inspecting or rewriting the module raised this exception.
+      UnexpectedException SomeException
+    deriving stock (Show)
+
+instance Exception InspectionFailure
+
+-- | The detail that the manifest records for the failure, which names the stage that failed and is never empty.
+renderInspectionFailure :: InspectionFailure -> Text
+renderInspectionFailure failure = Text.pack $ case failure of
+    UnreadableSource file exception -> "can't read the source file " <> rendered file <> " again: " <> displayException exception
+    ChangedSource file digest -> "the source file " <> rendered file <> " changed after GHC hashed it: its bytes now have the digest " <> Text.unpack (renderDigest digest)
+    UndecodableSource file -> "the source file " <> rendered file <> " isn't UTF-8"
+    TypecheckerErrors errors -> "the type checker reported errors while the plugin inspected the module: " <> intercalate "; " errors
+    UnexpectedException exception -> "inspecting the module raised an exception: " <> displayException exception
+  where
+    rendered :: AbsolutePath -> String
+    rendered = Text.unpack . renderAbsolutePath
+
+{- | The text of the bytes that the plugin read again from a mutable module's source file.
+The digest of the bytes must equal the source hash that GHC keeps for the module, and the bytes must be UTF-8.
+-}
+checkedSource :: MutableModule -> ByteString -> Either InspectionFailure SourceText
+checkedSource target bytes
+    | digestOf bytes /= sourceFileHash (mutableSourceFile target) = Left (ChangedSource (mutableFile target) (digestOf bytes))
+    | otherwise = maybe (Left (UndecodableSource (mutableFile target))) Right (sourceText bytes)
 
 -- | The path of a module's manifest: its interface path with @.infector.json@ appended.
 manifestPath :: FilePath -> FilePath
