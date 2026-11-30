@@ -9,6 +9,7 @@ module Infector.Policy.Command (
     commandName,
     usageText,
     repositoryRootFiles,
+    requireRepositoryRoot,
 ) where
 
 import Data.Kind (Type)
@@ -77,3 +78,7 @@ usageText =
 -- | The files whose presence identifies the current directory as the repository root.
 repositoryRootFiles :: [FilePath]
 repositoryRootFiles = ["cabal.project", "policy/infector-policy.cabal"]
+
+-- | Refuses a command outside the repository root, given the root files that the current directory lacks.
+requireRepositoryRoot :: [FilePath] -> Command -> Either UsageFailure Command
+requireRepositoryRoot missing command = maybe (Right command) (Left . MissingRootFiles) (nonEmpty missing)

@@ -1,27 +1,30 @@
 -- | The developer command, which gathers the host facts, runs the gates that its command line selects, and prints the report.
 module Main (main) where
 
+import Control.Monad (filterM)
 import Data.ByteString qualified as ByteString
 import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty)
 import Data.Text.Encoding (encodeUtf8)
-import Infector.Policy.Command (Command (Check, Format, Staged), parseCommand)
+import Infector.Policy.Command (Command (Check, Format, Staged), parseCommand, repositoryRootFiles, requireRepositoryRoot)
 import Infector.Policy.Gate (Environment (Environment), Gate (gateDefaultTargets, gateName), Target (Target))
 import Infector.Policy.Gates (gates, repairs)
 import Infector.Policy.Report (GateResult (Ran, Skipped), Report (Report), nothingToCheck, reportResults, reportUsageFailure)
 import Infector.Policy.Run (discover, runGate)
 import Infector.Policy.Staged (StagedCheck (CheckCovered, SkipUncovered), StagedPlan (NothingToCheck, StagedChecks), planStaged)
-import System.Directory (getCurrentDirectory)
+import System.Directory (doesFileExist, getCurrentDirectory)
 import System.Environment (getArgs)
 import System.Exit (exitWith)
-import System.FilePath (getSearchPath)
+import System.FilePath (getSearchPath, (</>))
 import System.IO (stderr, stdout)
 
 main :: IO ()
 main = do
     arguments <- getArgs
-    environment <- Environment <$> getCurrentDirectory <*> getSearchPath
-    case parseCommand arguments of
+    directory <- getCurrentDirectory
+    missingRootFiles <- filterM (fmap not . doesFileExist . (directory </>)) repositoryRootFiles
+    environment <- Environment directory <$> getSearchPath
+    case parseCommand arguments >>= requireRepositoryRoot missingRootFiles of
         Left failure -> emit (reportUsageFailure failure)
         Right Check -> emit . reportResults =<< traverse (runOverDefaultTargets environment) gates
         Right (Staged files) -> emit =<< runStaged environment files
