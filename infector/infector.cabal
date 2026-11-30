@@ -15,10 +15,12 @@ library
   exposed-modules:
     Infector.Core.BuildPlan
     Infector.Core.ManifestFile
+    Infector.Core.MutableSources
 
   build-depends:
     aeson ^>=2.3.3,
     bytestring ^>=0.12.2,
+    containers ^>=0.8,
     infector:protocol,
     scientific ^>=0.3.10,
     text ^>=2.1,
