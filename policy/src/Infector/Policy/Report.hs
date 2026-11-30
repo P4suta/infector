@@ -12,9 +12,17 @@ module Infector.Policy.Report (
 
 import Data.Kind (Type)
 import Data.Text (Text)
+import Data.Text qualified as Text
 import Infector.Policy.Command (UsageFailure)
-import Infector.Policy.Gate (GateName, Verdict)
-import System.Exit (ExitCode (ExitSuccess))
+import Infector.Policy.Gate (
+    Diagnostic (diagnosticText),
+    Executable (executableName),
+    GateName (gateNameText),
+    Rejection (EmptyCoverage, Findings, MissingTarget, MissingTool),
+    Target (targetPath),
+    Verdict (Accepted, Rejected),
+ )
+import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 
 -- | What became of one gate in a run of the developer command.
 type GateResult :: Type
@@ -38,11 +46,32 @@ data Report = Report
 The status is 1 when a gate rejected its files and 0 otherwise.
 -}
 reportResults :: [GateResult] -> Report
-reportResults _ = Report "" "" ExitSuccess
+reportResults results = Report (foldMap describe results) "" (if any isRejection results then ExitFailure 1 else ExitSuccess)
+  where
+    isRejection :: GateResult -> Bool
+    isRejection (Ran _ (Rejected _)) = True
+    isRejection _ = False
+
+-- | The line of one gate and the indented diagnostic below it.
+describe :: GateResult -> Text
+describe (Skipped name) = gateLine name "skipped, no covered file"
+describe (Ran name Accepted) = gateLine name "accepted"
+describe (Ran name (Rejected rejection)) = case rejection of
+    Findings diagnostic -> gateLine name "rejected" <> indent (diagnosticText diagnostic)
+    EmptyCoverage -> gateLine name "rejected, no covered file"
+    MissingTarget target -> gateLine name ("rejected, missing target " <> Text.pack (targetPath target))
+    MissingTool executable -> gateLine name ("rejected, missing tool " <> Text.pack (executableName executable))
+
+gateLine :: GateName -> Text -> Text
+gateLine name outcome = gateNameText name <> ": " <> outcome <> "\n"
+
+-- | Indents every nonblank line by two spaces and ends every line with a line break.
+indent :: Text -> Text
+indent = Text.unlines . map (\line -> if Text.null line then line else "  " <> line) . Text.lines
 
 -- | Says that no remaining staged file falls under a gate, with status 0.
 nothingToCheck :: Report
-nothingToCheck = Report "" "" ExitSuccess
+nothingToCheck = Report "nothing to check, because no staged file falls under a gate\n" "" ExitSuccess
 
 -- | Explains the usage failure followed by the usage text on standard error, with status 64.
 reportUsageFailure :: UsageFailure -> Report
