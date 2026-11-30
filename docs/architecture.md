@@ -839,7 +839,7 @@ That executable must fail with the killed mutant's id in `INFECTOR_ACTIVE` and p
 The rest of this section describes planned verification of the product, whose behavior doesn't exist yet.
 The gates already cover the sources of the product packages.
 `mise run check` already runs the fast suite `infector-plugin-test`, whose tests of the protocol library fail until that library replaces its stubs.
-It is to run the product's other unit tests, property tests, and contract tests as well.
+Later work adds the product's other unit tests, property tests, and contract tests to the same command.
 Further end-to-end tests are to copy other unmodified fixture Cabal projects to temporary directories and run the real pipeline with the real `cabal` and GHC.
 
 The plugin tests run GHC in-process through the `ghc` library, with the plugin installed as a static plugin.
