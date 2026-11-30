@@ -1,0 +1,6 @@
+active-repositories: hackage.haskell.org:merge
+constraints: any.base ==4.22.0.0,
+             any.ghc-internal ==9.1401.0,
+             any.ghc-prim ==0.13.1,
+             any.rts ==1.0.3
+index-state: hackage.haskell.org 2026-11-30T02:17:49Z
