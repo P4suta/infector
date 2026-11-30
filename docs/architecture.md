@@ -738,6 +738,7 @@ In that experiment, a store unit had the `style` value `global` and no `dist-dir
 Such a pre-existing unit also carries neither `component-name` nor `components`, and four of the six units in the plan of the plain end-to-end fixture are of that type.
 
 The reader `decodeBuildPlan` in `Infector.Core.BuildPlan` reads the plan leniently and ignores every member that it doesn't use.
+It shares its readers of JSON members with the manifest reader through the module `Infector.Core.JsonMembers`, and each reader keeps its own failure type.
 It needs `compiler-id` and `install-plan`, and each unit's `id` and `pkg-name`.
 It reads a unit of either shape as a list of components, and a pre-existing unit without either shape as a unit without components.
 A unit of another type with both shapes or with neither fails, and so do an unknown component name and a member of the wrong type.
