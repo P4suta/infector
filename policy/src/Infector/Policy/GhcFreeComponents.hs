@@ -75,7 +75,7 @@ forbiddenInPlugin :: Component -> Text -> Bool
 forbiddenInPlugin component listedPackage =
     listedPackage == "ghc" && componentHeader component `notElem` ["library ghc-api", "test-suite infector-plugin-compile-test"]
 
--- | The kind of a component, which starts the header of its stanza.
+-- | What a component is, as the keyword that starts the header of its stanza says, such as @library@ or @test-suite@.
 type ComponentKind :: Type
 data ComponentKind = LibraryKind | ForeignLibraryKind | ExecutableKind | TestSuiteKind | BenchmarkKind
 
