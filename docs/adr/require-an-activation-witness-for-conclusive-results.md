@@ -29,6 +29,7 @@ Results gain an inconclusive class, and every run creates its own trace director
 
 ## Confirmation
 
-Not yet run: an end-to-end fixture whose test clears `INFECTOR_ACTIVE` before the mutation site expects `not activated` and exit status 2.
+In experiment 2, only the guard that became true left a witness file.
+An end-to-end fixture whose test clears `INFECTOR_ACTIVE` before the mutation site must still yield `not activated` and exit status 2.
 Pure classification tests check that a failure without a witness never yields `killed`.
 Reconsider if `not activated` dominates results on real projects.
