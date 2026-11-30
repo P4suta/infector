@@ -1,4 +1,4 @@
-module Uncovered (Meters (..), accepted, patternBound, listed, stepped) where
+module Uncovered (Meters (..), accepted, patternBound, listed, stepped, patternGuarded, letGuarded) where
 
 newtype Meters = Meters Int
 
@@ -18,3 +18,13 @@ stepped :: Maybe Int
 stepped = do
     value <- Just 40
     Just (value + 2)
+
+patternGuarded :: Int -> Int
+patternGuarded x
+    | Just y <- Just (x + 1) = y
+    | otherwise = 0
+
+letGuarded :: Int -> Int
+letGuarded x
+    | let y = x + 1, y > 0 = y
+    | otherwise = 0

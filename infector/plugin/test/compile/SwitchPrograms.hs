@@ -146,7 +146,15 @@ uncovered =
     Program
         { programDirectory = "fixtures/switch/uncovered"
         , programModules = ["Main.hs", "Uncovered.hs"]
-        , programBaseline = ["accepted: 42", "instance method: 42", "pattern binding: 42", "list element: [1,42]", "do statement: Just 42"]
+        , programBaseline =
+            [ "accepted: 42"
+            , "instance method: 42"
+            , "pattern binding: 42"
+            , "list element: [1,42]"
+            , "do statement: Just 42"
+            , "pattern guard: 42"
+            , "let guard: 42"
+            ]
         }
 
 absorbed :: Program
@@ -294,6 +302,8 @@ uncoveredPluses =
     , ("a pattern binding", operatorAt "Uncovered.hs" PlusToMinus 12 30)
     , ("a list element", operatorAt "Uncovered.hs" PlusToMinus 15 17)
     , ("a statement of a do block", operatorAt "Uncovered.hs" PlusToMinus 20 17)
+    , ("a pattern guard", operatorAt "Uncovered.hs" PlusToMinus 24 25)
+    , ("a let guard", operatorAt "Uncovered.hs" PlusToMinus 29 17)
     ]
 
 -- | The site of 'absorbed', which the plugin leaves unswitched when it can't check the source file again.
