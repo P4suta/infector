@@ -34,7 +34,7 @@ import Infector.Policy.Gate (
     Verdict (Accepted, Rejected),
     judge,
  )
-import Infector.Policy.Gates (corePurity, formatCabal, formatHaskell, gates, lint, warnings, workflowSecurity, workflowSyntax)
+import Infector.Policy.Gates (corePurity, formatCabal, formatHaskell, gates, ghcFreeComponents, lint, warnings, workflowSecurity, workflowSyntax)
 import Infector.Policy.Run (runGate)
 import ReportTests (reportTests)
 import StagedPlanTests (stagedPlanTests)
@@ -54,6 +54,7 @@ main =
             , fileGateTests formatCabal formatCabalCases
             , fileGateTests lint lintCases
             , fileGateTests corePurity corePurityCases
+            , fileGateTests ghcFreeComponents ghcFreeComponentsCases
             , warningsRefusalTests
             , fileGateTests workflowSyntax workflowSyntaxCases
             , fileGateTests workflowSecurity workflowSecurityCases
@@ -204,6 +205,18 @@ corePurityCases =
             , RejectedCase "prelude-read-file" ["ManifestLoad.hs", "readFile"]
             ]
         , acceptedCases = "pure-core" :| ["effectful-adapter", "nearby-pure-imports", "prelude-like-names"]
+        , uncoveredFile = plainNotes
+        , requiredTool = Nothing
+        }
+
+{- | The accepted layouts list @ghc@ only where the rule allows it, and they list @ghc-prim@ and @infector-plugin:ghc-api@ elsewhere.
+A rule that matched the package name @ghc@ as a prefix or a substring would refuse them.
+-}
+ghcFreeComponentsCases :: FileGateCases
+ghcFreeComponentsCases =
+    FileGateCases
+        { rejectedCases = []
+        , acceptedCases = "plugin-ghc-only-where-allowed" :| ["tool-plugin-only-in-end-to-end-suite"]
         , uncoveredFile = plainNotes
         , requiredTool = Nothing
         }

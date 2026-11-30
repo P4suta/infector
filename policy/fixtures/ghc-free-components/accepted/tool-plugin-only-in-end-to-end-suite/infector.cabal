@@ -1,0 +1,36 @@
+cabal-version: 3.12
+name: infector
+version: 0
+
+common language
+  build-depends: base
+
+library
+  import: language
+  build-depends:
+    ghc-prim,
+    infector:protocol,
+
+library protocol
+  import: language
+  build-depends: bytestring
+
+executable infector
+  import: language
+  main-is: Main.hs
+  build-depends: infector
+
+test-suite infector-test
+  import: language
+  type: exitcode-stdio-1.0
+  main-is: Main.hs
+  build-depends:
+    infector,
+    infector:protocol,
+
+test-suite infector-e2e
+  import: language
+  type: exitcode-stdio-1.0
+  main-is: Main.hs
+  build-depends: infector-plugin
+  build-tool-depends: infector:infector
