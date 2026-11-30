@@ -18,6 +18,7 @@ library
     Infector.Core.ManifestFile
     Infector.Core.MutableSources
 
+  other-modules: Infector.Core.JsonMembers
   build-depends:
     aeson ^>=2.3.3,
     bytestring ^>=0.12.2,

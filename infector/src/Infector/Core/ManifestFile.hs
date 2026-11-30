@@ -25,6 +25,7 @@ import Data.List.NonEmpty (NonEmpty ((:|)), nonEmpty)
 import Data.Scientific (Scientific, toBoundedInteger)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Infector.Core.JsonMembers (JsonType (ArrayType, IntegerType, ObjectType, StringType), MemberStep (ArrayElement, MemberKey))
 import Infector.Protocol.Digest (DigestRejection, parseDigest)
 import Infector.Protocol.Manifest (
     Instrumentation (Instrumentation),
@@ -88,15 +89,6 @@ data ManifestDecodeFailure
       NonCanonicalEncoding Int
     deriving stock (Eq, Show)
 
--- | One step from an object or an array to a value inside it.
-type MemberStep :: Type
-data MemberStep
-    = -- | The member with this key of an object.
-      MemberKey Text
-    | -- | The element at this zero-based index of an array.
-      ArrayElement Int
-    deriving stock (Eq, Show)
-
 -- | What's wrong with a member.
 type MemberDefect :: Type
 data MemberDefect
@@ -116,16 +108,6 @@ data MemberDefect
       EmptyDeclarationPath
     | -- | The string isn't one of the codes that the member may hold.
       UnknownCode Text
-    deriving stock (Eq, Show)
-
--- | The JSON type that a member must have.
-type JsonType :: Type
-data JsonType
-    = ObjectType
-    | ArrayType
-    | StringType
-    | -- | A number whose value is an integer within the range of 'Int', in any notation.
-      IntegerType
     deriving stock (Eq, Show)
 
 -- | The top-level object, when the value is an object whose member @schema@ is the number 1 in any notation.
