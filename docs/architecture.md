@@ -259,6 +259,8 @@ Lists and the statements of `do` blocks are such forms.
 An occurrence in a skipped form appears nowhere in the manifest, neither as a mutant nor as a rejected candidate nor in a skipped region.
 
 The plugin reads the module's source file again as the section on source positions describes.
+A file that it can't read again, whose digest differs from the source hash, or that isn't UTF-8 is an absorbed failure.
+The module then compiles unchanged with an `internal-error` manifest.
 It accepts a candidate only when the text at the occurrence span is exactly the operator.
 The patch contract provides for adorned replacements, but until they arrive, that check rejects a prefix use `(+)` and a qualified use `P.+` as `span-text-mismatch`.
 Such an entry carries the operator, the variant, the span, the text at the span as its original text, no replacement, and an empty detail.
@@ -1171,4 +1173,5 @@ Optional adapters for tasty and hspec would select individual test cases through
 A suite without an adapter keeps suite-level runs.
 Reuse of results across source changes would key each result by mutant id, the hash of the mutable file, and the hashes of the reaching suite executables.
 Support for stack projects, process supervision on Windows through job objects, and a static black-and-white HTML report follow.
+The plugin could decode a source file with bytes that aren't UTF-8 in its comments line by line instead of failing the whole module.
 Publication on Hackage waits for a separate decision after the release gate passes.
