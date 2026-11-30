@@ -340,7 +340,8 @@ It ends with the enclosing binding, the declaration path, and the occurrence cou
 The `rejected` collection gives each rejected candidate's operator, variant, span, reason code, and detail.
 The reason codes are `replacement-not-in-scope`, `replacement-shadowed`, `type-mismatch`, `core-lint`, `desugar-diagnostic`, `inside-splice`, and `other-file`.
 They continue with `span-text-mismatch`, `literal-witness-unrecognised`, `section-minus-ambiguity`, `no-binding-id`, `partial-occurrence`, and `expansion-shape-unrecognised`.
-A manifest also lists `skipped_regions` and carries statistics.
+A manifest also lists `skipped-regions` and carries statistics.
+Every key of a manifest uses kebab-case, like the keys of the native report.
 
 ### Recompilation
 
