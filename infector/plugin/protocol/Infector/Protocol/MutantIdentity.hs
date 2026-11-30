@@ -44,7 +44,7 @@ type SourcePath :: Type
 newtype SourcePath = SourcePath Text
     deriving stock (Eq, Ord, Show)
 
--- | Why a text is not a project-relative source path.
+-- | Why a text isn't a project-relative source path.
 type SourcePathRejection :: Type
 data SourcePathRejection
     = EmptySourcePath
@@ -70,7 +70,7 @@ type SourceSpan :: Type
 data SourceSpan = SourceSpan Int Int Int Int
     deriving stock (Eq, Ord, Show)
 
--- | Why four numbers are not a source span.
+-- | Why four numbers aren't a source span.
 type SpanRejection :: Type
 data SpanRejection
     = -- | A line or a column is below 1.
@@ -105,11 +105,11 @@ type OperatorId :: Type
 newtype OperatorId = OperatorId Text
     deriving stock (Eq, Ord, Show)
 
--- | Why a text is not an operator id.
+-- | Why a text isn't an operator id.
 type OperatorIdRejection :: Type
 data OperatorIdRejection
     = EmptyOperatorId
-    | -- | The text is not segments of lowercase ASCII letters and digits joined by single hyphens.
+    | -- | The text doesn't consist of segments of lowercase ASCII letters and digits joined by single hyphens.
       OperatorIdNotKebabCase
     deriving stock (Eq, Show)
 
@@ -141,8 +141,10 @@ data MutantKey = MutantKey
     }
     deriving stock (Eq, Show)
 
-{- | The nine fields that a mutant's id encodes, in this order: the path, the start line, the start column, the end line, the end column, the operator id, the variant, the original text, and the replacement text.
-Each number is written as its decimal digits.
+{- | The nine fields that a mutant's id encodes, in order.
+The path, the start line, the start column, the end line, and the end column come first.
+The operator id, the variant, the original text, and the replacement text follow.
+Each number appears as its decimal digits.
 -}
 mutantKeyFields :: MutantKey -> [Text]
 mutantKeyFields key =
