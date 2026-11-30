@@ -10,12 +10,13 @@ import Control.Monad (void)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.List (sort)
-import Harness.Session (Harness, Optimisation)
+import Harness.Session (Harness, Optimisation (O0))
 import Harness.Workspace (Workspace (workspaceRoot), withWorkspace)
 import SwitchBuilds (buildInstrumented, printing, runProgram)
 import SwitchPrograms (
     Program (programBaseline),
     Site (siteOccurrence, siteVariant),
+    activeLines,
     mutantIdFor,
     traced,
     tracedBranch,
@@ -28,7 +29,24 @@ import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
 
 traceTests :: Harness -> TestTree
-traceTests harness = testGroup "trace files" [reachedSetTest harness optimisation | optimisation <- [minBound .. maxBound]]
+traceTests harness =
+    testGroup "trace files" $
+        [reachedSetTest harness optimisation | optimisation <- [minBound .. maxBound]]
+            <> [witnessTest harness]
+
+{- | With an active mutant whose site the run evaluates, the run leaves that mutant's witness alone and shows its switch.
+The run evaluates the guards of the other two sites as well, and they leave no file.
+-}
+witnessTest :: Harness -> TestTree
+witnessTest harness =
+    testCase "leaves the active mutant's witness alone, although the run evaluates other guards" . withWorkspace $ \workspace -> do
+        buildTraced harness workspace O0
+        directory <- traceDirectory workspace "witness"
+        active <- siteId tracedTaken
+        run <- runProgram workspace [("INFECTOR_ACTIVE", active), ("INFECTOR_TRACE", directory)]
+        run @?= printing (activeLines traced tracedTaken)
+        files <- listing directory
+        files @?= emptyFiles [active]
 
 {- | Without an active mutant, the run leaves an empty file for each site that it evaluates and for no other site.
 The branch that the run doesn't take and the function that it never calls leave no file.
