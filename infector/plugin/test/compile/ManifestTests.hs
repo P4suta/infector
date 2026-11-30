@@ -3,7 +3,7 @@
 -- | The manifest that the plugin writes for a mutable module, and only for one.
 module ManifestTests (manifestTests) where
 
-import Harness.Session (Harness, Optimisation (O0), compile)
+import Harness.Session (Harness, Optimisation, compile)
 import Harness.Workspace (withWorkspace)
 import Outcomes (assertCompiled)
 import PluginSessions (assertOnlyManifest, expectedManifest, interfaceOf, plumbing, sessionPath, withPlugin, writeSession)
@@ -15,7 +15,7 @@ manifestTests :: Harness -> TestTree
 manifestTests harness =
     testGroup
         "manifest"
-        [mutableModuleTest harness O0]
+        [mutableModuleTest harness optimisation | optimisation <- [minBound .. maxBound]]
 
 {- | Two modules compile, and only the one in the session's mutable set gets a manifest.
 The other module's interface file proves that the session compiled it.
