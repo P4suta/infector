@@ -13,11 +13,19 @@ library
   import: language
   hs-source-dirs: src
   exposed-modules: Infector.Plugin
-  other-modules: PackageInfo_infector_plugin
+  other-modules:
+    Infector.Plugin.BuildFingerprint
+    PackageInfo_infector_plugin
+
   autogen-modules: PackageInfo_infector_plugin
   build-depends:
+    bytestring ^>=0.12.2,
+    containers ^>=0.8,
+    directory ^>=1.3.10,
+    filepath ^>=1.5.4,
     infector-plugin:ghc-api,
     infector-plugin:protocol,
+    template-haskell ^>=2.24,
     text ^>=2.1,
 
 library ghc-api
