@@ -3,9 +3,16 @@
 -- | Mutant identity: the validated key fields, the netstring encoding of a key, and the id derived from it.
 module MutantIdentityTests (mutantIdentityTests) where
 
+import Control.Monad (guard)
+import Data.ByteString (ByteString)
+import Data.ByteString qualified as ByteString
+import Data.ByteString.Char8 qualified as Char8
+import Data.Either (isRight)
+import Data.List (sort)
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Data.Text.Encoding (encodeUtf8)
+import Data.Text.Encoding (decodeUtf8', encodeUtf8)
+import Generators (buildRawKey, changeField, genRawKey, genText)
 import GoldenKeys (
     GoldenKey (goldenDescription, goldenId, goldenNetstrings),
     buildKey,
@@ -13,6 +20,9 @@ import GoldenKeys (
     negatedCondition,
     plusToMinus,
  )
+import Hedgehog (Gen, Property, forAll, property, (/==), (===))
+import Hedgehog.Gen qualified as Gen
+import Hedgehog.Range qualified as Range
 import Infector.Protocol.Digest (
     DigestRejection (EmptyDigest, NonHexadecimalCharacter, UppercaseDigit, WrongDigestLength),
  )
@@ -36,7 +46,8 @@ import Infector.Protocol.MutantIdentity (
     spanStartLine,
  )
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (testCase, (@?=))
+import Test.Tasty.HUnit (assertBool, testCase, (@?=))
+import Test.Tasty.Hedgehog (testProperty)
 
 mutantIdentityTests :: TestTree
 mutantIdentityTests =
@@ -49,7 +60,96 @@ mutantIdentityTests =
         , netstringTests
         , goldenIdTests
         , parseMutantIdTests
+        , propertyTests
         ]
+
+propertyTests :: TestTree
+propertyTests =
+    testGroup
+        "properties"
+        [ testProperty "changing any one key field changes the id, and building the same key twice gives the same id" changedFieldChangesId
+        , testCase "encodes [\"ab\", \"c\"] and [\"a\", \"bc\"] differently" $
+            let split = encodeNetstrings ["ab", "c"]
+                otherSplit = encodeNetstrings ["a", "bc"]
+             in assertBool ("both encode as " <> show split) (split /= otherSplit)
+        , testProperty "encodes different field lists differently, also when they split the same text differently" differentFieldsDiffer
+        , testProperty "lets a reader of the netstring format recover every field list" netstringsReadBack
+        , testProperty "reads every text of 16 lowercase hexadecimal digits and renders it unchanged" hexDigitsRoundTrip
+        , testProperty "reads the rendering of every id as that id" renderedIdReadsBack
+        , testProperty "accepts exactly the texts of 16 lowercase hexadecimal digits" acceptsExactlyHexDigits
+        ]
+
+changedFieldChangesId :: Property
+changedFieldChangesId = property $ do
+    raw <- forAll genRawKey
+    field <- forAll Gen.enumBounded
+    changed <- forAll (changeField field raw)
+    key <- buildRawKey raw
+    rebuilt <- buildRawKey raw
+    changedKey <- buildRawKey changed
+    mutantIdOf rebuilt === mutantIdOf key
+    mutantIdOf changedKey /== mutantIdOf key
+
+differentFieldsDiffer :: Property
+differentFieldsDiffer = property $ do
+    fields <- forAll genFields
+    otherFields <- forAll (Gen.filter (/= fields) (Gen.choice [resplit (Text.concat fields), genFields]))
+    encodeNetstrings fields /== encodeNetstrings otherFields
+
+netstringsReadBack :: Property
+netstringsReadBack = property $ do
+    fields <- forAll genFields
+    readNetstrings (encodeNetstrings fields) === Just fields
+
+hexDigitsRoundTrip :: Property
+hexDigitsRoundTrip = property $ do
+    text <- forAll genHexDigits
+    (renderMutantId <$> parseMutantId text) === Right text
+
+renderedIdReadsBack :: Property
+renderedIdReadsBack = property $ do
+    key <- buildRawKey =<< forAll genRawKey
+    parseMutantId (renderMutantId (mutantIdOf key)) === Right (mutantIdOf key)
+
+acceptsExactlyHexDigits :: Property
+acceptsExactlyHexDigits = property $ do
+    text <- forAll (Gen.choice [genHexDigits, nearHexDigits])
+    isRight (parseMutantId text) === (Text.length text == 16 && Text.all (`elem` hexDigits) text)
+  where
+    nearHexDigits :: Gen Text
+    nearHexDigits =
+        Gen.text
+            (Range.linear 0 20)
+            (Gen.frequency [(12, Gen.element hexDigits), (1, Gen.element (['A' .. 'G'] <> ['g', ' ', 'é'])), (1, Gen.unicode)])
+
+genFields :: Gen [Text]
+genFields = Gen.list (Range.linear 0 6) genText
+
+-- | Another list of fields whose concatenation equals the text, cut at random places, so a plain concatenation could not tell the two apart.
+resplit :: Text -> Gen [Text]
+resplit text = do
+    cuts <- Gen.list (Range.linear 0 6) (Gen.int (Range.constant 0 (Text.length text)))
+    let bounds = 0 : sort cuts <> [Text.length text]
+    pure (zipWith (\from to -> Text.take (to - from) (Text.drop from text)) bounds (drop 1 bounds))
+
+-- | Reads a concatenation of netstrings back into its fields, knowing only the netstring format.
+readNetstrings :: ByteString -> Maybe [Text]
+readNetstrings bytes
+    | ByteString.null bytes = Just []
+    | otherwise = do
+        (size, afterSize) <- Char8.readInt bytes
+        afterColon <- ByteString.stripPrefix ":" afterSize
+        let (field, afterField) = ByteString.splitAt size afterColon
+        guard (ByteString.length field == size)
+        remaining <- ByteString.stripPrefix "," afterField
+        text <- either (const Nothing) Just (decodeUtf8' field)
+        (text :) <$> readNetstrings remaining
+
+genHexDigits :: Gen Text
+genHexDigits = Gen.text (Range.singleton 16) (Gen.element hexDigits)
+
+hexDigits :: [Char]
+hexDigits = ['0' .. '9'] <> ['a' .. 'f']
 
 parseMutantIdTests :: TestTree
 parseMutantIdTests =
