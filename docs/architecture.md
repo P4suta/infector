@@ -314,7 +314,7 @@ A `do` block with `ApplicativeDo` stays an `HsDo` with an `ApplicativeStmt` and 
 A list comprehension also stays an `HsDo`, and its filter is a `BodyStmt` that carries the filter's span.
 
 The desugarer and the coverage pass both use the expanded side, so the plugin rewrites the expanded side too.
-A shape that differs from these never becomes a candidate, and the manifest records `expansion-shape-unrecognised`.
+A shape that differs from these never becomes a candidate, and the manifest records `expansion-shape-unrecognized`.
 
 ### Mutant identity
 
@@ -357,7 +357,7 @@ Each element of `mutants` gives the mutant's id, operator, variant, span as line
 The declaration path names the declarations from the top-level binding down to the innermost one that encloses the mutant.
 Each element of `rejected` gives the candidate's operator, variant, span, original text, optional replacement text, reason code, and detail.
 The reason codes are `replacement-not-in-scope`, `replacement-shadowed`, `type-mismatch`, `core-lint`, `desugar-diagnostic`, `inside-splice`, and `other-file`.
-They continue with `span-text-mismatch`, `literal-witness-unrecognised`, `section-minus-ambiguity`, `no-binding-id`, `partial-occurrence`, and `expansion-shape-unrecognised`.
+They continue with `span-text-mismatch`, `literal-witness-unrecognized`, `section-minus-ambiguity`, `no-binding-id`, `partial-occurrence`, and `expansion-shape-unrecognized`.
 Each element of `skipped-regions` gives a span and one of the reasons `splice`, `quote`, `static`, `arrow`, and `generated`.
 Every key of a manifest uses kebab-case, like the keys of the native report.
 
