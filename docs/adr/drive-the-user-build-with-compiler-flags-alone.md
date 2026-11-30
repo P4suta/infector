@@ -28,7 +28,8 @@ A user's `package` stanza follows command-line options and can turn the plugin o
 
 ## Confirmation
 
-In experiment 3 on 2026-11-30, under cabal-install 3.16.1.0, each flag worked as one `--ghc-option=`.
-The plugin ran in every local component and no store package, and a changed `-fplugin-opt` recompiled every module.
+In experiment 3, each flag worked as one `--ghc-option=`, reaching every local component but no store package.
+A changed `-fplugin-opt` recompiled every module.
+Experiment 6 needed no other flag for a three-library plugin.
 Fixtures must still show the `package` stanza diagnostic.
 Reconsider if Cabal changes option scope or order.
