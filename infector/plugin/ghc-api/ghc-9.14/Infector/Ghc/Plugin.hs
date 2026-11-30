@@ -4,18 +4,36 @@ module Infector.Ghc.Plugin (
     mkPlugin,
 ) where
 
-import Control.Exception (try)
+import Control.Exception (bracketOnError, try)
 import Control.Monad.IO.Class (liftIO)
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
+import Data.Text qualified as Text
 import GHC.Driver.Plugins (CommandLineOption, Plugin (pluginRecompile, typeCheckResultAction), defaultPlugin, purePlugin)
 import GHC.Tc.Types (TcGblEnv, TcM)
-import GHC.Unit.Module.ModSummary (ModSummary)
+import GHC.Unit.Module.Location (ml_hs_file)
+import GHC.Unit.Module.ModSummary (ModSummary (ms_hs_hash, ms_location), msHiFilePath, ms_mod_name, ms_unitid)
+import GHC.Unit.Types (unitIdString)
 import GHC.Utils.Panic (GhcException (ProgramError), throwGhcExceptionIO)
-import Infector.Ghc.ModuleAction (PluginFailure (UnreadableSession), renderPluginFailure, sessionFileOption, sessionFromFile)
-import Infector.Protocol.Manifest (PluginIdentity)
-import Infector.Protocol.Session (Session)
+import Infector.Ghc.ModuleAction (
+    Instructions,
+    ModuleAction (LeaveUnchanged, WriteManifest),
+    ModuleFacts (ModuleFacts, factModule, factSource, factSourceHash, factUnit),
+    PluginFailure (UnreadableSession),
+    instructionsFromFile,
+    manifestPath,
+    moduleAction,
+    renderPluginFailure,
+    sessionFileOption,
+ )
+import Infector.Protocol.Digest (fingerprintDigest)
+import Infector.Protocol.Manifest (PluginIdentity, encodeManifest)
+import Infector.Protocol.Session (AbsolutePath, parseAbsolutePath)
+import Language.Haskell.Syntax.Module.Name (moduleNameString)
+import System.Directory (createDirectoryIfMissing, makeAbsolute, removeFile, renameFile)
+import System.FilePath (takeDirectory, takeFileName)
+import System.IO (Handle, hClose, openBinaryTempFileWithDefaultPermissions)
 
 {- | The plugin with this identity.
 It takes exactly one option, the path of the session file, and stops the compilation with a message that starts with @infector:@ when it can't read its option, read or decode that file, or write a manifest.
@@ -23,22 +41,59 @@ It writes a manifest for each module whose canonical source path is in the sessi
 Its recompilation fingerprint covers the option and the identity's build fingerprint.
 -}
 mkPlugin :: PluginIdentity -> Plugin
-mkPlugin _ = defaultPlugin{typeCheckResultAction = recordModule, pluginRecompile = purePlugin}
+mkPlugin identity = defaultPlugin{typeCheckResultAction = recordModule identity, pluginRecompile = purePlugin}
 
--- | Reads the plugin's instructions for the module and leaves the module unchanged.
-recordModule :: [CommandLineOption] -> ModSummary -> TcGblEnv -> TcM TcGblEnv
-recordModule options _ env = env <$ liftIO (readSession options)
+-- | Reads the plugin's instructions, gathers the facts about the module, and performs what 'moduleAction' decides, leaving the module unchanged.
+recordModule :: PluginIdentity -> [CommandLineOption] -> ModSummary -> TcGblEnv -> TcM TcGblEnv
+recordModule identity options summary env = env <$ liftIO perform
+  where
+    perform :: IO ()
+    perform = do
+        instructions <- readInstructions options
+        facts <- moduleFacts summary
+        action <- orStop (moduleAction identity instructions facts)
+        case action of
+            LeaveUnchanged -> pure ()
+            WriteManifest manifest -> writeAtomically (manifestPath (msHiFilePath summary)) (encodeManifest manifest)
 
--- | The session that the file named by the plugin's option holds.
-readSession :: [CommandLineOption] -> IO Session
-readSession options = do
+-- | The instructions in the session file that the plugin's option names.
+readInstructions :: [CommandLineOption] -> IO Instructions
+readInstructions options = do
     path <- orStop (sessionFileOption options)
-    bytes <- readSessionFile path
-    orStop (sessionFromFile path bytes)
+    bytes <- orStop . first (UnreadableSession path) =<< try (ByteString.readFile path)
+    orStop (instructionsFromFile path bytes)
 
--- | The bytes of the session file at this path.
-readSessionFile :: FilePath -> IO ByteString
-readSessionFile path = orStop . first (UnreadableSession path) =<< try (ByteString.readFile path)
+moduleFacts :: ModSummary -> IO ModuleFacts
+moduleFacts summary = do
+    source <- maybe (pure Nothing) sourcePath (ml_hs_file (ms_location summary))
+    pure
+        ModuleFacts
+            { factUnit = Text.pack (unitIdString (ms_unitid summary))
+            , factModule = Text.pack (moduleNameString (ms_mod_name summary))
+            , factSource = source
+            , factSourceHash = fingerprintDigest (ms_hs_hash summary)
+            }
+
+-- | The absolute path of a source file that GHC names relative to its working directory or absolutely.
+sourcePath :: FilePath -> IO (Maybe AbsolutePath)
+sourcePath file = parseAbsolutePath . Text.pack <$> makeAbsolute file
+
+{- | Replaces the file at the path with the bytes, after creating its directory when that is missing.
+The bytes go to a temporary file in the same directory, which a rename then moves to the path, and a failed write removes the temporary file.
+-}
+writeAtomically :: FilePath -> ByteString -> IO ()
+writeAtomically path bytes = do
+    createDirectoryIfMissing True directory
+    bracketOnError (openBinaryTempFileWithDefaultPermissions directory (takeFileName path <> ".tmp")) discard $ \(temporary, handle) -> do
+        ByteString.hPut handle bytes
+        hClose handle
+        renameFile temporary path
+  where
+    directory :: FilePath
+    directory = takeDirectory path
+
+    discard :: (FilePath, Handle) -> IO ()
+    discard (temporary, handle) = hClose handle *> removeFile temporary
 
 -- | The value, or the error without a source location that stops the compilation of the module.
 orStop :: Either PluginFailure a -> IO a
