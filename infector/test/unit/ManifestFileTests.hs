@@ -7,10 +7,10 @@ import Control.Monad ((>=>))
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.List.NonEmpty (NonEmpty ((:|)))
-import EncodingEdits (replaceOnce)
+import EncodingEdits (dropFinalLineFeed, firstDifference, replaceOnce, swapTwoElements)
 import Infector.Core.ManifestFile (
     JsonType (IntegerType),
-    ManifestDecodeFailure (InvalidMember, MalformedJson, UnsupportedSchema),
+    ManifestDecodeFailure (InvalidMember, MalformedJson, NonCanonicalEncoding, UnsupportedSchema),
     MemberDefect (InvalidDigest, InvalidSpan, MissingMember, UnknownCode, WrongJsonType),
     MemberStep (ArrayElement, MemberKey),
     decodeManifest,
@@ -27,7 +27,7 @@ import Infector.Protocol.MutantIdentity (parseSourcePath, sourceSpan)
 import Infector.Protocol.Session (sessionDigest)
 import SharedContractFiles (readSharedContractFile)
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
+import Test.Tasty.HUnit (Assertion, assertBool, assertFailure, testCase, (@?=))
 
 manifestFileTests :: TestTree
 manifestFileTests =
@@ -37,6 +37,7 @@ manifestFileTests =
         , malformedTests
         , schemaTests
         , memberTests
+        , nonCanonicalTests
         ]
 
 acceptedTests :: TestTree
@@ -140,6 +141,59 @@ memberTests =
                 )
                 (InvalidMember (MemberKey "plugin" :| [MemberKey "build"]) (InvalidDigest rejection))
         ]
+
+{- | The fourth step: bytes that read as a manifest, for which the encoder writes other bytes.
+Each variant edits bytes that the encoder wrote, so the encoder writes those bytes again for the manifest that the variant reads as.
+-}
+nonCanonicalTests :: TestTree
+nonCanonicalTests =
+    testGroup
+        "non-canonical encoding"
+        [ refusesAsNonCanonical
+            "refuses the two members of the plugin in reverse order"
+            goldenBytes
+            ( replaceOnce
+                "    \"version\": \"0\",\n    \"build\": \"19d7ec1eb571f50a\"\n"
+                "    \"build\": \"19d7ec1eb571f50a\",\n    \"version\": \"0\"\n"
+            )
+        , refusesAsNonCanonical
+            "refuses a member that the encoder doesn't write"
+            goldenBytes
+            (replaceOnce "  \"status\": \"instrumented\",\n" "  \"comment\": \"\",\n  \"status\": \"instrumented\",\n")
+        , refusesAsNonCanonical
+            "refuses a mutant id that differs from the id derived from the mutant's key"
+            goldenBytes
+            (replaceOnce "\"id\": \"b7a283aa95a37618\"" "\"id\": \"b7a283aa95a37619\"")
+        , refusesAsNonCanonical
+            "refuses the two mutants in reverse order"
+            goldenBytes
+            (swapTwoElements "mutants")
+        , refusesAsNonCanonical
+            "refuses a line feed after the final line feed"
+            goldenBytes
+            (\golden -> pure (golden <> "\n"))
+        , refusesAsNonCanonical
+            "refuses the bytes without their final line feed"
+            goldenBytes
+            dropFinalLineFeed
+        , refusesAsNonCanonical
+            "refuses occurrences written as 2.0"
+            goldenBytes
+            (replaceOnce "\"occurrences\": 2" "\"occurrences\": 2.0")
+        , refusesAsNonCanonical
+            "refuses the collections of an instrumented module beside an internal error and its detail"
+            (encodeManifest <$> internalErrorManifest)
+            (replaceOnce "  \"status\": \"internal-error\",\n" "  \"status\": \"internal-error\",\n  \"mutants\": [],\n  \"rejected\": [],\n  \"skipped-regions\": [],\n")
+        ]
+
+-- | A test that the reader refuses an edit of the encoder's bytes as a non-canonical encoding at the first byte where the edit differs from those bytes.
+refusesAsNonCanonical :: String -> IO ByteString -> (ByteString -> IO ByteString) -> TestTree
+refusesAsNonCanonical description encoded edit =
+    testCase description $ do
+        canonical <- encoded
+        variant <- edit canonical
+        assertBool "the edit leaves the encoder's bytes unchanged" (variant /= canonical)
+        decodeManifest variant @?= Left (NonCanonicalEncoding (firstDifference variant canonical))
 
 -- | A test that the reader refuses an edit of the golden manifest with exactly this failure.
 refusesGoldenEdit :: String -> (ByteString -> IO ByteString) -> ManifestDecodeFailure -> TestTree
