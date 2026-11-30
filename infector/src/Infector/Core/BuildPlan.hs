@@ -208,13 +208,16 @@ packageSource members = do
 
 {- | The components of a unit in one of two shapes.
 The first holds the members of one component beside the unit's own members, and the second holds the object @components@.
+A unit of the type @pre-existing@, from the global package database, holds neither and has no components.
 -}
 planComponents :: Object -> Either PlanFault [PlanComponent]
 planComponents members = case (KeyMap.member "component-name" members, KeyMap.member "components" members) of
     (True, False) -> pure <$> (member "component-name" knownComponentName members >>= (`planComponent` members))
     (False, True) -> member "components" (objectOf namedComponents) members
     (True, True) -> Left (PlanFault [] BothShapes)
-    (False, False) -> Left (PlanFault [] NoShape)
+    (False, False) -> do
+        unitKind <- optionalMember "type" string members
+        if unitKind == Just "pre-existing" then Right [] else Left (PlanFault [] NoShape)
 
 -- | The components of an object from component names to their members, in the ascending order of the names.
 namedComponents :: Object -> Either PlanFault [PlanComponent]
