@@ -67,7 +67,11 @@ formatCabal :: Gate
 formatCabal =
     Gate
         { gateName = GateName "format-cabal"
-        , gateDefaultTargets = [Target "policy/infector-policy.cabal"]
+        , gateDefaultTargets =
+            [ Target "policy/infector-policy.cabal"
+            , Target "infector/infector.cabal"
+            , Target "infector/plugin/infector-plugin.cabal"
+            ]
         , gateScope = ReceivedFiles
         , gateCovers = const (\path -> takeExtension path == ".cabal")
         , gateInvocations = cabalGild "check"
@@ -214,7 +218,13 @@ workflowDirectories :: [Target]
 workflowDirectories = [Target ".github/workflows"]
 
 haskellSources :: [Target]
-haskellSources = [Target "policy/app", Target "policy/src", Target "policy/test"]
+haskellSources =
+    [ Target "policy/app"
+    , Target "policy/src"
+    , Target "policy/test"
+    , Target "infector/app"
+    , Target "infector/plugin/src"
+    ]
 
 isHaskellSource :: FilePath -> Bool
 isHaskellSource path = takeExtension path == ".hs"
