@@ -48,6 +48,15 @@ mainFileSuffixTests =
         , testCase "leaves a main file out as preprocessed when only a later directory holds it, under the name that main-is gives" $
             mutableSources (== "second/tool/Main.hsc") [executable ["first", "second"] ["tool/Main.hsc"]]
                 @?= MutableSources Set.empty (Set.singleton (LeftOutModule (Executable "main") "tool/Main.hsc" Preprocessed))
+        , testCase "leaves a main file out as not found whatever its suffix when no candidate exists" $
+            [(mainFile, mutableSources (const False) [executable ["app"] [mainFile]]) | mainFile <- ["Main.hs", "Main.lhs", "Main.hsc", "main.c", "Main"]]
+                @?= [(mainFile, mainFile `leftOutAs` NotFound) | mainFile <- ["Main.hs", "Main.lhs", "Main.hsc", "main.c", "Main"]]
+        , testCase "leaves a main file out as not found when a source directory holds its name only with the suffix of a preprocessor" $
+            mutableSources (== "app/Main.hsc") [executable ["app"] ["Main.hs"]] @?= "Main.hs" `leftOutAs` NotFound
+        , decidesEach "decides an existing main file with the suffix .hs or .lhs as mutable" ["Main.hs", "Main.lhs"] (\mainFile -> MutableSources (Set.singleton ("app/" <> mainFile)) Set.empty)
+        , testCase "decides the first existing candidate of a main file in the order of the directories" $
+            mutableSources (`elem` ["first/Main.hs", "second/Main.hs"]) [executable ["second", "first"] ["Main.hs"]]
+                @?= MutableSources (Set.singleton "second/Main.hs") Set.empty
         ]
   where
     -- The decision on each main file whose one candidate exists, as a table that names the main file.
