@@ -12,7 +12,7 @@ import Control.Monad.IO.Class (liftIO)
 import Data.Kind qualified as Kind
 import Data.Text qualified as Text
 import GHC.Builtin.Names (ioTyConName)
-import GHC.Builtin.Types (boolTy, charTy, falseDataConId, justDataCon, manyDataConTy, maybeTyCon, nothingDataCon, stringTy, trueDataConId, unitTy)
+import GHC.Builtin.Types (boolTy, charTy, consDataCon, falseDataConId, justDataCon, manyDataConTy, maybeTyCon, nilDataCon, nothingDataCon, stringTy, trueDataConId, unitTy)
 import GHC.Core (Alt (Alt), AltCon (DataAlt), Bind (NonRec), CoreExpr, Expr (Type, Var))
 import GHC.Core.Make (mkCharExpr, mkConsExpr, mkCoreApps, mkCoreLams, mkCoreLet, mkIfThenElse, mkNilExpr, mkStringExpr, mkWildCase)
 import GHC.Core.Seq (seqExpr)
@@ -110,6 +110,7 @@ lookupInternals = do
             }
 
 {- | The probe of type @String -> IO Bool@, which gives @True@ for an id exactly when @INFECTOR_ACTIVE@ holds that id.
+An empty @INFECTOR_ACTIVE@ counts as an absent one.
 When @INFECTOR_TRACE@ names a directory, the probe creates the empty file named after the id in that directory before it returns.
 It creates the file when no mutant is active or when the id is the active one, which leaves the active mutant's witness alone.
 A failure to create the file raises from the probe.
@@ -123,8 +124,8 @@ probeExpression internals = do
     record <- newSysLocalId (fsLit "record") manyDataConTy boolTy
     activeName <- mkStringExpr "INFECTOR_ACTIVE"
     traceName <- mkStringExpr "INFECTOR_TRACE"
-    hitBody <- matchValue active boolTy (Var falseDataConId) (\value -> apply (internalEqString internals) [Var value, Var mutant])
-    recordBody <- matchValue active boolTy (Var trueDataConId) (const (Var hit))
+    hitBody <- matchNonEmpty active boolTy (Var falseDataConId) (\value -> apply (internalEqString internals) [Var value, Var mutant])
+    recordBody <- matchNonEmpty active boolTy (Var trueDataConId) (const (Var hit))
     let answer :: CoreExpr
         answer = apply (internalReturnIO internals) [Type boolTy, Var hit]
 
@@ -150,6 +151,14 @@ matchValue :: Id -> Type -> CoreExpr -> (Id -> CoreExpr) -> TcM CoreExpr
 matchValue variable result absent present = do
     value <- newSysLocalId (fsLit "value") manyDataConTy stringTy
     pure (mkWildCase (Var variable) (unrestricted maybeString) result [Alt (DataAlt nothingDataCon) [] absent, Alt (DataAlt justDataCon) [value] (present value)])
+
+-- | Like 'matchValue', but an empty string gives the first expression too, so an empty value counts as an absent variable.
+matchNonEmpty :: Id -> Type -> CoreExpr -> (Id -> CoreExpr) -> TcM CoreExpr
+matchNonEmpty variable result absent present = do
+    first <- newSysLocalId (fsLit "first") manyDataConTy charTy
+    rest <- newSysLocalId (fsLit "rest") manyDataConTy stringTy
+    matchValue variable result absent $ \value ->
+        mkWildCase (Var value) (unrestricted stringTy) result [Alt (DataAlt nilDataCon) [] absent, Alt (DataAlt consDataCon) [first, rest] (present value)]
 
 -- | The function applied to the arguments.
 apply :: Id -> [CoreExpr] -> CoreExpr
