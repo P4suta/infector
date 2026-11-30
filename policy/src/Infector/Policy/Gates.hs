@@ -8,6 +8,8 @@ module Infector.Policy.Gates (
     lint,
     corePurity,
     warnings,
+    workflowSyntax,
+    workflowSecurity,
 ) where
 
 import Data.Foldable (toList)
@@ -111,6 +113,29 @@ warnings =
             | projectFile <- toList projectFiles
             ]
         }
+
+-- | actionlint over GitHub Actions workflow files.
+workflowSyntax :: Gate
+workflowSyntax =
+    Gate
+        { gateName = GateName "workflow-syntax"
+        , gateDefaultTargets = workflowDirectories
+        , gateCovers = \_ _ -> False
+        , gateInvocations = \_ _ -> []
+        }
+
+-- | zizmor in offline mode over GitHub Actions workflow files.
+workflowSecurity :: Gate
+workflowSecurity =
+    Gate
+        { gateName = GateName "workflow-security"
+        , gateDefaultTargets = workflowDirectories
+        , gateCovers = \_ _ -> False
+        , gateInvocations = \_ _ -> []
+        }
+
+workflowDirectories :: [Target]
+workflowDirectories = [Target ".github/workflows"]
 
 haskellSources :: [Target]
 haskellSources = [Target "policy/src", Target "policy/test"]
