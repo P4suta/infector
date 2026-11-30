@@ -37,6 +37,7 @@ import Distribution.PackageDescription (
     unUnqualComponentName,
  )
 import Distribution.PackageDescription.Parsec (parseGenericPackageDescription, runParseResult)
+import Distribution.Parsec (PError (PError), Position (Position))
 import Infector.Policy.Gate (Diagnostic (Diagnostic))
 
 {- | The diagnostic of a package description that lists a package where the rule forbids it, or nothing when the description passes the rule.
@@ -52,8 +53,18 @@ The header of the public library is @library@, and the header of another compone
 -}
 ghcFreeDiagnostic :: ByteString -> Maybe Diagnostic
 ghcFreeDiagnostic bytes = case snd (runParseResult (parseGenericPackageDescription bytes)) of
-    Left _ -> Nothing
+    Left (_, errors) -> Just (Diagnostic (Text.unlines (map unreadable (toList errors))))
     Right description -> Diagnostic . Text.unlines . toList <$> nonEmpty (forbiddenDependencies description)
+
+-- | One line that gives the position and the message of an error of Cabal-syntax.
+unreadable :: PError -> Text
+unreadable (PError (Position line column) message) =
+    "Cabal-syntax can't read the description at line "
+        <> Text.pack (show line)
+        <> ", column "
+        <> Text.pack (show column)
+        <> ": "
+        <> Text.unwords (Text.words (Text.pack message))
 
 -- | One line for each component and package that the rule forbids it to list.
 forbiddenDependencies :: GenericPackageDescription -> [Text]
