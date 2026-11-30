@@ -677,12 +677,17 @@ infector run [SCOPE...] [--suite NAME]... [--operators LIST] [--since REF]
              [--jobs N] [--timeout-factor X] [--timeout-floor DUR]
              [--min-score PCT] [--report json=PATH|stryker=PATH|github]...
              [--fresh] [--builddir DIR] [--cabal-arg ARG]...
+             [--plugin-package-db DIR --plugin-unit-id ID]
 infector list [SCOPE...] ...
 infector show ID [--patch]
 ```
 
 A scope is a file, a directory, a module, or a package.
 `--suite` narrows the suites, `--operators` chooses the operators, and `--since` narrows the selection to changes since a version-control reference.
+`--plugin-package-db` and `--plugin-unit-id` name the package database and the unit id of an already built plugin, which the CLI passes to GHC as `-package-db` and `-plugin-package-id`.
+Until plugin provisioning exists, `infector run` requires both options, and afterward they remain the way to use an already built plugin instead of a cache entry.
+Such a plugin's unit id identifies nothing, and cabal doesn't notice a plugin rebuilt in place.
+How such a plugin gets the identity that the flags, the manifests, and the campaign key need remains an open design point.
 `infector list` builds the instrumented tree and lists the mutants without running any test.
 `infector show` prints a mutant's diff, status, reaching suites, captured output, and reproduce command.
 The output that `--patch` adds to the default diff remains an open design point.
