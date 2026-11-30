@@ -1,0 +1,5 @@
+dist-newstyle/
+dist-infector/
+cabal.project.local
+cabal.project.local~
+.DS_Store
