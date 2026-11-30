@@ -11,7 +11,7 @@ module Infector.Policy.Gates (
 ) where
 
 import Data.Foldable (toList)
-import Data.List.NonEmpty (NonEmpty ((:|)))
+import Data.List (isInfixOf)
 import Data.Text (Text)
 import Infector.Policy.Gate (
     Attribution (CheckedFile, ToolNamesFiles),
@@ -22,7 +22,7 @@ import Infector.Policy.Gate (
     Invocation (Invocation),
     Target (Target),
  )
-import System.FilePath (takeExtension, (</>))
+import System.FilePath (splitDirectories, takeDirectory, takeExtension, (</>))
 
 -- | Every gate, in the order the developer command runs them.
 gates :: [Gate]
@@ -36,12 +36,12 @@ formatHaskell =
         , gateDefaultTargets = haskellSources
         , gateCovers = const isHaskellSource
         , gateInvocations = \environment sources ->
-            Invocation
+            [ Invocation
                 (Executable "fourmolu")
                 (["--mode", "check", "--config", repositoryRoot environment </> "fourmolu.yaml", "--"] <> toList sources)
                 (repositoryRoot environment)
                 ToolNamesFiles
-                :| []
+            ]
         }
 
 -- | cabal-gild in check mode over package descriptions, one file per run because its report names no file.
@@ -52,15 +52,13 @@ formatCabal =
         , gateDefaultTargets = [Target "policy/infector-policy.cabal"]
         , gateCovers = const (\path -> takeExtension path == ".cabal")
         , gateInvocations = \environment descriptions ->
-            fmap
-                ( \description ->
-                    Invocation
-                        (Executable "cabal-gild")
-                        ["--mode=check", "--", description]
-                        (repositoryRoot environment)
-                        (CheckedFile description)
-                )
-                descriptions
+            [ Invocation
+                (Executable "cabal-gild")
+                ["--mode=check", "--", description]
+                (repositoryRoot environment)
+                (CheckedFile description)
+            | description <- toList descriptions
+            ]
         }
 
 -- | HLint with the repository configuration over Haskell sources.
@@ -71,17 +69,32 @@ lint =
         , gateDefaultTargets = haskellSources
         , gateCovers = const isHaskellSource
         , gateInvocations = \environment sources ->
-            Invocation
+            [ Invocation
                 (Executable "hlint")
                 (["--hint=" <> repositoryRoot environment </> ".hlint.yaml", "--"] <> toList sources)
                 (repositoryRoot environment)
                 ToolNamesFiles
-                :| []
+            ]
         }
 
--- | Refuses effect imports in modules whose names start with @Infector.Core.@.
+-- | Refuses effect imports in modules under an @Infector/Core/@ directory, whose names start with @Infector.Core.@.
 corePurity :: Gate
-corePurity = stub "core-purity" "hlint" haskellSources
+corePurity =
+    Gate
+        { gateName = GateName "core-purity"
+        , gateDefaultTargets = haskellSources
+        , gateCovers = const isHaskellSource
+        , gateInvocations = \environment sources ->
+            case filter isCoreModule (toList sources) of
+                [] -> []
+                coreModules ->
+                    [ Invocation
+                        (Executable "hlint")
+                        (["--hint=" <> repositoryRoot environment </> "policy" </> "core-purity.yaml", "--"] <> coreModules)
+                        (repositoryRoot environment)
+                        ToolNamesFiles
+                    ]
+        }
 
 -- | Builds each target project with cabal, whose warning configuration decides which diagnostics fail the build.
 warnings :: Gate
@@ -93,6 +106,9 @@ haskellSources = [Target "policy/src", Target "policy/test"]
 isHaskellSource :: FilePath -> Bool
 isHaskellSource path = takeExtension path == ".hs"
 
+isCoreModule :: FilePath -> Bool
+isCoreModule path = ["Infector", "Core"] `isInfixOf` splitDirectories (takeDirectory path)
+
 stub :: Text -> FilePath -> [Target] -> Gate
 stub name executable targets =
     Gate
@@ -100,5 +116,5 @@ stub name executable targets =
         , gateDefaultTargets = targets
         , gateCovers = const (const False)
         , gateInvocations = \environment _ ->
-            Invocation (Executable executable) [] (repositoryRoot environment) ToolNamesFiles :| []
+            [Invocation (Executable executable) [] (repositoryRoot environment) ToolNamesFiles]
         }

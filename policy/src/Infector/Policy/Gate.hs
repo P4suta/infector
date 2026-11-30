@@ -132,12 +132,12 @@ data Gate = Gate
     , gateDefaultTargets :: [Target]
     , gateCovers :: Target -> FilePath -> Bool
     -- ^ Selects the files discovered in a target that the gate checks.
-    , gateInvocations :: Environment -> NonEmpty FilePath -> NonEmpty Invocation
-    -- ^ Builds the command lines that check the covered files.
+    , gateInvocations :: Environment -> NonEmpty FilePath -> [Invocation]
+    -- ^ Builds the command lines that check the covered files, none when no covered file falls under the gate's rule.
     }
 
 -- | Decides what to run for the discovered targets, or why to refuse before running anything.
-plan :: Environment -> Gate -> [Discovery] -> Either Rejection (NonEmpty Invocation)
+plan :: Environment -> Gate -> [Discovery] -> Either Rejection [Invocation]
 plan environment gate discoveries = do
     present <- traverse existing discoveries
     case nonEmpty [file | (target, files) <- present, file <- files, gateCovers gate target file] of

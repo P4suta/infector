@@ -2,7 +2,7 @@
 module Infector.Policy.Run (runGate) where
 
 import Data.ByteString qualified as ByteString
-import Data.Foldable (toList, traverse_)
+import Data.Foldable (traverse_)
 import Data.List (sort)
 import Data.Text (Text)
 import Data.Text.Encoding (decodeUtf8Lenient)
@@ -47,7 +47,7 @@ runGate environment gate targets = do
     case plan environment gate discoveries of
         Left rejection -> pure (Rejected rejection)
         Right invocations ->
-            conclude . toList <$> traverse (\invocation -> (invocation,) <$> execute environment invocation) invocations
+            conclude <$> traverse (\invocation -> (invocation,) <$> execute environment invocation) invocations
 
 -- | Lists the files of a target, resolved against the repository root unless absolute.
 discover :: Environment -> Target -> IO Discovery
