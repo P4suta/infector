@@ -16,8 +16,10 @@ import SwitchBuilds (buildInstrumented, printing, runProgram)
 import SwitchPrograms (
     Program (programBaseline),
     Site (siteOccurrence, siteVariant),
+    Variant (MinusToPlus),
     activeLines,
     mutantIdFor,
+    neverCalledMinus,
     traced,
     tracedBranch,
     tracedRepeated,
@@ -33,6 +35,29 @@ traceTests harness =
     testGroup "trace files" $
         [reachedSetTest harness optimisation | optimisation <- [minBound .. maxBound]]
             <> [witnessTest harness]
+            <> [ inactiveTest harness "an active mutant whose site the run never reaches" (mutantIdFor MinusToPlus neverCalledMinus)
+               , inactiveTest harness "an active id that no mutant has" (pure "0123456789abcdef")
+               ]
+
+{- | A run with this id in @INFECTOR_ACTIVE@ prints its baseline and leaves an empty trace directory.
+The same build then leaves the reached set in another directory without an active mutant.
+-}
+inactiveTest :: Harness -> String -> IO String -> TestTree
+inactiveTest harness description active =
+    testCase ("leaves no file for " <> description <> ", while the same build leaves the reached set without one") . withWorkspace $ \workspace -> do
+        buildTraced harness workspace O0
+        inactive <- traceDirectory workspace "inactive"
+        identity <- active
+        run <- runProgram workspace [("INFECTOR_ACTIVE", identity), ("INFECTOR_TRACE", inactive)]
+        run @?= printing (programBaseline traced)
+        none <- listing inactive
+        none @?= []
+        directory <- traceDirectory workspace "reached"
+        baseline <- runProgram workspace [("INFECTOR_TRACE", directory)]
+        baseline @?= printing (programBaseline traced)
+        reached <- reachedSet
+        files <- listing directory
+        files @?= reached
 
 {- | With an active mutant whose site the run evaluates, the run leaves that mutant's witness alone and shows its switch.
 The run evaluates the guards of the other two sites as well, and they leave no file.
