@@ -252,15 +252,25 @@ A candidate is an occurrence of `+` or `-` whose resolved name is the class meth
 Unary negation `-x` holds no occurrence of `-`, as the section on typechecked shapes shows.
 The traversal reaches the right-hand sides and guards of top-level function and variable bindings with a user-written name, and the `where` and `let` bindings inside them.
 Inside an expression, it descends into function applications, infix applications, parentheses, `if` expressions, the scrutinee and the alternatives of `case` expressions, `let` expressions, lambda bodies, and both kinds of section.
+GHC 9.14 keeps `\case` in the constructor of a plain lambda, so the traversal treats its alternatives like those of other lambdas.
 It skips every other form without descending into it.
 Instance and class declarations, pattern bindings, and the other expression forms thus stay uninstrumented until later work widens the traversal.
+Lists and the statements of `do` blocks are such forms.
+An occurrence in a skipped form appears nowhere in the manifest, neither as a mutant nor as a rejected candidate nor in a skipped region.
 
 The plugin reads the module's source file again as the section on source positions describes.
 It accepts a candidate only when the text at the occurrence span is exactly the operator.
 The patch contract provides for adorned replacements, but until they arrive, that check rejects a prefix use `(+)` and a qualified use `P.+` as `span-text-mismatch`.
 Such an entry carries the operator, the variant, the span, the text at the span as its original text, no replacement, and an empty detail.
+
+The plugin resolves the file that a span names from GHC's working directory and takes its real path.
+A span belongs to the module's own file when that path equals the module's canonical source path, whatever spelling the span holds.
+Every other span names another file.
 A candidate whose span names another file gets `other-file` with an empty original text and no replacement.
 Its detail is the file's name as GHC's span holds it, such as `other.hs`.
+A candidate whose span lies in the module's own file but covers no text gets `span-text-mismatch` with an empty original text, no replacement, and an empty detail.
+A `LINE` pragma that names the module's own file can put a span beyond the file's end, where it covers no text, or on other text.
+A dump of the parsed syntax tree showed that GHC 9.14.1 drops a leading `./` from the path in such a pragma and keeps a `..` segment.
 The plus sign of a right section such as `(+ 1)` gets `section-minus-ambiguity` with the original text `+`, the replacement `-`, and an empty detail.
 The patched text `(- 1)` would be a negative number and not a section, and a left section such as `(1 +)` stays a candidate.
 
@@ -268,6 +278,12 @@ The plugin switches each accepted occurrence at the occurrence itself, and the m
 That first work reads `INFECTOR_ACTIVE` alone.
 Trace files and activation witnesses, candidate validation through desugaring and Core Lint, and the scope and shadowing checks of a replacement arrive in later work.
 Adorned replacements, the other operators, and instance methods arrive later as well.
+
+That first work leaves three limits unpinned on purpose.
+Until the scope check arrives, the plugin still accepts a replacement that the module's scope resolves to another entity, and no test pins such a mutant.
+For that reason, a fixture module never binds or hides the name of a replacement next to an occurrence that the tests expect as a mutant.
+Accepted occurrences that share one key share one guard and one manifest entry that counts them, and no fixture yields such a key yet.
+A span that a pragma shifted onto the same operator text passes the text check.
 
 ### Failures inside the plugin
 
@@ -459,7 +475,11 @@ The plugin reads the module's source file again at its canonical path and checks
 It maps spans on that text and never on the preprocessed buffer `ms_hspp_buf`.
 Experiment 8 found that `ms_hspp_buf` holds the file's bytes without a byte order mark when `CPP` is off, and the preprocessor's output when `CPP` is on.
 A source file that the plugin can't read again, or whose digest differs from the source hash, is a failure while the plugin inspects the module.
+A source file that isn't UTF-8 is such a failure as well.
 The module then compiles unchanged, and its manifest records the status `internal-error`.
+A probe compiled a module with the byte 0xFF in a line comment and one with the byte 0xFE in a block comment.
+GHC 9.14.1 accepted both without a diagnostic, also with `-Wall`.
+Later work could decode such a source line by line instead of failing the whole module, because the text check needs only the lines of the spans.
 
 Experiment 8 also found two cases where a position doesn't refer to the original file.
 After `{-# LINE 100 "other.hs" #-}`, a span named `other.hs` and line 101.
