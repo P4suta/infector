@@ -25,6 +25,10 @@ run = [
   { task = "test" },
 ]
 
+[tasks."check:staged"]
+description = "Run the gates that check single files over the staged files given as arguments"
+run = "cabal run -v0 infector-policy:exe:repository-gates -- staged"
+
 [tasks.format]
 description = "Rewrite the files whose defects a formatter repairs"
 run = "cabal run -v0 infector-policy:exe:repository-gates -- format"
