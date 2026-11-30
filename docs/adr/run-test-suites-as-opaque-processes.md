@@ -14,7 +14,7 @@ The decisive constraint is independence from every framework.
 
 The engine treats each suite executable as an opaque process whose exit status zero means pass.
 Each run gets a fresh process group, input from `/dev/null`, separate output files, and its own `TMPDIR` and `HPCTIXFILE`.
-The working directory, arguments, and environment come from the `--test-wrapper` capture.
+From the `--test-wrapper` capture come the working directory, the arguments, and only the variables that cabal added or changed, because the raw capture holds secrets.
 
 ## Alternatives
 
@@ -27,5 +27,6 @@ Each mutant reruns whole suites until one kills it, so campaign time grows with 
 
 ## Confirmation
 
-Not yet run: process contract tests check arguments, working directory, environment, removal of inherited `INFECTOR_` variables, exit statuses, signals, and termination of grandchild processes.
+In experiment 4, replaying a captured suite with its directory and environment passed a data-file test that failed without `<pkg>_datadir`.
+Process contract tests must still check arguments, working directory, environment, removal of inherited `INFECTOR_` variables, exit statuses, signals, and termination of grandchild processes.
 Reconsider if suite duration dominates campaigns on real projects.
