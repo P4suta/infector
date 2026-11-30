@@ -45,7 +45,7 @@ import Infector.Protocol.Manifest (
     RejectionReason (
         CoreLint,
         DesugarDiagnostic,
-        LiteralWitnessUnrecognised,
+        LiteralWitnessUnrecognized,
         NoBindingId,
         ReplacementNotInScope,
         TypeMismatch
@@ -368,7 +368,7 @@ representativeManifest = do
                                 , candidateSpan = zeroSpan
                                 , candidateOriginal = "0"
                                 , candidateReplacement = Nothing
-                                , candidateReason = LiteralWitnessUnrecognised
+                                , candidateReason = LiteralWitnessUnrecognized
                                 , candidateDetail = ""
                                 }
                             , RejectedCandidate

@@ -159,16 +159,16 @@ data RejectionReason
       OtherFile
     | -- | @span-text-mismatch@
       SpanTextMismatch
-    | -- | @literal-witness-unrecognised@
-      LiteralWitnessUnrecognised
+    | -- | @literal-witness-unrecognized@
+      LiteralWitnessUnrecognized
     | -- | @section-minus-ambiguity@
       SectionMinusAmbiguity
     | -- | @no-binding-id@
       NoBindingId
     | -- | @partial-occurrence@
       PartialOccurrence
-    | -- | @expansion-shape-unrecognised@
-      ExpansionShapeUnrecognised
+    | -- | @expansion-shape-unrecognized@
+      ExpansionShapeUnrecognized
     deriving stock (Bounded, Enum, Eq, Show)
 
 -- | A region of the module that the plugin left uninstrumented, encoded with the keys @span@ and @reason@.
@@ -326,11 +326,11 @@ reasonCode reason = case reason of
     InsideSplice -> "inside-splice"
     OtherFile -> "other-file"
     SpanTextMismatch -> "span-text-mismatch"
-    LiteralWitnessUnrecognised -> "literal-witness-unrecognised"
+    LiteralWitnessUnrecognized -> "literal-witness-unrecognized"
     SectionMinusAmbiguity -> "section-minus-ambiguity"
     NoBindingId -> "no-binding-id"
     PartialOccurrence -> "partial-occurrence"
-    ExpansionShapeUnrecognised -> "expansion-shape-unrecognised"
+    ExpansionShapeUnrecognized -> "expansion-shape-unrecognized"
 
 regionJson :: SkippedRegion -> Json
 regionJson region = JsonObject [("span", spanJson (regionSpan region)), ("reason", JsonString (skipCode (regionReason region)))]

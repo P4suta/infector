@@ -47,9 +47,9 @@ import Infector.Protocol.Manifest (
     RejectionReason (
         CoreLint,
         DesugarDiagnostic,
-        ExpansionShapeUnrecognised,
+        ExpansionShapeUnrecognized,
         InsideSplice,
-        LiteralWitnessUnrecognised,
+        LiteralWitnessUnrecognized,
         NoBindingId,
         OtherFile,
         PartialOccurrence,
@@ -239,11 +239,11 @@ reasonCode reason = case reason of
     InsideSplice -> "inside-splice"
     OtherFile -> "other-file"
     SpanTextMismatch -> "span-text-mismatch"
-    LiteralWitnessUnrecognised -> "literal-witness-unrecognized"
+    LiteralWitnessUnrecognized -> "literal-witness-unrecognized"
     SectionMinusAmbiguity -> "section-minus-ambiguity"
     NoBindingId -> "no-binding-id"
     PartialOccurrence -> "partial-occurrence"
-    ExpansionShapeUnrecognised -> "expansion-shape-unrecognized"
+    ExpansionShapeUnrecognized -> "expansion-shape-unrecognized"
 
 skipCode :: SkipReason -> Text
 skipCode reason = case reason of
