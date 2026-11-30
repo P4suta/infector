@@ -25,7 +25,6 @@ import Distribution.PackageDescription (
     condLibrary,
     condSubLibraries,
     condTestSuites,
-    condTreeData,
     depPkgName,
     foreignLibBuildInfo,
     libBuildInfo,
@@ -127,6 +126,6 @@ components description =
     named :: ComponentKind -> (stanza -> BuildInfo) -> [(UnqualComponentName, CondTree variable constraint stanza)] -> [Component]
     named kind info stanzas = [Component kind (Just (Text.pack (unUnqualComponentName name))) (listedPackages info tree) | (name, tree) <- stanzas]
 
--- | The packages that the @build-depends@ at the root of a component's tree lists, where Cabal-syntax puts the component's common stanzas, each once.
+-- | The packages that the @build-depends@ of a component lists in any branch of its tree, each once.
 listedPackages :: (stanza -> BuildInfo) -> CondTree variable constraint stanza -> [Text]
-listedPackages info tree = nub [Text.pack (unPackageName (depPkgName dependency)) | dependency <- targetBuildDepends (info (condTreeData tree))]
+listedPackages info tree = nub [Text.pack (unPackageName (depPkgName dependency)) | stanza <- toList tree, dependency <- targetBuildDepends (info stanza)]
