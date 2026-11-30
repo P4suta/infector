@@ -4,7 +4,10 @@
 module ManifestTests (manifestTests) where
 
 import ContractFiles (readContractFile)
+import Data.ByteString (ByteString)
 import Data.Text (Text)
+import Data.Text qualified as Text
+import Data.Text.Encoding (encodeUtf8)
 import GoldenKeys (
     GoldenKey (goldenOperator, goldenOriginal, goldenReplacement, goldenSpan, goldenVariant),
     emptiedStringLiteral,
@@ -69,7 +72,102 @@ manifestTests =
             expected <- readContractFile "manifest.json"
             manifest <- representativeManifest
             encodeManifest manifest @?= expected
+        , escapingTests
         ]
+
+escapingTests :: TestTree
+escapingTests =
+    testGroup
+        "string escaping"
+        ( map
+            escapes
+            [ ("a quotation mark", "say \"hi\"", "say \\\"hi\\\"")
+            , ("a backslash", "C:\\dir", "C:\\\\dir")
+            , ("a line feed as \\n", "one\ntwo", "one\\ntwo")
+            , ("a carriage return as \\r", "one\rtwo", "one\\rtwo")
+            , ("a tab as \\t", "one\ttwo", "one\\ttwo")
+            , ("a backspace as \\b", "one\btwo", "one\\btwo")
+            , ("a form feed as \\f", "one\ftwo", "one\\ftwo")
+            , ("U+0000 as \\u0000", "one\NULtwo", "one\\u0000two")
+            , ("U+0001 as \\u0001", "one\SOHtwo", "one\\u0001two")
+            , ("U+001B with lowercase hexadecimal digits", "one\ESCtwo", "one\\u001btwo")
+            , ("U+001F, the last control character", "one\UStwo", "one\\u001ftwo")
+            ]
+            <> map
+                keeps
+                [ ("a space", "one two")
+                , ("a solidus", "src/Layout.hs")
+                , ("U+007F", "one\DELtwo")
+                , ("non-ASCII letters", "Größe")
+                , ("a character outside the Basic Multilingual Plane", "smile \x1F600")
+                , ("U+2028", "one\x2028two")
+                ]
+        )
+  where
+    escapes :: (String, Text, Text) -> TestTree
+    escapes (description, text, escaped) =
+        testCase ("escapes " <> description) $ do
+            manifest <- emptyModule
+            encodeManifest manifest{manifestUnit = text} @?= emptyModuleJson escaped instrumentedLines
+
+    keeps :: (String, Text) -> TestTree
+    keeps (description, text) =
+        testCase ("keeps " <> description <> " unescaped") $ do
+            manifest <- emptyModule
+            encodeManifest manifest{manifestUnit = text} @?= emptyModuleJson text instrumentedLines
+
+-- | A module without candidates, whose unit tests put the text to escape in.
+emptyModule :: IO Manifest
+emptyModule = do
+    session <- sessionDigest <$> goldenSessionBytes
+    path <- valid (parseSourcePath "src/Layout/Empty.hs")
+    pure
+        Manifest
+            { manifestPlugin = PluginIdentity{pluginVersion = "0", pluginBuild = "0f1e2d3c4b5a6978"}
+            , manifestSession = session
+            , manifestUnit = "layout-0.1.0.0-inplace"
+            , manifestModule = "Layout.Empty"
+            , manifestSource = SourceFile{sourceFilePath = path, sourceFileHash = "8c7d6e5f4a3b2c1d"}
+            , manifestStatus = Instrumented
+            , manifestStatusDetail = Nothing
+            , manifestMutants = []
+            , manifestRejected = []
+            , manifestSkippedRegions = []
+            , manifestStatistics = Statistics{statisticsCandidates = 0, statisticsAccepted = 0, statisticsRejected = 0}
+            }
+
+-- | The encoding of 'emptyModule', written by hand, with the unit as it appears between the quotation marks and the lines of the status.
+emptyModuleJson :: Text -> [Text] -> ByteString
+emptyModuleJson unit statusLines =
+    encodeUtf8 . Text.unlines $
+        [ "{"
+        , "  \"schema\": 1,"
+        , "  \"plugin\": {"
+        , "    \"version\": \"0\","
+        , "    \"build\": \"0f1e2d3c4b5a6978\""
+        , "  },"
+        , "  \"session\": \"800ecb77ff2d1b1b\","
+        , "  \"unit\": \"" <> unit <> "\","
+        , "  \"module\": \"Layout.Empty\","
+        , "  \"source\": {"
+        , "    \"path\": \"src/Layout/Empty.hs\","
+        , "    \"hash\": \"8c7d6e5f4a3b2c1d\""
+        , "  },"
+        ]
+            <> statusLines
+            <> [ "  \"mutants\": [],"
+               , "  \"rejected\": [],"
+               , "  \"skipped-regions\": [],"
+               , "  \"statistics\": {"
+               , "    \"candidates\": 0,"
+               , "    \"accepted\": 0,"
+               , "    \"rejected\": 0"
+               , "  }"
+               , "}"
+               ]
+
+instrumentedLines :: [Text]
+instrumentedLines = ["  \"status\": \"instrumented\","]
 
 {- | Two mutants, one rejected candidate with its replacement and one without, and one skipped region, each collection given out of order.
 The mutants are two golden keys, so their ids in the golden manifest are the ids that md5 computed.
