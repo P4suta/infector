@@ -15,6 +15,7 @@ import SwitchPrograms (
     Site (siteDescription, siteOccurrence, siteVariant),
     activeLines,
     forms,
+    lexicalSectionSite,
     monomorphicSite,
     mutantIdFor,
     mutantRecord,
@@ -27,7 +28,7 @@ separateFormTests :: Harness -> TestTree
 separateFormTests harness =
     testGroup
         "forms in modules of their own"
-        (concat [manifestTest harness site : [activationTest harness optimisation site | optimisation <- [minBound .. maxBound]] | site <- [monomorphicSite]])
+        (concat [manifestTest harness site : [activationTest harness optimisation site | optimisation <- [minBound .. maxBound]] | site <- [monomorphicSite, lexicalSectionSite]])
 
 -- | The manifest of the site's module, the only mutable module of the session, lists the site's mutant alone.
 manifestTest :: Harness -> Site -> TestTree
