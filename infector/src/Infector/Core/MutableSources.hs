@@ -21,7 +21,7 @@ import Data.ByteString (ByteString)
 import Data.Either (partitionEithers)
 import Data.Foldable (find, toList)
 import Data.Kind (Type)
-import Data.List (nub)
+import Data.List (isSuffixOf, nub)
 import Data.List.NonEmpty (NonEmpty)
 import Data.Maybe (fromMaybe)
 import Data.Set (Set)
@@ -197,6 +197,8 @@ It leaves any other module without a candidate out as 'NotFound'.
 Each main file has one candidate in each source directory, in their order, and the decision takes each main file on its own.
 A main file without an existing candidate stays out as 'NotFound', whatever its suffix.
 Otherwise the suffix of its @main-is@ decides, compared case-sensitively.
+A suffix counts when the @main-is@ path ends with its text.
+By that rule, @Main.x.hs@ is a Haskell source file, and @Main.hs-boot@ and @app.y/Main@ aren't.
 With @.hs@ or @.lhs@, the first existing candidate is mutable.
 With the suffix of a preprocessor, the main file stays out as 'Preprocessed'.
 With any other suffix or none, as for @main.c@ or @Main@, it stays out as 'NotHaskell'.
@@ -225,12 +227,18 @@ componentDecisions exists sources =
     moduleDecision :: Text -> Either FilePath LeftOutModule
     moduleDecision name = firstExisting name (candidates name) (if any exists (preprocessed name) then Preprocessed else NotFound)
 
+    -- Existence first, and then the suffix of the main-is.
     mainFileDecision :: FilePath -> Either FilePath LeftOutModule
-    mainFileDecision path = firstExisting (Text.pack path) (inDirectories path) NotFound
+    mainFileDecision path = case find exists (inDirectories path) of
+        Nothing -> Right (leftOut (Text.pack path) NotFound)
+        Just candidate -> maybe (Left candidate) (Right . leftOut (Text.pack path)) (mainFileExclusion path)
 
-    -- The first candidate that exists, or else the module or main file of this name with the reason to leave it out.
+    -- The first candidate that exists, or else the module of this name with the reason to leave it out.
     firstExisting :: Text -> [FilePath] -> LeftOutReason -> Either FilePath LeftOutModule
-    firstExisting name existing reason = maybe (Right (LeftOutModule (sourcesComponent sources) name reason)) Left (find exists existing)
+    firstExisting name existing reason = maybe (Right (leftOut name reason)) Left (find exists existing)
+
+    leftOut :: Text -> LeftOutReason -> LeftOutModule
+    leftOut = LeftOutModule (sourcesComponent sources)
 
     -- The module's files in each source directory with the suffix of a preprocessor.
     preprocessed :: Text -> [FilePath]
@@ -242,6 +250,12 @@ componentDecisions exists sources =
 
     inDirectories :: FilePath -> [FilePath]
     inDirectories path = [directoryPrefix directory <> path | directory <- sourcesDirectories sources]
+
+-- | Why a main file with an existing candidate stays out, by the suffix that its @main-is@ path ends with, or nothing for a Haskell source file.
+mainFileExclusion :: FilePath -> Maybe LeftOutReason
+mainFileExclusion path
+    | any (`isSuffixOf` path) haskellSuffixes = Nothing
+    | otherwise = Just NotHaskell
 
 -- | The suffixes of Haskell source files, in the order of the search within one directory.
 haskellSuffixes :: [FilePath]
