@@ -18,7 +18,7 @@ import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
 
 sourceTextTests :: TestTree
-sourceTextTests = testGroup "spanText" [measuredTests]
+sourceTextTests = testGroup "spanText" [measuredTests, edgeTests]
 
 {- | The files of experiment 8, byte for byte, with spans whose positions GHC 9.14.1 reported for them.
 The experiment's findings give the start column of each @+@.
@@ -83,6 +83,60 @@ measuredTests =
         , spansOf "counts a vertical tab as one column" (controlCharacter "T07bVerticalTab" "\v") (controlExpectations "\v")
         , spansOf "counts a lone carriage return as one column of its line" (controlCharacter "T07cLoneCr" "\r") (controlExpectations "\r")
         ]
+
+{- | Spans at the edges of lines and of the file, and positions that don't exist.
+Each case that expects nothing for a span also expects a text for a span of the same file.
+-}
+edgeTests :: TestTree
+edgeTests =
+    testGroup
+        "edges"
+        [ spansOf "covers several lines with the line feeds between them" threeLines [((1, 3, 3, 3), Just "rst\nsecond\nth")]
+        , spansOf "ends a span at the end of its line" threeLines [((2, 1, 2, 7), Just "second"), ((2, 4, 3, 1), Just "ond\n")]
+        , spansOf
+            "gives the empty text for an empty span, also at the end of a line and at the end of the file"
+            threeLines
+            [((2, 3, 2, 3), Just ""), ((2, 7, 2, 7), Just ""), ((4, 1, 4, 1), Just "")]
+        , spansOf
+            "gives nothing for a line beyond the file, whose last line after the final line feed holds only the end"
+            threeLines
+            [((4, 1, 4, 1), Just ""), ((5, 1, 5, 1), Nothing), ((3, 1, 5, 1), Nothing), ((4, 1, 4, 2), Nothing)]
+        , spansOf
+            "gives no line after the last one of a file that doesn't end with a line feed"
+            (encodeUtf8 "first\nsecond")
+            [((2, 1, 2, 7), Just "second"), ((3, 1, 3, 1), Nothing)]
+        , spansOf
+            "gives nothing for a column beyond the end of its line, where a carriage return counts"
+            (encodeUtf8 "ab\r\ncd\n")
+            [((1, 1, 1, 4), Just "ab\r"), ((1, 1, 1, 5), Nothing), ((1, 5, 2, 1), Nothing), ((2, 1, 2, 3), Just "cd")]
+        , spansOf
+            "gives nothing for a column inside a tab's expansion"
+            (encodeUtf8 "a\tb\n")
+            [((1, 2, 1, 9), Just "\t"), ((1, 3, 1, 9), Nothing), ((1, 1, 1, 8), Nothing), ((1, 9, 1, 10), Just "b")]
+        , undecodableTest
+        ]
+
+-- | Three lines, each ended by a line feed, so the end of the file lies at line 4 and column 1.
+threeLines :: ByteString
+threeLines = encodeUtf8 "first\nsecond\nthird\n"
+
+{- | The text @aéb@ in UTF-8 and five byte strings that aren't UTF-8.
+These are @é@ in Latin-1, a lone continuation byte, a sequence that the input cuts short, an overlong encoding of @)@, and an encoded surrogate.
+-}
+undecodableTest :: TestTree
+undecodableTest =
+    testCase "refuses bytes that aren't UTF-8 and accepts the same text in UTF-8" $ do
+        map modelText inputs @?= expected
+        whole <- spanFrom (1, 1, 1, 4)
+        [(`spanText` whole) <$> sourceText bytes | bytes <- inputs] @?= map (fmap Just) expected
+  where
+    inputs :: [ByteString]
+    inputs =
+        encodeUtf8 "aéb"
+            : map ByteString.pack [[0x61, 0xE9, 0x62], [0x61, 0x80, 0x62], [0x61, 0xC3], [0x61, 0xC0, 0xA9, 0x62], [0x61, 0xED, 0xA0, 0x80, 0x62]]
+
+    expected :: [Maybe Text]
+    expected = Just "aéb" : replicate 5 Nothing
 
 tabs :: ByteString
 tabs =
