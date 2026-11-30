@@ -58,7 +58,7 @@ newGuard owner mutant = do
 
 {- | The top-level bindings of the module's probe and of each guard, which applies the probe to its mutant's id.
 The probe of an id gives @True@ exactly when @INFECTOR_ACTIVE@ holds that id.
-The Core of every binding is evaluated before the bindings return.
+It evaluates the Core of every binding before it returns the bindings.
 -}
 guardBindings :: Module -> [(MutantId, Id)] -> TcM [LHsBind GhcTc]
 guardBindings owner guards = do
@@ -92,7 +92,7 @@ guardBody unsafePerformIO probe mutant = do
     pure (mkCoreApps (Var unsafePerformIO) [Type boolTy, mkCoreApps (Var probe) [identity]])
 
 {- | A top-level binding of the binder to the Core expression, embedded in the typechecked syntax tree as the right-hand side of an evidence binding.
-The expression is evaluated before the binding returns.
+It evaluates the expression before it returns the binding.
 -}
 embedded :: Id -> CoreExpr -> TcM (LHsBind GhcTc)
 embedded binder core = do

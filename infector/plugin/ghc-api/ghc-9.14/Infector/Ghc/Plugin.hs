@@ -167,9 +167,9 @@ data Inspection = Inspection
     , inspectionMinus :: Name
     -- ^ The name of the class method @-@ of @Num@.
     , inspectionFiles :: TcRef (Map FilePath Bool)
-    -- ^ Whether each file name that a candidate's span held names the module's own file.
+    -- ^ Whether each path that a candidate's span held names the module's own source file.
     , inspectionDecisions :: TcRef [CandidateDecision]
-    -- ^ The decisions about the candidates so far, the latest first, each recorded after the plugin carried it out.
+    -- ^ The decisions about the candidates so far in reverse order, each recorded after the plugin carried it out.
     , inspectionGuards :: TcRef (Map MutantId Id)
     -- ^ The guard of each mutant that the plugin switched so far.
     }
@@ -236,8 +236,8 @@ guardOf inspection mutant = do
             updTcRef (inspectionGuards inspection) (Map.insert mutant guard)
             pure guard
 
-{- | Whether the file that a span names by this file name is the module's own source file.
-The plugin resolves each file name once, the same way as the module's source path.
+{- | Whether the path that a span holds names the module's own source file.
+The plugin resolves each such path once, the same way as the module's source path.
 -}
 inOwnFile :: Inspection -> FilePath -> TcM Bool
 inOwnFile inspection file = do

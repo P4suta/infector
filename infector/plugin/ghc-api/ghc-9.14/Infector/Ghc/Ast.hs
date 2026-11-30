@@ -1,6 +1,7 @@
 {- | The traversal of a typechecked module that reaches each use of an identifier in the forms that the plugin covers.
 It enters the function bindings with a user-written name, top-level and in @where@ and @let@ clauses, and their right-hand sides and boolean guards.
-Inside an expression it descends into applications, infix applications, parentheses, @if@ expressions, the scrutinee and the alternatives of @case@ expressions, @let@ expressions, the bodies of every kind of lambda, and both kinds of section.
+Inside an expression it descends into function applications, infix applications, parentheses, and @if@ expressions.
+It also descends into the scrutinee and the alternatives of @case@ expressions, @let@ expressions, the bodies of all three lambda variants, and both sections.
 It skips every other form without descending into it.
 Each case names its constructor, so a constructor that a later GHC adds stops the compilation until the traversal decides about it.
 -}
@@ -102,16 +103,16 @@ data Occurrence = Occurrence
     -- ^ Whether the use is the operator of the right section that the traversal last entered.
     }
 
--- | What the traversal knows at a node about the nodes above it.
+-- | What the traversal knows at a node about the nodes that enclose it.
 type Context :: Type
 data Context = Context
     { contextDeclarations :: NonEmpty Text
     , contextSectionOperator :: Maybe SrcSpan
-    -- ^ The span of the operator of the right section that the traversal last entered, if it entered one since the last infix application or left section.
+    -- ^ The span of the operator of the right section that the traversal last entered, if it entered one since the last expansion of an infix operator or a left section.
     }
 
 {- | The bindings with each use of an identifier that the traversal reaches replaced by what the action gives for it.
-Every node that the traversal rebuilds is evaluated before its parent, so the result holds no unevaluated rebuild.
+The traversal evaluates every node that it rebuilds before the node's parent, so the result holds no unevaluated rebuild.
 -}
 rewriteOccurrences :: (Occurrence -> TcM (LHsExpr GhcTc)) -> [LHsBind GhcTc] -> TcM [LHsBind GhcTc]
 rewriteOccurrences visit = traverse (binding visit [])
@@ -271,7 +272,7 @@ expression visit context node@(L location body) = case body of
                     , occurrenceRightSectionOperator = contextSectionOperator context == Just (getLocA node)
                     }
 
-{- | The context in which the traversal enters the expansion of an infix application or a section, and nothing for the expansion of any other form.
+{- | The context in which the traversal enters the expansion of an infix operator or a section, and nothing for the expansion of any other form.
 The operator of a right section is the use whose span equals the span of the operator in the original section.
 -}
 expansionContext :: Context -> HsExpr GhcRn -> Maybe Context
