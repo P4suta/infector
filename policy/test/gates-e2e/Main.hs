@@ -23,7 +23,7 @@ import Harness (
     withScratch,
  )
 import Infector.Policy.Gate (Gate (gateName), GateName (gateNameText), Target (Target), Verdict (Accepted))
-import Infector.Policy.Gates (fixtureRoots, formatHaskell, gates, warnings)
+import Infector.Policy.Gates (fixtureRoots, formatCabal, formatHaskell, gates, warnings)
 import Infector.Policy.Report (GateResult (Ran), Report (reportStandardOutput), reportResults)
 import Infector.Policy.Run (runGate)
 import System.Directory (doesDirectoryExist, findExecutable, listDirectory)
@@ -87,6 +87,19 @@ main =
                     assertBool "format left the source different from its content before the defect" (repaired == original)
                     fixturesAfter <- fixtureSnapshot repository
                     assertBool "format rewrote a file below a fixture root" (fixturesAfter == fixturesBefore)
+                , testCase "staged rejects a package description with a layout defect, which format restores" . withScratch $ \scratch -> do
+                    repository <- scratchRepository scratch
+                    original <- appendBlankLines repository packageDescription
+                    rejected <- runRepositoryGates repository ["staged", packageDescription]
+                    assertExit (ExitFailure 1) rejected
+                    assertContains StandardOutput [gateNameText (gateName formatCabal), Text.pack packageDescription] rejected
+                    formatted <- runRepositoryGates repository ["format"]
+                    assertExit ExitSuccess formatted
+                    accepted <- runRepositoryGates repository ["staged", packageDescription]
+                    assertExit ExitSuccess accepted
+                    assertContains StandardOutput [acceptedLine formatCabal] accepted
+                    repaired <- ByteString.readFile (repository </> packageDescription)
+                    assertBool "format left the package description different from its content before the defect" (repaired == original)
                 ]
             ]
 
@@ -109,6 +122,9 @@ scratchRepository scratch = do
 
 haskellSource :: FilePath
 haskellSource = "policy" </> "src" </> "Infector" </> "Policy" </> "Gate.hs"
+
+packageDescription :: FilePath
+packageDescription = "policy" </> "infector-policy.cabal"
 
 -- | Appends blank lines, which the formatters remove, to a file of the scratch repository and returns its earlier content.
 appendBlankLines :: FilePath -> FilePath -> IO ByteString
