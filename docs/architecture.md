@@ -1,8 +1,9 @@
 # Architecture
 
 This document describes the intended design of infector, a mutation testing tool for Haskell projects that build with Cabal.
-The internal library `protocol` of `infector-plugin` and the plugin's plumbing hold working code, except for the column mapping, which holds only a stub.
-The plugin reads its session file and writes a manifest for each mutable module, but it rewrites nothing yet, and the `infector` executable still holds only a stub.
+The internal library `protocol` of `infector-plugin` and the plugin's plumbing hold working code, the column mapping included.
+The plugin reads its session file, writes a manifest for each mutable module, and switches the arithmetic operator within the scope that its own section describes.
+The `infector` executable still holds only a stub.
 Every other product behavior here is a design commitment and not implemented behavior.
 The repository's own gates and the product's end-to-end acceptance test do exist, and the section on verification strategy describes them as implemented.
 The design work read the GHC 9.14.1 and cabal-install 3.16 sources and their official documentation.
@@ -447,7 +448,7 @@ Every key of a manifest uses kebab-case, like the keys of the native report.
 A manifest carries lines and columns only and no text offsets.
 Every consumer that needs text offsets maps lines and columns through the one column mapping in `protocol`, which the section on source positions defines.
 Those consumers are the plugin's span-text check, the report diff, and the differential oracle.
-That mapping lives in the module `Infector.Protocol.SourceText`, which holds only a stub and the failing tests that pin it so far.
+That mapping lives in the module `Infector.Protocol.SourceText`.
 
 ### Source positions
 
@@ -1024,10 +1025,10 @@ That executable must fail with the killed mutant's id in `INFECTOR_ACTIVE` and p
 ### Planned product verification
 
 The rest of this section describes the verification of the plugin and of the `infector` executable.
-The `protocol` library and the plugin's plumbing hold working code except for the column mapping, the plugin rewrites nothing yet, and the executable still holds only a stub.
+The `protocol` library and the plugin's plumbing hold working code, the plugin switches the arithmetic operator, and the executable still holds only a stub.
 The gates already cover the sources of the product packages.
 `mise run check` already runs the fast suite `infector-plugin-test`, which tests the `protocol` library.
-The tests of the column mapping in that suite fail until the mapping exists.
+That suite also holds the tests of the column mapping.
 They check the positions that GHC reported for experiment 8's files, spans at the edges of lines and files, and positions that don't exist.
 Two properties compare the mapping with a model of GHC's position rule that the tests hold.
 The `test` task, and with it `mise run check`, also runs the compile suite `infector-plugin-compile-test` with the harness that the next paragraph describes.
@@ -1041,9 +1042,9 @@ They also cover the recompilation fingerprint and the plugin identity.
 Later work adds the product's other unit tests, property tests, and contract tests to the same command.
 Further end-to-end tests are to copy other unmodified fixture Cabal projects to temporary directories and run the real pipeline with the real `cabal` and GHC.
 
-The switch tests of the compile suite fail until the plugin switches the arithmetic operator.
+The switch tests of the compile suite check how the plugin switches the arithmetic operator.
 Their fixture programs live under `infector/plugin/fixtures/switch`, and each prints one line per site, so a test compares whole outputs.
-Baseline tests build each program without the plugin and check its printed lines and the text at each span that a test names, so they pass already.
+Baseline tests build each program without the plugin and check its printed lines and the text at each span that a test names.
 The traversal tests expect one mutant per traversal form in exact manifest bytes, with its declaration path, and an activation that changes that form's line alone.
 An alternative of a `\case` counts among those forms.
 The activation tests run every site at `-O0` and `-O1`.
@@ -1133,7 +1134,7 @@ Each assumption that follows remains unverified and comes with its fallback or t
 Every experiment ran on macOS arm64, and Linux stays unverified until the hosted gate or a container run exercises it.
 That run also checks how GHC loads the shared libraries of the plugin's internal libraries, which it loaded by absolute path on macOS in experiment 6.
 
-Only the swap of `+` to `-` ran as a head switch.
+Only the swaps between `+` and `-` ran as head switches, the swap of `+` to `-` in experiment 2 and both swaps in the plugin's switch tests.
 The condition switch, `const id` at the head of a statement deletion or an operand selection, the rule for `NegApp`, literal leaves, and two or more mutants at one site remain unbuilt.
 Experiment 1 measured the shapes that they rewrite, but no experiment ran them.
 The plugin tests check each of these forms with Core Lint at `-O0` and `-O1`, the neutrality and fidelity tests, and the coverage comparison.
