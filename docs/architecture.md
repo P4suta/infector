@@ -4,7 +4,7 @@ This document describes the intended design of infector, a mutation testing tool
 The internal library `protocol` of `infector-plugin` and the plugin's plumbing hold working code, the column mapping included.
 The plugin reads its session file, writes a manifest for each mutable module, and switches the arithmetic operator within the scope that its own section describes.
 The `infector` executable still holds only a stub.
-The library of `infector` states the contract of the manifest reader, whose stub fails the reader's tests.
+The library of `infector` holds the manifest reader.
 Every other product behavior here is a design commitment and not implemented behavior.
 The repository's own gates and the product's end-to-end acceptance test do exist, and the section on verification strategy describes them as implemented.
 The design work read the GHC 9.14.1 and cabal-install 3.16 sources and their official documentation.
@@ -1073,7 +1073,6 @@ Later work adds the product's other unit tests, property tests, and contract tes
 Further end-to-end tests are to copy other unmodified fixture Cabal projects to temporary directories and run the real pipeline with the real `cabal` and GHC.
 
 The fast suite `infector-test` of the package `infector` tests the manifest reader, and the `test` task runs it beside the other fast suites.
-The reader is still a stub, so every test of the suite fails until the reader exists.
 The fast plugin suite holds the tests of the three parsers in `protocol` that the reader needs.
 The parser of a session digest is to agree with `parseDigest` on every text, and each parser of a reason code is to invert its renderer and refuse any other text.
 A table there pins the code of each of the 13 rejection reasons and the 5 skip reasons, because manifests carry those codes as wire format.
