@@ -1,10 +1,11 @@
 {-# LANGUAGE DerivingStrategies #-}
 {-# LANGUAGE OverloadedStrings #-}
 
-{- | The session file, through which the command-line tool tells the plugin the project root and the mutable source files.
+{- | The session file, through which the command-line tool passes the project root and the mutable source files to the plugin.
 The file is UTF-8 text, so the plugin reads it with boot packages alone.
 Its first line is exactly @infector-session 1@, and its second line is the absolute canonical project root.
-Each further line is the absolute canonical path of one mutable source file, in ascending byte order and without repetition.
+Each further line is the absolute canonical path of one mutable source file.
+Those paths ascend in byte order, and no path appears twice.
 Every line ends with a line feed.
 The file's name carries the digest of its bytes, so a changed mutable set changes the plugin's option and with it the flags of every module.
 -}
@@ -83,11 +84,11 @@ encodeSession session = case find unrepresentable paths of
 sessionHeader :: Text
 sessionHeader = "infector-session 1"
 
--- | Why bytes are not a session file, with line numbers that count from 1.
+-- | Why bytes aren't a session file, with line numbers that count from 1.
 type SessionDecodeFailure :: Type
 data SessionDecodeFailure
     = EmptySessionFile
-    | -- | The bytes are not UTF-8.
+    | -- | The bytes aren't UTF-8.
       InvalidUtf8
     | -- | The last line doesn't end with a line feed.
       MissingFinalLineFeed
