@@ -472,6 +472,8 @@ That environment holds the user's entire environment, secrets included, so the c
 The CLI keeps only the variables that cabal added or changed relative to the environment that the CLI gave cabal, and it removes the raw capture.
 Those variables are the `<pkg>_datadir` variable of every local package, `HASKELL_DIST_DIR`, `HPCTIXFILE` under coverage, and the directories that cabal added to `PATH`.
 The campaign key covers only that difference.
+infector reads a captured `HPCTIXFILE` only as the sign that the build has coverage turned on.
+The per-run value that process supervision sets always wins, so no run ever writes to the captured path.
 
 Experiment 4 confirmed the capture.
 One `cabal test` invocation configured and built everything and called the wrapper once per suite, also for the Custom package.
@@ -585,6 +587,7 @@ Each run is a fresh process in its own session and process group.
 The adapter calls `createProcess_` with `new_session = True`, `close_fds = True`, and `delegate_ctlc = False`.
 Standard input comes from `/dev/null`, and standard output and standard error go to separate files, so no pipe can apply back-pressure.
 Each run gets its own `TMPDIR` and `HPCTIXFILE`.
+That `HPCTIXFILE` always replaces a captured value, which serves only as the sign that the build has coverage turned on, so no run writes to the captured path.
 The adapter removes every inherited variable whose name starts with `INFECTOR_` and then sets the run's own values.
 
 Supervision is a pure state machine with the states running, terminating, killing, sweeping, and reaped.
