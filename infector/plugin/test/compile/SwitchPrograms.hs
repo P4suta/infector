@@ -12,6 +12,7 @@ module SwitchPrograms (
     rejections,
     notCandidates,
     uncovered,
+    unrepresentable,
     absorbed,
     Variant (..),
     Occurrence (..),
@@ -25,6 +26,7 @@ module SwitchPrograms (
     nonCandidateSites,
     uncoveredSite,
     uncoveredPluses,
+    zeroLineNeighbours,
     absorbedSite,
     prefixPlus,
     qualifiedPlus,
@@ -156,6 +158,17 @@ uncovered =
             , "let guard: 42"
             , "pattern synonym builder: 42"
             ]
+        }
+
+{- | A program whose module holds a plus sign at line 0 between two plus signs that the plugin would accept.
+A line pragma puts the middle one at line 0, and a second one restores the physical line numbers.
+-}
+unrepresentable :: Program
+unrepresentable =
+    Program
+        { programDirectory = "fixtures/switch/unrepresentable"
+        , programModules = ["Main.hs", "ZeroLine.hs"]
+        , programBaseline = ["before: 8", "at zero: 9", "after: 10"]
         }
 
 absorbed :: Program
@@ -308,6 +321,10 @@ uncoveredPluses =
     , ("the builder of a pattern synonym", operatorAt "Synonym.hs" PlusToMinus 8 19)
     ]
 
+-- | The plus signs of 'unrepresentable' before and after the one at line 0, which the plugin would accept on their own.
+zeroLineNeighbours :: [Occurrence]
+zeroLineNeighbours = [operatorAt "ZeroLine.hs" PlusToMinus 4 14, operatorAt "ZeroLine.hs" PlusToMinus 12 13]
+
 -- | The site of 'absorbed', which the plugin leaves unswitched when it can't check the source file again.
 absorbedSite :: Site
 absorbedSite = Site "the plus sign" PlusToMinus (operatorAt "Absorbed.hs" PlusToMinus 4 21) ("absorbedSum" :| []) [(0, "absorbed sum: 1")]
@@ -352,6 +369,7 @@ namedOccurrences =
     , (rejections, map siteOccurrence rejectionSites <> [prefixPlus, qualifiedPlus, rightSectionPlus, shiftedPlus])
     , (notCandidates, map siteOccurrence nonCandidateSites <> [ownPlus, outsidePlus])
     , (uncovered, siteOccurrence uncoveredSite : map snd uncoveredPluses)
+    , (unrepresentable, zeroLineNeighbours)
     , (absorbed, [siteOccurrence absorbedSite])
     ]
 
