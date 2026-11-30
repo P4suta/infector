@@ -5,16 +5,44 @@ A plus sign in such a form appears nowhere in the manifest, neither as a mutant 
 -}
 module UncoveredTests (uncoveredTests) where
 
+import Data.Foldable (for_)
 import Harness.Session (Harness, Optimisation (O0))
 import Harness.Workspace (withWorkspace)
 import PluginSessions (assertOnlyManifest)
-import SwitchBuilds (buildInstrumented, moduleManifest)
-import SwitchPrograms (mutantRecord, uncovered, uncoveredSite)
+import SwitchBuilds (activeEnvironment, buildInstrumented, moduleManifest, printing, runProgram)
+import SwitchPrograms (
+    Program (programBaseline),
+    Site (siteOccurrence, siteVariant),
+    Variant (PlusToMinus),
+    activeLines,
+    mutantIdFor,
+    mutantRecord,
+    uncovered,
+    uncoveredPluses,
+    uncoveredSite,
+ )
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (testCase)
+import Test.Tasty.HUnit (assertEqual, testCase, (@?=))
 
 uncoveredTests :: Harness -> TestTree
-uncoveredTests harness = testGroup "uncovered forms" [manifestTest harness]
+uncoveredTests harness = testGroup "uncovered forms" (manifestTest harness : [behaviourTest harness optimisation | optimisation <- [minBound .. maxBound]])
+
+{- | A run without a variable prints the baseline, and so does a run with each id that a plus sign outside the traversal would have as a mutant.
+A run with the accepted site's id then changes that site's line alone.
+-}
+behaviourTest :: Harness -> Optimisation -> TestTree
+behaviourTest harness optimisation =
+    testCase ("never switches a plus sign outside the traversal, while the accepted one switches when active, at " <> show optimisation) . withWorkspace $ \workspace -> do
+        _ <- buildInstrumented harness workspace optimisation uncovered ["Uncovered.hs"]
+        plain <- runProgram workspace []
+        plain @?= printing (programBaseline uncovered)
+        for_ uncoveredPluses $ \(form, occurrence) -> do
+            mutant <- mutantIdFor PlusToMinus occurrence
+            run <- runProgram workspace (activeEnvironment mutant)
+            assertEqual ("the run with the id of the plus sign in " <> form) (printing (programBaseline uncovered)) run
+        mutant <- mutantIdFor (siteVariant uncoveredSite) (siteOccurrence uncoveredSite)
+        active <- runProgram workspace (activeEnvironment mutant)
+        active @?= printing (activeLines uncovered uncoveredSite)
 
 -- | The manifest of @Uncovered@ lists its accepted site alone, and it lists no rejected candidate or skipped region.
 manifestTest :: Harness -> TestTree
