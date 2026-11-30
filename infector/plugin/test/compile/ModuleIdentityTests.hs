@@ -3,10 +3,22 @@
 -- | The plugin identifies a module by the real path of its source file, whatever spelling of that path reaches GHC.
 module ModuleIdentityTests (moduleIdentityTests) where
 
+import Data.ByteString qualified as ByteString
 import Harness.Session (CompileResult (resultModules), CompiledModule (compiledName, compiledSource), Harness, Optimisation (O0), compile)
-import Harness.Workspace (Workspace (workspaceRoot), withWorkspace)
+import Harness.Workspace (Workspace (workspaceRoot), copyFixture, withWorkspace)
 import Outcomes (assertCompiled)
-import PluginSessions (assertOnlyManifest, expectedManifest, plumbing, sessionPath, withPlugin, writeSession, writeSessionWithRoot)
+import PluginSessions (
+    assertOnlyManifest,
+    expectedManifest,
+    manifestOf,
+    noCandidates,
+    plumbing,
+    sessionPath,
+    withPlugin,
+    writeSession,
+    writeSessionFile,
+    writeSessionWithRoot,
+ )
 import System.Directory (canonicalizePath, createDirectoryLink, makeAbsolute)
 import System.FilePath ((</>))
 import Test.Tasty (TestTree, testGroup)
@@ -30,6 +42,15 @@ moduleIdentityTests harness =
             assertCompiled result
             assertSource result "Mutable" target
             assertOnlyManifest workspace result "Mutable" =<< expectedManifest workspace session "Mutable" "Mutable.hs" "../Mutable.hs"
+        , testCase "names a module of a fixture copy by its path relative to the copy, which is the session root" . withWorkspace $ \workspace -> do
+            copy <- copyFixture workspace "fixtures/plumbing"
+            let target = copy </> "Mutable.hs"
+            source <- ByteString.readFile target
+            session <- writeSessionFile workspace copy [target]
+            result <- compile harness (withPlugin workspace O0 [sessionPath session] [target, copy </> "Consumer.hs"])
+            assertCompiled result
+            assertSource result "Mutable" target
+            assertOnlyManifest workspace result "Mutable" =<< manifestOf workspace session "Mutable" source "Mutable.hs" noCandidates
         , recognises harness "a target path relative to the working directory" (\_ -> pure (plumbing "Mutable.hs"))
         , recognises harness "an absolute target path" (\_ -> makeAbsolute (plumbing "Mutable.hs"))
         , recognises harness "a symbolic link to its directory" $ \workspace -> do

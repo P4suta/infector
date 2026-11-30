@@ -4,6 +4,7 @@ They pass whatever the plugin does, so a failure here means that no other result
 module HarnessTests (harnessTests) where
 
 import Control.Monad.IO.Class (MonadIO, liftIO)
+import Data.ByteString qualified as ByteString
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import Data.List (isInfixOf)
 import GHC.Driver.Plugins (Plugin (driverPlugin, parsedResultAction, typeCheckResultAction), defaultPlugin)
@@ -19,10 +20,11 @@ import Harness.Session (
     PluginUse (WithHelper, WithPlugin, WithoutPlugin),
     compile,
  )
-import Harness.Workspace (Workspace (workspaceOutput, workspaceRoot, workspaceUnitId), runExecutable, withWorkspace)
+import Harness.Workspace (Workspace (workspaceOutput, workspaceRoot, workspaceUnitId), copyFixture, runExecutable, withWorkspace)
 import Outcomes (assertCompiled, assertNotCompiled)
+import PluginSessions (filesBelow)
 import System.Exit (ExitCode (ExitSuccess))
-import System.FilePath ((</>))
+import System.FilePath (makeRelative, (</>))
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
 
@@ -31,8 +33,24 @@ harnessTests harness =
     testGroup
         "harness"
         ( [smokeTest harness optimisation | optimisation <- [minBound .. maxBound]]
-            <> [canaryTest harness, typecheckProbeTest harness, driverProbeTest harness, helperOrderTest harness]
+            <> [canaryTest harness, typecheckProbeTest harness, driverProbeTest harness, helperOrderTest harness, copyTest]
         )
+
+-- | Proves that a copy of a fixture holds the same files with the same bytes below its own directory, subdirectories included.
+copyTest :: TestTree
+copyTest =
+    testCase "copies a fixture directory with its subdirectories into the workspace byte for byte" . withWorkspace $ \workspace -> do
+        copy <- copyFixture workspace fixture
+        copy @?= workspaceRoot workspace </> "plumbing"
+        originals <- filesBelow fixture
+        copies <- filesBelow copy
+        map (makeRelative copy) copies @?= map (makeRelative fixture) originals
+        copied <- traverse ByteString.readFile copies
+        original <- traverse ByteString.readFile originals
+        copied @?= original
+  where
+    fixture :: FilePath
+    fixture = "fixtures/plumbing"
 
 smokeTest :: Harness -> Optimisation -> TestTree
 smokeTest harness optimisation =

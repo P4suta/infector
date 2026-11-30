@@ -13,6 +13,7 @@ module PluginSessions (
     withPlugin,
     expectedManifest,
     manifestOf,
+    noCandidates,
     manifestSuffix,
     filesBelow,
     manifestsBelow,
@@ -112,7 +113,11 @@ withPlugin workspace optimisation options targets =
 expectedManifest :: Workspace -> SessionFile -> Text -> FilePath -> Text -> IO ByteString
 expectedManifest workspace written moduleName fixture relativePath = do
     source <- ByteString.readFile (plumbing fixture)
-    manifestOf workspace written moduleName source relativePath (Instrumented Instrumentation{instrumentationMutants = [], instrumentationRejected = [], instrumentationSkippedRegions = []})
+    manifestOf workspace written moduleName source relativePath noCandidates
+
+-- | The outcome of an instrumented module in which the plugin found no candidate.
+noCandidates :: ModuleOutcome
+noCandidates = Instrumented Instrumentation{instrumentationMutants = [], instrumentationRejected = [], instrumentationSkippedRegions = []}
 
 {- | The manifest with this outcome for the module with this name, whose source file holds these bytes and has this source path relative to the session root.
 It carries the plugin's identity, the digest of the session file's bytes, the workspace's unit id, and the digest of the source bytes.
