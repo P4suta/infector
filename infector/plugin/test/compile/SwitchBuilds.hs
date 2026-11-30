@@ -11,10 +11,15 @@ module SwitchBuilds (
     printing,
     activeEnvironment,
     moduleManifest,
+    siteId,
+    traceDirectory,
+    listing,
+    emptyFiles,
 ) where
 
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
+import Data.List (sort)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import GHC.Driver.Plugins (Plugin)
@@ -37,7 +42,8 @@ import Infector.Protocol.Manifest (
  )
 import Outcomes (assertCompiled)
 import PluginSessions (SessionFile (sessionPath), manifestOf, writeSessionFile)
-import SwitchPrograms (Program (programDirectory, programModules))
+import SwitchPrograms (Program (programDirectory, programModules), Site (siteOccurrence, siteVariant), mutantIdFor)
+import System.Directory (createDirectory, listDirectory)
 import System.Exit (ExitCode (ExitSuccess))
 import System.FilePath ((</>))
 import Test.Tasty.HUnit (Assertion)
@@ -115,6 +121,27 @@ moduleManifest workspace session program moduleName file mutants rejected = do
         source
         (Text.pack file)
         (Instrumented Instrumentation{instrumentationMutants = mutants, instrumentationRejected = rejected, instrumentationSkippedRegions = []})
+
+-- | The id that the site's mutant has, derived the way that the manifest's encoder derives it.
+siteId :: Site -> IO String
+siteId site = mutantIdFor (siteVariant site) (siteOccurrence site)
+
+-- | A new empty directory with this name below the workspace root, for one run's trace files.
+traceDirectory :: Workspace -> FilePath -> IO FilePath
+traceDirectory workspace name = directory <$ createDirectory directory
+  where
+    directory :: FilePath
+    directory = workspaceRoot workspace </> ("trace-" <> name)
+
+-- | The name and the bytes of each file in the directory, in ascending order of the names.
+listing :: FilePath -> IO [(FilePath, ByteString)]
+listing directory = do
+    names <- sort <$> listDirectory directory
+    traverse (\name -> (name,) <$> ByteString.readFile (directory </> name)) names
+
+-- | The listing of a directory that holds an empty file named after each of these ids.
+emptyFiles :: [String] -> [(FilePath, ByteString)]
+emptyFiles ids = sort [(identity, ByteString.empty) | identity <- ids]
 
 targetsOf :: Program -> [FilePath]
 targetsOf program = map (programDirectory program </>) (programModules program)

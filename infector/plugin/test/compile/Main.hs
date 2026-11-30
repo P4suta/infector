@@ -10,6 +10,7 @@ import FatalFailureTests (fatalFailureTests)
 import FixedSeed (fixedSeed)
 import Harness.Session (newHarness)
 import HarnessTests (harnessTests)
+import LazinessTests (lazinessTests)
 import ManifestTests (manifestTests)
 import ModuleIdentityTests (moduleIdentityTests)
 import NeutralityTests (neutralityTests)
@@ -45,4 +46,5 @@ main = do
             , uncoveredTests harness
             , absorbedFailureTests harness
             , traceTests harness
+            , lazinessTests harness
             ]
