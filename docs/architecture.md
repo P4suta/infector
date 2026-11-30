@@ -789,10 +789,10 @@ The developer command `repository-gates` and the policy test suites run those sa
 `repository-gates` accepts the commands `check`, `staged`, and `format`.
 `check` runs every gate over its default targets.
 Together those targets hold the sources and package descriptions of the development package and the two product packages, `.github/workflows`, and the Cabal project at the repository root.
-`staged` runs the gates that check single files over the files it receives, and it skips every file below the fixture roots `policy/fixtures` and `infector/fixtures`.
+`staged` runs the gates that check single files over the files it receives, and it skips every file below the fixture roots `policy/fixtures`, `infector/fixtures`, and `infector/plugin/fixtures`.
 It never runs the `warnings` gate, whose verdict depends on the whole project.
 `format` runs Fourmolu and cabal-gild in their rewriting modes over the default targets of the two formatting gates, and it never rewrites a file below a fixture root.
-`mise run check` runs `repository-gates check` and then the fast policy suite.
+`mise run check` runs `repository-gates check` and then the fast policy suite and the fast plugin suite in one cabal invocation that keeps going after a failing suite.
 `mise run e2e` runs the end-to-end policy suite and the end-to-end suite of the `infector` package in one cabal invocation that keeps going after a failing suite.
 The end-to-end policy suite performs real Cabal builds and runs the compiled `repository-gates` as a separate process.
 The Lefthook pre-commit hook runs `mise run check:staged` on the staged files, and the pre-push hook runs `mise run check` and then `mise run e2e`.
@@ -837,7 +837,9 @@ That executable must fail with the killed mutant's id in `INFECTOR_ACTIVE` and p
 ### Planned product verification
 
 The rest of this section describes planned verification of the product, whose behavior doesn't exist yet.
-The gates already cover the sources of the product packages, and `mise run check` is to run the product's unit tests, property tests, and contract tests.
+The gates already cover the sources of the product packages.
+`mise run check` already runs the fast suite `infector-plugin-test`, whose tests of the protocol library fail until that library replaces its stubs.
+It is to run the product's other unit tests, property tests, and contract tests as well.
 Further end-to-end tests are to copy other unmodified fixture Cabal projects to temporary directories and run the real pipeline with the real `cabal` and GHC.
 
 The plugin tests run GHC in-process through the `ghc` library, with the plugin installed as a static plugin.
