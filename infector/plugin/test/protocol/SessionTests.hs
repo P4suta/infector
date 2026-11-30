@@ -14,6 +14,11 @@ import Data.Text qualified as Text
 import Hedgehog (Gen, Property, PropertyT, evalEither, evalMaybe, forAll, property, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
+import Infector.Protocol.Digest (
+    DigestRejection (EmptyDigest, NonHexadecimalCharacter, UppercaseDigit, WrongDigestLength),
+    parseDigest,
+    renderDigest,
+ )
 import Infector.Protocol.Path (relativeSourcePath, renderSourcePath)
 import Infector.Protocol.Session (
     AbsolutePath,
@@ -35,6 +40,7 @@ import Infector.Protocol.Session (
     encodeSession,
     mutableSourcePath,
     parseAbsolutePath,
+    parseSessionDigest,
     renderAbsolutePath,
     renderSessionDigest,
     session,
@@ -57,7 +63,52 @@ sessionTests =
         , lookupTests
         , encoderTests
         , propertyTests
+        , sessionDigestTests
         ]
+
+-- | The parser of a session digest, which is to agree with the parser of a digest on every text.
+sessionDigestTests :: TestTree
+sessionDigestTests =
+    testGroup
+        "parseSessionDigest"
+        ( [ testCase "reads 800ecb77ff2d1b1b as the digest of the golden file" $ do
+                bytes <- goldenSessionBytes
+                parseSessionDigest "800ecb77ff2d1b1b" @?= Right (sessionDigest bytes)
+          , testProperty "reads the rendering of the digest of any bytes as that digest" renderedDigestReadsBack
+          , testProperty "gives the rejection of parseDigest for every text that parseDigest refuses, and reads every other text as parseDigest does" agreesWithParseDigest
+          ]
+            <> [ refuses "" EmptyDigest
+               , refuses "800ecb77ff2d1b1" (WrongDigestLength 15)
+               , refuses "800ecb77ff2d1b1b0" (WrongDigestLength 17)
+               , refuses "800ECB77ff2d1b1b" (UppercaseDigit 3 'E')
+               , refuses "800ecb77ff2d1b1g" (NonHexadecimalCharacter 15 'g')
+               , refuses "800ecb77 f2d1b1b" (NonHexadecimalCharacter 8 ' ')
+               ]
+        )
+  where
+    refuses :: Text -> DigestRejection -> TestTree
+    refuses text reason =
+        testCase ("refuses " <> show text <> " as " <> show reason) $
+            parseSessionDigest text @?= Left reason
+
+renderedDigestReadsBack :: Property
+renderedDigestReadsBack = property $ do
+    digest <- sessionDigest <$> forAll (Gen.bytes (Range.linear 0 64))
+    parseSessionDigest (renderSessionDigest digest) === Right digest
+
+agreesWithParseDigest :: Property
+agreesWithParseDigest = property $ do
+    text <- forAll (Gen.choice [Gen.text (Range.singleton 16) (Gen.element hexDigits), nearHexDigits])
+    (renderSessionDigest <$> parseSessionDigest text) === (renderDigest <$> parseDigest text)
+  where
+    hexDigits :: [Char]
+    hexDigits = ['0' .. '9'] <> ['a' .. 'f']
+
+    nearHexDigits :: Gen Text
+    nearHexDigits =
+        Gen.text
+            (Range.linear 0 20)
+            (Gen.frequency [(12, Gen.element hexDigits), (1, Gen.element (['A' .. 'G'] <> ['g', ' ', 'é'])), (1, Gen.unicode)])
 
 lookupTests :: TestTree
 lookupTests =
