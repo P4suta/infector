@@ -5,6 +5,7 @@ module Infector.Ghc.Plugin (
 ) where
 
 import Control.Exception (SomeAsyncException, SomeException, bracketOnError, evaluate, fromException, throwIO, try, tryJust)
+import Control.Monad ((<$!>))
 import Control.Monad.IO.Class (liftIO)
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
@@ -22,8 +23,9 @@ import GHC.Hs (GhcTc, LHsExpr)
 import GHC.Iface.Env (lookupOrig)
 import GHC.Parser.Annotation (getLocA)
 import GHC.Tc.Errors.Types (TcRnMessage)
-import GHC.Tc.Types (TcGblEnv (tcg_binds), TcM)
+import GHC.Tc.Types (TcGblEnv (tcg_binds, tcg_mod), TcM)
 import GHC.Tc.Types.TcRef (TcRef)
+import GHC.Tc.Utils.Env (tcLookupId)
 import GHC.Tc.Utils.Monad (newTcRef, readTcRef, tryTc, updTcRef)
 import GHC.Types.Error (Messages, getErrorMessages)
 import GHC.Types.Name (Name)
@@ -32,13 +34,13 @@ import GHC.Types.SrcLoc (SrcSpan (RealSrcSpan, UnhelpfulSpan), srcSpanEndCol, sr
 import GHC.Types.Var (Id, varName)
 import GHC.Unit.Module.Location (ml_hs_file)
 import GHC.Unit.Module.ModSummary (ModSummary (ms_hs_hash, ms_location), msHiFilePath, ms_mod_name, ms_unitid)
-import GHC.Unit.Types (unitIdString)
+import GHC.Unit.Types (Module, unitIdString)
 import GHC.Utils.Error (pprMsgEnvelopeBagWithLocDefault)
 import GHC.Utils.Outputable (defaultSDocContext, renderWithContext)
 import GHC.Utils.Panic (GhcException (ProgramError), throwGhcExceptionIO)
 import Infector.Ghc.Ast (Occurrence (occurrenceDeclarations, occurrenceIdentifier, occurrenceNode, occurrenceRightSectionOperator), rewriteOccurrences)
 import Infector.Ghc.CandidateDecision (
-    CandidateDecision (Reject),
+    CandidateDecision (Reject, Switch),
     CandidateFacts (
         CandidateFacts,
         candidateDeclarations,
@@ -72,6 +74,7 @@ import Infector.Ghc.ModuleAction (
     renderPluginFailure,
     sessionFileOption,
  )
+import Infector.Ghc.Switch (guardBindings, newGuard, switchOccurrence)
 import Infector.Protocol.Digest (fingerprintDigest)
 import Infector.Protocol.Manifest (
     ModuleOutcome (Instrumented, InternalError),
@@ -79,7 +82,7 @@ import Infector.Protocol.Manifest (
     SourceFile (sourceFilePath),
     encodeManifest,
  )
-import Infector.Protocol.MutantIdentity (OperatorId, SpanRejection)
+import Infector.Protocol.MutantIdentity (MutantId, OperatorId, SpanRejection, mutantIdOf)
 import Infector.Protocol.Session (AbsolutePath, parseAbsolutePath, renderAbsolutePath)
 import Infector.Protocol.SourceText (SourceText)
 import Language.Haskell.Syntax.Module.Name (moduleNameString)
@@ -116,6 +119,7 @@ recordModule identity options summary env = do
 
 {- | The module after the plugin's inspection, and the bytes of its manifest, both evaluated.
 The plugin reads the module's source file again and checks it before it looks at the module.
+It switches each accepted candidate, and it adds the module's probe and the guard of each mutant when it switched any.
 -}
 inspect :: MutableModule -> TcGblEnv -> TcM (TcGblEnv, ByteString)
 inspect target env = do
@@ -126,25 +130,35 @@ inspect target env = do
     minus <- lookupOrig gHC_INTERNAL_NUM (mkVarOcc "-")
     files <- newTcRef Map.empty
     decisions <- newTcRef []
+    guards <- newTcRef Map.empty
     let inspection =
             Inspection
                 { inspectionModule = target
+                , inspectionOwner = tcg_mod env
                 , inspectionText = text
                 , inspectionOperator = operator
                 , inspectionPlus = plus
                 , inspectionMinus = minus
                 , inspectionFiles = files
                 , inspectionDecisions = decisions
+                , inspectionGuards = guards
                 }
-    _ <- rewriteOccurrences (visitOccurrence inspection) (tcg_binds env)
+    rewritten <- rewriteOccurrences (visitOccurrence inspection) (tcg_binds env)
+    switched <- Map.toList <$> readTcRef guards
+    result <-
+        if null switched
+            then pure env
+            else (\added -> env{tcg_binds = rewritten <> added}) <$!> guardBindings (tcg_mod env) switched
     decided <- reverse <$> readTcRef decisions
-    manifest <- liftIO (evaluate (encodeManifest (mutableManifest target (Instrumented (instrumentation [rejection | rejection@Reject{} <- decided])))))
-    pure (env, manifest)
+    manifest <- liftIO (evaluate (encodeManifest (mutableManifest target (Instrumented (instrumentation decided)))))
+    pure (result, manifest)
 
 -- | What the visit of each use of an identifier needs and collects while the plugin inspects a module.
 type Inspection :: Type
 data Inspection = Inspection
     { inspectionModule :: MutableModule
+    , inspectionOwner :: Module
+    -- ^ The module that GHC compiles, which owns every binding that the plugin adds.
     , inspectionText :: SourceText
     -- ^ The text of the module's source file.
     , inspectionOperator :: OperatorId
@@ -155,11 +169,14 @@ data Inspection = Inspection
     , inspectionFiles :: TcRef (Map FilePath Bool)
     -- ^ Whether each file name that a candidate's span held names the module's own file.
     , inspectionDecisions :: TcRef [CandidateDecision]
-    -- ^ The decisions about the candidates so far, the latest first.
+    -- ^ The decisions about the candidates so far, the latest first, each recorded after the plugin carried it out.
+    , inspectionGuards :: TcRef (Map MutantId Id)
+    -- ^ The guard of each mutant that the plugin switched so far.
     }
 
 {- | The node that replaces a use of an identifier.
 A use of @+@ or @-@ with a real source span is a candidate, and the plugin records its decision about it.
+The switch of an accepted candidate replaces its node.
 -}
 visitOccurrence :: Inspection -> Occurrence -> TcM (LHsExpr GhcTc)
 visitOccurrence inspection occurrence = case arithmeticVariant inspection (unLoc (occurrenceIdentifier occurrence)) of
@@ -181,9 +198,20 @@ visitOccurrence inspection occurrence = case arithmeticVariant inspection (unLoc
                         , candidateDeclarations = occurrenceDeclarations occurrence
                         }
             decision <- orAbsorb (first (unrepresentable facts) (decideCandidate (inspectionOperator inspection) (sourceFilePath (mutableSourceFile (inspectionModule inspection))) (inspectionText inspection) facts))
+            replaced <- case decision of
+                Reject _ -> pure node
+                Switch key _ -> do
+                    guard <- guardOf inspection (mutantIdOf key)
+                    replacement <- tcLookupId (replacementOf variant)
+                    pure $! switchOccurrence guard replacement occurrence
             updTcRef (inspectionDecisions inspection) (decision :)
-            pure node
+            pure replaced
   where
+    replacementOf :: Variant -> Name
+    replacementOf variant = case variant of
+        PlusToMinus -> inspectionMinus inspection
+        MinusToPlus -> inspectionPlus inspection
+
     node :: LHsExpr GhcTc
     node = occurrenceNode occurrence
 
@@ -196,6 +224,17 @@ arithmeticVariant inspection identifier
     | varName identifier == inspectionPlus inspection = Just PlusToMinus
     | varName identifier == inspectionMinus inspection = Just MinusToPlus
     | otherwise = Nothing
+
+-- | The guard of the mutant with this id, which the plugin creates the first time that it switches the mutant.
+guardOf :: Inspection -> MutantId -> TcM Id
+guardOf inspection mutant = do
+    known <- readTcRef (inspectionGuards inspection)
+    case Map.lookup mutant known of
+        Just guard -> pure guard
+        Nothing -> do
+            guard <- newGuard (inspectionOwner inspection) mutant
+            updTcRef (inspectionGuards inspection) (Map.insert mutant guard)
+            pure guard
 
 {- | Whether the file that a span names by this file name is the module's own source file.
 The plugin resolves each file name once, the same way as the module's source path.

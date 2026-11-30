@@ -36,6 +36,7 @@ library ghc-api
     Infector.Ghc.Ast
     Infector.Ghc.CandidateDecision
     Infector.Ghc.ModuleAction
+    Infector.Ghc.Switch
 
   build-depends:
     bytestring ^>=0.12.2,
