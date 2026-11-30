@@ -4,6 +4,7 @@ This document describes the intended design of infector, a mutation testing tool
 The internal library `protocol` of `infector-plugin` and the plugin's plumbing hold working code, the column mapping included.
 The plugin reads its session file, writes a manifest for each mutable module, and switches the arithmetic operator within the scope that its own section describes.
 The `infector` executable still holds only a stub.
+The library of `infector` states the contract of the manifest reader, whose stub fails the reader's tests.
 Every other product behavior here is a design commitment and not implemented behavior.
 The repository's own gates and the product's end-to-end acceptance test do exist, and the section on verification strategy describes them as implemented.
 The design work read the GHC 9.14.1 and cabal-install 3.16 sources and their official documentation.
@@ -1007,7 +1008,8 @@ Together those targets hold the sources and package descriptions of the developm
 It never runs the `warnings` gate, whose verdict depends on the whole project.
 `format` runs Fourmolu and cabal-gild in their rewriting modes over the default targets of the two formatting gates, and it never rewrites a file below a fixture root.
 `mise run check` runs `repository-gates check` and then the `test` task.
-That task runs the fast policy suite, the fast plugin suite, and the plugin's compile suite in one cabal invocation that keeps going after a failing suite.
+That task runs the fast policy suite, the fast suites of the plugin and of `infector`, and the plugin's compile suite.
+It runs them in one cabal invocation that keeps going after a failing suite.
 `mise run e2e` runs the end-to-end policy suite and the end-to-end suite of the `infector` package in one cabal invocation that keeps going after a failing suite.
 The end-to-end policy suite performs real Cabal builds and runs the compiled `repository-gates` as a separate process.
 The Lefthook pre-commit hook runs `mise run check:staged` on the staged files, and the pre-push hook runs `mise run check` and then `mise run e2e`.
@@ -1018,7 +1020,7 @@ The record [write project automation in Haskell](adr/write-project-automation-in
 `lint` refuses any HLint finding under `.hlint.yaml`.
 `core-purity` applies the rules in `policy/core-purity.yaml` to modules under an `Infector/Core/` directory.
 It refuses imports of effect modules such as `System.IO`, `Data.IORef`, and `Control.Exception`, and uses of `Prelude` IO actions such as `putStrLn` and `readFile`.
-No such module exists outside the fixtures yet, so only the fixtures exercise that rule.
+Outside the fixtures, the rule checks the library of `infector` below `infector/src`, whose first such module is `Infector.Core.ManifestFile`.
 `warnings` builds the Cabal project at the repository root and refuses any build failure.
 The project policy in `cabal/warnings.project` turns on every GHC warning except four and makes each one an error, so a warning fails that build.
 `workflow-syntax` refuses any actionlint finding in a workflow file, with actionlint's shellcheck and pyflakes integrations turned off.
@@ -1069,6 +1071,25 @@ Its plugin tests cover the manifest of a mutable module at `-O0` and `-O1`, modu
 They also cover the recompilation fingerprint and the plugin identity.
 Later work adds the product's other unit tests, property tests, and contract tests to the same command.
 Further end-to-end tests are to copy other unmodified fixture Cabal projects to temporary directories and run the real pipeline with the real `cabal` and GHC.
+
+The fast suite `infector-test` of the package `infector` tests the manifest reader, and the `test` task runs it beside the other fast suites.
+The reader is still a stub, so every test of the suite fails until the reader exists.
+The suite compiles `FixedSeed` and `Generators` from the plugin's test sources and reads the golden manifest from `infector/plugin/fixtures/contract/`.
+It expects the golden manifest to read as a manifest that the encoder writes as the golden's bytes.
+It expects the encoding of an internal error to read as that manifest with its detail.
+Each refused variant derives from the golden's bytes or from the encoder's output, so no test spells out a whole manifest.
+At the first step, the golden cut in half and a word in Latin-1 inside a string fail as malformed JSON.
+At the second, schema 2 fails with the number kept, while a missing schema, the string `"1"` as the schema, and an array around the golden fail without a number.
+At the third, the failure names the member for a missing occurrence count, occurrences as a string, and a digest in uppercase.
+It names the member for a span that ends before it starts, an unknown reason code, and an unknown status as well.
+At the fourth, reordered members, an added member, another valid mutant id, and swapped mutants fail as non-canonical encodings.
+An extra or a missing final line feed, occurrences written as `2.0`, and collections beside an internal error fail the same way.
+Each such failure must give the offset of the first byte where the variant and the encoder's bytes differ.
+Two cases check the order of the steps.
+Schema 2 beside an unknown status fails at the schema, and an invalid digest in reordered members fails at the member.
+Two properties read the encodings of generated manifests.
+The equality of manifests compares collections in order, while the encoder sorts them, so the first property compares encodings for collections in any order.
+The second generates collections in which each start line exceeds the one before, so the encoder keeps their order, and it expects the generated manifest itself.
 
 The switch tests of the compile suite check how the plugin switches the arithmetic operator.
 Their fixture programs live under `infector/plugin/fixtures/switch`, and each prints one line per site, so a test compares whole outputs.
