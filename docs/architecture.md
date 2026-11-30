@@ -545,6 +545,7 @@ A changed mutable set changes that path and with it the compiler flags, so cabal
 The package `infector-plugin` lives at `infector/plugin` inside the `infector` package directory, so the source distribution of `infector` can embed it.
 It has three libraries.
 The internal library `protocol` holds pure code: id derivation, patch rendering, column and offset mapping with GHC's tab rule, the digest of the build fingerprint, and the manifest encoder.
+The manifest encoder writes its bytes with the JSON writer in `Infector.Protocol.Json`, which every JSON file of the protocol shares.
 It also encodes and decodes the session file.
 It depends only on GHC boot packages.
 
