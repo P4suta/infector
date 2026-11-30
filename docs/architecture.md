@@ -1,7 +1,8 @@
 # Architecture
 
 This document describes the intended design of infector, a mutation testing tool for Haskell projects that build with Cabal.
-The internal library `protocol` of `infector-plugin` already holds working code, while the plugin itself and the `infector` executable still hold only stubs.
+The internal library `protocol` of `infector-plugin` and the plugin's plumbing hold working code.
+The plugin reads its session file and writes a manifest for each mutable module, but it rewrites nothing yet, and the `infector` executable still holds only a stub.
 Every other product behavior here is a design commitment and not implemented behavior.
 The repository's own gates and the product's end-to-end acceptance test do exist, and the section on verification strategy describes them as implemented.
 The design work read the GHC 9.14.1 and cabal-install 3.16 sources and their official documentation.
@@ -966,7 +967,8 @@ That executable must fail with the killed mutant's id in `INFECTOR_ACTIVE` and p
 
 ### Planned product verification
 
-The rest of this section describes planned verification of the plugin and the `infector` executable, which still hold only stubs.
+The rest of this section describes the verification of the plugin and of the `infector` executable.
+The `protocol` library and the plugin's plumbing hold working code, the plugin rewrites nothing yet, and the executable still holds only a stub.
 The gates already cover the sources of the product packages.
 `mise run check` already runs the fast suite `infector-plugin-test`, which tests the implemented `protocol` library.
 The `test` task, and with it `mise run check`, also runs the compile suite `infector-plugin-compile-test` with the harness that the next paragraph describes.
@@ -974,7 +976,7 @@ Its harness tests compile, link, and run a fixture without the plugin, capture a
 In those tests, a `ProgramError` that a plugin throws in `typeCheckResultAction` made GHC log an error without a location, and `load` returned `Failed`.
 A `CmdLineError` that a plugin throws in `driverPlugin` escaped `load`, and the harness reports it as a failed compilation whose last message is an error without a location.
 Its plugin tests cover the manifest of a mutable module at `-O0` and `-O1`, module identity by real path, the atomic write of a manifest, and the fatal failures.
-They also cover the recompilation fingerprint and the plugin identity, and they fail until the plugin implements that behavior.
+They also cover the recompilation fingerprint and the plugin identity.
 Later work adds the product's other unit tests, property tests, and contract tests to the same command.
 Further end-to-end tests are to copy other unmodified fixture Cabal projects to temporary directories and run the real pipeline with the real `cabal` and GHC.
 
