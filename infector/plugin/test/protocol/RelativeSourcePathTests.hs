@@ -26,6 +26,13 @@ relativeSourcePathTests =
         , gives "a file whose segments lie outside ASCII" "/work/Größe" "/work/Ébauche/src/Ünder.hs" (Just "../Ébauche/src/Ünder.hs")
         , gives "a file in a sibling whose name starts with the root's name, which isn't below the root" "/work/layout" "/work/layout-extra/Foo.hs" (Just "../layout-extra/Foo.hs")
         , gives "the root itself" "/work/layout" "/work/layout" Nothing
+        , testCase "gives no path when a segment of the result holds a backslash, but ignores one in a segment that both share" $ do
+            shared <- pathFrom "/work/la\\yout" "/work/la\\yout/src/A.hs"
+            shared @?= Just "src/A.hs"
+            below <- pathFrom "/work/layout" "/work/layout/src/Odd\\Name.hs"
+            below @?= Nothing
+            beside <- pathFrom "/work/layout" "/work/ot\\her/Foo.hs"
+            beside @?= Nothing
         , testProperty "gives a path that leads from the root to the file when .. climbs one directory" resolvesToFile
         , testProperty "gives a file below the root its segments below the root and no .. segment" keepsSegmentsBelowRoot
         , testProperty "never gives a path that starts with /" neverStartsWithSlash
@@ -91,10 +98,15 @@ genSegment =
 -- | The rendered path that the function gives for a root and a file, both written by hand.
 gives :: String -> Text -> Text -> Maybe Text -> TestTree
 gives description rootText fileText expected =
-    testCase ("gives " <> description <> " " <> maybe "no path" (\path -> "the path " <> Text.unpack path) expected) $ do
-        root <- absolute rootText
-        file <- absolute fileText
-        (renderSourcePath <$> relativeSourcePath root file) @?= expected
+    testCase ("gives " <> description <> " " <> maybe "no path" (\path -> "the path " <> Text.unpack path) expected) $
+        pathFrom rootText fileText >>= (@?= expected)
+
+-- | The rendered path that the function gives for a root and a file.
+pathFrom :: Text -> Text -> IO (Maybe Text)
+pathFrom rootText fileText = do
+    root <- absolute rootText
+    file <- absolute fileText
+    pure (renderSourcePath <$> relativeSourcePath root file)
 
 absolute :: Text -> IO AbsolutePath
 absolute path = maybe (assertFailure ("a test path isn't absolute: " <> show path)) pure (parseAbsolutePath path)
