@@ -13,3 +13,15 @@ executable infector
   import: language
   hs-source-dirs: app
   main-is: Main.hs
+
+test-suite infector-e2e
+  import: language
+  type: exitcode-stdio-1.0
+  hs-source-dirs: test/e2e
+  main-is: Main.hs
+  other-modules: FixtureTree
+  build-depends:
+    containers ^>=0.8,
+    directory ^>=1.3.10,
+    filepath ^>=1.5.4,
+    tasty ^>=1.5.5,
