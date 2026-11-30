@@ -31,8 +31,10 @@ import Infector.Protocol.Manifest (
     MutantRecord (MutantRecord),
     PluginIdentity (PluginIdentity),
     RejectedCandidate (RejectedCandidate),
+    SkippedRegion (SkippedRegion),
     SourceFile (SourceFile),
     parseRejectionReason,
+    parseSkipReason,
  )
 import Infector.Protocol.MutantIdentity (
     OperatorId,
@@ -63,7 +65,7 @@ decodeManifest :: ByteString -> Either ManifestDecodeFailure Manifest
 decodeManifest bytes = do
     value <- first (MalformedJson . Text.pack) (eitherDecodeStrict bytes)
     members <- schemaObject value
-    first invalidMember (manifestHeader members *> member "status" (code parseStatus) members *> member "mutants" (arrayOf (objectOf mutantRecord)) members *> member "rejected" (arrayOf (objectOf rejectedCandidate)) members) *> Left (NonCanonicalEncoding (-1))
+    first invalidMember (manifestHeader members *> member "status" (code parseStatus) members *> member "mutants" (arrayOf (objectOf mutantRecord)) members *> member "rejected" (arrayOf (objectOf rejectedCandidate)) members *> member "skipped-regions" (arrayOf (objectOf skippedRegion)) members) *> Left (NonCanonicalEncoding (-1))
 
 -- | Why bytes aren't a manifest, one constructor for each step of 'decodeManifest'.
 type ManifestDecodeFailure :: Type
@@ -184,6 +186,9 @@ rejectedCandidate members =
         <*> optionalMember "replacement" string members
         <*> member "reason" (code parseRejectionReason) members
         <*> member "detail" string members
+
+skippedRegion :: Object -> Either MemberFault SkippedRegion
+skippedRegion members = SkippedRegion <$> member "span" spanValue members <*> member "reason" (code parseSkipReason) members
 
 operatorId :: Value -> Either ValueFault OperatorId
 operatorId = stringWith (first InvalidOperatorId . parseOperatorId)
