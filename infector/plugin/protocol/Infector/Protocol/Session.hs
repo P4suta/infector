@@ -35,18 +35,18 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Foldable (for_)
 import Data.Kind (Type)
-import Data.Maybe (isNothing)
+import Data.Map.Strict (Map)
+import Data.Map.Strict qualified as Map
 import Data.Set (Set)
-import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8', encodeUtf8)
 import Infector.Protocol.Digest (Digest, digestOf, renderDigest)
 import Infector.Protocol.Path (AbsolutePath, SourcePath, parseAbsolutePath, relativeSourcePath, renderAbsolutePath)
 
--- | What a session file says: the canonical project root and the canonical paths of the mutable source files.
+-- | What a session file says: the canonical project root, and the canonical path of each mutable source file with its source path from that root.
 type Session :: Type
-data Session = Session AbsolutePath (Set AbsolutePath)
+data Session = Session AbsolutePath (Map AbsolutePath SourcePath)
     deriving stock (Eq, Show)
 
 {- | The session with this root and these mutable files, or the rejection that names the first offending path.
@@ -56,11 +56,11 @@ When one file both holds a line break and has no source path from the root, 'Unr
 session :: AbsolutePath -> Set AbsolutePath -> Either SessionRejection Session
 session root files = do
     representable root
-    for_ files $ \file -> do
-        representable file
-        when (isNothing (relativeSourcePath root file)) (Left (FileWithoutSourcePath file))
-    Right (Session root files)
+    Session root <$> Map.traverseWithKey checked (Map.fromSet (relativeSourcePath root) files)
   where
+    checked :: AbsolutePath -> Maybe SourcePath -> Either SessionRejection SourcePath
+    checked file path = representable file *> maybe (Left (FileWithoutSourcePath file)) Right path
+
     representable :: AbsolutePath -> Either SessionRejection ()
     representable path = when (Text.any (`elem` ['\n', '\r']) (renderAbsolutePath path)) (Left (UnrepresentablePath path))
 
@@ -79,11 +79,11 @@ sessionRoot (Session root _) = root
 
 -- | The canonical paths of the mutable source files.
 sessionMutableFiles :: Session -> Set AbsolutePath
-sessionMutableFiles (Session _ files) = files
+sessionMutableFiles (Session _ files) = Map.keysSet files
 
 -- | The exact bytes of the session file.
 encodeSession :: Session -> ByteString
-encodeSession (Session root files) = encodeUtf8 (Text.unlines (sessionHeader : map renderAbsolutePath (root : Set.toAscList files)))
+encodeSession (Session root files) = encodeUtf8 (Text.unlines (sessionHeader : map renderAbsolutePath (root : Map.keys files)))
 
 sessionHeader :: Text
 sessionHeader = "infector-session 1"
@@ -130,7 +130,7 @@ decodeSession bytes
             [] -> Left MissingRoot
             rootLine : fileLines -> do
                 root <- pathOnLine 2 rootLine
-                Session root . Set.fromList <$> mutableFiles root 3 Nothing fileLines
+                Session root . Map.fromList <$> mutableFiles root 3 Nothing fileLines
 
 -- | The path on the line with this number.
 pathOnLine :: Int -> Text -> Either SessionDecodeFailure AbsolutePath
@@ -140,8 +140,8 @@ pathOnLine number line = case parseAbsolutePath line of
         | Text.elem '\r' line -> Left (CarriageReturnInLine number)
         | otherwise -> Right path
 
--- | The paths of the lines of mutable files below this root, the first of which has this number and follows the given path.
-mutableFiles :: AbsolutePath -> Int -> Maybe AbsolutePath -> [Text] -> Either SessionDecodeFailure [AbsolutePath]
+-- | The paths of the lines of mutable files with their source paths from this root, the first of which has this number and follows the given path.
+mutableFiles :: AbsolutePath -> Int -> Maybe AbsolutePath -> [Text] -> Either SessionDecodeFailure [(AbsolutePath, SourcePath)]
 mutableFiles _ _ _ [] = Right []
 mutableFiles root number previous (line : rest) = do
     path <- pathOnLine number line
@@ -149,8 +149,8 @@ mutableFiles root number previous (line : rest) = do
         LT -> Left (UnsortedEntry number)
         EQ -> Left (DuplicateEntry number)
         GT -> Right ()
-    when (isNothing (relativeSourcePath root path)) (Left (MutableFileWithoutSourcePath number))
-    (path :) <$> mutableFiles root (number + 1) (Just path) rest
+    sourcePath <- maybe (Left (MutableFileWithoutSourcePath number)) Right (relativeSourcePath root path)
+    ((path, sourcePath) :) <$> mutableFiles root (number + 1) (Just path) rest
 
 -- | The first eight bytes of the MD5 digest of a session file's exact bytes.
 type SessionDigest :: Type
@@ -172,4 +172,4 @@ sessionFileName digest = "session-" <> Text.unpack (renderSessionDigest digest) 
 Every mutable file has such a path, so one lookup tells the plugin both whether a module is mutable and how its manifest names the file.
 -}
 mutableSourcePath :: Session -> AbsolutePath -> Maybe SourcePath
-mutableSourcePath _ _ = Nothing
+mutableSourcePath (Session _ files) path = Map.lookup path files
