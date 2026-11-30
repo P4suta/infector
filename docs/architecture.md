@@ -243,7 +243,7 @@ The traversal has no wildcard case, and it skips any constructor it doesn't reco
 ### Failures inside the plugin
 
 The plugin stops the compilation when it can't read its instructions or write its record.
-Three failures do so: plugin options that aren't exactly one, a session file that the plugin can't read or decode, and a manifest that it can't write.
+Three failures do so: an option count other than one, a session file that the plugin can't read or decode, and a manifest that it can't write.
 They concern infector's own files, and without the session file the plugin can't know which modules are mutable.
 A silent fallback would make such a failure look like a project without mutants.
 The plugin raises the error while the module compiles, and the error message starts with `infector:` and names the file.
@@ -412,7 +412,8 @@ A UTF-8 byte order mark at the start of the file isn't counted, and the end colu
 In experiment 8, with `\t` standing for a tab, the `+` in `t1 a b = a\t+ b` had the reported column 17 at code-point column 12.
 The `+` in `\ta + b` had column 11 at code-point column 4, and the two plus signs in `t6 a b = a +\tb + a` had columns 12 and 19 at code-point columns 12 and 16.
 The `+` in `m3 𝑥 = 𝑥 + 1` had column 10 by both counts.
-The `+` in `g1 a b = a\f+ b` had column 12 by both counts, also with `\v` or a lone `\r` in place of `\f`.
+With `\f`, `\v`, and `\r` standing for a form feed, a vertical tab, and a carriage return, the `+` in `g1 a b = a\f+ b` had column 12 by both counts.
+The same held with `\v` or a lone `\r` in place of `\f`.
 On line 1 of a file that starts with a byte order mark, a `+` at code point 59 after the mark had column 59.
 
 The plugin reads the module's source file again at its canonical path and checks that the digest of its bytes equals the source hash.
@@ -428,7 +429,7 @@ Code inside a removed `#if 0` block yielded no site.
 
 The plugin rejects a candidate whose span names another file as `other-file`.
 Under `CPP`, the span-text check rejects a site whose columns the preprocessor shifted as `span-text-mismatch`.
-That rejection follows from the check's definition, and no experiment ran it.
+No experiment ran that rejection.
 
 ### Recompilation
 
