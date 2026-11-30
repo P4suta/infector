@@ -28,7 +28,9 @@ import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import Data.Foldable (toList)
 import Data.Kind (Type)
-import Data.Maybe (fromMaybe)
+import Data.List (isPrefixOf, sortOn)
+import Data.Maybe (fromMaybe, listToMaybe)
+import Data.Ord (Down (Down))
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Infector.Core.ManifestFile (JsonType (ArrayType, ObjectType, StringType), MemberStep (ArrayElement, MemberKey))
@@ -192,7 +194,19 @@ Paths compare by their components between @/@, so a prefix counts only at a dire
 It gives nothing when no local unit's @dist-dir@ is such a prefix, also for a unit without a @dist-dir@.
 -}
 owningUnit :: BuildPlan -> FilePath -> Maybe UnitId
-owningUnit _ _ = Just (UnitId "")
+owningUnit plan path =
+    fmap snd . listToMaybe . sortOn (Down . fst) $
+        [ (length prefix, unitId unit)
+        | unit <- planUnits plan
+        , isLocal unit
+        , Just distDir <- [unitDistDir unit]
+        , let prefix = pathComponents distDir
+        , prefix `isPrefixOf` pathComponents path
+        ]
+
+-- | The components of a path between @/@, without the empty ones.
+pathComponents :: FilePath -> [Text]
+pathComponents = filter (not . Text.null) . Text.splitOn "/" . Text.pack
 
 buildPlan :: Object -> Either PlanFault BuildPlan
 buildPlan members = BuildPlan <$> member "compiler-id" string members <*> member "install-plan" (arrayOf (objectOf planUnit)) members
