@@ -52,7 +52,8 @@ Provisioning then makes sure that a build of the plugin exists for the user's co
 
 The build stage runs one `cabal test` invocation with compiler flags that load the plugin and with infector itself as the test wrapper.
 GHC compiles every local module with the plugin, and the plugin writes one manifest per instrumented module next to its interface file.
-Cabal then invokes the wrapper once per suite, and the wrapper records the suite's working directory, arguments, and environment without running it.
+Cabal then invokes the wrapper once per suite, and the wrapper hands the suite's working directory, arguments, and environment to the CLI without running it.
+The CLI keeps only the environment variables that cabal added or changed.
 The CLI reads Cabal's `plan.json`, collects the manifests, and checks that every mutable file of a built component has one.
 The record [embed every mutant in one build](adr/embed-every-mutant-in-one-build.md) explains why one build carries every mutant.
 
@@ -460,11 +461,35 @@ The Custom package relinked its shared library on every `cabal test`.
 
 Cabal runs each suite through the wrapper and passes it the suite executable and its arguments.
 When `INFECTOR_CAPTURE_DIR` names a directory, infector checks it before parsing any argument.
-It then records the working directory, the arguments, and the environment to a file in that directory and exits with status 0 without running the suite.
-The wrapper flag also belongs to the reconfigure key, so build and capture must happen in one invocation.
+It then hands the working directory, the arguments, and its environment to the CLI through a raw capture in that directory and exits with status 0 without running the suite.
+That environment holds the user's entire environment, secrets included, so the capture never persists it.
+The CLI keeps only the variables that cabal added or changed relative to the environment that the CLI gave cabal, and it removes the raw capture.
+Those variables are the `<pkg>_datadir` variable of every local package, `HASKELL_DIST_DIR`, `HPCTIXFILE` under coverage, and the directories that cabal added to `PATH`.
+The campaign key covers only that difference.
+
+Experiment 4 confirmed the capture.
+One `cabal test` invocation configured and built everything and called the wrapper once per suite, also for the Custom package.
+With wrapper exit status 0, cabal printed `Test suite <name>: PASS` and exited with status 0.
+With a nonzero wrapper status, cabal reported the suite as failed and exited with status 1.
+The wrapper ran in the package directory with its physical spelling.
+Its arguments were the absolute path of the suite executable, equal to `bin-file`, followed by the `--test-option` values in order.
+
+Cabal set `<pkg>_datadir` to `<package directory>/.` for every local package of the project, not only the suite's own, and `HASKELL_DIST_DIR` to the unit's `dist-dir`.
+It set `HPCTIXFILE` to `<dist-dir>/hpc/vanilla/tix/<suite>.tix` only under coverage, and it put the `bin` directories of `build-tool-depends` executables in front of `PATH`.
+It set no library path variable, because the suites linked Haskell libraries statically.
+A variable set for the cabal process, such as `INFECTOR_CAPTURE_DIR`, reached the wrapper unchanged.
+The captured executable, run with the captured directory and environment, passed a test that reads data files, and without `<pkg>_datadir` that test failed.
+Under `--enable-coverage`, a wrapper that didn't run the suite still made cabal report a pass without a coverage error.
+
+The wrapper flag belongs to the reconfigure key.
+In experiment 4, adding `--test-wrapper` after a `cabal build` with the same plugin flags reconfigured every local unit, libraries included, while `--test-show-details` didn't count.
+With a plugin that returned a fingerprint, no module recompiled during that reconfigure.
+A `cabal build` with the identical wrapper flag avoided that reconfigure and didn't run the wrapper, and repeating the same `cabal test` rebuilt nothing.
+One `cabal test` invocation builds and captures, and every other invocation on the build directory carries the identical wrapper flag.
 
 When no capture appears, the CLI derives the environment from `plan.json` and the `.cabal` files, and the report states that it did so.
-A `Setup` script that uses a Cabal library older than 3.0 drops the wrapper flag, which is one known cause.
+The derivation reproduces the same variables, `<pkg>_datadir` for every local package, `HASKELL_DIST_DIR`, `HPCTIXFILE` under coverage, and the additions to `PATH`.
+The source shows that a `Setup` script that uses a Cabal library older than 3.0 drops the wrapper flag, which is one known cause.
 
 ### Reading the build plan
 
@@ -591,7 +616,7 @@ The journal is an append-only JSON Lines file.
 The engine flushes and syncs it after every event.
 Replaying it rebuilds the scheduler state, and a torn last line counts as absent and increments a counter.
 A campaign key identifies the campaign by the tool and plugin identity, the compiler's binary interface, the plan's unit ids, and the manifest digest.
-The key also covers the hashes of the suite executables, the digest of the captured environment, the source identity, and the selection.
+The key also covers the hashes of the suite executables, the digest of the environment difference that the capture kept, the source identity, and the selection.
 It ends with the timeout policy, the output cap, and the baseline run count.
 A matching key makes `infector run` resume an incomplete campaign or reuse a complete one, and `--fresh` discards the journal.
 A mismatch names each field that differs.
@@ -761,8 +786,6 @@ An operator whose form fails those tests produces no candidate until a form pass
 A change to the session file's content alone would never reach GHC while the flags stay identical.
 That statement comes from cabal's measured behavior, and no experiment tested it directly.
 The content-addressed session file makes the question moot, because every change to the content also changes the flags.
-
-For build types where `--test-wrapper` captures nothing, the CLI derives the environment from `plan.json` and the `.cabal` files and records that derivation in the report.
 
 If `waitid` with `WNOWAIT` doesn't behave as expected on macOS, the contract tests of the execution engine work decide the replacement.
 The repository foundation work checks with `cabal build --dry-run` that the chosen dependencies support GHC 9.14.1.
