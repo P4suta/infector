@@ -23,6 +23,7 @@ module Infector.Policy.Gate (
     toolEnvironment,
     judge,
     assess,
+    decide,
     conclude,
 ) where
 
@@ -197,6 +198,10 @@ judge (Completed (ExitFailure _) (Output output errors)) = Rejected (Findings (D
 -- | Interprets a finished invocation and names the checked file in findings whose report leaves it out.
 assess :: Invocation -> Outcome -> Verdict
 assess invocation outcome = attribute (invocationAttribution invocation) (judge outcome)
+
+-- | Interprets the decision about a file's bytes and names the file in the findings of a refused one.
+decide :: FilePath -> (ByteString -> Maybe Diagnostic) -> ByteString -> Verdict
+decide path decision bytes = maybe Accepted (attribute (CheckedFile path) . Rejected . Findings) (decision bytes)
 
 -- | Combines the verdicts of every check of a gate in order and keeps the findings of each.
 conclude :: [Verdict] -> Verdict

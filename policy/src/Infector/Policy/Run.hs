@@ -16,9 +16,10 @@ import Infector.Policy.Gate (
     Outcome (Completed, Unavailable),
     Output (Output),
     Target (targetPath),
-    Verdict (Accepted, Rejected),
+    Verdict (Rejected),
     assess,
     conclude,
+    decide,
     plan,
     toolEnvironment,
  )
@@ -53,7 +54,7 @@ runGate environment gate targets = do
 -- | Runs one check of a gate and returns its verdict.
 runCheck :: Environment -> Check -> IO Verdict
 runCheck environment (RunTool invocation) = assess invocation <$> execute environment invocation
-runCheck _ (DecideFile _ _) = pure Accepted
+runCheck environment (DecideFile path decision) = decide path decision <$> ByteString.readFile (repositoryRoot environment </> path)
 
 -- | Lists the files of a target, resolved against the repository root unless absolute.
 discover :: Environment -> Target -> IO Discovery
