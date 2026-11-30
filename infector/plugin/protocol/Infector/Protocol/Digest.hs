@@ -50,13 +50,13 @@ digestOf bytes = Digest high
 
 -- | The 16 lowercase hexadecimal digits of a digest, in digest order.
 renderDigest :: Digest -> Text
-renderDigest (Digest word) = Text.justifyRight 16 '0' (Text.pack (showHex word ""))
+renderDigest (Digest word) = Text.justifyRight digitCount '0' (Text.pack (showHex word ""))
 
 -- | Reads exactly 16 lowercase hexadecimal digits, the inverse of 'renderDigest'.
 parseDigest :: Text -> Either DigestRejection Digest
 parseDigest text
     | Text.null text = Left EmptyDigest
-    | Text.length text /= 16 = Left (WrongDigestLength (Text.length text))
+    | Text.length text /= digitCount = Left (WrongDigestLength (Text.length text))
     | otherwise = Digest <$> foldM addDigit 0 (zip [0 ..] (Text.unpack text))
   where
     addDigit :: Word64 -> (Int, Char) -> Either DigestRejection Word64
@@ -64,3 +64,7 @@ parseDigest text
         | isDigit character || ('a' <= character && character <= 'f') = Right (value * 16 + fromIntegral (digitToInt character))
         | 'A' <= character && character <= 'F' = Left (UppercaseDigit index character)
         | otherwise = Left (NonHexadecimalCharacter index character)
+
+-- | The number of hexadecimal digits in a rendered digest, two for each of its eight bytes.
+digitCount :: Int
+digitCount = 16
