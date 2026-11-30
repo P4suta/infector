@@ -88,11 +88,24 @@ scissorsLine = "# ------------------------ >8 ------------------------"
 subjectDefects :: Text -> [CommitMessageDefect]
 subjectDefects subject
     | Text.null subject = [EmptySubject]
-    | otherwise = [SubjectTooLong (Text.length subject) | Text.length subject > maximumSubjectLength]
+    | otherwise =
+        [SubjectTooLong (Text.length subject) | Text.length subject > maximumSubjectLength]
+            <> [UnknownType commitType | commitType `notElem` commitTypes]
+  where
+    -- The text before the first colon, or the whole subject without one.
+    subjectHead :: Text
+    subjectHead = Text.takeWhile (/= ':') subject
+
+    commitType :: Text
+    commitType = Text.takeWhile (`notElem` ['(', '!']) subjectHead
 
 -- | The most Unicode code points that a subject may have.
 maximumSubjectLength :: Int
 maximumSubjectLength = 72
+
+-- | The types of Conventional Commits that the repository uses.
+commitTypes :: [Text]
+commitTypes = ["build", "chore", "ci", "docs", "feat", "fix", "perf", "refactor", "revert", "style", "test"]
 
 -- | One line that explains a defect, with the number of code points of a long subject and the text of an unknown type or an invalid scope.
 describeCommitMessageDefect :: CommitMessageDefect -> Text
