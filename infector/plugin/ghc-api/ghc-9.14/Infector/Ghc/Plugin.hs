@@ -37,7 +37,8 @@ import System.FilePath (takeDirectory, takeFileName)
 import System.IO (Handle, hClose, openBinaryTempFileWithDefaultPermissions)
 
 {- | The plugin with this identity.
-It takes exactly one option, the path of the session file, and stops the compilation with a message that starts with @infector:@ when it can't read its option, read or decode that file, or write a manifest.
+It takes exactly one option, the path of the session file.
+It stops the compilation with a message that starts with @infector:@ when it can't read its option, read or decode that file, or write a manifest.
 It writes a manifest for each module whose canonical source path is in the session's mutable set and for no other module.
 Its recompilation fingerprint covers the option and the identity's build fingerprint.
 -}
@@ -87,7 +88,7 @@ sourcePath file = parseAbsolutePath . Text.pack <$> canonicalizePath file
 writeManifest :: FilePath -> ByteString -> IO ()
 writeManifest path bytes = orStop . first (UnwritableManifest path) =<< try (writeAtomically path bytes)
 
-{- | Replaces the file at the path with the bytes, after creating its directory when that is missing.
+{- | Replaces the file at the path with the bytes, and first creates the directory of the path when it doesn't exist.
 The bytes go to a temporary file in the same directory, which a rename then moves to the path, and a failed write removes the temporary file.
 -}
 writeAtomically :: FilePath -> ByteString -> IO ()

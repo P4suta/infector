@@ -94,7 +94,7 @@ data ModuleFacts = ModuleFacts
     -- ^ The module name.
     , factSource :: Maybe AbsolutePath
     {- ^ The canonical path of the module's source file.
-    It is absent for a module without a source file, which no mutable set can hold.
+    It's absent for a module without a source file, which no mutable set can hold.
     -}
     , factSourceHash :: Digest
     -- ^ The digest of the source file's bytes that GHC keeps for the module.
