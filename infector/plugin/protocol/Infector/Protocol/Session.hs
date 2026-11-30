@@ -35,7 +35,7 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8', encodeUtf8)
-import Infector.Protocol.Digest (Digest, digestOf)
+import Infector.Protocol.Digest (Digest, digestOf, renderDigest)
 
 -- | A path that starts with @/@, where the command-line tool and the plugin put canonical real paths.
 type AbsolutePath :: Type
@@ -144,11 +144,11 @@ newtype SessionDigest = SessionDigest Digest
     deriving stock (Eq, Show)
 
 sessionDigest :: ByteString -> SessionDigest
-sessionDigest _ = SessionDigest (digestOf "")
+sessionDigest bytes = SessionDigest (digestOf bytes)
 
 -- | The digest as 16 lowercase hexadecimal digits.
 renderSessionDigest :: SessionDigest -> Text
-renderSessionDigest _ = ""
+renderSessionDigest (SessionDigest digest) = renderDigest digest
 
 -- | The name of the file that holds the session with this digest, @session-<digest>.txt@.
 sessionFileName :: SessionDigest -> FilePath
