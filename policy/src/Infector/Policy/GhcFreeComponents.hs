@@ -66,12 +66,14 @@ unreadable (PError (Position line column) message) =
         <> ": "
         <> Text.unwords (Text.words (Text.pack message))
 
--- | One line for each component and package that the rule forbids it to list.
+{- | One line for each component and package that the rule forbids it to list.
+The description of a package outside the rule gives one line that names the package.
+-}
 forbiddenDependencies :: GenericPackageDescription -> [Text]
 forbiddenDependencies description = case Text.pack (unPackageName (pkgName (package (packageDescription description)))) of
     "infector-plugin" -> refusals forbiddenInPlugin
     "infector" -> refusals forbiddenInTool
-    _ -> []
+    otherPackage -> ["the description names the package " <> otherPackage <> ", but the rule covers only infector and infector-plugin"]
   where
     refusals :: (Component -> Text -> Bool) -> [Text]
     refusals forbidden =
