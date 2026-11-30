@@ -1,7 +1,8 @@
 # Architecture
 
 This document describes the intended design of infector, a mutation testing tool for Haskell projects that build with Cabal.
-As of this change, the repository contains no product code, so every behavior here is a design commitment and not implemented behavior.
+No product code exists yet, so every product behavior here is a design commitment and not implemented behavior.
+The repository's own gates do exist, and the section on verification strategy describes them as implemented.
 The design work read the GHC 9.14.1 and cabal-install 3.16 sources and their official documentation.
 Statements that cite those sources come from that reading, and none of them has run as an experiment yet.
 The final section lists the assumptions that still need an experiment, each with its fallback.
@@ -485,10 +486,44 @@ A directive that matches no mutant appears in the report as stale.
 
 ## Verification strategy
 
-Every gate has a rejecting fixture that shows the gate refuses what it should.
-`mise run check` is the fast gate, with formatting, lint, a `-Werror` build, unit tests, property tests, contract tests, and policy fixtures.
-`mise run e2e` copies unmodified fixture Cabal projects to temporary directories and runs the real pipeline with the real `cabal` and GHC.
+### Repository gates
+
+The repository's gates exist, and each one is a value defined once in the module `Infector.Policy.Gates` of the development package under `policy/`.
+The developer command `repository-gates` and the policy test suites run those same values.
+`repository-gates` accepts the commands `check`, `staged`, and `format`.
+`check` runs every gate over its default targets, and together those targets hold the development package's sources and package description, `.github/workflows`, and the Cabal project at the repository root.
+`staged` runs the gates that check single files over the files it receives, skips every file below `policy/fixtures`, and never runs the `warnings` gate, whose verdict depends on the whole project.
+`format` runs Fourmolu and cabal-gild in their rewriting modes over the default targets of the two formatting gates, and it never rewrites a file below `policy/fixtures`.
+`mise run check` runs `repository-gates check` and then the fast policy suite.
+`mise run e2e` runs the end-to-end policy suite, which performs real Cabal builds and runs the compiled `repository-gates` as a separate process.
+The Lefthook pre-commit hook runs `mise run check:staged` on the staged files, and the pre-push hook runs `mise run check` and then `mise run e2e`.
 The record [write project automation in Haskell](adr/write-project-automation-in-haskell.md) explains why the gates are Haskell programs behind thin `mise` tasks.
+
+`repository-gates check` runs seven gates in a fixed order.
+`format-haskell` refuses a Haskell source that Fourmolu would reformat under `fourmolu.yaml`, and `format-cabal` refuses a package description that cabal-gild would lay out differently.
+`lint` refuses any HLint finding under `.hlint.yaml`.
+`core-purity` applies the rules in `policy/core-purity.yaml` to modules under an `Infector/Core/` directory.
+It refuses imports of effect modules such as `System.IO`, `Data.IORef`, and `Control.Exception`, and uses of `Prelude` IO actions such as `putStrLn` and `readFile`.
+No such module exists outside the fixtures yet, so only the fixtures exercise that rule.
+`warnings` builds the Cabal project at the repository root and refuses any build failure.
+The project policy in `cabal/warnings.project` turns on every GHC warning except four and makes each one an error, so a warning fails that build.
+`workflow-syntax` refuses any actionlint finding in a workflow file, with actionlint's shellcheck and pyflakes integrations turned off.
+`workflow-security` runs zizmor in offline mode with its default audits and refuses every finding it reports.
+
+Each gate has rejected and accepted fixtures under `policy/fixtures`, and the policy suites run them through the same gate value that the developer command runs.
+A gate must refuse each rejected fixture with a diagnostic that names the offending file, and it must accept each accepted fixture.
+The fast suite runs the fixtures of the six gates that check single files.
+The end-to-end suite runs the `warnings` fixtures, because each of them needs a real build.
+A missing tool, a missing target, and empty coverage are rejections, never passes, and the fast suite tests all three refusals.
+Empty coverage means that no target holds a file that the gate covers.
+The end-to-end suite also runs the compiled `repository-gates` on scratch copies of the files that the gates read.
+It checks that `check` accepts an unmodified copy, that `staged` names each rejected gate and file, and that `format` repairs a formatting defect without changing any fixture.
+
+### Planned product verification
+
+The rest of this section describes planned verification of the product, which doesn't exist yet.
+When product code exists, the gates are to cover its sources too, and `mise run check` is to run its unit tests, property tests, and contract tests.
+`mise run e2e` is to copy unmodified fixture Cabal projects to temporary directories and run the real pipeline with the real `cabal` and GHC.
 
 The plugin tests run GHC in-process through the `ghc` library, with the plugin installed as a static plugin.
 They compile every fixture with `-dcore-lint`, `-dstg-lint`, and `-dcmm-lint`, at both `-O0` and `-O1`.
