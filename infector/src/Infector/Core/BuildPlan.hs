@@ -20,20 +20,31 @@ module Infector.Core.BuildPlan (
     owningUnit,
 ) where
 
-import Data.Aeson (Object, Value (Array, Object, String), eitherDecodeStrict)
+import Data.Aeson (Object, Value, eitherDecodeStrict)
 import Data.Aeson.Key (Key)
 import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
-import Data.Foldable (toList)
 import Data.Kind (Type)
 import Data.List (isPrefixOf, sortOn)
 import Data.Maybe (fromMaybe, listToMaybe)
 import Data.Ord (Down (Down))
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Infector.Core.ManifestFile (JsonType (ArrayType, ObjectType, StringType), MemberStep (ArrayElement, MemberKey))
+import Infector.Core.JsonMembers (
+    Defect (AbsentMember, FormatDefect, WrongType),
+    Fault (Fault),
+    JsonType,
+    MemberStep (MemberKey),
+    arrayOf,
+    below,
+    formatFault,
+    member,
+    objectOf,
+    optionalMember,
+    string,
+ )
 
 {- | Reads a build plan, leniently: it ignores every member that it doesn't use, and the members that only some units carry may be absent.
 
@@ -255,10 +266,10 @@ planComponents :: Object -> Either PlanFault [PlanComponent]
 planComponents members = case (KeyMap.member "component-name" members, KeyMap.member "components" members) of
     (True, False) -> pure <$> (member "component-name" knownComponentName members >>= (`planComponent` members))
     (False, True) -> member "components" (objectOf namedComponents) members
-    (True, True) -> Left (PlanFault [] BothShapes)
+    (True, True) -> Left (formatFault BothShapes)
     (False, False) -> do
         unitKind <- optionalMember "type" string members
-        if unitKind == Just "pre-existing" then Right [] else Left (PlanFault [] NoShape)
+        if unitKind == Just "pre-existing" then Right [] else Left (formatFault NoShape)
 
 -- | The components of an object from component names to their members, in the ascending order of the names.
 namedComponents :: Object -> Either PlanFault [PlanComponent]
@@ -266,7 +277,7 @@ namedComponents members = traverse named (KeyMap.toAscList members)
   where
     named :: (Key, Value) -> Either PlanFault PlanComponent
     named (key, value) = first (below (MemberKey (Key.toText key))) $ do
-        name <- maybe (Left (PlanFault [] (UnknownName (Key.toText key)))) Right (parseComponentName (Key.toText key))
+        name <- maybe (Left (formatFault (UnknownName (Key.toText key)))) Right (parseComponentName (Key.toText key))
         objectOf (planComponent name) value
 
 -- | The component with this name and the optional members of the object, whose absent dependency lists read as empty.
@@ -283,7 +294,7 @@ planComponent name members =
 knownComponentName :: Value -> Either PlanFault ComponentName
 knownComponentName value = do
     name <- string value
-    maybe (Left (PlanFault [] (UnknownName name))) Right (parseComponentName name)
+    maybe (Left (formatFault (UnknownName name))) Right (parseComponentName name)
 
 -- | The component that a name of @plan.json@ names, where a kind and a colon come before a nonempty name.
 parseComponentName :: Text -> Maybe ComponentName
@@ -306,54 +317,24 @@ parseComponentName name = case name of
         , ("bench", BenchmarkComponent)
         ]
 
--- | A defect of a plan at the end of this path from the value read, which is empty when the value read is itself at fault.
+-- | A defect of a plan at the end of a path from the value read.
 type PlanFault :: Type
-data PlanFault = PlanFault [MemberStep] PlanDefect
+type PlanFault = Fault PlanDefect
 
--- | What's wrong with the value at the end of a fault's path.
+-- | What's wrong with a value that only the format of a build plan forbids.
 type PlanDefect :: Type
 data PlanDefect
-    = AbsentMember
-    | WrongType JsonType
-    | UnknownName Text
+    = UnknownName Text
     | BothShapes
     | NoShape
 
 planFailure :: PlanFault -> BuildPlanDecodeFailure
-planFailure (PlanFault path defect) = case defect of
+planFailure (Fault path defect) = case defect of
     AbsentMember -> MissingPlanMember path
     WrongType jsonType -> WrongPlanMemberType path jsonType
-    UnknownName name -> UnknownComponentName path name
-    BothShapes -> BothUnitShapes path
-    NoShape -> NoUnitShape path
-
--- | The fault of a value, seen from the object or the array that holds the value.
-below :: MemberStep -> PlanFault -> PlanFault
-below step (PlanFault path defect) = PlanFault (step : path) defect
-
--- | Reads the member with this key, which must be present.
-member :: Text -> (Value -> Either PlanFault a) -> Object -> Either PlanFault a
-member key readValue members = optionalMember key readValue members >>= maybe (Left (PlanFault [MemberKey key] AbsentMember)) Right
-
--- | Reads the member with this key when it's present.
-optionalMember :: Text -> (Value -> Either PlanFault a) -> Object -> Either PlanFault (Maybe a)
-optionalMember key readValue members = traverse (first (below (MemberKey key)) . readValue) (KeyMap.lookup (Key.fromText key) members)
-
-objectOf :: (Object -> Either PlanFault a) -> Value -> Either PlanFault a
-objectOf readMembers value = case value of
-    Object members -> readMembers members
-    _ -> Left (PlanFault [] (WrongType ObjectType))
-
--- | Reads an array with a reader of each element, and keeps the order of the elements.
-arrayOf :: (Value -> Either PlanFault a) -> Value -> Either PlanFault [a]
-arrayOf readElement value = case value of
-    Array elements -> traverse (\(index, element) -> first (below (ArrayElement index)) (readElement element)) (zip [0 ..] (toList elements))
-    _ -> Left (PlanFault [] (WrongType ArrayType))
-
-string :: Value -> Either PlanFault Text
-string value = case value of
-    String text -> Right text
-    _ -> Left (PlanFault [] (WrongType StringType))
+    FormatDefect (UnknownName name) -> UnknownComponentName path name
+    FormatDefect BothShapes -> BothUnitShapes path
+    FormatDefect NoShape -> NoUnitShape path
 
 filePath :: Value -> Either PlanFault FilePath
 filePath value = Text.unpack <$> string value
