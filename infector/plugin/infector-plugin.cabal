@@ -33,6 +33,7 @@ test-suite infector-plugin-test
   main-is: Main.hs
   other-modules:
     DigestTests
+    GoldenKeys
     MutantIdentityTests
 
   build-depends:

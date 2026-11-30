@@ -134,7 +134,7 @@ A netstring is the decimal length in bytes of the field's UTF-8 encoding, a colo
 No two different lists of fields have the same encoding.
 -}
 encodeNetstrings :: [Text] -> ByteString
-encodeNetstrings _ = ""
+encodeNetstrings _ = ","
 
 -- | A mutant's id: the digest of the netstring encoding of its key's fields.
 type MutantId :: Type

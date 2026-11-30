@@ -5,12 +5,24 @@ module MutantIdentityTests (mutantIdentityTests) where
 
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Text.Encoding (encodeUtf8)
+import GoldenKeys (
+    GoldenKey (goldenDescription, goldenId, goldenNetstrings),
+    buildKey,
+    goldenKeys,
+    negatedCondition,
+    plusToMinus,
+ )
 import Infector.Protocol.MutantIdentity (
     OperatorIdRejection (EmptyOperatorId, OperatorIdNotKebabCase),
     SourcePathRejection (AbsoluteSourcePath, BackslashInSourcePath, EmptySourcePath),
     SpanRejection (EndBeforeStart, PositionBelowOne),
+    encodeNetstrings,
+    mutantIdOf,
+    mutantKeyFields,
     parseOperatorId,
     parseSourcePath,
+    renderMutantId,
     renderOperatorId,
     renderSourcePath,
     sourceSpan,
@@ -29,6 +41,51 @@ mutantIdentityTests =
         [ sourcePathTests
         , sourceSpanTests
         , operatorIdTests
+        , keyFieldTests
+        , netstringTests
+        , goldenIdTests
+        ]
+
+keyFieldTests :: TestTree
+keyFieldTests =
+    testGroup
+        "mutantKeyFields"
+        [ testCase "lists the path, the four positions in decimal, the operator, the variant, the original, and the replacement" $ do
+            key <- buildKey plusToMinus
+            mutantKeyFields key @?= ["src/Layout.hs", "6", "28", "6", "29", "arithmetic-operator", "plus-to-minus", "+", "-"]
+        , testCase "keeps an empty variant as an empty field" $ do
+            key <- buildKey negatedCondition
+            mutantKeyFields key @?= ["app/main.hs", "12", "7", "12", "12", "condition-negation", "", "n > 0", "not (n > 0)"]
+        ]
+
+netstringTests :: TestTree
+netstringTests =
+    testGroup
+        "encodeNetstrings"
+        ( [ testCase "encodes no fields as no bytes" $
+                encodeNetstrings [] @?= ""
+          , testCase "encodes abc as 3:abc," $
+                encodeNetstrings ["abc"] @?= "3:abc,"
+          , testCase "counts the UTF-8 bytes of a field, not its characters" $
+                encodeNetstrings ["", "é"] @?= "0:,2:\xC3\xA9,"
+          , testCase "keeps colons and commas inside a field" $
+                encodeNetstrings [",", ":"] @?= "1:,,1::,"
+          ]
+            <> [ testCase ("encodes the fields of " <> goldenDescription golden <> " as the netstrings written by hand") $ do
+                    key <- buildKey golden
+                    encodeNetstrings (mutantKeyFields key) @?= encodeUtf8 (goldenNetstrings golden)
+               | golden <- goldenKeys
+               ]
+        )
+
+goldenIdTests :: TestTree
+goldenIdTests =
+    testGroup
+        "mutantIdOf"
+        [ testCase ("gives " <> goldenDescription golden <> " the id that md5 computed") $ do
+            key <- buildKey golden
+            renderMutantId (mutantIdOf key) @?= goldenId golden
+        | golden <- goldenKeys
         ]
 
 sourcePathTests :: TestTree
