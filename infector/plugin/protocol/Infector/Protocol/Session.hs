@@ -99,9 +99,13 @@ data SessionDecodeFailure
       RelativePath Int
     | -- | The line with this number holds a carriage return.
       CarriageReturnInLine Int
-    | -- | The path on the line with this number comes before the path on the previous line in byte order.
+    | {- | The path on the line with this number comes before the path of the mutable file on the previous line in byte order.
+      The root line takes no part in this comparison.
+      -}
       UnsortedEntry Int
-    | -- | The line with this number repeats the previous line.
+    | {- | The path on the line with this number repeats the path of the mutable file on the previous line.
+      The root line takes no part in this comparison.
+      -}
       DuplicateEntry Int
     deriving stock (Eq, Show)
 
