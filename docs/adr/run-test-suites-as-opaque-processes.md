@@ -14,7 +14,8 @@ The decisive constraint is independence from every framework.
 
 The engine treats each suite executable as an opaque process whose exit status zero means pass.
 Each run gets a fresh process group, input from `/dev/null`, separate output files, and its own `TMPDIR` and `HPCTIXFILE`.
-From the `--test-wrapper` capture come the working directory, the arguments, and only the variables that cabal added or changed, because the raw capture holds secrets.
+From the `--test-wrapper` capture come the working directory, the arguments, and only the variables that cabal added or changed.
+Salted fingerprints select them, so no secret reaches the disk.
 
 ## Alternatives
 
