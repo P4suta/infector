@@ -459,6 +459,19 @@ They continue with `span-text-mismatch`, `literal-witness-unrecognized`, `sectio
 Each element of `skipped-regions` gives a span and one of the reasons `splice`, `quote`, `static`, `arrow`, and `generated`.
 Every key of a manifest uses kebab-case, like the keys of the native report.
 
+The CLI reads a manifest with `decodeManifest` from its module `Infector.Core.ManifestFile`.
+That reader accepts exactly the bytes that `encodeManifest` writes for some manifest and returns that manifest, so the encoder's output alone defines a valid manifest.
+The collections keep the order of the bytes, which is the encoder's order.
+The reader checks other bytes in four steps and reports the first step that they fail.
+First, the bytes must be one JSON value in UTF-8.
+Second, that value must be an object whose member `schema` is the number 1.
+A failure there keeps the number found, so a manifest of another format version gets a diagnostic of its own.
+Third, each member that the encoder writes for the manifest's status must be present, have its JSON type, and hold a value that `protocol` accepts.
+A failure there names the member by its path of keys and array indices.
+Last, the bytes must equal the encoder's bytes for the manifest read.
+That one comparison refuses an unknown member, another order of members or elements, other whitespace or number notation, and a mutant id that differs from the derived one.
+Its failure gives the offset of the first byte where the two differ.
+
 A manifest carries lines and columns only and no text offsets.
 Every consumer that needs text offsets maps lines and columns through the one column mapping in `protocol`, which the section on source positions defines.
 Those consumers are the plugin's span-text check, the report diff, and the differential oracle.
@@ -575,8 +588,8 @@ Those golden files live in `infector/plugin/fixtures/contract/`.
 The package `infector` compiles the same source directory, `infector/plugin/protocol`, as an internal library of its own.
 In this way the CLI and the plugin share one implementation of the digest, the mutant identity, the session file, and the column mapping.
 The CLI never depends on the package `infector-plugin`.
-The manifest decoder lives in the CLI, because it uses a JSON library that the plugin can't depend on.
-A round-trip property with the shared encoder and the golden manifest keep that decoder compatible with the plugin.
+The manifest reader lives in the CLI, because it uses a JSON library that the plugin can't depend on.
+Round-trip properties with the shared encoder and the golden manifest keep that reader compatible with the plugin.
 The planned locations of the central modules and fixtures appear in the following paths.
 
 ```text
