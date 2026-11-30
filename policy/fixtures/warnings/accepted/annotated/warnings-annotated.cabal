@@ -1,0 +1,14 @@
+cabal-version: 3.12
+name: warnings-annotated
+version: 0
+build-type: Simple
+
+library
+  exposed-modules:
+    Count
+    Greeting
+    Signal
+
+  hs-source-dirs: src
+  build-depends: base
+  default-language: GHC2021
