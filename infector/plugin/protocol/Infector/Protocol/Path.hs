@@ -67,6 +67,7 @@ The root comes first, and the file second.
 relativeSourcePath :: AbsolutePath -> AbsolutePath -> Maybe SourcePath
 relativeSourcePath root file
     | null climbs && null descent = Nothing
+    | any (Text.elem '\\') descent = Nothing
     | otherwise = Just (SourcePath (Text.intercalate "/" (map (const "..") climbs <> descent)))
   where
     rootSegments :: [Text]
