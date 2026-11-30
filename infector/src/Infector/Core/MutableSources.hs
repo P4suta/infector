@@ -210,14 +210,18 @@ componentDecisions exists sources =
         <> map mainFileDecision (toList (sourcesMainFile sources))
   where
     moduleDecision :: Text -> Either FilePath LeftOutModule
-    moduleDecision name = firstExisting name (candidates name)
+    moduleDecision name = firstExisting name (candidates name) (if any exists (preprocessed name) then Preprocessed else NotFound)
 
     mainFileDecision :: FilePath -> Either FilePath LeftOutModule
-    mainFileDecision path = firstExisting (Text.pack path) (inDirectories path)
+    mainFileDecision path = firstExisting (Text.pack path) (inDirectories path) NotFound
 
-    -- The first candidate that exists, or the module or main file of this name as not found.
-    firstExisting :: Text -> [FilePath] -> Either FilePath LeftOutModule
-    firstExisting name = maybe (Right (LeftOutModule (sourcesComponent sources) name NotFound)) Left . find exists
+    -- The first candidate that exists, or else the module or main file of this name with the reason to leave it out.
+    firstExisting :: Text -> [FilePath] -> LeftOutReason -> Either FilePath LeftOutModule
+    firstExisting name existing reason = maybe (Right (LeftOutModule (sourcesComponent sources) name reason)) Left (find exists existing)
+
+    -- The module's files in each source directory with the suffix of a preprocessor.
+    preprocessed :: Text -> [FilePath]
+    preprocessed name = [candidate | suffix <- preprocessorSuffixes, candidate <- inDirectories (modulePathOf name <> suffix)]
 
     -- The directories in their order, and within one directory the suffix .hs before .lhs.
     candidates :: Text -> [FilePath]
@@ -225,6 +229,10 @@ componentDecisions exists sources =
 
     inDirectories :: FilePath -> [FilePath]
     inDirectories path = [directoryPrefix directory <> path | directory <- sourcesDirectories sources]
+
+-- | The suffixes of the files that a preprocessor turns into a module.
+preprocessorSuffixes :: [FilePath]
+preprocessorSuffixes = [".hsc", ".chs", ".x", ".y", ".ly", ".cpphs", ".gc"]
 
 -- | The path of a module's file below a source directory without a suffix, with a @/@ for each dot of its name.
 modulePathOf :: Text -> FilePath
