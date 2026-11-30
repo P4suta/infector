@@ -32,7 +32,7 @@ library protocol
 test-suite infector-plugin-test
   import: language
   type: exitcode-stdio-1.0
-  hs-source-dirs: test
+  hs-source-dirs: test/protocol
   main-is: Main.hs
   other-modules:
     ContractFiles
