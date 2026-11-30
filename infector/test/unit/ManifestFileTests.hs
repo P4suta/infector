@@ -4,7 +4,9 @@
 module ManifestFileTests (manifestFileTests) where
 
 import Data.ByteString (ByteString)
-import Infector.Core.ManifestFile (decodeManifest)
+import Data.ByteString qualified as ByteString
+import EncodingEdits (replaceOnce)
+import Infector.Core.ManifestFile (ManifestDecodeFailure (MalformedJson), decodeManifest)
 import Infector.Protocol.Digest (digestOf)
 import Infector.Protocol.Manifest (
     Manifest (Manifest, manifestModule, manifestOutcome, manifestPlugin, manifestSession, manifestSource, manifestUnit),
@@ -24,6 +26,7 @@ manifestFileTests =
     testGroup
         "manifest file"
         [ acceptedTests
+        , malformedTests
         ]
 
 acceptedTests :: TestTree
@@ -37,6 +40,26 @@ acceptedTests =
             manifest <- internalErrorManifest
             decodeManifest (encodeManifest manifest) @?= Right manifest
         ]
+
+-- | The first step: bytes that aren't one JSON value in UTF-8.
+malformedTests :: TestTree
+malformedTests =
+    testGroup
+        "malformed JSON"
+        [ refusesAsMalformed "refuses the golden manifest cut in half as malformed JSON" $ \golden ->
+            pure (ByteString.take (ByteString.length golden `div` 2) golden)
+        , refusesAsMalformed "refuses the golden manifest with a word in Latin-1 inside a string as malformed JSON" $
+            replaceOnce "Gr\xC3\xB6\xC3\x9F" "Gr\xF6\xDF"
+        ]
+
+-- | A test that the reader refuses an edit of the golden manifest as malformed JSON, whatever the parser's message.
+refusesAsMalformed :: String -> (ByteString -> IO ByteString) -> TestTree
+refusesAsMalformed description edit =
+    testCase description $ do
+        variant <- edit =<< goldenBytes
+        case decodeManifest variant of
+            Left (MalformedJson _) -> pure ()
+            result -> assertFailure ("expected MalformedJson with any message, but got " <> show result)
 
 -- | The bytes of the golden manifest that the plugin's encoder tests write.
 goldenBytes :: IO ByteString
