@@ -12,8 +12,10 @@ module Infector.Protocol.Digest (
     DigestRejection (..),
 ) where
 
+import Control.Monad (foldM)
 import Data.ByteString (ByteString)
 import Data.ByteString.Unsafe (unsafeUseAsCStringLen)
+import Data.Char (digitToInt, isDigit)
 import Data.Kind (Type)
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -52,4 +54,13 @@ renderDigest (Digest word) = Text.justifyRight 16 '0' (Text.pack (showHex word "
 
 -- | Reads exactly 16 lowercase hexadecimal digits, the inverse of 'renderDigest'.
 parseDigest :: Text -> Either DigestRejection Digest
-parseDigest _ = Left (WrongDigestLength (-1))
+parseDigest text
+    | Text.null text = Left EmptyDigest
+    | Text.length text /= 16 = Left (WrongDigestLength (Text.length text))
+    | otherwise = Digest <$> foldM addDigit 0 (zip [0 ..] (Text.unpack text))
+  where
+    addDigit :: Word64 -> (Int, Char) -> Either DigestRejection Word64
+    addDigit value (index, character)
+        | isDigit character || ('a' <= character && character <= 'f') = Right (value * 16 + fromIntegral (digitToInt character))
+        | 'A' <= character && character <= 'F' = Left (UppercaseDigit index character)
+        | otherwise = Left (NonHexadecimalCharacter index character)

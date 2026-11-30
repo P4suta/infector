@@ -32,7 +32,7 @@ module Infector.Protocol.MutantIdentity (
 import Data.ByteString (ByteString)
 import Data.Kind (Type)
 import Data.Text (Text)
-import Infector.Protocol.Digest (Digest, DigestRejection (WrongDigestLength), digestOf)
+import Infector.Protocol.Digest (Digest, DigestRejection, digestOf, parseDigest)
 
 -- | A source file's path relative to the canonical project root, with @/@ between its directories on every platform.
 type SourcePath :: Type
@@ -150,4 +150,4 @@ renderMutantId _ = ""
 
 -- | Reads an id from exactly 16 lowercase hexadecimal digits, the inverse of 'renderMutantId'.
 parseMutantId :: Text -> Either DigestRejection MutantId
-parseMutantId _ = Left (WrongDigestLength (-1))
+parseMutantId text = MutantId <$> parseDigest text
