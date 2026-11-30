@@ -681,6 +681,57 @@ The terminal output shows, for each surviving mutant, the source line, the origi
 The native JSON report carries a format number and full provenance.
 Provenance covers tool versions, the source identity, the selection, runner bounds, suites and their baselines, and every run of every mutant.
 
+The first implementation of the native report writes the subset that the following paragraphs describe, and the end-to-end acceptance test reads exactly that subset.
+Later fields join the subset without renaming or retyping any field in it, and a reader ignores every field that it doesn't name.
+The keys use kebab-case, so the summary names each result's counter exactly as the result's status.
+
+The top-level object carries `format` with the value `infector-report`, `format-number` with the value 1, `suites`, `summary`, and `files`.
+Each element of `suites` describes one test suite, and its `id` is the suite's Cabal target, such as `layout:test:layout-test`.
+Its `executable` is the absolute path of the suite executable, and its `working-directory` is the directory where cabal ran the suite.
+Its `cabal-environment` object maps each variable that cabal added or changed to its value, so a user can run the suite outside cabal.
+
+The `summary` object has the counters `killed`, `survived`, `not-reached`, `not-activated`, `timeout`, `output-limit`, and `ignored`, and the campaign's exit status in `exit-code`.
+Each element of `files` names a mutable source file by its `path` relative to the project root and lists its `mutants`.
+A mutant carries its `id`, `operator`, `variant`, `span`, `original`, `replacement`, and `status`.
+The `variant` distinguishes the replacements that one operator offers at one site.
+The `span` object holds `start-line`, `start-column`, `end-line`, and `end-column`, which count from 1 as GHC reports them, with the end column one past the last character.
+The `status` names one of the seven results as `killed`, `survived`, `not-reached`, `not-activated`, `timeout`, `output-limit`, or `ignored`.
+
+```json
+{
+  "format": "infector-report",
+  "format-number": 1,
+  "suites": [
+    {
+      "id": "layout:test:layout-test",
+      "executable": "/work/layout/dist-infector/build/aarch64-osx/ghc-9.14.1/layout-0.1.0.0/t/layout-test/build/layout-test/layout-test",
+      "working-directory": "/work/layout",
+      "cabal-environment": {
+        "HASKELL_DIST_DIR": "dist-infector/build/aarch64-osx/ghc-9.14.1/layout-0.1.0.0/t/layout-test",
+        "layout_datadir": "/work/layout/."
+      }
+    }
+  ],
+  "summary": {"killed": 1, "survived": 0, "not-reached": 0, "not-activated": 0, "timeout": 0, "output-limit": 0, "ignored": 0, "exit-code": 0},
+  "files": [
+    {
+      "path": "src/Layout.hs",
+      "mutants": [
+        {
+          "id": "3f2a9c41d07be865",
+          "operator": "arithmetic-operator",
+          "variant": "plus-to-minus",
+          "span": {"start-line": 6, "start-column": 28, "end-line": 6, "end-column": 29},
+          "original": "+",
+          "replacement": "-",
+          "status": "killed"
+        }
+      ]
+    }
+  ]
+}
+```
+
 The Stryker report follows `mutation-testing-report-schema` with schema version `"2"`.
 That schema defines the statuses `Killed`, `Survived`, `NoCoverage`, `CompileError`, `RuntimeError`, `Timeout`, `Ignored`, and `Pending`.
 Its positions start at 1 and have an exclusive end.
