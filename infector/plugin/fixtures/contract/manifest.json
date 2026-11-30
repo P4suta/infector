@@ -1,0 +1,99 @@
+{
+  "schema": 1,
+  "plugin": {
+    "version": "0",
+    "build": "0f1e2d3c4b5a6978"
+  },
+  "session": "800ecb77ff2d1b1b",
+  "unit": "layout-0.1.0.0-inplace",
+  "module": "Layout",
+  "source": {
+    "path": "src/Layout.hs",
+    "hash": "8c7d6e5f4a3b2c1d"
+  },
+  "status": "instrumented",
+  "mutants": [
+    {
+      "id": "b7a283aa95a37618",
+      "operator": "arithmetic-operator",
+      "variant": "plus-to-minus",
+      "span": {
+        "start-line": 6,
+        "start-column": 28,
+        "end-line": 6,
+        "end-column": 29
+      },
+      "original": "+",
+      "replacement": "-",
+      "binding": "rowWidth",
+      "declaration-path": [
+        "rowWidth"
+      ],
+      "occurrences": 1
+    },
+    {
+      "id": "4645e397e84d55e6",
+      "operator": "string-literal",
+      "variant": "empty-string",
+      "span": {
+        "start-line": 9,
+        "start-column": 12,
+        "end-line": 9,
+        "end-column": 31
+      },
+      "original": "\"Größe: \\\"x\\\" \\\\ y\"",
+      "replacement": "\"\"",
+      "binding": "caption",
+      "declaration-path": [
+        "caption",
+        "label"
+      ],
+      "occurrences": 2
+    }
+  ],
+  "rejected": [
+    {
+      "operator": "comparison-boundary",
+      "variant": "less-to-less-equal",
+      "span": {
+        "start-line": 12,
+        "start-column": 20,
+        "end-line": 12,
+        "end-column": 21
+      },
+      "original": "<",
+      "replacement": "<=",
+      "reason": "core-lint",
+      "detail": "Core Lint failed: ‘(<=)’ has the wrong dictionary\n\tat \u001b[1msrc/Layout.hs:12:20\u001b[0m"
+    },
+    {
+      "operator": "integer-literal",
+      "variant": "zero-to-one",
+      "span": {
+        "start-line": 14,
+        "start-column": 9,
+        "end-line": 14,
+        "end-column": 10
+      },
+      "original": "0",
+      "reason": "literal-witness-unrecognised",
+      "detail": ""
+    }
+  ],
+  "skipped-regions": [
+    {
+      "span": {
+        "start-line": 20,
+        "start-column": 1,
+        "end-line": 22,
+        "end-column": 3
+      },
+      "reason": "splice"
+    }
+  ],
+  "statistics": {
+    "candidates": 4,
+    "accepted": 2,
+    "rejected": 2
+  }
+}
