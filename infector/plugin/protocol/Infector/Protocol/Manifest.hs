@@ -28,7 +28,7 @@ import Data.ByteString qualified as ByteString
 import Data.ByteString.Builder (Builder)
 import Data.ByteString.Builder qualified as Builder
 import Data.Char (ord)
-import Data.Foldable (toList)
+import Data.Foldable (find, toList)
 import Data.Kind (Type)
 import Data.List (intersperse, sortOn)
 import Data.List.NonEmpty (NonEmpty)
@@ -339,7 +339,11 @@ renderRejectionReason reason = case reason of
 
 -- | Reads the code of a rejection reason, the inverse of 'renderRejectionReason', and gives nothing for any text that isn't exactly such a code.
 parseRejectionReason :: Text -> Maybe RejectionReason
-parseRejectionReason _ = Just minBound
+parseRejectionReason = fromCode renderRejectionReason
+
+-- | The constructor whose code, as the renderer gives it, is exactly this text.
+fromCode :: (Bounded reason, Enum reason) => (reason -> Text) -> Text -> Maybe reason
+fromCode render code = find ((== code) . render) [minBound .. maxBound]
 
 regionJson :: SkippedRegion -> Json
 regionJson region = JsonObject [("span", spanJson (regionSpan region)), ("reason", JsonString (renderSkipReason (regionReason region)))]
