@@ -1,0 +1,16 @@
+cabal-version: 3.12
+name: scoreboard
+version: 0
+build-type: Simple
+
+library
+  exposed-modules:
+    Scoreboard
+    Scoreboard.Ranking
+
+  hs-source-dirs: src
+  build-depends:
+    base,
+    containers,
+
+  default-language: GHC2021
