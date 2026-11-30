@@ -23,6 +23,7 @@ module SwitchPrograms (
     formSites,
     monomorphicSite,
     lexicalSectionSite,
+    inlinedSite,
     activationSites,
     rejectionSites,
     nonCandidateSites,
@@ -294,10 +295,20 @@ lexicalSectionSite =
         ("decremented" :| [])
         [(16, "right section of minus: [6,7]")]
 
+-- | The site of 'activation' in the @INLINE@ function, which the other module inlines at @-O1@.
+inlinedSite :: Site
+inlinedSite =
+    Site
+        "the plus sign of the INLINE function, which the other module inlines at O1,"
+        PlusToMinus
+        (operatorAt "Arithmetic.hs" PlusToMinus 4 15)
+        ("inlined" :| [])
+        [(0, "inlined: 40")]
+
 -- | The sites of 'activation'.
 activationSites :: [Site]
 activationSites =
-    [ Site "the plus sign of the INLINE function, which the other module inlines at O1," PlusToMinus (arithmetic PlusToMinus 4 15) ("inlined" :| []) [(0, "inlined: 40")]
+    [ inlinedSite
     , Site
         "the plus sign under a Num constraint, used at Int and at Double,"
         PlusToMinus

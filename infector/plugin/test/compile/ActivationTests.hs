@@ -6,21 +6,25 @@ The fixture's other module inlines one mutated function at @-O1@, calls a functi
 module ActivationTests (activationTests) where
 
 import Data.Foldable (for_)
-import Harness.Session (Harness, Optimisation (O0))
+import Data.Text qualified as Text
+import Harness.Session (CompileRequest (requestCoreDump), Harness, Optimisation (O0, O1), PluginUse (WithPlugin), compile, simplifiedCore)
 import Harness.Workspace (withWorkspace)
+import Outcomes (assertCompiled)
 import PluginSessions (assertOnlyManifest)
-import SwitchBuilds (activeEnvironment, buildInstrumented, moduleManifest, printing, runProgram)
+import SwitchBuilds (activeEnvironment, buildInstrumented, instrumentedRequest, moduleManifest, printing, programSession, runProgram, siteId)
 import SwitchPrograms (
-    Program (programBaseline),
+    Program (programBaseline, programDirectory),
     Site (siteDescription, siteOccurrence, siteVariant),
     activation,
     activationSites,
     activeLines,
+    inlinedSite,
     mutantIdFor,
     mutantRecord,
  )
+import System.FilePath ((</>))
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (assertBool, testCase, (@?=))
+import Test.Tasty.HUnit (assertBool, assertEqual, testCase, (@?=))
 
 activationTests :: Harness -> TestTree
 activationTests harness =
@@ -29,7 +33,22 @@ activationTests harness =
         ( [manifestTest harness optimisation | optimisation <- [minBound .. maxBound]]
             <> [siteTest harness optimisation site | optimisation <- [minBound .. maxBound], site <- activationSites]
             <> [inertValueTest harness "an id that no mutant has" "0123456789abcdef", inertValueTest harness "an empty value" ""]
+            <> [inliningTest harness optimisation | optimisation <- [minBound .. maxBound]]
         )
+
+{- | At @-O1@, the simplified Core of @Main@ names the guard of the @INLINE@ function's mutant, because @Main@ inlines the function together with its switch.
+At @-O0@, the interface carries no unfolding, so the Core of @Main@ names no guard of that mutant, which is the control.
+-}
+inliningTest :: Harness -> Optimisation -> TestTree
+inliningTest harness optimisation =
+    testCase ("observes in the Core of the other module whether it inlines the INLINE function's switch, at " <> show optimisation) . withWorkspace $ \workspace -> do
+        session <- programSession workspace activation ["Arithmetic.hs"]
+        let request = (instrumentedRequest WithPlugin workspace optimisation activation session){requestCoreDump = True}
+        result <- compile harness request
+        assertCompiled result
+        guard <- ("$infector_g_" <>) <$> siteId inlinedSite
+        core <- simplifiedCore request (programDirectory activation </> "Main.hs")
+        assertEqual ("whether the simplified Core of Main names " <> guard <> ", which is:\n" <> Text.unpack core) (optimisation == O1) (Text.pack guard `Text.isInfixOf` core)
 
 -- | The manifest of @Arithmetic@ lists its six mutants, the same at both optimisation levels.
 manifestTest :: Harness -> Optimisation -> TestTree
