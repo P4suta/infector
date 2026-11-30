@@ -1,5 +1,5 @@
 -- | The adapter that discovers targets, runs a gate's tools, and returns the verdict.
-module Infector.Policy.Run (runGate) where
+module Infector.Policy.Run (runGate, discover) where
 
 import Data.ByteString qualified as ByteString
 import Data.Foldable (traverse_)

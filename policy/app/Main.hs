@@ -2,12 +2,15 @@
 module Main (main) where
 
 import Data.ByteString qualified as ByteString
+import Data.Foldable (toList)
+import Data.List.NonEmpty (NonEmpty)
 import Data.Text.Encoding (encodeUtf8)
-import Infector.Policy.Command (Command (Check), parseCommand)
-import Infector.Policy.Gate (Environment (Environment), Gate (gateDefaultTargets, gateName))
+import Infector.Policy.Command (Command (Check, Staged), parseCommand)
+import Infector.Policy.Gate (Environment (Environment), Gate (gateDefaultTargets, gateName), Target (Target))
 import Infector.Policy.Gates (gates)
-import Infector.Policy.Report (GateResult (Ran), Report (Report), reportResults, reportUsageFailure)
-import Infector.Policy.Run (runGate)
+import Infector.Policy.Report (GateResult (Ran, Skipped), Report (Report), nothingToCheck, reportResults, reportUsageFailure)
+import Infector.Policy.Run (discover, runGate)
+import Infector.Policy.Staged (StagedCheck (CheckCovered, SkipUncovered), StagedPlan (NothingToCheck, StagedChecks), planStaged)
 import System.Directory (getCurrentDirectory)
 import System.Environment (getArgs)
 import System.Exit (ExitCode (ExitFailure), exitWith)
@@ -21,10 +24,22 @@ main = do
     case parseCommand arguments of
         Left failure -> emit (reportUsageFailure failure)
         Right Check -> emit . reportResults =<< traverse (runOverDefaultTargets environment) gates
+        Right (Staged files) -> emit =<< runStaged environment files
         Right _ -> exitWith (ExitFailure 1)
 
 runOverDefaultTargets :: Environment -> Gate -> IO GateResult
 runOverDefaultTargets environment gate = Ran (gateName gate) <$> runGate environment gate (gateDefaultTargets gate)
+
+runStaged :: Environment -> NonEmpty FilePath -> IO Report
+runStaged environment files = do
+    discoveries <- traverse (discover environment . Target) (toList files)
+    case planStaged gates discoveries of
+        NothingToCheck -> pure nothingToCheck
+        StagedChecks steps -> reportResults <$> traverse runStep (toList steps)
+  where
+    runStep :: StagedCheck -> IO GateResult
+    runStep (CheckCovered gate targets) = Ran (gateName gate) <$> runGate environment gate (toList targets)
+    runStep (SkipUncovered name) = pure (Skipped name)
 
 -- | Prints the report as UTF-8 whatever the locale, and exits with its status.
 emit :: Report -> IO ()
