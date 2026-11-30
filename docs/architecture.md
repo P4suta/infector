@@ -1050,13 +1050,15 @@ A gate must refuse each rejected fixture with a diagnostic that names the offend
 The fast suite runs the fixtures of the seven gates that check single files.
 It also runs a gate of its own that decides about a file's bytes at a relative and at an absolute path.
 It runs the rule for commit messages on a table of messages, and the gate for commit messages on message files.
+It applies both decisions that the developer command computes to bytes alone as well, so no fragment of their diagnostics can come from a path.
 The end-to-end policy suite runs the `warnings` fixtures, because each of them needs a real build.
 A missing tool, a missing target, and empty coverage are rejections, never passes, and the fast suite tests all three refusals.
 Empty coverage means that no target holds a file that the gate covers.
 The end-to-end policy suite also runs the compiled `repository-gates` on scratch copies of the files that the gates read.
 It checks that `check` accepts an unmodified copy, that `staged` names each rejected gate and file, and that `format` repairs a formatting defect without changing any fixture.
 It runs `commit-message` on a message file in a scratch directory that holds the files of the repository root.
-It doesn't drive the Lefthook hook, because Lefthook isn't one of the repository's pinned tools and a scratch repository would need its hooks installed.
+It doesn't drive the Lefthook job, because Lefthook isn't one of the repository's pinned tools.
+The job's mise task would also need a trusted mise configuration in the scratch directory.
 
 ### End-to-end acceptance test
 

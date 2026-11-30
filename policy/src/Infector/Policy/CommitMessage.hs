@@ -37,7 +37,7 @@ data CommitMessageDefect
       SecondLineNotEmpty
     deriving stock (Eq, Show)
 
-{- | The defects of a commit message in the order of the rules, or none when the message passes every rule.
+{- | The defects of a commit message in the order of the constructors of 'CommitMessageDefect', or none when the message passes every rule.
 
 Lines that start with @#@ don't count, and neither does anything from git's scissors line on.
 That line is @# ------------------------ >8 ------------------------@, which @git commit --verbose@ writes before the diff.
