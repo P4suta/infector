@@ -365,7 +365,7 @@ renderSkipReason reason = case reason of
 
 -- | Reads the code of a skip reason, the inverse of 'renderSkipReason', and gives nothing for any text that isn't exactly such a code.
 parseSkipReason :: Text -> Maybe SkipReason
-parseSkipReason _ = Just minBound
+parseSkipReason = fromCode renderSkipReason
 
 spanJson :: SourceSpan -> Json
 spanJson site =
