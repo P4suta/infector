@@ -1,0 +1,2 @@
+* text=auto eol=lf
+policy/fixtures/** -text -eol -whitespace
