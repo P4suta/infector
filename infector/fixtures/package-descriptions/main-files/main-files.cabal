@@ -1,0 +1,31 @@
+cabal-version: 3.0
+name: main-files
+version: 0.1.0.0
+build-type: Simple
+
+flag alternative
+  default: False
+
+executable only-in-branches
+  hs-source-dirs: app
+  build-depends: base
+
+  if os(windows)
+    main-is: Windows.hs
+  else
+    main-is: Posix.hs
+
+    if flag(alternative)
+      main-is: Nested.hs
+
+executable own-and-branch
+  main-is: Main.hs
+  hs-source-dirs: app
+  build-depends: base
+
+  if flag(alternative)
+    main-is: Alternative.hs
+
+executable without-main
+  hs-source-dirs: app
+  build-depends: base

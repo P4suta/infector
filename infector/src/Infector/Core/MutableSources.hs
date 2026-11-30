@@ -65,7 +65,8 @@ That order takes the stanza's own directories first and then each conditional's 
 It keeps each directory at its first place.
 A component without any source directory has the package directory, written @.@.
 The modules are the union of @exposed-modules@ and @other-modules@ over the branches, without the modules of @autogen-modules@, which the result keeps apart with the modules of @signatures@.
-The main file is the @main-is@ of an executable, and other kinds have none.
+The main files of an executable are the nonempty @main-is@ of its own stanza and of every conditional branch, in the same union as the modules.
+An executable without any @main-is@ has no main file, and the other kinds of components never have one.
 A description that Cabal-syntax can't read fails with the errors of Cabal-syntax, which carry their lines and columns.
 -}
 componentSources :: ByteString -> Either PackageDescriptionFailure [ComponentSources]
