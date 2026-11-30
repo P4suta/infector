@@ -163,7 +163,7 @@ workflowDirectories :: [Target]
 workflowDirectories = [Target ".github/workflows"]
 
 haskellSources :: [Target]
-haskellSources = [Target "policy/src", Target "policy/test"]
+haskellSources = [Target "policy/app", Target "policy/src", Target "policy/test"]
 
 isHaskellSource :: FilePath -> Bool
 isHaskellSource path = takeExtension path == ".hs"

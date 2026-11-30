@@ -38,6 +38,11 @@ library
     temporary ^>=1.3,
     text ^>=2.1,
 
+executable repository-gates
+  import: language
+  hs-source-dirs: app
+  main-is: Main.hs
+
 test-suite gates
   import: suite
   type: exitcode-stdio-1.0
