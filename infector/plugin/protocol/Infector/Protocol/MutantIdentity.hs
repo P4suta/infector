@@ -30,10 +30,13 @@ module Infector.Protocol.MutantIdentity (
 ) where
 
 import Data.ByteString (ByteString)
+import Data.ByteString qualified as ByteString
+import Data.ByteString.Char8 qualified as Char8
 import Data.Char (isAsciiLower, isDigit)
 import Data.Kind (Type)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Text.Encoding (encodeUtf8)
 import Infector.Protocol.Digest (Digest, DigestRejection, digestOf, parseDigest)
 
 -- | A source file's path relative to the canonical project root, with @/@ between its directories on every platform.
@@ -155,7 +158,12 @@ A netstring is the decimal length in bytes of the field's UTF-8 encoding, a colo
 No two different lists of fields have the same encoding.
 -}
 encodeNetstrings :: [Text] -> ByteString
-encodeNetstrings _ = ","
+encodeNetstrings = foldMap netstring
+  where
+    netstring :: Text -> ByteString
+    netstring field =
+        let bytes = encodeUtf8 field
+         in Char8.pack (show (ByteString.length bytes)) <> ":" <> bytes <> ","
 
 -- | A mutant's id: the digest of the netstring encoding of its key's fields.
 type MutantId :: Type
