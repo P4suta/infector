@@ -11,6 +11,7 @@ module SwitchPrograms (
     activation,
     rejections,
     notCandidates,
+    uncovered,
     absorbed,
     Variant (..),
     Occurrence (..),
@@ -20,6 +21,8 @@ module SwitchPrograms (
     activationSites,
     rejectionSites,
     nonCandidateSites,
+    uncoveredSite,
+    uncoveredPluses,
     absorbedSite,
     prefixPlus,
     qualifiedPlus,
@@ -129,6 +132,14 @@ notCandidates =
         , programBaseline = ["negated: -7", "incremented: 8", "own sum: 12", "outside sum: 7"]
         }
 
+uncovered :: Program
+uncovered =
+    Program
+        { programDirectory = "fixtures/switch/uncovered"
+        , programModules = ["Main.hs", "Uncovered.hs"]
+        , programBaseline = ["accepted: 42", "instance method: 42", "pattern binding: 42", "list element: [1,42]", "do statement: Just 42"]
+        }
+
 absorbed :: Program
 absorbed =
     Program
@@ -235,6 +246,19 @@ nonCandidateSites :: [Site]
 nonCandidateSites =
     [Site "the plus sign beside the negation" PlusToMinus (operatorAt "Negation.hs" PlusToMinus 7 19) ("incremented" :| []) [(1, "incremented: 6")]]
 
+-- | The accepted site of 'uncovered', in a top-level function.
+uncoveredSite :: Site
+uncoveredSite = Site "the plus sign of the top-level function" PlusToMinus (operatorAt "Uncovered.hs" PlusToMinus 9 16) ("accepted" :| []) [(0, "accepted: 40")]
+
+-- | The plus signs of 'uncovered' in forms that the traversal skips, each with the name of its form.
+uncoveredPluses :: [(String, Occurrence)]
+uncoveredPluses =
+    [ ("an instance method", operatorAt "Uncovered.hs" PlusToMinus 6 31)
+    , ("a pattern binding", operatorAt "Uncovered.hs" PlusToMinus 12 30)
+    , ("a list element", operatorAt "Uncovered.hs" PlusToMinus 15 17)
+    , ("a statement of a do block", operatorAt "Uncovered.hs" PlusToMinus 20 17)
+    ]
+
 -- | The site of 'absorbed', which the plugin leaves unswitched when it can't check the source file again.
 absorbedSite :: Site
 absorbedSite = Site "the plus sign" PlusToMinus (operatorAt "Absorbed.hs" PlusToMinus 4 21) ("absorbedSum" :| []) [(0, "absorbed sum: 1")]
@@ -266,6 +290,7 @@ namedOccurrences =
     , (activation, map siteOccurrence activationSites)
     , (rejections, map siteOccurrence rejectionSites <> [prefixPlus, qualifiedPlus, rightSectionPlus])
     , (notCandidates, map siteOccurrence nonCandidateSites <> [ownPlus, outsidePlus])
+    , (uncovered, siteOccurrence uncoveredSite : map snd uncoveredPluses)
     , (absorbed, [siteOccurrence absorbedSite])
     ]
 
