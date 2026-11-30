@@ -248,6 +248,7 @@ knownComponentName value = do
 parseComponentName :: Text -> Maybe ComponentName
 parseComponentName name = case name of
     "lib" -> Just LibraryComponent
+    "setup" -> Just SetupComponent
     _ -> case Text.breakOn ":" name of
         (kind, separatorAndName)
             | Just component <- Text.stripPrefix ":" separatorAndName
