@@ -323,10 +323,17 @@ The plugin normalizes the file names in source spans the same way, and the proje
 
 ### Manifest
 
-The plugin writes one JSON manifest per instrumented module next to the module's interface file, with a name derived from the interface path, such as `Foo.hi.infector.json`.
-It writes each manifest atomically and orders every collection deterministically.
-A manifest records its schema number, the plugin's build fingerprint, the session fingerprint, the unit, the module, and the source path and its hash.
-It also records the module status, which is `instrumented`, `skipped`, or `internal-error`.
+The plugin writes one JSON manifest for each module whose canonical source path is in the session's mutable set, and for no other module.
+The manifest lies next to the module's interface file, with a name derived from the interface path, such as `Foo.hi.infector.json`.
+The plugin writes each manifest atomically and orders every collection deterministically.
+A manifest records its schema number, the plugin's build fingerprint, the session digest, the unit, the module, the source path, and the source hash.
+The build fingerprint is the digest that the plugin computes from its own sources while it compiles.
+The source hash is the digest of the source file's exact bytes, the first eight bytes of the MD5 digest that GHC keeps for the module's source.
+The manifest writes each of them as 16 lowercase hexadecimal digits, like a mutant id.
+
+A mutable module ends with the status `instrumented` or `internal-error`.
+The manifest of an instrumented module lists `mutants`, `rejected`, and `skipped-regions`.
+After an internal error, the manifest carries the rendered exception as its `detail` and no collection.
 Experiment 3 showed that the interface path `ml_hi_file` is absolute and keeps the spelling of an absolute `--builddir`, and that a relative `--builddir` resolves from the project root.
 For that reason the CLI canonicalizes manifest paths before it matches them.
 
@@ -334,13 +341,12 @@ During its own compilation, the plugin computes its build fingerprint from its s
 The campaign key takes the plugin identity from the manifests.
 Manifests of one campaign that disagree about it are an infrastructure error, whose diagnostic names mixed instrumentation as the cause and the build directory to remove.
 
-The `mutants` collection gives each mutant's id, operator, and variant.
-It also gives the span with lines, columns, and offsets, the original text, the replacement text, and the patch offsets and text.
-It ends with the enclosing binding, the declaration path, and the occurrence count.
-The `rejected` collection gives each rejected candidate's operator, variant, span, reason code, and detail.
+Each element of `mutants` gives the mutant's id, operator, variant, span as lines and columns, original text, replacement text, declaration path, and occurrence count.
+The declaration path names the declarations from the top-level binding down to the innermost one that encloses the mutant.
+Each element of `rejected` gives the candidate's operator, variant, span, original text, optional replacement text, reason code, and detail.
 The reason codes are `replacement-not-in-scope`, `replacement-shadowed`, `type-mismatch`, `core-lint`, `desugar-diagnostic`, `inside-splice`, and `other-file`.
 They continue with `span-text-mismatch`, `literal-witness-unrecognised`, `section-minus-ambiguity`, `no-binding-id`, `partial-occurrence`, and `expansion-shape-unrecognised`.
-A manifest also lists `skipped-regions` and carries statistics.
+Each element of `skipped-regions` gives a span and one of the reasons `splice`, `quote`, `static`, `arrow`, and `generated`.
 Every key of a manifest uses kebab-case, like the keys of the native report.
 
 ### Recompilation
