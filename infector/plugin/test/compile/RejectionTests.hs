@@ -31,7 +31,7 @@ import SwitchPrograms (
     shiftedPlus,
  )
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (testCase, (@?=))
+import Test.Tasty.HUnit (assertEqual, testCase, (@?=))
 
 rejectionTests :: Harness -> TestTree
 rejectionTests harness =
@@ -65,7 +65,8 @@ rejectionTests harness =
         ]
 
 {- | With every module of the fixture mutable, a run without a variable prints the baseline.
-A run with the id that the rejected right section's fields would give a mutant prints the baseline too, and it's the one rejected candidate with a replacement.
+The right section and the two spans after the pragmas of the own file each have the id of a would-be plus-to-minus mutant.
+A run with each of those ids prints the baseline too.
 A run with an accepted site's id changes that site's line alone, so each rejected site's line stays unchanged in every run.
 -}
 behaviourTest :: Harness -> TestTree
@@ -74,9 +75,10 @@ behaviourTest harness =
         _ <- buildInstrumented harness workspace O0 rejections ["OtherFile.hs", "RightSection.hs", "SameFile.hs", "TextMismatch.hs"]
         plain <- runProgram workspace []
         plain @?= printing (programBaseline rejections)
-        rightSection <- mutantIdFor PlusToMinus rightSectionPlus
-        rejected <- runProgram workspace (activeEnvironment rightSection)
-        rejected @?= printing (programBaseline rejections)
+        for_ [rightSectionPlus, beyondFilePlus, shiftedPlus] $ \occurrence -> do
+            rejected <- mutantIdFor PlusToMinus occurrence
+            run <- runProgram workspace (activeEnvironment rejected)
+            assertEqual ("the run with the id of the rejected candidate at " <> show occurrence) (printing (programBaseline rejections)) run
         for_ rejectionSites $ \site -> do
             mutant <- mutantIdFor (siteVariant site) (siteOccurrence site)
             run <- runProgram workspace (activeEnvironment mutant)
