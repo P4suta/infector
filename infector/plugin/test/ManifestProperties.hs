@@ -239,11 +239,11 @@ reasonCode reason = case reason of
     InsideSplice -> "inside-splice"
     OtherFile -> "other-file"
     SpanTextMismatch -> "span-text-mismatch"
-    LiteralWitnessUnrecognised -> "literal-witness-unrecognised"
+    LiteralWitnessUnrecognised -> "literal-witness-unrecognized"
     SectionMinusAmbiguity -> "section-minus-ambiguity"
     NoBindingId -> "no-binding-id"
     PartialOccurrence -> "partial-occurrence"
-    ExpansionShapeUnrecognised -> "expansion-shape-unrecognised"
+    ExpansionShapeUnrecognised -> "expansion-shape-unrecognized"
 
 skipCode :: SkipReason -> Text
 skipCode reason = case reason of
