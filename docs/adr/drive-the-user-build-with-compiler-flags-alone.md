@@ -23,9 +23,12 @@ Editing the user's `cabal.project` breaks the contract.
 
 ## Consequences
 
-The flag strings must stay byte-identical between invocations, or Cabal reconfigures and rebuilds.
+The flags change only with the mutable set or the plugin entry, and each change rebuilds every local module.
+A user's `package` stanza follows command-line options and can turn the plugin off, so the manifest check names that cause.
 
 ## Confirmation
 
-Not yet run: an experiment injects a no-op plugin and checks option scope, flag syntax, rebuild behavior, and the source path the plugin receives.
-Reconsider if any result contradicts the source reading.
+In experiment 3 on 2026-11-30, under cabal-install 3.16.1.0, each flag worked as one `--ghc-option=`.
+The plugin ran in every local component and no store package, and a changed `-fplugin-opt` recompiled every module.
+Fixtures must still show the `package` stanza diagnostic.
+Reconsider if Cabal changes option scope or order.
