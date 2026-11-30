@@ -160,7 +160,6 @@ Inlining an instrumented function into another module worked at `-O1` and higher
 After a fixture deleted a guard's trace file, 1,001 further uses of that guard in the same process didn't recreate the file.
 
 The probe reads two environment variables, and for both an empty value counts as an absent variable.
-In `base`, `setEnv name ""` has the same effect as `unsetEnv name`, so a Haskell caller can't pass an empty value anyway.
 `INFECTOR_ACTIVE=<id>` activates the mutant with that id for the whole process.
 `INFECTOR_TRACE=<absolute directory>` makes a guard create an empty file named after its id in that directory.
 With no active mutant, every guard that a run evaluates creates its file, and the files form the run's reached set.
