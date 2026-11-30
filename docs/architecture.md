@@ -1153,9 +1153,11 @@ Two properties read the encodings of generated manifests.
 The equality of manifests compares collections in order, while the encoder sorts them, so the first property compares encodings for collections in any order.
 The second generates collections in which each start line exceeds the one before, so the encoder keeps their order, and it expects the generated manifest itself.
 
-The same suite holds the tests of the build plan reader, the mutable sources, and the arguments of the cabal invocation, which still fail against their stubs.
+The same suite holds the tests of the build plan reader, the mutable sources, and the arguments of the cabal invocation, which still fail because the functions are stubs.
 The plan reader reads two real plans from `infector/fixtures/build-plans/` with their paths replaced by neutral ones such as `/work/layout`.
-One is the plan that cabal wrote for the plain end-to-end fixture, and the other holds units of experiment 3, the Custom package and units from the store included.
+One is the plan that cabal wrote for the plain end-to-end fixture.
+The other holds units of experiment 3, the Custom package among them.
+Two of its units come from the store.
 Small documents with one fault each pin every refusal, and others pin what the reader ignores or lets go missing.
 The queries run on plans that the tests build, so a stubbed reader can't hide them.
 The mutable sources read nine small package descriptions from `infector/fixtures/package-descriptions/` and the plain fixture's description.
