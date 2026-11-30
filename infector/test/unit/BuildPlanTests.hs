@@ -5,9 +5,12 @@ The plan of the plain end-to-end fixture comes from cabal 3.16.1.0, and the othe
 -}
 module BuildPlanTests (buildPlanTests) where
 
+import Data.ByteString (ByteString)
+import Data.ByteString qualified as ByteString
 import Data.Text (Text)
 import Infector.Core.BuildPlan (
     BuildPlan (BuildPlan),
+    BuildPlanDecodeFailure (BothUnitShapes, MalformedPlanJson, MissingPlanMember, NoUnitShape, UnknownComponentName, WrongPlanMemberType),
     ComponentName (ExecutableComponent, LibraryComponent, SetupComponent, TestSuiteComponent),
     PackageSource (LocalPackageSource, OtherPackageSource),
     PlanComponent (PlanComponent),
@@ -15,8 +18,9 @@ import Infector.Core.BuildPlan (
     UnitId (UnitId),
     decodeBuildPlan,
  )
+import Infector.Core.ManifestFile (JsonType (ArrayType, ObjectType, StringType), MemberStep (ArrayElement, MemberKey))
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (testCase, (@?=))
+import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
 import ToolFixtures (readToolFixture)
 
 buildPlanTests :: TestTree
@@ -24,7 +28,59 @@ buildPlanTests =
     testGroup
         "build plan"
         [ readingTests
+        , refusalTests
         ]
+
+{- | Plans that the reader refuses, each with one fault in a small document.
+A faulty unit sits after a valid one, so the path names its index.
+-}
+refusalTests :: TestTree
+refusalTests =
+    testGroup
+        "refused"
+        [ testCase "refuses bytes that aren't one JSON value" $
+            case decodeBuildPlan "{\"compiler-id\": " of
+                Left (MalformedPlanJson _) -> pure ()
+                result -> assertFailure ("expected MalformedPlanJson with any message, but got " <> show result)
+        , refuses "a top-level array" "[]" (WrongPlanMemberType [] ObjectType)
+        , refuses "a plan without compiler-id" "{\"install-plan\": []}" (MissingPlanMember [MemberKey "compiler-id"])
+        , refuses "a plan without install-plan" "{\"compiler-id\": \"ghc-9.14.1\"}" (MissingPlanMember [MemberKey "install-plan"])
+        , refuses "a compiler-id that is a number" "{\"compiler-id\": 9, \"install-plan\": []}" (WrongPlanMemberType [MemberKey "compiler-id"] StringType)
+        , refuses "an install-plan that is an object" "{\"compiler-id\": \"ghc-9.14.1\", \"install-plan\": {}}" (WrongPlanMemberType [MemberKey "install-plan"] ArrayType)
+        , refuses "a unit that is a number" (planWith ["1"]) (WrongPlanMemberType (secondUnit []) ObjectType)
+        , refuses "a unit without id" (planWith ["{\"pkg-name\": \"layout\", \"component-name\": \"lib\"}"]) (MissingPlanMember (secondUnit [MemberKey "id"]))
+        , refuses "a unit without pkg-name" (planWith ["{\"id\": \"layout-0.1.0.0-inplace\", \"component-name\": \"lib\"}"]) (MissingPlanMember (secondUnit [MemberKey "pkg-name"]))
+        , refuses "depends that are a string" (planWith [unitWith "\"component-name\": \"lib\", \"depends\": \"base\""]) (WrongPlanMemberType (secondUnit [MemberKey "depends"]) ArrayType)
+        , refuses "a dist-dir that is a number" (planWith [unitWith "\"component-name\": \"lib\", \"dist-dir\": 1"]) (WrongPlanMemberType (secondUnit [MemberKey "dist-dir"]) StringType)
+        , refuses "a local source without path" (planWith [unitWith "\"component-name\": \"lib\", \"pkg-src\": {\"type\": \"local\"}"]) (MissingPlanMember (secondUnit [MemberKey "pkg-src", MemberKey "path"]))
+        , refuses "an unknown component name" (planWith [unitWith "\"component-name\": \"library\""]) (UnknownComponentName (secondUnit [MemberKey "component-name"]) "library")
+        , refuses "a component name without the name after its kind" (planWith [unitWith "\"component-name\": \"lib:\""]) (UnknownComponentName (secondUnit [MemberKey "component-name"]) "lib:")
+        , refuses
+            "an unknown component name in a components object"
+            (planWith [unitWith "\"components\": {\"lib\": {}, \"foo:bar\": {}}"])
+            (UnknownComponentName (secondUnit [MemberKey "components", MemberKey "foo:bar"]) "foo:bar")
+        , refuses "a unit with both shapes of components" (planWith [unitWith "\"component-name\": \"lib\", \"components\": {\"lib\": {}}"]) (BothUnitShapes (secondUnit []))
+        , refuses "a configured unit with neither shape of components" (planWith [unitWith "\"type\": \"configured\""]) (NoUnitShape (secondUnit []))
+        , refuses "a unit without type and with neither shape of components" (planWith [unitWith "\"style\": \"local\""]) (NoUnitShape (secondUnit []))
+        ]
+  where
+    refuses :: String -> ByteString -> BuildPlanDecodeFailure -> TestTree
+    refuses description bytes failure = testCase ("refuses " <> description) (decodeBuildPlan bytes @?= Left failure)
+
+-- | The path to a member of the second unit of the install plan.
+secondUnit :: [MemberStep] -> [MemberStep]
+secondUnit steps = [MemberKey "install-plan", ArrayElement 1] <> steps
+
+-- | A plan of the compiler @ghc-9.14.1@ whose install plan holds the unit of the library @layout@, then these units.
+planWith :: [ByteString] -> ByteString
+planWith units = "{\"compiler-id\": \"ghc-9.14.1\", \"install-plan\": [" <> ByteString.intercalate ", " (layoutLibrary : units) <> "]}"
+  where
+    layoutLibrary :: ByteString
+    layoutLibrary = unitWith "\"type\": \"configured\", \"style\": \"local\", \"component-name\": \"lib\""
+
+-- | A unit with an id and a package name, and these members.
+unitWith :: ByteString -> ByteString
+unitWith members = "{\"id\": \"layout-0.1.0.0-inplace\", \"pkg-name\": \"layout\", " <> members <> "}"
 
 readingTests :: TestTree
 readingTests =
