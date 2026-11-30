@@ -1153,6 +1153,16 @@ Two properties read the encodings of generated manifests.
 The equality of manifests compares collections in order, while the encoder sorts them, so the first property compares encodings for collections in any order.
 The second generates collections in which each start line exceeds the one before, so the encoder keeps their order, and it expects the generated manifest itself.
 
+The same suite holds the tests of the build plan reader, the mutable sources, and the arguments of the cabal invocation, which still fail against their stubs.
+The plan reader reads two real plans from `infector/fixtures/build-plans/` with their paths replaced by neutral ones such as `/work/layout`.
+One is the plan that cabal wrote for the plain end-to-end fixture, and the other holds units of experiment 3, the Custom package and units from the store included.
+Small documents with one fault each pin every refusal, and others pin what the reader ignores or lets go missing.
+The queries run on plans that the tests build, so a stubbed reader can't hide them.
+The mutable sources read nine small package descriptions from `infector/fixtures/package-descriptions/` and the plain fixture's description.
+Their decision runs on the sources that the tests build, with a set of existing paths.
+It pins the search of the directories first and the order of `.hs` before `.lhs` within a directory, and each reason for a left-out module.
+The arguments of the cabal invocation have one exact vector and two properties over generated paths with spaces and characters beyond ASCII.
+
 The switch tests of the compile suite check how the plugin switches the arithmetic operator.
 Their fixture programs live under `infector/plugin/fixtures/switch`, and each prints one line per site, so a test compares whole outputs.
 Baseline tests build each program without the plugin and check its printed lines and the text at each span that a test names.
