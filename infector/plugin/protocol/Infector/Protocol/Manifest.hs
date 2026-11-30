@@ -20,12 +20,17 @@ module Infector.Protocol.Manifest (
 ) where
 
 import Data.ByteString (ByteString)
+import Data.ByteString qualified as ByteString
+import Data.ByteString.Builder (Builder)
+import Data.ByteString.Builder qualified as Builder
 import Data.Kind (Type)
+import Data.List (intersperse)
 import Data.List.NonEmpty (NonEmpty)
 import Data.Text (Text)
-import Infector.Protocol.Digest (Digest)
-import Infector.Protocol.MutantIdentity (OperatorId, SourcePath, SourceSpan)
-import Infector.Protocol.Session (SessionDigest)
+import Data.Text.Encoding (encodeUtf8Builder)
+import Infector.Protocol.Digest (Digest, renderDigest)
+import Infector.Protocol.MutantIdentity (OperatorId, SourcePath, SourceSpan, renderSourcePath)
+import Infector.Protocol.Session (SessionDigest, renderSessionDigest)
 
 {- | One mutable module's manifest, encoded as an object with the keys @schema@, @plugin@, @session@, @unit@, @module@, @source@, and @status@, followed by the keys of its outcome.
 The key @schema@ always holds the number 1.
@@ -189,4 +194,68 @@ Skipped regions follow their start line, start column, end line, end column, and
 Texts and codes compare by code point, and members that tie on every field keep their input order.
 -}
 encodeManifest :: Manifest -> ByteString
-encodeManifest _ = ""
+encodeManifest manifest = renderJson (manifestJson manifest)
+
+-- | A JSON value whose objects keep their members in the order the encoder writes them.
+type Json :: Type
+data Json
+    = JsonObject [(Text, Json)]
+    | JsonArray [Json]
+    | JsonString Text
+    | JsonNumber Int
+
+manifestJson :: Manifest -> Json
+manifestJson manifest =
+    JsonObject $
+        [ ("schema", JsonNumber 1)
+        , ("plugin", JsonObject [("version", JsonString (pluginVersion plugin)), ("build", JsonString (renderDigest (pluginBuild plugin)))])
+        , ("session", JsonString (renderSessionDigest (manifestSession manifest)))
+        , ("unit", JsonString (manifestUnit manifest))
+        , ("module", JsonString (manifestModule manifest))
+        , ("source", JsonObject [("path", JsonString (renderSourcePath (sourceFilePath source))), ("hash", JsonString (renderDigest (sourceFileHash source)))])
+        ]
+            <> outcomeJson (manifestOutcome manifest)
+  where
+    plugin :: PluginIdentity
+    plugin = manifestPlugin manifest
+
+    source :: SourceFile
+    source = manifestSource manifest
+
+outcomeJson :: ModuleOutcome -> [(Text, Json)]
+outcomeJson outcome = case outcome of
+    Instrumented _ ->
+        [ ("status", JsonString "instrumented")
+        , ("mutants", JsonArray [])
+        , ("rejected", JsonArray [])
+        , ("skipped-regions", JsonArray [])
+        ]
+    InternalError detail -> [("status", JsonString "internal-error"), ("detail", JsonString detail)]
+
+renderJson :: Json -> ByteString
+renderJson json = ByteString.toStrict (Builder.toLazyByteString (jsonAt 0 json <> "\n"))
+
+-- | A value whose opening line starts at this depth of indentation.
+jsonAt :: Int -> Json -> Builder
+jsonAt depth json = case json of
+    JsonObject members -> container '{' '}' [jsonString key <> ": " <> jsonAt (depth + 1) value | (key, value) <- members]
+    JsonArray elements -> container '[' ']' (map (jsonAt (depth + 1)) elements)
+    JsonString text -> jsonString text
+    JsonNumber number -> Builder.intDec number
+  where
+    container :: Char -> Char -> [Builder] -> Builder
+    container open close items
+        | null items = Builder.char7 open <> Builder.char7 close
+        | otherwise =
+            Builder.char7 open
+                <> "\n"
+                <> mconcat (intersperse ",\n" (map (indentation (depth + 1) <>) items))
+                <> "\n"
+                <> indentation depth
+                <> Builder.char7 close
+
+indentation :: Int -> Builder
+indentation depth = Builder.string7 (replicate (2 * depth) ' ')
+
+jsonString :: Text -> Builder
+jsonString text = Builder.char7 '\x22' <> encodeUtf8Builder text <> Builder.char7 '\x22'
