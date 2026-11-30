@@ -1,0 +1,187 @@
+{-# LANGUAGE OverloadedStrings #-}
+
+{- | The text that a source span covers, compared with positions that GHC 9.14.1 reported and with a model of GHC's position rule.
+Each case first checks its expectations with the model of the source positions and then checks the code under test.
+-}
+module SourceTextTests (sourceTextTests) where
+
+import Data.ByteString (ByteString)
+import Data.ByteString qualified as ByteString
+import Data.Kind (Type)
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Data.Text.Encoding (encodeUtf8)
+import Infector.Protocol.MutantIdentity (SourceSpan, sourceSpan)
+import Infector.Protocol.SourceText (sourceText, spanText)
+import SourcePositionModel (modelSpanText, modelText)
+import Test.Tasty (TestTree, testGroup)
+import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
+
+sourceTextTests :: TestTree
+sourceTextTests = testGroup "spanText" [measuredTests]
+
+{- | The files of experiment 8, byte for byte, with spans whose positions GHC 9.14.1 reported for them.
+The experiment's findings give the start column of each @+@.
+Every other span comes from @-ddump-parsed-ast@ of GHC 9.14.1 over the same files, whose inclusive end columns each span here turns into exclusive ones.
+-}
+measuredTests :: TestTree
+measuredTests =
+    testGroup
+        "positions that GHC reported"
+        [ spansOf
+            "finds the text after tabs at several columns"
+            tabs
+            [ ((4, 17, 4, 18), Just "+")
+            , ((4, 10, 4, 20), Just "a\t+ b")
+            , ((6, 25, 6, 26), Just "+")
+            , ((8, 25, 8, 26), Just "+")
+            , ((10, 1, 11, 14), Just "t4 a b =\n\ta + b")
+            , ((11, 11, 11, 12), Just "+")
+            , ((11, 9, 11, 14), Just "a + b")
+            , ((13, 28, 13, 29), Just "+")
+            , ((13, 10, 13, 27), Just "(\t\ta)")
+            , ((15, 12, 15, 13), Just "+")
+            , ((15, 19, 15, 20), Just "+")
+            , ((17, 17, 17, 18), Just "+")
+            ]
+        , spansOf
+            "counts each code point inside and outside the Basic Multilingual Plane as one column"
+            multibyte
+            [ ((4, 10, 4, 11), Just "+")
+            , ((4, 4, 4, 5), Just "é")
+            , ((4, 8, 4, 13), Just "é + 1")
+            , ((6, 10, 6, 11), Just "+")
+            , ((6, 4, 6, 5), Just "あ")
+            , ((8, 10, 8, 11), Just "+")
+            , ((8, 4, 8, 5), Just "𝑥")
+            , ((10, 20, 10, 21), Just "+")
+            , ((10, 15, 10, 19), Just "\x22😀😀\x22")
+            , ((10, 8, 10, 23), Just "length \x22😀😀\x22 + a")
+            , ((12, 19, 12, 20), Just "+")
+            , ((12, 17, 12, 22), Just "a + 1")
+            ]
+        , spansOf
+            "counts the carriage return before each line feed of a file as a column of its line"
+            crlf
+            [ ((4, 10, 4, 11), Just "+")
+            , ((4, 1, 4, 13), Just "c1 a = a + 1")
+            , ((6, 12, 6, 13), Just "+")
+            , ((6, 16, 6, 17), Just "+")
+            , ((6, 1, 6, 19), Just "c2 a b = a + b + 1")
+            , ((7, 1, 7, 1), Just "")
+            ]
+        , spansOf
+            "doesn't count a byte order mark at the start of the file"
+            byteOrderMark
+            [ ((1, 59, 1, 60), Just "+")
+            , ((1, 1, 1, 7), Just "module")
+            , ((1, 57, 1, 62), Just "a + 1")
+            , ((2, 28, 2, 29), Just "+")
+            , ((3, 1, 3, 1), Just "")
+            ]
+        , spansOf "counts a form feed as one column" (controlCharacter "T07aFormFeed" "\f") (controlExpectations "\f")
+        , spansOf "counts a vertical tab as one column" (controlCharacter "T07bVerticalTab" "\v") (controlExpectations "\v")
+        , spansOf "counts a lone carriage return as one column of its line" (controlCharacter "T07cLoneCr" "\r") (controlExpectations "\r")
+        ]
+
+tabs :: ByteString
+tabs =
+    lineFeedLines
+        [ "module T01Tabs (t1, t2, t3, t4, t5, t6, t7) where"
+        , ""
+        , "t1 :: Int -> Int -> Int"
+        , "t1 a b = a\t+ b"
+        , "t2 :: Int -> Int -> Int"
+        , "t2 a b = a      \t+ b"
+        , "t3 :: Int -> Int -> Int"
+        , "t3 a b =\ta\t+\tb"
+        , "t4 :: Int -> Int -> Int"
+        , "t4 a b ="
+        , "\ta + b"
+        , "t5 :: Int -> Int -> Int"
+        , "t5 a b = (\t\ta) + b"
+        , "t6 :: Int -> Int -> Int"
+        , "t6 a b = a +\tb + a"
+        , "t7 :: Int -> Int -> Int"
+        , "t7 a b = ab\t+ b where ab = a"
+        ]
+
+multibyte :: ByteString
+multibyte =
+    lineFeedLines
+        [ "module T02Multibyte (m1, m2, m3, m4, m5) where"
+        , ""
+        , "m1 :: Int -> Int"
+        , "m1 é = é + 1"
+        , "m2 :: Int -> Int"
+        , "m2 あ = あ + 1"
+        , "m3 :: Int -> Int"
+        , "m3 𝑥 = 𝑥 + 1"
+        , "m4 :: Int -> Int"
+        , "m4 a = length \x22😀😀\x22 + a"
+        , "m5 :: Int -> Int"
+        , "m5 a = {- ✓𝄞 -} a + 1"
+        ]
+
+crlf :: ByteString
+crlf =
+    encodeUtf8 . Text.concat . map (<> "\r\n") $
+        [ "module T03Crlf (c1, c2) where"
+        , ""
+        , "c1 :: Int -> Int"
+        , "c1 a = a + 1"
+        , "c2 :: Int -> Int -> Int"
+        , "c2 a b = a + b + 1"
+        ]
+
+byteOrderMark :: ByteString
+byteOrderMark =
+    ByteString.pack [0xEF, 0xBB, 0xBF]
+        <> lineFeedLines
+            [ "module T04Bom (o1, o2) where { o1 :: Int -> Int; o1 a = a + 1;"
+            , "o2 :: Int -> Int; o2 a = a + 2 }"
+            ]
+
+-- | A file of experiment 8 with this module name and this control character between the @a@ and the @+@ of line 4.
+controlCharacter :: Text -> Text -> ByteString
+controlCharacter name control =
+    lineFeedLines
+        [ "module " <> name <> " (g1, g2) where"
+        , ""
+        , "g1 :: Int -> Int -> Int"
+        , "g1 a b = a" <> control <> "+ b"
+        , "g2 :: Int -> Int"
+        , "g2 a = a + 2"
+        ]
+
+controlExpectations :: Text -> [(Bounds, Maybe Text)]
+controlExpectations control =
+    [ ((4, 12, 4, 13), Just "+")
+    , ((4, 10, 4, 15), Just ("a" <> control <> "+ b"))
+    , ((6, 10, 6, 11), Just "+")
+    ]
+
+-- | The UTF-8 bytes of the lines, each ended by a line feed.
+lineFeedLines :: [Text] -> ByteString
+lineFeedLines = encodeUtf8 . Text.unlines
+
+-- | The start line, the start column, the end line, and the end column of a span, whose end column lies one past its last character.
+type Bounds :: Type
+type Bounds = (Int, Int, Int, Int)
+
+{- | Expects that each span of the file's bytes covers the given text, or that a position of the span doesn't exist.
+The case checks its expectations with the model before it checks 'spanText'.
+-}
+spansOf :: String -> ByteString -> [(Bounds, Maybe Text)] -> TestTree
+spansOf description bytes expectations =
+    testCase description $ do
+        modelled <- maybe (assertFailure "the model reads the bytes as no UTF-8 text") pure (modelText bytes)
+        [modelSpanText modelled (startLine, startColumn) (endLine, endColumn) | ((startLine, startColumn, endLine, endColumn), _) <- expectations]
+            @?= map snd expectations
+        text <- maybe (assertFailure "sourceText refuses UTF-8 bytes") pure (sourceText bytes)
+        spans <- traverse (spanFrom . fst) expectations
+        map (spanText text) spans @?= map snd expectations
+
+spanFrom :: Bounds -> IO SourceSpan
+spanFrom (startLine, startColumn, endLine, endColumn) =
+    either (\rejection -> assertFailure ("the test expects a rejected span: " <> show rejection)) pure (sourceSpan startLine startColumn endLine endColumn)

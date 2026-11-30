@@ -79,6 +79,8 @@ test-suite infector-plugin-test
     MutantIdentityTests
     RelativeSourcePathTests
     SessionTests
+    SourcePositionModel
+    SourceTextTests
     SourceTreeDigestTests
     SourceTreeModel
 
