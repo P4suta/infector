@@ -29,13 +29,21 @@ import Distribution.ModuleName (ModuleName, components)
 import Distribution.PackageDescription (
     BuildInfo,
     CondTree,
+    GenericPackageDescription,
     Library,
+    UnqualComponentName,
+    buildInfo,
+    condExecutables,
+    condForeignLibs,
     condLibrary,
+    condSubLibraries,
     condTreeData,
     exposedModules,
+    foreignLibBuildInfo,
     hsSourceDirs,
     libBuildInfo,
     otherModules,
+    unUnqualComponentName,
  )
 import Distribution.PackageDescription.Parsec (parseGenericPackageDescription, runParseResult)
 import Distribution.Utils.Path (getSymbolicPath)
@@ -55,7 +63,18 @@ A description that Cabal-syntax can't read fails with the errors of Cabal-syntax
 componentSources :: ByteString -> Either PackageDescriptionFailure [ComponentSources]
 componentSources bytes = case snd (runParseResult (parseGenericPackageDescription bytes)) of
     Left _ -> Left (UnreadablePackageDescription (DescriptionError 0 0 "" :| []))
-    Right description -> Right [componentFrom PublicLibrary librarySources tree | tree <- toList (condLibrary description)]
+    Right description -> Right (packageSources description)
+
+-- | The sources of the components whose modules may be mutable, in the order of their kinds and, within a kind, of the description.
+packageSources :: GenericPackageDescription -> [ComponentSources]
+packageSources description =
+    [componentFrom PublicLibrary librarySources tree | tree <- toList (condLibrary description)]
+        <> [componentFrom (SubLibrary (nameText name)) librarySources tree | (name, tree) <- condSubLibraries description]
+        <> [componentFrom (ForeignLibrary (nameText name)) (buildInfoSources . foreignLibBuildInfo) tree | (name, tree) <- condForeignLibs description]
+        <> [componentFrom (Executable (nameText name)) (buildInfoSources . buildInfo) tree | (name, tree) <- condExecutables description]
+  where
+    nameText :: UnqualComponentName -> Text
+    nameText name = Text.pack (unUnqualComponentName name)
 
 -- | The sources that one stanza of a component's tree lists.
 type StanzaSources :: Type
@@ -64,11 +83,15 @@ data StanzaSources = StanzaSources
     , stanzaModules :: [ModuleName]
     }
 
+-- | The sources that a stanza's build information lists, which are all the sources of a component without exposed modules.
+buildInfoSources :: BuildInfo -> StanzaSources
+buildInfoSources info = StanzaSources (map getSymbolicPath (hsSourceDirs info)) (otherModules info)
+
 librarySources :: Library -> StanzaSources
-librarySources library = StanzaSources (map getSymbolicPath (hsSourceDirs info)) (exposedModules library <> otherModules info)
+librarySources library = sources{stanzaModules = exposedModules library <> stanzaModules sources}
   where
-    info :: BuildInfo
-    info = libBuildInfo library
+    sources :: StanzaSources
+    sources = buildInfoSources (libBuildInfo library)
 
 -- | The sources of a component, from the stanza at the root of its tree.
 componentFrom :: SourceComponent -> (stanza -> StanzaSources) -> CondTree variable constraint stanza -> ComponentSources
