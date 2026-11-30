@@ -142,7 +142,13 @@ data MutantKey = MutantKey
 Each number is written as its decimal digits.
 -}
 mutantKeyFields :: MutantKey -> [Text]
-mutantKeyFields _ = []
+mutantKeyFields key =
+    [renderSourcePath (keyPath key)]
+        <> map (Text.pack . show) [spanStartLine site, spanStartColumn site, spanEndLine site, spanEndColumn site]
+        <> [renderOperatorId (keyOperator key), keyVariant key, keyOriginal key, keyReplacement key]
+  where
+    site :: SourceSpan
+    site = keySpan key
 
 {- | The concatenation of one netstring per field.
 A netstring is the decimal length in bytes of the field's UTF-8 encoding, a colon, those bytes, and a comma, so @abc@ becomes @3:abc,@.
