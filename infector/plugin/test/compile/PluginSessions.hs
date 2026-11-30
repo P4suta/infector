@@ -44,7 +44,7 @@ import Infector.Protocol.Manifest (
     encodeManifest,
  )
 import Infector.Protocol.MutantIdentity (parseSourcePath)
-import Infector.Protocol.Session (AbsolutePath, Session (Session), encodeSession, parseAbsolutePath, sessionDigest, sessionFileName)
+import Infector.Protocol.Session (AbsolutePath, encodeSession, parseAbsolutePath, session, sessionDigest, sessionFileName)
 import System.Directory (canonicalizePath, doesDirectoryExist, listDirectory)
 import System.FilePath ((</>))
 import Test.Tasty.HUnit (Assertion, assertFailure, (@?=))
@@ -82,7 +82,7 @@ sessionFileBytesWithRoot :: FilePath -> [FilePath] -> IO ByteString
 sessionFileBytesWithRoot root mutable = do
     canonicalRoot <- canonical (plumbing root)
     files <- traverse (canonical . plumbing) mutable
-    either (\refusal -> assertFailure ("the session of a test has no session file: " <> show refusal)) pure (encodeSession (Session canonicalRoot (Set.fromList files)))
+    either (\rejection -> assertFailure ("the constructor rejects the session of a test: " <> show rejection)) (pure . encodeSession) (session canonicalRoot (Set.fromList files))
 
 canonical :: FilePath -> IO AbsolutePath
 canonical path = do
@@ -105,13 +105,13 @@ withPlugin workspace optimisation options targets =
 It carries the plugin's identity, the digest of the session file's bytes, the workspace's unit id, and the digest of the source file's bytes.
 -}
 expectedManifest :: Workspace -> SessionFile -> Text -> FilePath -> Text -> IO ByteString
-expectedManifest workspace session moduleName fixture relativePath = do
+expectedManifest workspace written moduleName fixture relativePath = do
     source <- ByteString.readFile (plumbing fixture)
     path <- either (\rejection -> assertFailure ("the test expects a rejected source path: " <> show rejection)) pure (parseSourcePath relativePath)
     pure . encodeManifest $
         Manifest
             { manifestPlugin = identity
-            , manifestSession = sessionDigest (sessionBytes session)
+            , manifestSession = sessionDigest (sessionBytes written)
             , manifestUnit = Text.pack (workspaceUnitId workspace)
             , manifestModule = moduleName
             , manifestSource = SourceFile{sourceFilePath = path, sourceFileHash = digestOf source}

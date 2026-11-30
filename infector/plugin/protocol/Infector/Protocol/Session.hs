@@ -8,14 +8,18 @@ Each further line is the absolute canonical path of one mutable source file.
 Those paths ascend in byte order, and no path appears twice.
 Every line ends with a line feed.
 The file's name carries the digest of its bytes, so a changed mutable set changes the plugin's option and with it the flags of every module.
+A 'Session' exists only when every mutable file has a source path from the root and no path holds a line break, so encoding one always succeeds.
 -}
 module Infector.Protocol.Session (
     AbsolutePath,
     parseAbsolutePath,
     renderAbsolutePath,
-    Session (..),
+    Session,
+    session,
+    SessionRejection (..),
+    sessionRoot,
+    sessionMutableFiles,
     encodeSession,
-    SessionRefusal (..),
     decodeSession,
     SessionDecodeFailure (..),
     SessionDigest,
@@ -29,7 +33,7 @@ import Control.Monad (unless)
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
-import Data.Foldable (find, for_)
+import Data.Foldable (for_)
 import Data.Kind (Type)
 import Data.Set (Set)
 import Data.Set qualified as Set
@@ -39,34 +43,38 @@ import Data.Text.Encoding (decodeUtf8', encodeUtf8)
 import Infector.Protocol.Digest (Digest, digestOf, renderDigest)
 import Infector.Protocol.Path (AbsolutePath, parseAbsolutePath, renderAbsolutePath)
 
--- | What a session file says.
+-- | What a session file says: the canonical project root and the canonical paths of the mutable source files.
 type Session :: Type
-data Session = Session
-    { sessionRoot :: AbsolutePath
-    -- ^ The canonical project root.
-    , sessionMutableFiles :: Set AbsolutePath
-    -- ^ The canonical paths of the mutable source files.
-    }
+data Session = Session AbsolutePath (Set AbsolutePath)
     deriving stock (Eq, Show)
 
--- | Why a session has no session file.
-type SessionRefusal :: Type
-newtype SessionRefusal
-    = -- | The path contains a line feed or a carriage return, which no line of the file can hold.
+{- | The session with this root and these mutable files, or the rejection that names the first offending path.
+It checks the root first and then the files in ascending order.
+When one file both holds a line break and has no source path from the root, 'UnrepresentablePath' names it.
+-}
+session :: AbsolutePath -> Set AbsolutePath -> Either SessionRejection Session
+session root files = Right (Session root files)
+
+-- | Why a root and mutable files make no session.
+type SessionRejection :: Type
+data SessionRejection
+    = -- | The root or a mutable file holds a line feed or a carriage return, which no line of the session file can hold.
       UnrepresentablePath AbsolutePath
+    | -- | No source path leads from the root to this mutable file, because it's the root itself or its path from the root holds a backslash in a segment.
+      FileWithoutSourcePath AbsolutePath
     deriving stock (Eq, Show)
 
--- | The exact bytes of the session file, or the refusal that names the first unrepresentable path, checking the root first and then the files in ascending order.
-encodeSession :: Session -> Either SessionRefusal ByteString
-encodeSession session = case find unrepresentable paths of
-    Just path -> Left (UnrepresentablePath path)
-    Nothing -> Right (encodeUtf8 (Text.unlines (sessionHeader : map renderAbsolutePath paths)))
-  where
-    paths :: [AbsolutePath]
-    paths = sessionRoot session : Set.toAscList (sessionMutableFiles session)
+-- | The canonical project root.
+sessionRoot :: Session -> AbsolutePath
+sessionRoot (Session root _) = root
 
-    unrepresentable :: AbsolutePath -> Bool
-    unrepresentable path = Text.any (`elem` ['\n', '\r']) (renderAbsolutePath path)
+-- | The canonical paths of the mutable source files.
+sessionMutableFiles :: Session -> Set AbsolutePath
+sessionMutableFiles (Session _ files) = files
+
+-- | The exact bytes of the session file.
+encodeSession :: Session -> ByteString
+encodeSession (Session root files) = encodeUtf8 (Text.unlines (sessionHeader : map renderAbsolutePath (root : Set.toAscList files)))
 
 sessionHeader :: Text
 sessionHeader = "infector-session 1"
@@ -146,4 +154,4 @@ sessionFileName digest = "session-" <> Text.unpack (renderSessionDigest digest) 
 
 -- | Whether a canonical path is one of the session's mutable source files.
 isMutable :: Session -> AbsolutePath -> Bool
-isMutable session path = Set.member path (sessionMutableFiles session)
+isMutable (Session _ files) path = Set.member path files

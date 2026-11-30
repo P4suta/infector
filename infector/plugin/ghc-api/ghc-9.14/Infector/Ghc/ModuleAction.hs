@@ -32,13 +32,14 @@ import Infector.Protocol.Manifest (
 import Infector.Protocol.MutantIdentity (relativeSourcePath)
 import Infector.Protocol.Session (
     AbsolutePath,
-    Session (sessionRoot),
+    Session,
     SessionDecodeFailure,
     SessionDigest,
     decodeSession,
     isMutable,
     renderAbsolutePath,
     sessionDigest,
+    sessionRoot,
  )
 
 -- | Why the plugin stops the compilation: it can't read its instructions or write its record.

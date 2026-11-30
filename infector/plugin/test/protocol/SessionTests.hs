@@ -1,6 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 
--- | The session file: absolute paths, the golden file, the decoder's failures, the encoder's refusal, and the membership query.
+-- | The session file: absolute paths, the golden file, the decoder's failures, the constructor's rejections, the encoder, and the membership query.
 module SessionTests (sessionTests, goldenSessionBytes) where
 
 import ContractFiles (readContractFile)
@@ -14,7 +14,7 @@ import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Infector.Protocol.Session (
     AbsolutePath,
-    Session (Session),
+    Session,
     SessionDecodeFailure (
         CarriageReturnInLine,
         DuplicateEntry,
@@ -26,13 +26,14 @@ import Infector.Protocol.Session (
         UnsortedEntry,
         WrongHeader
     ),
-    SessionRefusal (UnrepresentablePath),
+    SessionRejection (UnrepresentablePath),
     decodeSession,
     encodeSession,
     isMutable,
     parseAbsolutePath,
     renderAbsolutePath,
     renderSessionDigest,
+    session,
     sessionDigest,
     sessionFileName,
  )
@@ -47,6 +48,7 @@ sessionTests =
         [ absolutePathTests
         , goldenSessionTests
         , decoderTests
+        , constructorTests
         , encoderTests
         , propertyTests
         ]
@@ -65,9 +67,8 @@ decodesEncoding = property $ do
     fileTexts <- forAll (Gen.list (Range.linear 0 12) genAbsolutePath)
     root <- buildAbsolute rootText
     files <- buildMutableFiles root fileTexts
-    let session = Session root files
-    bytes <- evalEither (encodeSession session)
-    decodeSession bytes === Right session
+    built <- evalEither (session root files)
+    decodeSession (encodeSession built) === Right built
 
 membershipAgrees :: Property
 membershipAgrees = property $ do
@@ -77,7 +78,8 @@ membershipAgrees = property $ do
     root <- buildAbsolute rootText
     files <- buildMutableFiles root fileTexts
     query <- buildAbsolute queryText
-    isMutable (Session root files) query === Set.member query files
+    built <- evalEither (session root files)
+    isMutable built query === Set.member query files
 
 {- | An absolute path whose segments hold any characters except @/@, a backslash, a line feed, and a carriage return.
 A source path leads from such a root to every such file except the root itself.
@@ -101,7 +103,8 @@ decoderTests =
         "decodeSession"
         [ testCase "decodes a file without mutable files" $ do
             root <- absolute "/work/layout"
-            decodeSession "infector-session 1\n/work/layout\n" @?= Right (Session root Set.empty)
+            expected <- valid (session root Set.empty)
+            decodeSession "infector-session 1\n/work/layout\n" @?= Right expected
         , refuses "an empty file" "" EmptySessionFile
         , refuses "bytes that are not UTF-8" "infector-session 1\n/work/\xFF\n" InvalidUtf8
         , refuses "a last line without a line feed" "infector-session 1\n/work/layout" MissingFinalLineFeed
@@ -137,14 +140,21 @@ encoderTests =
         "encodeSession"
         [ testCase "encodes a session without mutable files as the header and the root" $ do
             root <- absolute "/work/layout"
-            encodeSession (Session root Set.empty) @?= Right "infector-session 1\n/work/layout\n"
-        , testCase "refuses a root that contains a line feed" $ do
+            built <- valid (session root Set.empty)
+            encodeSession built @?= "infector-session 1\n/work/layout\n"
+        ]
+
+constructorTests :: TestTree
+constructorTests =
+    testGroup
+        "session"
+        [ testCase "refuses a root that contains a line feed" $ do
             root <- absolute "/work/lay\nout"
-            encodeSession (Session root Set.empty) @?= Left (UnrepresentablePath root)
+            session root Set.empty @?= Left (UnrepresentablePath root)
         , testCase "refuses a mutable file that contains a carriage return" $ do
             root <- absolute "/work/layout"
             file <- absolute "/work/layout/src/Lay\rout.hs"
-            encodeSession (Session root (Set.singleton file)) @?= Left (UnrepresentablePath file)
+            session root (Set.singleton file) @?= Left (UnrepresentablePath file)
         ]
 
 absolutePathTests :: TestTree
@@ -171,8 +181,8 @@ goldenSessionTests =
             decodeSession bytes @?= Right expected
         , testCase "encodes the golden session as the bytes of fixtures/contract/session.txt" $ do
             bytes <- goldenSessionBytes
-            session <- goldenSession
-            encodeSession session @?= Right bytes
+            golden <- goldenSession
+            encodeSession golden @?= bytes
         , testCase "gives the golden file the digest that md5 computed" $ do
             bytes <- goldenSessionBytes
             renderSessionDigest (sessionDigest bytes) @?= "800ecb77ff2d1b1b"
@@ -187,21 +197,24 @@ goldenSessionBytes = readContractFile "session.txt"
 
 -- | The session that the golden file holds, with its mutable files listed out of byte order.
 goldenSession :: IO Session
-goldenSession =
-    Session
-        <$> absolute "/work/layout"
-        <*> ( Set.fromList
-                <$> traverse
-                    absolute
-                    [ "/work/layout/src/ZipList.hs"
-                    , "/work/layout/src/Layout/Ébauche.hs"
-                    , "/work/layout/src/Layout/Grid.hs"
-                    , "/work/layout/src/Layout.hs"
-                    , "/work/layout/src/Layout/Zeta.hs"
-                    , "/work/layout/app/main.hs"
-                    , "/work/layout/src-extra/Extra.hs"
-                    ]
-            )
+goldenSession = do
+    root <- absolute "/work/layout"
+    files <-
+        traverse
+            absolute
+            [ "/work/layout/src/ZipList.hs"
+            , "/work/layout/src/Layout/Ébauche.hs"
+            , "/work/layout/src/Layout/Grid.hs"
+            , "/work/layout/src/Layout.hs"
+            , "/work/layout/src/Layout/Zeta.hs"
+            , "/work/layout/app/main.hs"
+            , "/work/layout/src-extra/Extra.hs"
+            ]
+    valid (session root (Set.fromList files))
 
 absolute :: Text -> IO AbsolutePath
 absolute path = maybe (assertFailure ("a session fixture holds a path that is not absolute: " <> show path)) pure (parseAbsolutePath path)
+
+-- | The session that the constructor builds, which fails the test when the constructor rejects a fixture.
+valid :: Either SessionRejection Session -> IO Session
+valid = either (\rejection -> assertFailure ("the constructor rejects a session fixture: " <> show rejection)) pure
