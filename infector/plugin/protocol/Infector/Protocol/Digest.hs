@@ -13,9 +13,15 @@ module Infector.Protocol.Digest (
 ) where
 
 import Data.ByteString (ByteString)
+import Data.ByteString.Unsafe (unsafeUseAsCStringLen)
 import Data.Kind (Type)
 import Data.Text (Text)
+import Data.Text qualified as Text
 import Data.Word (Word64)
+import Foreign.Ptr (castPtr)
+import GHC.Fingerprint (Fingerprint (Fingerprint), fingerprintData)
+import Numeric (showHex)
+import System.IO.Unsafe (unsafeDupablePerformIO)
 
 -- | The first eight bytes of an MD5 digest, read in digest order.
 type Digest :: Type
@@ -36,11 +42,13 @@ data DigestRejection
 
 -- | The first eight bytes of the MD5 digest of the bytes, so that the rendering starts with the first 16 hexadecimal digits that @md5@ prints.
 digestOf :: ByteString -> Digest
-digestOf _ = Digest 0
+digestOf bytes = Digest high
+  where
+    Fingerprint high _ = unsafeDupablePerformIO (unsafeUseAsCStringLen bytes (\(start, size) -> fingerprintData (castPtr start) size))
 
 -- | The 16 lowercase hexadecimal digits of a digest, in digest order.
 renderDigest :: Digest -> Text
-renderDigest _ = ""
+renderDigest (Digest word) = Text.justifyRight 16 '0' (Text.pack (showHex word ""))
 
 -- | Reads exactly 16 lowercase hexadecimal digits, the inverse of 'renderDigest'.
 parseDigest :: Text -> Either DigestRejection Digest
