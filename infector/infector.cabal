@@ -21,6 +21,7 @@ test-suite infector-e2e
   main-is: Main.hs
   other-modules:
     CabalShim
+    CapturedRun
     FixtureTree
     NativeReport
     PluginBuild
@@ -32,6 +33,8 @@ test-suite infector-e2e
     directory ^>=1.3.10,
     filepath ^>=1.5.4,
     infector-plugin,
+    process ^>=1.6.26,
     tasty ^>=1.5.5,
     tasty-hunit ^>=0.10.2,
+    temporary ^>=1.3,
     text ^>=2.1,
