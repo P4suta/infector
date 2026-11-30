@@ -959,18 +959,45 @@ That executable must fail with the killed mutant's id in `INFECTOR_ACTIVE` and p
 
 ### Planned product verification
 
-The rest of this section describes planned verification of the product, whose behavior doesn't exist yet.
+The rest of this section describes planned verification of the plugin and the `infector` executable, which still hold only stubs.
 The gates already cover the sources of the product packages.
 `mise run check` already runs the fast suite `infector-plugin-test`, which tests the implemented `protocol` library.
 Later work adds the product's other unit tests, property tests, and contract tests to the same command.
 Further end-to-end tests are to copy other unmodified fixture Cabal projects to temporary directories and run the real pipeline with the real `cabal` and GHC.
 
-The plugin tests run GHC in-process through the `ghc` library, with the plugin installed as a static plugin.
-They compile every fixture with `-dcore-lint`, `-dstg-lint`, and `-dcmm-lint`, at both `-O0` and `-O1`.
-A canary test feeds an invalid replacement past validation and expects compilation to fail, which proves that Lint is active.
+The plugin suite runs GHC in-process through the `ghc` library and registers `Infector.Plugin.plugin` as a static plugin.
+Besides `ghc-api`, the plugin suite is thus the one component that lists the `ghc` library as a direct dependency.
+Each session gets a fresh output directory and its own unit id, and it compiles fixture modules with `-dcore-lint`, `-dstg-lint`, and `-dcmm-lint` at `-O0` or `-O1`.
+Every fixture compiles at both levels in separate sessions.
+The session links a standalone executable, and the test runs that executable with different environment variables.
+A test that needs no executable passes `-no-link`, and a test that needs only type checking passes `-fno-code`.
+The harness captures every diagnostic as a value, so a test can assert that an ill-typed rewrite fails Core Lint.
+A canary test feeds an invalid replacement past validation and expects that failure, which proves that Lint is active.
+The harness parses the fixture flags with `parseDynamicFlagsCmdLine`, because `parseDynamicFlags` also reads package environment files.
+It refuses leftover arguments and flag warnings.
+A Template Haskell splice in the suite records the library directory of the compiling GHC.
+Before a session starts, the harness refuses to run unless that directory holds `settings` and `package.conf.d/<cProjectUnitId>.conf`.
+There `cProjectUnitId` comes from `GHC.Settings.Config` and names the linked `ghc` library.
 The differential oracle compares forced values, exceptions, and termination within a deadline, and a timeout always counts as a failure, never as agreement.
 The neutrality test compares the instrumented binary without variables with the plain binary.
 The fidelity test compares the binary with a mutant active with the patched source compiled without instrumentation.
+
+Experiment 5 measured such a harness with a prototype plugin and the Lint flags on.
+The static plugin behaved like the dynamically loaded prototype for activation, trace files, and inlining across modules at `-O1`.
+The linked fixture executable ran with an environment that held only the `INFECTOR_*` variables.
+Eight sessions in a row and up to eight concurrent sessions in threads gave identical results.
+A Core Lint failure didn't throw: `load` returned `Failed`, and one message without a location started with `*** Core Lint errors : in result of Desugar (before optimization) ***`.
+The same ill-typed rewrite without the Lint flags loaded successfully.
+With an absolute output directory, `ml_hi_file` was `<outputdir>/<Module>.hi`, and `ml_hs_file` was the target path as given.
+A three-module fixture took about 0.27 s to compile and link with the plugin, and the link took about 0.15 s of that time.
+A Template Haskell fixture with link took 0.5 to 0.7 s.
+
+A Template Haskell fixture needs its own unit id per session.
+In experiment 5, such a fixture failed from the second session in one process with the runtime linker's error `I found a duplicate definition for symbol`.
+The cause was that objects of the home unit `main` carry no unit prefix.
+A different `-this-unit-id` per session fixed that failure, and so did `-fexternal-interpreter` or `-fbyte-code-and-object-code -fprefer-byte-code`.
+Runtime linker errors bypassed the log hook and went to the process's standard error.
+If the in-process harness proves unworkable, the fallback compiles fixtures with the real `ghc` and the workspace's plugin package database, as experiment 2 did.
 
 The first plugin tests check that a mutant id depends deterministically on every input and that one path compiled in two units yields one id.
 Later tests cover a module without candidates, the single switch in `1 + 2`, neutrality, activation, fidelity, and optimization levels.
