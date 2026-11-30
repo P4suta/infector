@@ -38,58 +38,13 @@ import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
 import Infector.Protocol.Digest (Digest, DigestRejection, digestOf, parseDigest, renderDigest)
 import Infector.Protocol.Netstring (netstring)
-import Infector.Protocol.Session (AbsolutePath, renderAbsolutePath)
-
--- | A source file's path relative to the canonical project root, with @/@ between its directories on every platform.
-type SourcePath :: Type
-newtype SourcePath = SourcePath Text
-    deriving stock (Eq, Ord, Show)
-
--- | Why a text isn't a project-relative source path.
-type SourcePathRejection :: Type
-data SourcePathRejection
-    = EmptySourcePath
-    | -- | The path starts with @/@.
-      AbsoluteSourcePath
-    | -- | The path contains a backslash, the separator of another platform.
-      BackslashInSourcePath
-    deriving stock (Eq, Show)
-
--- | Accepts a nonempty relative path that separates its directories with @/@ alone.
-parseSourcePath :: Text -> Either SourcePathRejection SourcePath
-parseSourcePath path
-    | Text.null path = Left EmptySourcePath
-    | "/" `Text.isPrefixOf` path = Left AbsoluteSourcePath
-    | Text.elem '\\' path = Left BackslashInSourcePath
-    | otherwise = Right (SourcePath path)
-
-renderSourcePath :: SourcePath -> Text
-renderSourcePath (SourcePath path) = path
-
-{- | The path from a root directory to a file, both canonical, with one @..@ segment for each directory of the root that the file isn't below.
-Segments are the parts between @/@, so a file below the root gets no @..@ segment, and a file outside it climbs, as in @../other/src/Foo.hs@.
-Nothing when the file is the root itself.
-The root comes first, and the file second.
--}
-relativeSourcePath :: AbsolutePath -> AbsolutePath -> Maybe SourcePath
-relativeSourcePath root file
-    | null climbs && null descent = Nothing
-    | otherwise = Just (SourcePath (Text.intercalate "/" (map (const "..") climbs <> descent)))
-  where
-    rootSegments :: [Text]
-    rootSegments = segments root
-
-    shared :: Int
-    shared = length (takeWhile id (zipWith (==) rootSegments (segments file)))
-
-    climbs :: [Text]
-    climbs = drop shared rootSegments
-
-    descent :: [Text]
-    descent = drop shared (segments file)
-
-    segments :: AbsolutePath -> [Text]
-    segments path = filter (not . Text.null) (Text.splitOn "/" (renderAbsolutePath path))
+import Infector.Protocol.Path (
+    SourcePath,
+    SourcePathRejection (AbsoluteSourcePath, BackslashInSourcePath, EmptySourcePath),
+    parseSourcePath,
+    relativeSourcePath,
+    renderSourcePath,
+ )
 
 -- | A source span with 1-based lines and columns as GHC reports them, whose end column lies one past the last character.
 type SourceSpan :: Type

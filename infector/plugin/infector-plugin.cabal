@@ -48,6 +48,7 @@ library protocol
     Infector.Protocol.Digest
     Infector.Protocol.Manifest
     Infector.Protocol.MutantIdentity
+    Infector.Protocol.Path
     Infector.Protocol.Session
     Infector.Protocol.SourceTree
 

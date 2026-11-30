@@ -37,20 +37,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8', encodeUtf8)
 import Infector.Protocol.Digest (Digest, digestOf, renderDigest)
-
--- | A path that starts with @/@, where the command-line tool and the plugin put canonical real paths.
-type AbsolutePath :: Type
-newtype AbsolutePath = AbsolutePath Text
-    deriving stock (Eq, Ord, Show)
-
--- | Accepts a text that starts with @/@.
-parseAbsolutePath :: Text -> Maybe AbsolutePath
-parseAbsolutePath path
-    | "/" `Text.isPrefixOf` path = Just (AbsolutePath path)
-    | otherwise = Nothing
-
-renderAbsolutePath :: AbsolutePath -> Text
-renderAbsolutePath (AbsolutePath path) = path
+import Infector.Protocol.Path (AbsolutePath, parseAbsolutePath, renderAbsolutePath)
 
 -- | What a session file says.
 type Session :: Type
@@ -79,7 +66,7 @@ encodeSession session = case find unrepresentable paths of
     paths = sessionRoot session : Set.toAscList (sessionMutableFiles session)
 
     unrepresentable :: AbsolutePath -> Bool
-    unrepresentable (AbsolutePath path) = Text.any (`elem` ['\n', '\r']) path
+    unrepresentable path = Text.any (`elem` ['\n', '\r']) (renderAbsolutePath path)
 
 sessionHeader :: Text
 sessionHeader = "infector-session 1"
