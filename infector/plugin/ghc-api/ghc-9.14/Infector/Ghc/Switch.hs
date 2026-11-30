@@ -110,7 +110,7 @@ lookupInternals = do
             }
 
 {- | The probe of type @String -> IO Bool@, which gives @True@ for an id exactly when @INFECTOR_ACTIVE@ holds that id.
-An empty @INFECTOR_ACTIVE@ counts as an absent one.
+An empty @INFECTOR_ACTIVE@ or @INFECTOR_TRACE@ counts as an absent one.
 When @INFECTOR_TRACE@ names a directory, the probe creates the empty file named after the id in that directory before it returns.
 It creates the file when no mutant is active or when the id is the active one, which leaves the active mutant's witness alone.
 A failure to create the file raises from the probe.
@@ -141,7 +141,7 @@ probeExpression internals = do
 
         lookedUp :: CoreExpr -> Id -> CoreExpr -> CoreExpr
         lookedUp name variable continuation = apply (internalBindIO internals) [Type maybeString, Type boolTy, apply (internalLookupEnv internals) [name], mkCoreLams [variable] continuation]
-    traced <- matchValue trace (mkTyConApp (internalIO internals) [boolTy]) answer (\directory -> mkIfThenElse (Var record) (created directory) answer)
+    traced <- matchNonEmpty trace (mkTyConApp (internalIO internals) [boolTy]) answer (\directory -> mkIfThenElse (Var record) (created directory) answer)
     pure (mkCoreLams [mutant] (lookedUp activeName active (lookedUp traceName trace (mkCoreLet (NonRec hit hitBody) (mkCoreLet (NonRec record recordBody) traced)))))
 
 {- | The Core that matches a variable that holds what @lookupEnv@ gave and that gives a value of this type.
