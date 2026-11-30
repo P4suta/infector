@@ -5,6 +5,7 @@ module SessionTests (sessionTests, goldenSessionBytes) where
 
 import ContractFiles (readContractFile)
 import Data.ByteString (ByteString)
+import Data.Foldable (for_)
 import Data.Maybe (isJust)
 import Data.Set (Set)
 import Data.Set qualified as Set
@@ -13,6 +14,7 @@ import Data.Text qualified as Text
 import Hedgehog (Gen, Property, PropertyT, evalEither, evalMaybe, forAll, property, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
+import Infector.Protocol.Path (relativeSourcePath, renderSourcePath)
 import Infector.Protocol.Session (
     AbsolutePath,
     Session,
@@ -51,9 +53,46 @@ sessionTests =
         , goldenSessionTests
         , decoderTests
         , constructorTests
+        , lookupTests
         , encoderTests
         , propertyTests
         ]
+
+lookupTests :: TestTree
+lookupTests =
+    testGroup
+        "mutableSourcePath"
+        [ testCase "gives a mutable file below the root its path from the root" $ do
+            built <- layoutSession
+            lookUp built "/work/layout/src/Layout.hs" >>= (@?= Just "src/Layout.hs")
+        , testCase "gives a mutable file outside the root a path that climbs with .." $ do
+            built <- layoutSession
+            lookUp built "/work/other/src/Foo.hs" >>= (@?= Just "../other/src/Foo.hs")
+        , testCase "gives no path for the root or a file outside the mutable set, while a mutable file gets one" $ do
+            built <- layoutSession
+            lookUp built "/work/layout/src/Layout.hs" >>= (@?= Just "src/Layout.hs")
+            lookUp built "/work/layout/src/Other.hs" >>= (@?= Nothing)
+            lookUp built "/work/layout" >>= (@?= Nothing)
+        , testProperty "gives every mutable file the path that relativeSourcePath gives from the root" agreesWithRelativeSourcePath
+        ]
+  where
+    layoutSession :: IO Session
+    layoutSession = do
+        root <- absolute "/work/layout"
+        files <- traverse absolute ["/work/layout/src/Layout.hs", "/work/other/src/Foo.hs"]
+        valid (session root (Set.fromList files))
+
+    lookUp :: Session -> Text -> IO (Maybe Text)
+    lookUp built path = fmap renderSourcePath . mutableSourcePath built <$> absolute path
+
+agreesWithRelativeSourcePath :: Property
+agreesWithRelativeSourcePath = property $ do
+    rootText <- forAll genAbsolutePath
+    fileTexts <- forAll (Gen.list (Range.linear 1 12) genAbsolutePath)
+    root <- buildAbsolute rootText
+    files <- buildMutableFiles root fileTexts
+    built <- evalEither (session root files)
+    for_ files $ \file -> mutableSourcePath built file === relativeSourcePath root file
 
 propertyTests :: TestTree
 propertyTests =
