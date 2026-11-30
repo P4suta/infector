@@ -21,6 +21,7 @@ module Infector.Core.BuildPlan (
 ) where
 
 import Data.Aeson (Object, Value (Array, Object, String), eitherDecodeStrict)
+import Data.Aeson.Key (Key)
 import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Bifunctor (first)
@@ -205,11 +206,24 @@ packageSource members = do
     withoutFinalDot :: Text -> FilePath
     withoutFinalDot path = Text.unpack (fromMaybe path (Text.stripSuffix "/." path))
 
--- | The components of a unit, from the members of its one component beside its own members.
+{- | The components of a unit in one of two shapes.
+The first holds the members of one component beside the unit's own members, and the second holds the object @components@.
+-}
 planComponents :: Object -> Either PlanFault [PlanComponent]
-planComponents members
-    | KeyMap.member "component-name" members = pure <$> (member "component-name" knownComponentName members >>= (`planComponent` members))
-    | otherwise = Left (PlanFault [] NoShape)
+planComponents members = case (KeyMap.member "component-name" members, KeyMap.member "components" members) of
+    (True, False) -> pure <$> (member "component-name" knownComponentName members >>= (`planComponent` members))
+    (False, True) -> member "components" (objectOf namedComponents) members
+    (True, True) -> Left (PlanFault [] BothShapes)
+    (False, False) -> Left (PlanFault [] NoShape)
+
+-- | The components of an object from component names to their members, in the ascending order of the names.
+namedComponents :: Object -> Either PlanFault [PlanComponent]
+namedComponents members = traverse named (KeyMap.toAscList members)
+  where
+    named :: (Key, Value) -> Either PlanFault PlanComponent
+    named (key, value) = first (below (MemberKey (Key.toText key))) $ do
+        name <- maybe (Left (PlanFault [] (UnknownName (Key.toText key)))) Right (parseComponentName (Key.toText key))
+        objectOf (planComponent name) value
 
 -- | The component with this name and the optional members of the object, whose absent dependency lists read as empty.
 planComponent :: ComponentName -> Object -> Either PlanFault PlanComponent
@@ -243,6 +257,7 @@ data PlanDefect
     = AbsentMember
     | WrongType JsonType
     | UnknownName Text
+    | BothShapes
     | NoShape
 
 planFailure :: PlanFault -> BuildPlanDecodeFailure
@@ -250,6 +265,7 @@ planFailure (PlanFault path defect) = case defect of
     AbsentMember -> MissingPlanMember path
     WrongType jsonType -> WrongPlanMemberType path jsonType
     UnknownName name -> UnknownComponentName path name
+    BothShapes -> BothUnitShapes path
     NoShape -> NoUnitShape path
 
 -- | The fault of a value, seen from the object or the array that holds the value.
