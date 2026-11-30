@@ -575,7 +575,7 @@ A manifest whose source hash differs from the current file is stale.
 ### Plugin provisioning
 
 The CLI embeds the plugin sources and builds them with the user's GHC.
-It keeps one immutable cache entry per combination of infector version, the plugin's build fingerprint computed from the embedded sources, and compiler binary interface tag.
+It keeps one immutable cache entry per combination of infector version, a digest that the CLI computes over the embedded plugin sources, and compiler binary interface tag.
 The entries live under the user cache directory, `$XDG_CACHE_HOME/infector`, which defaults to `~/.cache/infector`.
 An advisory lock from the operating system serializes the construction of an entry.
 The plugin depends only on GHC boot packages, so the build needs no store entry and no package index.
@@ -600,7 +600,11 @@ Cabal didn't notice a plugin rebuilt in place and stayed at `Up to date`.
 GHC records the plugin's shared library as a file usage, yet only components that cabal rebuilt for other reasons picked up the new plugin.
 One build then mixes two instrumentations.
 For that reason the plugin's identity is its build fingerprint, which every manifest carries and the campaign key takes from the manifests.
-The path of a cache entry also carries that fingerprint, so a changed plugin changes the entry and the `-package-db` path, the compiler flags change, and cabal rebuilds.
+The plugin computes that fingerprint itself while it compiles, and the CLI names a cache entry by a digest of its own.
+The CLI never recomputes the plugin's build fingerprint and never requires the two digests to be equal.
+It compares the build fingerprints of a campaign's manifests with each other and puts their common value into the campaign key.
+The path of a cache entry carries the CLI's digest, which still changes with the embedded sources.
+As a result, a changed plugin changes the entry and the `-package-db` path, the compiler flags change, and cabal rebuilds.
 infector never rebuilds an entry in place.
 
 ## Execution engine
