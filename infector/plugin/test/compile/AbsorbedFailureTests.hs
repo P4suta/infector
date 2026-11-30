@@ -9,6 +9,7 @@ module AbsorbedFailureTests (absorbedFailureTests) where
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.ByteString.Char8 qualified as Char8
+import Data.Foldable (for_)
 import Data.Kind (Type)
 import GHC.Driver.Plugins (Plugin)
 import Harness.Session (Harness, Optimisation, PluginUse (WithHelper, WithPlugin))
@@ -16,16 +17,25 @@ import Harness.SourceChange (SourceChange (AppendToSource, RemoveSource), changi
 import Harness.Workspace (Workspace (workspaceOutput), copyFixture, withWorkspace)
 import Infector.Protocol.Manifest (ModuleOutcome (InternalError))
 import PluginSessions (interfaceOf, manifestOf, manifestSuffix, manifestsBelow)
-import SwitchBuilds (activeEnvironment, buildPlain, buildWith, runProgram)
-import SwitchPrograms (Program (programDirectory), Site (siteOccurrence, siteVariant), absorbed, absorbedSite, mutantIdFor)
+import SwitchBuilds (activeEnvironment, buildInstrumented, buildPlain, buildWith, runProgram)
+import SwitchPrograms (
+    Occurrence,
+    Program (programDirectory),
+    Site (siteOccurrence),
+    Variant (PlusToMinus),
+    absorbed,
+    absorbedSite,
+    mutantIdFor,
+    unrepresentable,
+    zeroLineNeighbours,
+ )
 import System.FilePath ((</>))
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (Assertion, assertBool, assertFailure, testCase, (@?=))
+import Test.Tasty.HUnit (Assertion, assertBool, assertEqual, assertFailure, testCase, (@?=))
 
 absorbedFailureTests :: Harness -> TestTree
 absorbedFailureTests harness =
-    testGroup
-        "absorbed failures"
+    testGroup "absorbed failures" $
         [ absorbedTest harness optimisation description breakage
         | (description, breakage) <-
             [ ("when it can't read the source file again", afterHashing RemoveSource)
@@ -34,6 +44,7 @@ absorbedFailureTests harness =
             ]
         , optimisation <- [minBound .. maxBound]
         ]
+            <> [unrepresentableTest harness optimisation | optimisation <- [minBound .. maxBound]]
 
 -- | How a test breaks the source file of its copy of the fixture.
 type Breakage :: Type
@@ -70,7 +81,26 @@ absorbedTest harness optimisation description breakage =
         written <- ByteString.readFile (interface <> manifestSuffix)
         expected <- manifestOf workspace session "Absorbed" source "Absorbed.hs" (InternalError "")
         assertInternalError expected written
-        assertPlainBehaviour plainWorkspace workspace
+        assertPlainBehaviour plainWorkspace workspace [siteOccurrence absorbedSite]
+
+{- | The session compiles the program whose middle plus sign GHC reports at line 0, which no source span can hold, and the compilation succeeds.
+The plugin meets that candidate after it has switched an acceptable one, before or after it, in either order of the traversal.
+The one manifest is to record @internal-error@, and the executable is to behave like the build without the plugin.
+That includes runs with the ids that the two acceptable plus signs would have as mutants, so the plugin drops the switches that it made before the failure.
+-}
+unrepresentableTest :: Harness -> Optimisation -> TestTree
+unrepresentableTest harness optimisation =
+    testCase ("compiles the module unchanged and records internal-error when a later span holds line 0, at " <> show optimisation) . withWorkspace $ \plainWorkspace -> withWorkspace $ \workspace -> do
+        buildPlain harness plainWorkspace optimisation unrepresentable
+        source <- ByteString.readFile (programDirectory unrepresentable </> "ZeroLine.hs")
+        (result, session) <- buildInstrumented harness workspace optimisation unrepresentable ["ZeroLine.hs"]
+        interface <- interfaceOf result "ZeroLine"
+        manifests <- manifestsBelow (workspaceOutput workspace)
+        manifests @?= [interface <> manifestSuffix]
+        written <- ByteString.readFile (interface <> manifestSuffix)
+        expected <- manifestOf workspace session "ZeroLine" source "ZeroLine.hs" (InternalError "")
+        assertInternalError expected written
+        assertPlainBehaviour plainWorkspace workspace zeroLineNeighbours
 
 {- | Expects the written manifest to equal the expected one, which has an empty detail, in every byte outside the detail's value.
 The detail must be nonempty and fit on its line, because it renders the exception, whose wording the contract doesn't fix.
@@ -87,12 +117,13 @@ assertInternalError expected written = do
     closing :: ByteString
     closing = "\x22\n}\n"
 
--- | Expects the instrumented executable to print what the plain one prints, without a variable and with the fixture's would-be mutant id.
-assertPlainBehaviour :: Workspace -> Workspace -> Assertion
-assertPlainBehaviour plainWorkspace workspace = do
+-- | Expects the instrumented executable to print what the plain one prints, without a variable and with each id that a plus-to-minus mutant would have at these plus signs.
+assertPlainBehaviour :: Workspace -> Workspace -> [Occurrence] -> Assertion
+assertPlainBehaviour plainWorkspace workspace occurrences = do
     plain <- runProgram plainWorkspace []
     instrumented <- runProgram workspace []
     instrumented @?= plain
-    mutant <- mutantIdFor (siteVariant absorbedSite) (siteOccurrence absorbedSite)
-    active <- runProgram workspace (activeEnvironment mutant)
-    active @?= plain
+    for_ occurrences $ \occurrence -> do
+        mutant <- mutantIdFor PlusToMinus occurrence
+        active <- runProgram workspace (activeEnvironment mutant)
+        assertEqual ("the run with the id of the plus sign at " <> show occurrence) plain active
