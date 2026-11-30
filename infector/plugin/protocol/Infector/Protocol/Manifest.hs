@@ -23,11 +23,12 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.ByteString.Builder (Builder)
 import Data.ByteString.Builder qualified as Builder
+import Data.Char (ord)
 import Data.Kind (Type)
 import Data.List (intersperse)
 import Data.List.NonEmpty (NonEmpty)
 import Data.Text (Text)
-import Data.Text.Encoding (encodeUtf8Builder)
+import Data.Text qualified as Text
 import Infector.Protocol.Digest (Digest, renderDigest)
 import Infector.Protocol.MutantIdentity (OperatorId, SourcePath, SourceSpan, renderSourcePath)
 import Infector.Protocol.Session (SessionDigest, renderSessionDigest)
@@ -258,4 +259,17 @@ indentation :: Int -> Builder
 indentation depth = Builder.string7 (replicate (2 * depth) ' ')
 
 jsonString :: Text -> Builder
-jsonString text = Builder.char7 '\x22' <> encodeUtf8Builder text <> Builder.char7 '\x22'
+jsonString text = Builder.char7 '\x22' <> foldMap escaped (Text.unpack text) <> Builder.char7 '\x22'
+  where
+    escaped :: Char -> Builder
+    escaped character = case character of
+        '\x22' -> "\\\x22"
+        '\\' -> "\\\\"
+        '\b' -> "\\b"
+        '\t' -> "\\t"
+        '\n' -> "\\n"
+        '\f' -> "\\f"
+        '\r' -> "\\r"
+        _
+            | character < '\x20' -> "\\u00" <> Builder.word8HexFixed (fromIntegral (ord character))
+            | otherwise -> Builder.charUtf8 character
