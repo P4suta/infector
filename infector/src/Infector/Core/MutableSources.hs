@@ -29,6 +29,7 @@ import Distribution.ModuleName (ModuleName, components)
 import Distribution.PackageDescription (
     BuildInfo,
     CondTree,
+    Executable,
     GenericPackageDescription,
     Library,
     UnqualComponentName,
@@ -42,6 +43,7 @@ import Distribution.PackageDescription (
     foreignLibBuildInfo,
     hsSourceDirs,
     libBuildInfo,
+    modulePath,
     otherModules,
     unUnqualComponentName,
  )
@@ -71,8 +73,14 @@ packageSources description =
     [componentFrom PublicLibrary librarySources tree | tree <- toList (condLibrary description)]
         <> [componentFrom (SubLibrary (nameText name)) librarySources tree | (name, tree) <- condSubLibraries description]
         <> [componentFrom (ForeignLibrary (nameText name)) (buildInfoSources . foreignLibBuildInfo) tree | (name, tree) <- condForeignLibs description]
-        <> [componentFrom (Executable (nameText name)) (buildInfoSources . buildInfo) tree | (name, tree) <- condExecutables description]
+        <> [ (componentFrom (Executable (nameText name)) (buildInfoSources . buildInfo) tree){sourcesMainFile = Just (mainFile tree)}
+           | (name, tree) <- condExecutables description
+           ]
   where
+    -- The main-is of the executable's own stanza, as Cabal-syntax gives it.
+    mainFile :: CondTree variable constraint Executable -> FilePath
+    mainFile tree = getSymbolicPath (modulePath (condTreeData tree))
+
     nameText :: UnqualComponentName -> Text
     nameText name = Text.pack (unUnqualComponentName name)
 
