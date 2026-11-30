@@ -58,6 +58,7 @@ test-suite infector-plugin-test
     ManifestProperties
     ManifestTests
     MutantIdentityTests
+    RelativeSourcePathTests
     SessionTests
     SourceTreeDigestTests
     SourceTreeModel

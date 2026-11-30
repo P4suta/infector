@@ -6,9 +6,10 @@ import FingerprintDigestTests (fingerprintDigestTests)
 import FixedSeed (fixedSeed)
 import ManifestTests (manifestTests)
 import MutantIdentityTests (mutantIdentityTests)
+import RelativeSourcePathTests (relativeSourcePathTests)
 import SessionTests (sessionTests)
 import SourceTreeDigestTests (sourceTreeDigestTests)
 import Test.Tasty (adjustOption, defaultMain, testGroup)
 
 main :: IO ()
-main = defaultMain . adjustOption fixedSeed $ testGroup "infector-plugin" [digestTests, fingerprintDigestTests, sourceTreeDigestTests, mutantIdentityTests, sessionTests, manifestTests]
+main = defaultMain . adjustOption fixedSeed $ testGroup "infector-plugin" [digestTests, fingerprintDigestTests, sourceTreeDigestTests, mutantIdentityTests, relativeSourcePathTests, sessionTests, manifestTests]
