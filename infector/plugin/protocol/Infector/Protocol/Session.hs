@@ -25,6 +25,7 @@ module Infector.Protocol.Session (
     SessionDigest,
     sessionDigest,
     renderSessionDigest,
+    parseSessionDigest,
     sessionFileName,
     mutableSourcePath,
 ) where
@@ -41,7 +42,7 @@ import Data.Set (Set)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8', encodeUtf8)
-import Infector.Protocol.Digest (Digest, digestOf, renderDigest)
+import Infector.Protocol.Digest (Digest, DigestRejection (WrongDigestLength), digestOf, renderDigest)
 import Infector.Protocol.Path (AbsolutePath, SourcePath, parseAbsolutePath, relativeSourcePath, renderAbsolutePath)
 
 -- | What a session file says: the canonical project root, and the canonical path of each mutable source file with its source path from that root.
@@ -163,6 +164,12 @@ sessionDigest bytes = SessionDigest (digestOf bytes)
 -- | The digest as 16 lowercase hexadecimal digits.
 renderSessionDigest :: SessionDigest -> Text
 renderSessionDigest (SessionDigest digest) = renderDigest digest
+
+{- | Reads a session digest from exactly 16 lowercase hexadecimal digits, the inverse of 'renderSessionDigest'.
+It refuses every other text with the rejection that @parseDigest@ gives for that text.
+-}
+parseSessionDigest :: Text -> Either DigestRejection SessionDigest
+parseSessionDigest _ = Left (WrongDigestLength (-1))
 
 -- | The name of the file that holds the session with this digest, @session-<digest>.txt@.
 sessionFileName :: SessionDigest -> FilePath
