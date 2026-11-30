@@ -270,7 +270,8 @@ A candidate whose span names another file gets `other-file` with an empty origin
 Its detail is the file's name as GHC's span holds it, such as `other.hs`.
 A candidate whose span lies in the module's own file but covers no text gets `span-text-mismatch` with an empty original text, no replacement, and an empty detail.
 A `LINE` pragma that names the module's own file can put a span beyond the file's end, where it covers no text, or on other text.
-A dump of the parsed syntax tree showed that GHC 9.14.1 drops a leading `./` from the path in such a pragma and keeps a `..` segment.
+In GHC 9.14.1, the path that such a span holds keeps the pragma's spelling, a leading `./` included.
+GHC's diagnostics and its dump of the parsed syntax tree print that path without the leading `./`, so only the span itself shows the spelling.
 The plus sign of a right section such as `(+ 1)` gets `section-minus-ambiguity` with the original text `+`, the replacement `-`, and an empty detail.
 The patched text `(- 1)` would be a negative number and not a section, and a left section such as `(1 +)` stays a candidate.
 
