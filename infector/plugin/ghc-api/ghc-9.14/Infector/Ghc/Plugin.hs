@@ -4,12 +4,16 @@ module Infector.Ghc.Plugin (
     mkPlugin,
 ) where
 
+import Control.Exception (try)
 import Control.Monad.IO.Class (liftIO)
+import Data.Bifunctor (first)
+import Data.ByteString (ByteString)
+import Data.ByteString qualified as ByteString
 import GHC.Driver.Plugins (CommandLineOption, Plugin (pluginRecompile, typeCheckResultAction), defaultPlugin, purePlugin)
 import GHC.Tc.Types (TcGblEnv, TcM)
 import GHC.Unit.Module.ModSummary (ModSummary)
 import GHC.Utils.Panic (GhcException (ProgramError), throwGhcExceptionIO)
-import Infector.Ghc.ModuleAction (PluginFailure, renderPluginFailure, sessionFileOption)
+import Infector.Ghc.ModuleAction (PluginFailure (UnreadableSession), renderPluginFailure, sessionFileOption)
 import Infector.Protocol.Manifest (PluginIdentity)
 
 {- | The plugin with this identity.
@@ -22,7 +26,11 @@ mkPlugin _ = defaultPlugin{typeCheckResultAction = recordModule, pluginRecompile
 
 -- | Reads the plugin's instructions for the module and leaves the module unchanged.
 recordModule :: [CommandLineOption] -> ModSummary -> TcGblEnv -> TcM TcGblEnv
-recordModule options _ env = env <$ liftIO (orStop (sessionFileOption options))
+recordModule options _ env = env <$ liftIO (readSessionFile =<< orStop (sessionFileOption options))
+
+-- | The bytes of the session file at this path.
+readSessionFile :: FilePath -> IO ByteString
+readSessionFile path = orStop . first (UnreadableSession path) =<< try (ByteString.readFile path)
 
 -- | The value, or the error without a source location that stops the compilation of the module.
 orStop :: Either PluginFailure a -> IO a

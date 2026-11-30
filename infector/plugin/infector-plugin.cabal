@@ -34,6 +34,7 @@ library ghc-api
   exposed-modules: Infector.Ghc.Plugin
   other-modules: Infector.Ghc.ModuleAction
   build-depends:
+    bytestring ^>=0.12.2,
     ghc ^>=9.14,
     infector-plugin:protocol,
 
