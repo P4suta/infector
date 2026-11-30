@@ -30,7 +30,14 @@ ghcFreeComponentsTests =
             , ("tool-protocol-lists-plugin-protocol", "infector.cabal", ["library protocol", "infector-plugin"])
             , ("tool-executable-lists-plugin", "infector.cabal", ["executable infector", "infector-plugin"])
             , ("tool-suite-lists-ghc", "infector.cabal", ["test-suite infector-test", "ghc"])
+            , ("plugin-protocol-lists-ghc-only-in-an-else-branch", "infector-plugin.cabal", ["library protocol", "ghc"])
+            , ("tool-foreign-library-lists-plugin", "infector.cabal", ["foreign-library infector-bridge", "infector-plugin"])
             ]
+            <> map
+                refusedOnLines
+                [ ("plugin-foreign-library-and-benchmark-list-ghc", "infector-plugin.cabal", [["foreign-library infector-shim", "ghc"], ["benchmark infector-plugin-bench", "ghc"]])
+                , ("tool-library-lists-ghc-and-plugin", "infector.cabal", [["library", "ghc"], ["library", "infector-plugin"]])
+                ]
             <> [ testCase "refuses the bytes of unparsable-description" $
                     fixtureDiagnostic RejectedFixture "unparsable-description" "infector.cabal" >>= assertRefused []
                , testCase "refuses the bytes of renamed-package and names the package" $
@@ -39,8 +46,24 @@ ghcFreeComponentsTests =
                     fixtureDiagnostic AcceptedFixture "plugin-ghc-only-where-allowed" "infector-plugin.cabal" >>= (@?= Nothing)
                , testCase "accepts the bytes of tool-plugin-only-in-end-to-end-suite" $
                     fixtureDiagnostic AcceptedFixture "tool-plugin-only-in-end-to-end-suite" "infector.cabal" >>= (@?= Nothing)
+               , testCase "accepts the bytes of tool-benchmark-lists-plugin" $
+                    fixtureDiagnostic AcceptedFixture "tool-benchmark-lists-plugin" "infector.cabal" >>= (@?= Nothing)
                ]
         )
+
+-- | A test that the decision refuses the bytes of a fixture with one line for each forbidden dependency, in order, each holding its fragments.
+refusedOnLines :: (FilePath, FilePath, [[Text]]) -> TestTree
+refusedOnLines (name, file, lineFragments) =
+    testCase ("refuses the bytes of " <> name <> " with one line for each forbidden dependency") $ do
+        diagnostic <- fixtureDiagnostic RejectedFixture name file
+        case diagnostic of
+            Just (Diagnostic text) -> do
+                length (Text.lines text) @?= length lineFragments
+                sequence_
+                    [ assertBool ("the line " <> show line <> " lacks one of " <> show fragments) (all (`Text.isInfixOf` line) fragments)
+                    | (line, fragments) <- zip (Text.lines text) lineFragments
+                    ]
+            Nothing -> assertFailure ("expected a diagnostic with " <> show (length lineFragments) <> " lines, got none")
 
 -- | A test that the decision refuses the bytes of a fixture with one forbidden dependency on exactly one line, which holds every fragment.
 refusedOnce :: (FilePath, FilePath, [Text]) -> TestTree
