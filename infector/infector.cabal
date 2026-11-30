@@ -9,6 +9,24 @@ common language
   default-language: GHC2021
   build-depends: base ^>=4.22
 
+library protocol
+  import: language
+  hs-source-dirs: plugin/protocol
+  exposed-modules:
+    Infector.Protocol.Digest
+    Infector.Protocol.Manifest
+    Infector.Protocol.MutantIdentity
+    Infector.Protocol.Path
+    Infector.Protocol.Session
+    Infector.Protocol.SourceText
+    Infector.Protocol.SourceTree
+
+  other-modules: Infector.Protocol.Netstring
+  build-depends:
+    bytestring ^>=0.12.2,
+    containers ^>=0.8,
+    text ^>=2.1,
+
 executable infector
   import: language
   hs-source-dirs: app
