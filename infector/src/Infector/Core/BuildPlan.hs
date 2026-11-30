@@ -53,10 +53,7 @@ When more than one member is at fault, the failure names one of them.
 decodeBuildPlan :: ByteString -> Either BuildPlanDecodeFailure BuildPlan
 decodeBuildPlan bytes = do
     value <- first (MalformedPlanJson . Text.pack) (eitherDecodeStrict bytes)
-    first planFailure (objectOf topLevel value) *> Left (UnknownComponentName [] "")
-  where
-    topLevel :: Object -> Either PlanFault ()
-    topLevel members = member "compiler-id" string members *> member "install-plan" (arrayOf (objectOf unitHeader)) members *> Right ()
+    first planFailure (objectOf buildPlan value)
 
 -- | What a build plan says: the id of the compiler, such as @ghc-9.14.1@, and the units of the install plan in the order of the file.
 type BuildPlan :: Type
@@ -181,6 +178,12 @@ It gives nothing when no local unit's @dist-dir@ is such a prefix, also for a un
 owningUnit :: BuildPlan -> FilePath -> Maybe UnitId
 owningUnit _ _ = Just (UnitId "")
 
+buildPlan :: Object -> Either PlanFault BuildPlan
+buildPlan members = BuildPlan <$> member "compiler-id" string members <*> member "install-plan" (arrayOf (objectOf planUnit)) members
+
+planUnit :: Object -> Either PlanFault PlanUnit
+planUnit members = unitHeader members <*> planComponents members
+
 -- | The members of a unit apart from its components, as a unit that still needs its components.
 unitHeader :: Object -> Either PlanFault ([PlanComponent] -> PlanUnit)
 unitHeader members =
@@ -190,7 +193,7 @@ unitHeader members =
         <*> optionalMember "type" string members
         <*> optionalMember "style" string members
         <*> optionalMember "pkg-src" (objectOf packageSource) members
-        <*> optionalMember "dist-dir" (fmap Text.unpack . string) members
+        <*> optionalMember "dist-dir" filePath members
 
 packageSource :: Object -> Either PlanFault PackageSource
 packageSource members = do
@@ -202,6 +205,34 @@ packageSource members = do
     withoutFinalDot :: Text -> FilePath
     withoutFinalDot path = Text.unpack (fromMaybe path (Text.stripSuffix "/." path))
 
+-- | The components of a unit, from the members of its one component beside its own members.
+planComponents :: Object -> Either PlanFault [PlanComponent]
+planComponents members
+    | KeyMap.member "component-name" members = pure <$> (member "component-name" knownComponentName members >>= (`planComponent` members))
+    | otherwise = Left (PlanFault [] NoShape)
+
+-- | The component with this name and the optional members of the object, whose absent dependency lists read as empty.
+planComponent :: ComponentName -> Object -> Either PlanFault PlanComponent
+planComponent name members =
+    PlanComponent name
+        <$> optionalMember "bin-file" filePath members
+        <*> dependencies "depends"
+        <*> dependencies "exe-depends"
+  where
+    dependencies :: Text -> Either PlanFault [UnitId]
+    dependencies key = fromMaybe [] <$> optionalMember key (arrayOf (fmap UnitId . string)) members
+
+knownComponentName :: Value -> Either PlanFault ComponentName
+knownComponentName value = do
+    name <- string value
+    maybe (Left (PlanFault [] (UnknownName name))) Right (parseComponentName name)
+
+-- | The component that a name of @plan.json@ names.
+parseComponentName :: Text -> Maybe ComponentName
+parseComponentName name = case name of
+    "lib" -> Just LibraryComponent
+    _ -> Nothing
+
 -- | A defect of a plan at the end of this path from the value read, which is empty when the value read is itself at fault.
 type PlanFault :: Type
 data PlanFault = PlanFault [MemberStep] PlanDefect
@@ -211,11 +242,15 @@ type PlanDefect :: Type
 data PlanDefect
     = AbsentMember
     | WrongType JsonType
+    | UnknownName Text
+    | NoShape
 
 planFailure :: PlanFault -> BuildPlanDecodeFailure
 planFailure (PlanFault path defect) = case defect of
     AbsentMember -> MissingPlanMember path
     WrongType jsonType -> WrongPlanMemberType path jsonType
+    UnknownName name -> UnknownComponentName path name
+    NoShape -> NoUnitShape path
 
 -- | The fault of a value, seen from the object or the array that holds the value.
 below :: MemberStep -> PlanFault -> PlanFault
@@ -244,3 +279,6 @@ string :: Value -> Either PlanFault Text
 string value = case value of
     String text -> Right text
     _ -> Left (PlanFault [] (WrongType StringType))
+
+filePath :: Value -> Either PlanFault FilePath
+filePath value = Text.unpack <$> string value
