@@ -242,7 +242,7 @@ outcomeJson path outcome = case outcome of
     Instrumented instrumentation ->
         [ ("status", JsonString "instrumented")
         , ("mutants", JsonArray (map (mutantJson path) (sortOn mutantOrder (instrumentationMutants instrumentation))))
-        , ("rejected", JsonArray [])
+        , ("rejected", JsonArray (map candidateJson (sortOn candidateOrder (instrumentationRejected instrumentation))))
         , ("skipped-regions", JsonArray [])
         ]
     InternalError detail -> [("status", JsonString "internal-error"), ("detail", JsonString detail)]
@@ -285,6 +285,50 @@ mutantOrder mutant =
   where
     site :: SourceSpan
     site = mutantSpan mutant
+
+candidateJson :: RejectedCandidate -> Json
+candidateJson candidate =
+    JsonObject $
+        [ ("operator", JsonString (renderOperatorId (candidateOperator candidate)))
+        , ("variant", JsonString (candidateVariant candidate))
+        , ("span", spanJson (candidateSpan candidate))
+        , ("original", JsonString (candidateOriginal candidate))
+        ]
+            <> foldMap (\replacement -> [("replacement", JsonString replacement)]) (candidateReplacement candidate)
+            <> [("reason", JsonString (reasonCode (candidateReason candidate))), ("detail", JsonString (candidateDetail candidate))]
+
+candidateOrder :: RejectedCandidate -> (Int, Int, Text, Text, Int, Int, Text, Maybe Text, Text, Text)
+candidateOrder candidate =
+    ( spanStartLine site
+    , spanStartColumn site
+    , renderOperatorId (candidateOperator candidate)
+    , candidateVariant candidate
+    , spanEndLine site
+    , spanEndColumn site
+    , candidateOriginal candidate
+    , candidateReplacement candidate
+    , reasonCode (candidateReason candidate)
+    , candidateDetail candidate
+    )
+  where
+    site :: SourceSpan
+    site = candidateSpan candidate
+
+reasonCode :: RejectionReason -> Text
+reasonCode reason = case reason of
+    ReplacementNotInScope -> "replacement-not-in-scope"
+    ReplacementShadowed -> "replacement-shadowed"
+    TypeMismatch -> "type-mismatch"
+    CoreLint -> "core-lint"
+    DesugarDiagnostic -> "desugar-diagnostic"
+    InsideSplice -> "inside-splice"
+    OtherFile -> "other-file"
+    SpanTextMismatch -> "span-text-mismatch"
+    LiteralWitnessUnrecognised -> "literal-witness-unrecognised"
+    SectionMinusAmbiguity -> "section-minus-ambiguity"
+    NoBindingId -> "no-binding-id"
+    PartialOccurrence -> "partial-occurrence"
+    ExpansionShapeUnrecognised -> "expansion-shape-unrecognised"
 
 spanJson :: SourceSpan -> Json
 spanJson site =
