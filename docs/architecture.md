@@ -349,6 +349,11 @@ They continue with `span-text-mismatch`, `literal-witness-unrecognised`, `sectio
 Each element of `skipped-regions` gives a span and one of the reasons `splice`, `quote`, `static`, `arrow`, and `generated`.
 Every key of a manifest uses kebab-case, like the keys of the native report.
 
+A manifest carries lines and columns only and no text offsets.
+Every consumer that needs text offsets maps lines and columns through the one column mapping in `protocol`, which applies GHC's tab rule.
+Those consumers are the plugin's span-text check, the report diff, and the differential oracle.
+That mapping doesn't exist yet, and it arrives test-first with the differential oracle.
+
 ### Recompilation
 
 GHC asks a plugin for a recompilation fingerprint through `pluginRecompile`, and the source shows that this hook receives no module.
