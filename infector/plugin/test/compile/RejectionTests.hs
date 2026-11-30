@@ -6,16 +6,20 @@ The plus sign of a right section gives @section-minus-ambiguity@.
 -}
 module RejectionTests (rejectionTests) where
 
+import Data.Foldable (for_)
 import Data.Text qualified as Text
 import Harness.Session (Harness, Optimisation (O0))
 import Harness.Workspace (withWorkspace)
 import Infector.Protocol.Manifest (RejectedCandidate, RejectionReason (OtherFile, SectionMinusAmbiguity, SpanTextMismatch))
 import PluginSessions (assertOnlyManifest)
-import SwitchBuilds (buildInstrumented, moduleManifest)
+import SwitchBuilds (activeEnvironment, buildInstrumented, moduleManifest, printing, runProgram)
 import SwitchPrograms (
     Occurrence (Occurrence, occurrenceFile),
-    Site (siteOccurrence),
+    Program (programBaseline),
+    Site (siteOccurrence, siteVariant),
     Variant (PlusToMinus),
+    activeLines,
+    mutantIdFor,
     mutantRecord,
     prefixPlus,
     qualifiedPlus,
@@ -25,7 +29,7 @@ import SwitchPrograms (
     rightSectionPlus,
  )
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (testCase)
+import Test.Tasty.HUnit (testCase, (@?=))
 
 rejectionTests :: Harness -> TestTree
 rejectionTests harness =
@@ -48,7 +52,26 @@ rejectionTests harness =
             "rejects a plus sign whose span names another file as other-file with that file as the detail, beside an accepted plus sign"
             "OtherFile"
             [rejectedCandidate PlusToMinus afterPragmaPlus "" Nothing OtherFile "other.hs"]
+        , behaviourTest harness
         ]
+
+{- | With every module of the fixture mutable, a run without a variable prints the baseline.
+A run with the id that the rejected right section's fields would give a mutant prints the baseline too, and it's the one rejected candidate with a replacement.
+A run with an accepted site's id changes that site's line alone, so each rejected site's line stays unchanged in every run.
+-}
+behaviourTest :: Harness -> TestTree
+behaviourTest harness =
+    testCase "never switches a rejected candidate, while each accepted site switches when active" . withWorkspace $ \workspace -> do
+        _ <- buildInstrumented harness workspace O0 rejections ["OtherFile.hs", "RightSection.hs", "TextMismatch.hs"]
+        plain <- runProgram workspace []
+        plain @?= printing (programBaseline rejections)
+        rightSection <- mutantIdFor PlusToMinus rightSectionPlus
+        rejected <- runProgram workspace (activeEnvironment rightSection)
+        rejected @?= printing (programBaseline rejections)
+        for_ rejectionSites $ \site -> do
+            mutant <- mutantIdFor (siteVariant site) (siteOccurrence site)
+            run <- runProgram workspace (activeEnvironment mutant)
+            run @?= printing (activeLines rejections site)
 
 {- | The plus sign after the line pragma of 'rejections', at the line and the columns that GHC reported for it in the file that the pragma names.
 Its physical position in @OtherFile.hs@ is line 7 and column 19.
