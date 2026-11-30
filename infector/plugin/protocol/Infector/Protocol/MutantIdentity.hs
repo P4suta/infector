@@ -39,7 +39,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
 import Infector.Protocol.Digest (Digest, DigestRejection, digestOf, parseDigest, renderDigest)
-import Infector.Protocol.Session (AbsolutePath)
+import Infector.Protocol.Session (AbsolutePath, renderAbsolutePath)
 
 -- | A source file's path relative to the canonical project root, with @/@ between its directories on every platform.
 type SourcePath :: Type
@@ -73,7 +73,24 @@ Nothing when the file is the root itself.
 The root comes first, and the file second.
 -}
 relativeSourcePath :: AbsolutePath -> AbsolutePath -> Maybe SourcePath
-relativeSourcePath _ _ = Just (SourcePath "/")
+relativeSourcePath root file
+    | null climbs && null descent = Nothing
+    | otherwise = Just (SourcePath (Text.intercalate "/" (map (const "..") climbs <> descent)))
+  where
+    rootSegments :: [Text]
+    rootSegments = segments root
+
+    shared :: Int
+    shared = length (takeWhile id (zipWith (==) rootSegments (segments file)))
+
+    climbs :: [Text]
+    climbs = drop shared rootSegments
+
+    descent :: [Text]
+    descent = drop shared (segments file)
+
+    segments :: AbsolutePath -> [Text]
+    segments path = filter (not . Text.null) (Text.splitOn "/" (renderAbsolutePath path))
 
 -- | A source span with 1-based lines and columns as GHC reports them, whose end column lies one past the last character.
 type SourceSpan :: Type
