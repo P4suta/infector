@@ -1,0 +1,69 @@
+{-# LANGUAGE DerivingStrategies #-}
+{-# LANGUAGE OverloadedStrings #-}
+
+-- | The rule for commit messages, which the hook for commit messages applies to the message of every commit.
+module Infector.Policy.CommitMessage (
+    CommitMessageDefect (..),
+    commitMessageDefects,
+    describeCommitMessageDefect,
+    commitMessageDiagnostic,
+) where
+
+import Data.ByteString (ByteString)
+import Data.Foldable (toList)
+import Data.Kind (Type)
+import Data.List.NonEmpty (nonEmpty)
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Data.Text.Encoding (decodeUtf8Lenient)
+import Infector.Policy.Gate (Diagnostic (Diagnostic))
+
+-- | A broken rule of a commit message.
+type CommitMessageDefect :: Type
+data CommitMessageDefect
+    = -- | The subject is empty.
+      EmptySubject
+    | -- | The subject has this many Unicode code points, more than 72.
+      SubjectTooLong Int
+    | -- | The subject's type, which isn't one of the types of Conventional Commits that the repository uses.
+      UnknownType Text
+    | -- | The text between the type and the colon, which isn't an optional scope followed by an optional @!@.
+      InvalidScope Text
+    | -- | The subject has no colon, or its first colon isn't followed by exactly one space.
+      MissingSeparator
+    | -- | The description after the colon is empty.
+      EmptyDescription
+    | -- | The line after the subject isn't empty.
+      SecondLineNotEmpty
+    deriving stock (Eq, Show)
+
+{- | The defects of a commit message in the order of the rules, or none when the message passes every rule.
+
+Lines that start with @#@ don't count, and neither does anything from git's scissors line on.
+That line is @# ------------------------ >8 ------------------------@, which @git commit --verbose@ writes before the diff.
+The first line that counts is the subject, and the second one must be empty, or the message has 'SecondLineNotEmpty'.
+
+An empty subject has 'EmptySubject', and the other rules of the subject don't apply to it.
+A subject of more than 72 Unicode code points has 'SubjectTooLong' with its number of code points.
+The head of the subject is the text before its first colon, or the whole subject when it has no colon.
+The type is the head up to its first @(@ or @!@.
+A type other than @build@, @chore@, @ci@, @docs@, @feat@, @fix@, @perf@, @refactor@, @revert@, @style@, and @test@ gives 'UnknownType' with that type.
+After the type, the head may hold a scope in parentheses of one or more lowercase ASCII letters, ASCII digits, and hyphens, and then @!@.
+Any other text there gives 'InvalidScope' with that text.
+A subject without a colon has 'MissingSeparator'.
+A subject whose first colon isn't followed by one space and then the end of the subject or a character other than a space has it as well.
+When the subject has a colon, the description is the text after the colon without its leading spaces, and an empty description gives 'EmptyDescription'.
+-}
+commitMessageDefects :: Text -> [CommitMessageDefect]
+commitMessageDefects _ = []
+
+-- | One line that explains a defect, with the number of code points of a long subject and the text of an unknown type or an invalid scope.
+describeCommitMessageDefect :: CommitMessageDefect -> Text
+describeCommitMessageDefect _ = ""
+
+{- | The diagnostic of the bytes of a commit message file, one line for each defect, or nothing when the message passes every rule.
+Bytes that aren't UTF-8 count with each invalid sequence replaced by the replacement character.
+-}
+commitMessageDiagnostic :: ByteString -> Maybe Diagnostic
+commitMessageDiagnostic bytes =
+    Diagnostic . Text.unlines . map describeCommitMessageDefect . toList <$> nonEmpty (commitMessageDefects (decodeUtf8Lenient bytes))

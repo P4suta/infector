@@ -27,6 +27,7 @@ library
   hs-source-dirs: src
   exposed-modules:
     Infector.Policy.Command
+    Infector.Policy.CommitMessage
     Infector.Policy.Gate
     Infector.Policy.Gates
     Infector.Policy.Report

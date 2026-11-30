@@ -11,6 +11,7 @@ module Infector.Policy.Gates (
     warnings,
     workflowSyntax,
     workflowSecurity,
+    commitMessage,
     fixtureRoots,
     belowFixtureRoot,
 ) where
@@ -20,9 +21,10 @@ import Data.List (isInfixOf)
 import Data.List.NonEmpty (NonEmpty, nonEmpty)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Maybe (mapMaybe)
+import Infector.Policy.CommitMessage (commitMessageDiagnostic)
 import Infector.Policy.Gate (
     Attribution (CheckedFile, ToolNamesFiles),
-    Check (RunTool),
+    Check (DecideFile, RunTool),
     Environment (repositoryRoot),
     Executable (Executable),
     Gate (Gate, gateChecks, gateCovers, gateDefaultTargets, gateName, gateRepairInvocations, gateScope),
@@ -208,6 +210,20 @@ workflowSecurity =
                 (repositoryRoot environment)
                 ToolNamesFiles
             ]
+        , gateRepairInvocations = Nothing
+        }
+
+{- | Applies the rule for commit messages to every file that it receives.
+Only the command for commit messages runs it, over the one message file that git passes to its hook, so it has no default target and stays out of the gate list.
+-}
+commitMessage :: Gate
+commitMessage =
+    Gate
+        { gateName = GateName "commit-message"
+        , gateDefaultTargets = []
+        , gateScope = ReceivedFiles
+        , gateCovers = const (const True)
+        , gateChecks = \_ files -> [DecideFile file commitMessageDiagnostic | file <- toList files]
         , gateRepairInvocations = Nothing
         }
 
