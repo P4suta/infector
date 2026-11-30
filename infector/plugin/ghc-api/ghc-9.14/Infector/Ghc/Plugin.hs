@@ -4,7 +4,12 @@ module Infector.Ghc.Plugin (
     mkPlugin,
 ) where
 
-import GHC.Plugins (Plugin (pluginRecompile), defaultPlugin, purePlugin)
+import Control.Monad.IO.Class (liftIO)
+import GHC.Driver.Plugins (CommandLineOption, Plugin (pluginRecompile, typeCheckResultAction), defaultPlugin, purePlugin)
+import GHC.Tc.Types (TcGblEnv, TcM)
+import GHC.Unit.Module.ModSummary (ModSummary)
+import GHC.Utils.Panic (GhcException (ProgramError), throwGhcExceptionIO)
+import Infector.Ghc.ModuleAction (PluginFailure, renderPluginFailure, sessionFileOption)
 import Infector.Protocol.Manifest (PluginIdentity)
 
 {- | The plugin with this identity.
@@ -13,4 +18,12 @@ It writes a manifest for each module whose canonical source path is in the sessi
 Its recompilation fingerprint covers the option and the identity's build fingerprint.
 -}
 mkPlugin :: PluginIdentity -> Plugin
-mkPlugin _ = defaultPlugin{pluginRecompile = purePlugin}
+mkPlugin _ = defaultPlugin{typeCheckResultAction = recordModule, pluginRecompile = purePlugin}
+
+-- | Reads the plugin's instructions for the module and leaves the module unchanged.
+recordModule :: [CommandLineOption] -> ModSummary -> TcGblEnv -> TcM TcGblEnv
+recordModule options _ env = env <$ liftIO (orStop (sessionFileOption options))
+
+-- | The value, or the error without a source location that stops the compilation of the module.
+orStop :: Either PluginFailure a -> IO a
+orStop = either (throwGhcExceptionIO . ProgramError . renderPluginFailure) pure

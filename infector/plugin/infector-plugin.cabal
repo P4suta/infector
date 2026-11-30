@@ -32,6 +32,7 @@ library ghc-api
   import: language
   hs-source-dirs: ghc-api/ghc-9.14
   exposed-modules: Infector.Ghc.Plugin
+  other-modules: Infector.Ghc.ModuleAction
   build-depends:
     ghc ^>=9.14,
     infector-plugin:protocol,
