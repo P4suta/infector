@@ -20,10 +20,16 @@ module Infector.Core.BuildPlan (
     owningUnit,
 ) where
 
+import Data.Aeson (Object, Value (Array, Object, String), eitherDecodeStrict)
+import Data.Aeson.Key qualified as Key
+import Data.Aeson.KeyMap qualified as KeyMap
+import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
+import Data.Foldable (toList)
 import Data.Kind (Type)
 import Data.Text (Text)
-import Infector.Core.ManifestFile (JsonType, MemberStep)
+import Data.Text qualified as Text
+import Infector.Core.ManifestFile (JsonType (ArrayType, ObjectType, StringType), MemberStep (ArrayElement, MemberKey))
 
 {- | Reads a build plan, leniently: it ignores every member that it doesn't use, and the members that only some units carry may be absent.
 
@@ -44,7 +50,12 @@ A missing required member fails with 'MissingPlanMember', and a member of anothe
 When more than one member is at fault, the failure names one of them.
 -}
 decodeBuildPlan :: ByteString -> Either BuildPlanDecodeFailure BuildPlan
-decodeBuildPlan _ = Left (UnknownComponentName [] "")
+decodeBuildPlan bytes = do
+    value <- first (MalformedPlanJson . Text.pack) (eitherDecodeStrict bytes)
+    first planFailure (objectOf topLevel value) *> Left (UnknownComponentName [] "")
+  where
+    topLevel :: Object -> Either PlanFault ()
+    topLevel members = member "compiler-id" string members *> member "install-plan" (arrayOf (objectOf (const (Right ())))) members *> Right ()
 
 -- | What a build plan says: the id of the compiler, such as @ghc-9.14.1@, and the units of the install plan in the order of the file.
 type BuildPlan :: Type
@@ -168,3 +179,46 @@ It gives nothing when no local unit's @dist-dir@ is such a prefix, also for a un
 -}
 owningUnit :: BuildPlan -> FilePath -> Maybe UnitId
 owningUnit _ _ = Just (UnitId "")
+
+-- | A defect of a plan at the end of this path from the value read, which is empty when the value read is itself at fault.
+type PlanFault :: Type
+data PlanFault = PlanFault [MemberStep] PlanDefect
+
+-- | What's wrong with the value at the end of a fault's path.
+type PlanDefect :: Type
+data PlanDefect
+    = AbsentMember
+    | WrongType JsonType
+
+planFailure :: PlanFault -> BuildPlanDecodeFailure
+planFailure (PlanFault path defect) = case defect of
+    AbsentMember -> MissingPlanMember path
+    WrongType jsonType -> WrongPlanMemberType path jsonType
+
+-- | The fault of a value, seen from the object or the array that holds the value.
+below :: MemberStep -> PlanFault -> PlanFault
+below step (PlanFault path defect) = PlanFault (step : path) defect
+
+-- | Reads the member with this key, which must be present.
+member :: Text -> (Value -> Either PlanFault a) -> Object -> Either PlanFault a
+member key readValue members = optionalMember key readValue members >>= maybe (Left (PlanFault [MemberKey key] AbsentMember)) Right
+
+-- | Reads the member with this key when it's present.
+optionalMember :: Text -> (Value -> Either PlanFault a) -> Object -> Either PlanFault (Maybe a)
+optionalMember key readValue members = traverse (first (below (MemberKey key)) . readValue) (KeyMap.lookup (Key.fromText key) members)
+
+objectOf :: (Object -> Either PlanFault a) -> Value -> Either PlanFault a
+objectOf readMembers value = case value of
+    Object members -> readMembers members
+    _ -> Left (PlanFault [] (WrongType ObjectType))
+
+-- | Reads an array with a reader of each element, and keeps the order of the elements.
+arrayOf :: (Value -> Either PlanFault a) -> Value -> Either PlanFault [a]
+arrayOf readElement value = case value of
+    Array elements -> traverse (\(index, element) -> first (below (ArrayElement index)) (readElement element)) (zip [0 ..] (toList elements))
+    _ -> Left (PlanFault [] (WrongType ArrayType))
+
+string :: Value -> Either PlanFault Text
+string value = case value of
+    String text -> Right text
+    _ -> Left (PlanFault [] (WrongType StringType))
