@@ -10,6 +10,7 @@ module Infector.Policy.Gates (
     warnings,
 ) where
 
+import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Text (Text)
 import Infector.Policy.Gate (
@@ -20,6 +21,7 @@ import Infector.Policy.Gate (
     Invocation (Invocation),
     Target (Target),
  )
+import System.FilePath (takeExtension, (</>))
 
 -- | Every gate, in the order the developer command runs them.
 gates :: [Gate]
@@ -27,7 +29,18 @@ gates = [formatHaskell, formatCabal, lint, corePurity, warnings]
 
 -- | Fourmolu in check mode over Haskell sources.
 formatHaskell :: Gate
-formatHaskell = stub "format-haskell" "fourmolu" haskellSources
+formatHaskell =
+    Gate
+        { gateName = GateName "format-haskell"
+        , gateDefaultTargets = haskellSources
+        , gateCovers = const isHaskellSource
+        , gateInvocations = \environment sources ->
+            Invocation
+                (Executable "fourmolu")
+                (["--mode", "check", "--config", repositoryRoot environment </> "fourmolu.yaml", "--"] <> toList sources)
+                (repositoryRoot environment)
+                :| []
+        }
 
 -- | cabal-gild in check mode over package descriptions.
 formatCabal :: Gate
@@ -47,6 +60,9 @@ warnings = stub "warnings" "cabal" [Target "."]
 
 haskellSources :: [Target]
 haskellSources = [Target "policy/src", Target "policy/test"]
+
+isHaskellSource :: FilePath -> Bool
+isHaskellSource path = takeExtension path == ".hs"
 
 stub :: Text -> FilePath -> [Target] -> Gate
 stub name executable targets =

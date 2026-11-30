@@ -16,14 +16,18 @@ module Infector.Policy.Gate (
     Rejection (..),
     Verdict (..),
     plan,
+    toolEnvironment,
     judge,
+    conclude,
 ) where
 
 import Data.Kind (Type)
+import Data.List (intercalate)
 import Data.List.NonEmpty (NonEmpty, nonEmpty)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
+import System.FilePath (searchPathSeparator)
 
 -- | The stable name of a gate, which also names its fixture directory.
 type GateName :: Type
@@ -133,14 +137,35 @@ plan environment gate discoveries = do
     existing (Absent target) = Left (MissingTarget target)
     existing (Present target files) = Right (target, files)
 
+-- | The variables a tool runs with: the inherited ones, with the search path replaced by the tool search path.
+toolEnvironment :: Environment -> [(String, String)] -> [(String, String)]
+toolEnvironment environment inherited =
+    ("PATH", intercalate [searchPathSeparator] (toolSearchPath environment))
+        : filter ((/= "PATH") . fst) inherited
+
 -- | Interprets a finished invocation.
 judge :: Outcome -> Verdict
 judge (Unavailable executable) = Rejected (MissingTool executable)
 judge (Completed ExitSuccess _) = Accepted
-judge (Completed (ExitFailure _) output) = Rejected (Findings (Diagnostic (report output)))
+judge (Completed (ExitFailure _) (Output output errors)) = Rejected (Findings (Diagnostic (appendLines output errors)))
 
--- | Joins both streams so that the last line of standard output stays a line of its own.
-report :: Output -> Text
-report (Output output errors)
-    | Text.null output || "\n" `Text.isSuffixOf` output = output <> errors
-    | otherwise = output <> "\n" <> errors
+-- | Interprets every finished invocation of a gate and keeps the findings of each.
+conclude :: [Outcome] -> Verdict
+conclude = foldr (combine . judge) Accepted
+
+{- | Combines two verdicts in order.
+A refusal other than findings means the gate could not check everything, so it outweighs findings.
+-}
+combine :: Verdict -> Verdict -> Verdict
+combine Accepted later = later
+combine earlier Accepted = earlier
+combine (Rejected (Findings earlier)) (Rejected (Findings later)) =
+    Rejected (Findings (Diagnostic (appendLines (diagnosticText earlier) (diagnosticText later))))
+combine (Rejected (Findings _)) incomplete = incomplete
+combine incomplete _ = incomplete
+
+-- | Joins two reports so that the last line of the first stays a line of its own.
+appendLines :: Text -> Text -> Text
+appendLines first second
+    | Text.null first || "\n" `Text.isSuffixOf` first = first <> second
+    | otherwise = first <> "\n" <> second

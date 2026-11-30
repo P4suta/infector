@@ -1,29 +1,52 @@
-{-# LANGUAGE OverloadedStrings #-}
-
 -- | The adapter that discovers targets, runs a gate's tools, and returns the verdict.
 module Infector.Policy.Run (runGate) where
 
+import Data.ByteString qualified as ByteString
+import Data.Foldable (toList, traverse_)
 import Data.List (sort)
+import Data.Text (Text)
+import Data.Text.Encoding (decodeUtf8Lenient)
 import Infector.Policy.Gate (
-    Diagnostic (Diagnostic),
     Discovery (Absent, Present),
-    Environment (repositoryRoot),
+    Environment (repositoryRoot, toolSearchPath),
+    Executable (executableName),
     Gate,
-    Rejection (Findings),
+    Invocation (invocationArguments, invocationDirectory, invocationExecutable),
+    Outcome (Completed, Unavailable),
+    Output (Output),
     Target (targetPath),
     Verdict (Rejected),
+    conclude,
     plan,
+    toolEnvironment,
  )
-import System.Directory (doesDirectoryExist, doesFileExist, listDirectory, pathIsSymbolicLink)
+import System.Directory (
+    doesDirectoryExist,
+    doesFileExist,
+    findExecutablesInDirectories,
+    listDirectory,
+    makeAbsolute,
+    pathIsSymbolicLink,
+ )
+import System.Environment (getEnvironment)
 import System.FilePath ((</>))
+import System.IO (IOMode (WriteMode), hClose, withBinaryFile)
+import System.IO.Temp (withSystemTempDirectory)
+import System.Process (
+    CreateProcess (cwd, env, std_err, std_in, std_out),
+    StdStream (CreatePipe, UseHandle),
+    proc,
+    waitForProcess,
+    withCreateProcess,
+ )
 
 -- | Runs a gate over targets and returns every failure, including a missing tool or target, as a 'Verdict'.
 runGate :: Environment -> Gate -> [Target] -> IO Verdict
 runGate environment gate targets = do
     discoveries <- traverse (discover environment) targets
-    pure $ case plan environment gate discoveries of
-        Left rejection -> Rejected rejection
-        Right _ -> Rejected (Findings (Diagnostic "infector-policy: running tools is a stub"))
+    case plan environment gate discoveries of
+        Left rejection -> pure (Rejected rejection)
+        Right invocations -> conclude . toList <$> traverse (execute environment) invocations
 
 -- | Lists the files of a target, resolved against the repository root unless absolute.
 discover :: Environment -> Target -> IO Discovery
@@ -51,3 +74,36 @@ filesBelow directory = do
             (True, True) -> pure []
             (True, False) -> map (entry </>) <$> filesBelow path
             (False, _) -> pure [entry]
+
+-- | Runs an invocation with the first matching executable on the tool search path, never the process search path.
+execute :: Environment -> Invocation -> IO Outcome
+execute environment invocation = do
+    let executable = invocationExecutable invocation
+    found <- findExecutablesInDirectories (toolSearchPath environment) (executableName executable)
+    case found of
+        [] -> pure (Unavailable executable)
+        program : _ -> do
+            absoluteProgram <- makeAbsolute program
+            inherited <- getEnvironment
+            capture
+                (proc absoluteProgram (invocationArguments invocation))
+                    { cwd = Just (invocationDirectory invocation)
+                    , env = Just (toolEnvironment environment inherited)
+                    }
+
+-- | Runs a process with standard input at its end and collects both output streams through files, which apply no back-pressure.
+capture :: CreateProcess -> IO Outcome
+capture process = withSystemTempDirectory "infector-policy-capture" $ \directory -> do
+    let outputPath = directory </> "stdout"
+        errorPath = directory </> "stderr"
+    exitCode <-
+        withBinaryFile outputPath WriteMode $ \outputHandle ->
+            withBinaryFile errorPath WriteMode $ \errorHandle ->
+                withCreateProcess
+                    process{std_in = CreatePipe, std_out = UseHandle outputHandle, std_err = UseHandle errorHandle}
+                    (\input _ _ handle -> traverse_ hClose input >> waitForProcess handle)
+    Completed exitCode <$> (Output <$> readUtf8 outputPath <*> readUtf8 errorPath)
+
+-- | Reads tool output, replacing invalid UTF-8 instead of failing on it.
+readUtf8 :: FilePath -> IO Text
+readUtf8 path = decodeUtf8Lenient <$> ByteString.readFile path
