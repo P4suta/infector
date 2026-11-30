@@ -9,7 +9,8 @@ module Infector.Core.CabalInvocation (
 ) where
 
 import Data.Kind (Type)
-import Infector.Core.BuildPlan (UnitId)
+import Data.Text qualified as Text
+import Infector.Core.BuildPlan (UnitId (UnitId))
 
 -- | What the invocation needs to know.
 type CabalTestRequest :: Type
@@ -35,4 +36,26 @@ The extra arguments come last, in their order.
 Each argument stays one element, whatever spaces or characters beyond ASCII its path holds, because no shell reads the vector.
 -}
 cabalTestArguments :: CabalTestRequest -> [String]
-cabalTestArguments _ = []
+cabalTestArguments request =
+    [ "test"
+    , "all"
+    , "--builddir=" <> requestBuildDirectory request
+    , ghcOption ("-package-db=" <> requestPluginPackageDb request)
+    , ghcOption ("-plugin-package-id=" <> unitIdString (requestPluginUnitId request))
+    , ghcOption ("-fplugin=" <> pluginModule)
+    , ghcOption ("-fplugin-opt=" <> pluginModule <> ":" <> requestSessionFile request)
+    , ghcOption "-fplugin-trustworthy"
+    , "--test-wrapper=" <> requestTestWrapper request
+    , "--test-show-details=direct"
+    ]
+        <> requestExtraArguments request
+  where
+    ghcOption :: String -> String
+    ghcOption option = "--ghc-option=" <> option
+
+    unitIdString :: UnitId -> String
+    unitIdString (UnitId text) = Text.unpack text
+
+-- | The module of the plugin package that defines the plugin.
+pluginModule :: String
+pluginModule = "Infector.Plugin"
