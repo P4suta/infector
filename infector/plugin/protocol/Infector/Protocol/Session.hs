@@ -24,14 +24,17 @@ module Infector.Protocol.Session (
     isMutable,
 ) where
 
+import Control.Monad (unless)
+import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
-import Data.Foldable (find)
+import Data.ByteString qualified as ByteString
+import Data.Foldable (find, for_)
 import Data.Kind (Type)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Data.Text.Encoding (encodeUtf8)
+import Data.Text.Encoding (decodeUtf8', encodeUtf8)
 import Infector.Protocol.Digest (Digest, digestOf)
 
 -- | A path that starts with @/@, where the command-line tool and the plugin put canonical real paths.
@@ -104,7 +107,36 @@ data SessionDecodeFailure
 
 -- | Reads exactly the bytes that 'encodeSession' writes.
 decodeSession :: ByteString -> Either SessionDecodeFailure Session
-decodeSession _ = Left (RelativePath 0)
+decodeSession bytes
+    | ByteString.null bytes = Left EmptySessionFile
+    | otherwise = do
+        text <- first (const InvalidUtf8) (decodeUtf8' bytes)
+        unless ("\n" `Text.isSuffixOf` text) (Left MissingFinalLineFeed)
+        case Text.lines text of
+            [] -> Left WrongHeader
+            header : entries
+                | header /= sessionHeader -> Left WrongHeader
+                | rootLine : fileLines <- entries -> Session <$> pathOnLine 2 rootLine <*> (Set.fromList <$> mutableFiles 3 Nothing fileLines)
+                | otherwise -> Left MissingRoot
+
+-- | The path on the line with this number.
+pathOnLine :: Int -> Text -> Either SessionDecodeFailure AbsolutePath
+pathOnLine number line = case parseAbsolutePath line of
+    Nothing -> Left (RelativePath number)
+    Just path
+        | Text.elem '\r' line -> Left (CarriageReturnInLine number)
+        | otherwise -> Right path
+
+-- | The paths of the lines of mutable files, the first of which has this number and follows the given path.
+mutableFiles :: Int -> Maybe AbsolutePath -> [Text] -> Either SessionDecodeFailure [AbsolutePath]
+mutableFiles _ _ [] = Right []
+mutableFiles number previous (line : rest) = do
+    path <- pathOnLine number line
+    for_ previous $ \before -> case compare path before of
+        LT -> Left (UnsortedEntry number)
+        EQ -> Left (DuplicateEntry number)
+        GT -> Right ()
+    (path :) <$> mutableFiles (number + 1) (Just path) rest
 
 -- | The first eight bytes of the MD5 digest of a session file's exact bytes.
 type SessionDigest :: Type
