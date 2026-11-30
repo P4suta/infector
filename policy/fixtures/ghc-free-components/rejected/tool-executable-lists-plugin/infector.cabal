@@ -1,0 +1,17 @@
+cabal-version: 3.12
+name: infector
+version: 0
+
+common language
+  build-depends: base
+
+library
+  import: language
+  build-depends: ghc-prim
+
+executable infector
+  import: language
+  main-is: Main.hs
+  build-depends:
+    infector,
+    infector-plugin,

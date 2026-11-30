@@ -220,6 +220,10 @@ ghcFreeComponentsCases =
             [ RejectedCase "plugin-public-library-lists-ghc" ["infector-plugin.cabal", "library", "ghc"]
             , RejectedCase "plugin-protocol-lists-ghc-in-a-conditional" ["infector-plugin.cabal", "library protocol", "ghc"]
             , RejectedCase "plugin-fast-suite-lists-ghc-through-a-common-stanza" ["infector-plugin.cabal", "infector-plugin-test", "ghc"]
+            , RejectedCase "tool-library-lists-plugin" ["infector.cabal", "library", "infector-plugin"]
+            , RejectedCase "tool-protocol-lists-plugin-protocol" ["infector.cabal", "library protocol", "infector-plugin"]
+            , RejectedCase "tool-executable-lists-plugin" ["infector.cabal", "executable infector", "infector-plugin"]
+            , RejectedCase "tool-suite-lists-ghc" ["infector.cabal", "infector-test", "ghc"]
             ]
         , acceptedCases = "plugin-ghc-only-where-allowed" :| ["tool-plugin-only-in-end-to-end-suite"]
         , uncoveredFile = plainNotes

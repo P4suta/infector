@@ -1,0 +1,14 @@
+cabal-version: 3.12
+name: infector
+version: 0
+
+common language
+  build-depends: base
+
+library
+  import: language
+  build-depends: infector:protocol
+
+library protocol
+  import: language
+  build-depends: infector-plugin:protocol
