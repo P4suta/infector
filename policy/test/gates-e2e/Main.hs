@@ -146,6 +146,15 @@ main =
                     assertExit (ExitFailure 64) run
                     assertStream StandardOutput "" run
                     assertContains StandardError ["cabal.project", usageText] run
+                , testCase "check refuses a directory without the policy package description with status 64 and names the file" . withScratch $ \scratch -> do
+                    environment <- locateEnvironment
+                    let directory = scratch </> "elsewhere"
+                    createDirectoryIfMissing True directory
+                    copyTree (repositoryRoot environment </> "cabal.project") (directory </> "cabal.project")
+                    run <- runRepositoryGates directory ["check"]
+                    assertExit (ExitFailure 64) run
+                    assertStream StandardOutput "" run
+                    assertContains StandardError [Text.pack packageDescription, usageText] run
                 , testCase "an unknown command exits with status 64 and the usage text" . withScratch $ \scratch -> do
                     repository <- scratchRepository scratch
                     run <- runRepositoryGates repository ["verify"]
