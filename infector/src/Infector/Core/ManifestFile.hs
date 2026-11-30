@@ -1,4 +1,5 @@
 {-# LANGUAGE DerivingStrategies #-}
+{-# LANGUAGE OverloadedStrings #-}
 
 {- | The reader of the manifest files that the plugin writes.
 It accepts exactly the bytes that the plugin's encoder writes, so the encoder's output alone defines which bytes are a manifest.
@@ -11,7 +12,8 @@ module Infector.Core.ManifestFile (
     JsonType (..),
 ) where
 
-import Data.Aeson (Value, eitherDecodeStrict)
+import Data.Aeson (Object, Value (Number, Object), eitherDecodeStrict)
+import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import Data.Kind (Type)
@@ -36,7 +38,9 @@ That comparison alone refuses a member that the encoder doesn't write for the st
 It also refuses other whitespace, another notation of a number, and a mutant id that differs from the id derived from the mutant's key.
 -}
 decodeManifest :: ByteString -> Either ManifestDecodeFailure Manifest
-decodeManifest bytes = first (MalformedJson . Text.pack) (eitherDecodeStrict @Value bytes) *> Left (NonCanonicalEncoding (-1))
+decodeManifest bytes = do
+    value <- first (MalformedJson . Text.pack) (eitherDecodeStrict bytes)
+    schemaObject value *> Left (NonCanonicalEncoding (-1))
 
 -- | Why bytes aren't a manifest, one constructor for each step of 'decodeManifest'.
 type ManifestDecodeFailure :: Type
@@ -94,3 +98,15 @@ data JsonType
     | -- | A number whose value is an integer within the range of 'Int', in any notation.
       IntegerType
     deriving stock (Eq, Show)
+
+-- | The top-level object, when the value is an object whose member @schema@ is the number 1 in any notation.
+schemaObject :: Value -> Either ManifestDecodeFailure Object
+schemaObject value = case value of
+    Object members
+        | Just (Number schema) <- KeyMap.lookup "schema" members ->
+            if schema == manifestSchema then Right members else Left (UnsupportedSchema (Just schema))
+    _ -> Left (UnsupportedSchema Nothing)
+
+-- | The number that @encodeManifest@ writes as the member @schema@ of every manifest.
+manifestSchema :: Scientific
+manifestSchema = 1
