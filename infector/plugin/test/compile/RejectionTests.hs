@@ -19,6 +19,7 @@ import SwitchPrograms (
     Site (siteOccurrence, siteVariant),
     Variant (PlusToMinus),
     activeLines,
+    beyondFilePlus,
     mutantIdFor,
     mutantRecord,
     prefixPlus,
@@ -27,6 +28,7 @@ import SwitchPrograms (
     rejectionSites,
     rejections,
     rightSectionPlus,
+    shiftedPlus,
  )
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
@@ -52,6 +54,13 @@ rejectionTests harness =
             "rejects a plus sign whose span names another file as other-file with that file as the detail, beside an accepted plus sign"
             "OtherFile"
             [rejectedCandidate PlusToMinus afterPragmaPlus "" Nothing OtherFile "other.hs"]
+        , manifestTest
+            harness
+            "rejects a plus sign whose span in the module's own file covers no text or other text as span-text-mismatch, beside an accepted plus sign"
+            "SameFile"
+            [ rejectedCandidate PlusToMinus beyondFilePlus "" Nothing SpanTextMismatch ""
+            , rejectedCandidate PlusToMinus shiftedPlus "e" Nothing SpanTextMismatch ""
+            ]
         , behaviourTest harness
         ]
 
