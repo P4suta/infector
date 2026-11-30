@@ -38,5 +38,6 @@ description = "Run the fast policy test suites"
 run = "cabal test infector-policy:test:gates"
 
 [tasks.e2e]
-description = "Run the end-to-end policy test suite on copies of the repository and fixture projects"
-run = "cabal test infector-policy:test:gates-e2e"
+description = "Run the end-to-end policy and infector test suites on copies of the repository and fixture projects"
+# Keep going so that a failing suite never hides the result of the other.
+run = "cabal test --keep-going infector-policy:test:gates-e2e infector:test:infector-e2e"
