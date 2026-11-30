@@ -44,6 +44,10 @@ mainFileSuffixTests =
         "main file suffixes"
         [ decidesEach "leaves an existing main file out as not haskell when its suffix is neither Haskell's nor a preprocessor's, or when it has none" ["main.c", "Main.cc", "Main"] (`leftOutAs` NotHaskell)
         , decidesEach "compares the suffix of a main file case-sensitively" ["Main.HS", "Main.LHS", "Main.HSC"] (`leftOutAs` NotHaskell)
+        , decidesEach "leaves an existing main file out as preprocessed for each suffix of a preprocessor" ["Main" <> suffix | suffix <- preprocessorSuffixes] (`leftOutAs` Preprocessed)
+        , testCase "leaves a main file out as preprocessed when only a later directory holds it, under the name that main-is gives" $
+            mutableSources (== "second/tool/Main.hsc") [executable ["first", "second"] ["tool/Main.hsc"]]
+                @?= MutableSources Set.empty (Set.singleton (LeftOutModule (Executable "main") "tool/Main.hsc" Preprocessed))
         ]
   where
     -- The decision on each main file whose one candidate exists, as a table that names the main file.
@@ -55,6 +59,10 @@ mainFileSuffixTests =
 
     leftOutAs :: FilePath -> LeftOutReason -> MutableSources
     leftOutAs mainFile reason = MutableSources Set.empty (Set.singleton (LeftOutModule (Executable "main") (Text.pack mainFile) reason))
+
+-- | The suffixes of the files that a preprocessor turns into a module.
+preprocessorSuffixes :: [FilePath]
+preprocessorSuffixes = [".hsc", ".chs", ".x", ".y", ".ly", ".cpphs", ".gc"]
 
 {- | The main files of an executable as the union of the @main-is@ of its stanza and of every conditional branch.
 Cabal-syntax 3.16.0.0 gives the @main-is@ of a branch in the branch's own node, and the empty path for a node without one.
@@ -157,9 +165,6 @@ decisionTests =
     decides description sources existing mutable leftOut =
         testCase ("decides " <> description) $
             mutableSources (`Set.member` Set.fromList existing) sources @?= MutableSources (Set.fromList mutable) (Set.fromList leftOut)
-
-    preprocessorSuffixes :: [FilePath]
-    preprocessorSuffixes = [".hsc", ".chs", ".x", ".y", ".ly", ".cpphs", ".gc"]
 
 -- | The sources of each component that a package description gives, read from small descriptions.
 readingTests :: TestTree
