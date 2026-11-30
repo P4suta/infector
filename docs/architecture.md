@@ -182,7 +182,7 @@ The record [activate one mutant per process through the environment](adr/activat
 The synthesized code refers only to entities of the `ghc-internal` package, so user packages need no new dependency.
 The guard and probe use `lookupEnv` from `GHC.Internal.System.Environment`, `unsafePerformIO` from `GHC.Internal.IO.Unsafe`, and `writeFile` from `GHC.Internal.System.IO`.
 They also use `bindIO`, `thenIO`, `returnIO`, `eqString`, and `++` from `GHC.Internal.Base`, and `unpackCString#` from `GHC.Internal.CString`, which `mkStringExpr` emits for string literals.
-They need the wired-in constructors of `Maybe`, `Bool`, the unit type, and `Char`, and the `IO` type constructor, and `ghc-internal` defines each of them.
+They need the wired-in constructors of `Maybe`, `Bool`, lists, the unit type, and `Char`, and the `IO` type constructor, and `ghc-internal` defines each of them.
 In experiment 2, an instrumented module built with `-hide-all-packages -package base`, and its interface listed only `base` as a package dependency.
 The module `Infector.Ghc.Switch` owns all synthesis, so a small runtime package or a per-module C stub can replace it without touching the traversal.
 The record [synthesize guards without new dependencies](adr/synthesize-guards-without-new-dependencies.md) weighs those replacements.
