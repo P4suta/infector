@@ -53,7 +53,7 @@ stub name executable targets =
     Gate
         { gateName = GateName name
         , gateDefaultTargets = targets
-        , gateCovers = const False
+        , gateCovers = const (const False)
         , gateInvocations = \environment _ ->
             Invocation (Executable executable) [] (repositoryRoot environment) :| []
         }

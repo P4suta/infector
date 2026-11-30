@@ -30,7 +30,10 @@ library
     Infector.Policy.Gates
     Infector.Policy.Run
 
-  build-depends: text ^>=2.1
+  build-depends:
+    directory ^>=1.3.10,
+    filepath ^>=1.5.4,
+    text ^>=2.1,
 
 test-suite gates
   import: suite

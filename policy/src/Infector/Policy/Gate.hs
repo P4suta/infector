@@ -20,7 +20,7 @@ module Infector.Policy.Gate (
 ) where
 
 import Data.Kind (Type)
-import Data.List.NonEmpty (NonEmpty)
+import Data.List.NonEmpty (NonEmpty, nonEmpty)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
@@ -64,7 +64,7 @@ type Discovery :: Type
 data Discovery
     = -- | The target does not exist.
       Absent Target
-    | -- | The target exists and holds these files, including itself when it is a file.
+    | -- | The target exists and holds these files, each joined to the target's path, including the target itself when it is a file.
       Present Target [FilePath]
     deriving stock (Eq, Show)
 
@@ -115,15 +115,23 @@ type Gate :: Type
 data Gate = Gate
     { gateName :: GateName
     , gateDefaultTargets :: [Target]
-    , gateCovers :: FilePath -> Bool
-    -- ^ Selects the discovered files that the gate checks.
+    , gateCovers :: Target -> FilePath -> Bool
+    -- ^ Selects the files discovered in a target that the gate checks.
     , gateInvocations :: Environment -> NonEmpty FilePath -> NonEmpty Invocation
     -- ^ Builds the command lines that check the covered files.
     }
 
 -- | Decides what to run for the discovered targets, or why to refuse before running anything.
 plan :: Environment -> Gate -> [Discovery] -> Either Rejection (NonEmpty Invocation)
-plan _ _ _ = Left EmptyCoverage
+plan environment gate discoveries = do
+    present <- traverse existing discoveries
+    case nonEmpty [file | (target, files) <- present, file <- files, gateCovers gate target file] of
+        Nothing -> Left EmptyCoverage
+        Just covered -> Right (gateInvocations gate environment covered)
+  where
+    existing :: Discovery -> Either Rejection (Target, [FilePath])
+    existing (Absent target) = Left (MissingTarget target)
+    existing (Present target files) = Right (target, files)
 
 -- | Interprets a finished invocation.
 judge :: Outcome -> Verdict
