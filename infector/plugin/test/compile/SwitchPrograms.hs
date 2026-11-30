@@ -86,6 +86,7 @@ forms =
             , "case alternative: 4"
             , "let body: 7"
             , "lambda body: 6"
+            , "lambda case: 6"
             ]
         }
 
@@ -179,20 +180,21 @@ formSites =
     zipWith
         (\index site -> site index)
         [0 ..]
-        [ formSite "the right-hand side of a top-level function" PlusToMinus 19 21 ("functionSum" :| []) "top-level function: 1"
-        , formSite "the right-hand side of a top-level variable" PlusToMinus 22 18 ("variableSum" :| []) "top-level variable: 38"
-        , formSite "a guard" PlusToMinus 26 9 ("guardSize" :| []) "guard: small"
-        , formSite "a function bound in where" PlusToMinus 32 16 ("whereStep" :| ["step"]) "where binding: 6"
-        , formSite "a function bound in let" MinusToPlus 35 33 ("letStep" :| ["decrement"]) "let binding: 8"
-        , formSite "a function bound in let inside a function bound in where" PlusToMinus 40 31 ("nestedStep" :| ["outer", "inner"]) "nested bindings: 6"
-        , formSite "an argument of a function application" MinusToPlus 43 20 ("applied" :| []) "function application: 13"
-        , formSite "an operand of an infix application" PlusToMinus 46 20 ("infixOperand" :| []) "infix operand: False"
-        , formSite "parentheses" PlusToMinus 49 22 ("parenthesised" :| []) "parentheses: 6"
-        , formSite "a branch of an if expression" MinusToPlus 52 33 ("conditional" :| []) "if: 6"
-        , formSite "a case scrutinee" PlusToMinus 55 24 ("scrutinised" :| []) "case scrutinee: other"
-        , formSite "a case alternative" MinusToPlus 62 12 ("alternative" :| []) "case alternative: 6"
-        , formSite "a let body" PlusToMinus 65 42 ("letBody" :| []) "let body: 5"
-        , formSite "a lambda body" MinusToPlus 68 22 ("lambdaBody" :| []) "lambda body: 8"
+        [ formSite "the right-hand side of a top-level function" PlusToMinus 22 21 ("functionSum" :| []) "top-level function: 1"
+        , formSite "the right-hand side of a top-level variable" PlusToMinus 25 18 ("variableSum" :| []) "top-level variable: 38"
+        , formSite "a guard" PlusToMinus 29 9 ("guardSize" :| []) "guard: small"
+        , formSite "a function bound in where" PlusToMinus 35 16 ("whereStep" :| ["step"]) "where binding: 6"
+        , formSite "a function bound in let" MinusToPlus 38 33 ("letStep" :| ["decrement"]) "let binding: 8"
+        , formSite "a function bound in let inside a function bound in where" PlusToMinus 43 31 ("nestedStep" :| ["outer", "inner"]) "nested bindings: 6"
+        , formSite "an argument of a function application" MinusToPlus 46 20 ("applied" :| []) "function application: 13"
+        , formSite "an operand of an infix application" PlusToMinus 49 20 ("infixOperand" :| []) "infix operand: False"
+        , formSite "parentheses" PlusToMinus 52 22 ("parenthesised" :| []) "parentheses: 6"
+        , formSite "a branch of an if expression" MinusToPlus 55 33 ("conditional" :| []) "if: 6"
+        , formSite "a case scrutinee" PlusToMinus 58 24 ("scrutinised" :| []) "case scrutinee: other"
+        , formSite "a case alternative" MinusToPlus 65 12 ("alternative" :| []) "case alternative: 6"
+        , formSite "a let body" PlusToMinus 68 42 ("letBody" :| []) "let body: 5"
+        , formSite "a lambda body" MinusToPlus 71 22 ("lambdaBody" :| []) "lambda body: 8"
+        , formSite "an alternative of a lambda with case" PlusToMinus 76 12 ("lambdaCase" :| []) "lambda case: 4"
         ]
   where
     formSite :: String -> Variant -> Int -> Int -> NonEmpty Text -> String -> Int -> Site

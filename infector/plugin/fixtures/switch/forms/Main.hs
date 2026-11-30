@@ -8,6 +8,7 @@ import Forms (
     guardSize,
     infixOperand,
     lambdaBody,
+    lambdaCase,
     letBody,
     letStep,
     nestedStep,
@@ -35,4 +36,5 @@ main =
         , "case alternative: " <> show (alternative 5)
         , "let body: " <> show (letBody 3)
         , "lambda body: " <> show (lambdaBody 7)
+        , "lambda case: " <> show (lambdaCase 5)
         ]

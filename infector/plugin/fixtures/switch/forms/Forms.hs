@@ -1,3 +1,5 @@
+{-# LANGUAGE LambdaCase #-}
+
 module Forms (
     functionSum,
     variableSum,
@@ -13,6 +15,7 @@ module Forms (
     alternative,
     letBody,
     lambdaBody,
+    lambdaCase,
 ) where
 
 functionSum :: Int -> Int -> Int
@@ -66,3 +69,8 @@ letBody a = let double = a * 2 in double + 1
 
 lambdaBody :: Int -> Int
 lambdaBody = \a -> a - 1
+
+lambdaCase :: Int -> Int
+lambdaCase = \case
+    0 -> 0
+    n -> n + 1
