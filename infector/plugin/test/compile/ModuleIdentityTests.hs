@@ -22,7 +22,7 @@ moduleIdentityTests harness =
             result <- compile harness (withPlugin workspace O0 [sessionPath session] [target])
             assertCompiled result
             assertSource result "Plumbing.Nested" target
-            assertOnlyManifest workspace result "Plumbing.Nested" =<< expectedManifest workspace session "Plumbing.Nested" "src/Plumbing/Nested.hs"
+            assertOnlyManifest workspace result "Plumbing.Nested" =<< expectedManifest workspace session "Plumbing.Nested" "src/Plumbing/Nested.hs" "src/Plumbing/Nested.hs"
         , recognises harness "a target path relative to the working directory" (\_ -> pure (plumbing "Mutable.hs"))
         , recognises harness "an absolute target path" (\_ -> makeAbsolute (plumbing "Mutable.hs"))
         , recognises harness "a symbolic link to its directory" $ \workspace -> do
@@ -43,7 +43,7 @@ recognises harness description spell =
         result <- compile harness (withPlugin workspace O0 [sessionPath session] [target, plumbing "Consumer.hs"])
         assertCompiled result
         assertSource result "Mutable" target
-        assertOnlyManifest workspace result "Mutable" =<< expectedManifest workspace session "Mutable" "Mutable.hs"
+        assertOnlyManifest workspace result "Mutable" =<< expectedManifest workspace session "Mutable" "Mutable.hs" "Mutable.hs"
 
 -- | Expects that GHC holds this target path as the source path of the module with this name, so the plugin sees that spelling.
 assertSource :: CompileResult -> String -> FilePath -> Assertion

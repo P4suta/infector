@@ -41,7 +41,7 @@ mutableModuleTest harness optimisation =
         consumerInterface <- interfaceOf result "Consumer"
         hasConsumerInterface <- doesFileExist consumerInterface
         assertBool ("the session wrote no interface file at " <> consumerInterface) hasConsumerInterface
-        assertOnlyManifest workspace result "Mutable" =<< expectedManifest workspace session "Mutable" "Mutable.hs"
+        assertOnlyManifest workspace result "Mutable" =<< expectedManifest workspace session "Mutable" "Mutable.hs" "Mutable.hs"
 
 {- | The output directory of a session with the plugin holds what the same session without the plugin writes, plus the manifest and nothing else.
 A temporary file that the manifest's write left behind would be one more file.

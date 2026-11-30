@@ -7,6 +7,7 @@ module PluginSessions (
     plumbing,
     SessionFile (..),
     writeSession,
+    writeSessionWithRoot,
     sessionFileBytes,
     withPlugin,
     expectedManifest,
@@ -48,7 +49,7 @@ import System.Directory (canonicalizePath, doesDirectoryExist, listDirectory)
 import System.FilePath ((</>))
 import Test.Tasty.HUnit (Assertion, assertFailure, (@?=))
 
--- | A path below the plumbing fixtures, relative to the plugin package directory, which is the session root of these tests.
+-- | A path below the plumbing fixtures, relative to the plugin package directory, whose top directory is the session root unless a test chooses another.
 plumbing :: FilePath -> FilePath
 plumbing path = "fixtures" </> "plumbing" </> path
 
@@ -59,22 +60,29 @@ data SessionFile = SessionFile
     , sessionBytes :: ByteString
     }
 
-{- | Writes the session whose root is the plumbing fixture directory and whose mutable files are these plumbing fixtures.
+-- | Writes the session whose root is the plumbing fixture directory and whose mutable files are these plumbing fixtures.
+writeSession :: Workspace -> [FilePath] -> IO SessionFile
+writeSession workspace = writeSessionWithRoot workspace "."
+
+{- | Writes the session whose root is this directory below the plumbing fixtures and whose mutable files are these plumbing fixtures.
 Every path in it comes from 'canonicalizePath', and the file lies in the workspace root under its content-addressed name.
 -}
-writeSession :: Workspace -> [FilePath] -> IO SessionFile
-writeSession workspace mutable = do
-    bytes <- sessionFileBytes mutable
+writeSessionWithRoot :: Workspace -> FilePath -> [FilePath] -> IO SessionFile
+writeSessionWithRoot workspace root mutable = do
+    bytes <- sessionFileBytesWithRoot root mutable
     let path = workspaceRoot workspace </> sessionFileName (sessionDigest bytes)
     ByteString.writeFile path bytes
     pure SessionFile{sessionPath = path, sessionBytes = bytes}
 
 -- | The bytes of the session file whose root is the plumbing fixture directory and whose mutable files are these plumbing fixtures.
 sessionFileBytes :: [FilePath] -> IO ByteString
-sessionFileBytes mutable = do
-    root <- canonical (plumbing ".")
+sessionFileBytes = sessionFileBytesWithRoot "."
+
+sessionFileBytesWithRoot :: FilePath -> [FilePath] -> IO ByteString
+sessionFileBytesWithRoot root mutable = do
+    canonicalRoot <- canonical (plumbing root)
     files <- traverse (canonical . plumbing) mutable
-    either (\refusal -> assertFailure ("the session of a test has no session file: " <> show refusal)) pure (encodeSession (Session root (Set.fromList files)))
+    either (\refusal -> assertFailure ("the session of a test has no session file: " <> show refusal)) pure (encodeSession (Session canonicalRoot (Set.fromList files)))
 
 canonical :: FilePath -> IO AbsolutePath
 canonical path = do
@@ -93,12 +101,12 @@ withPlugin workspace optimisation options targets =
         , requestTargets = targets
         }
 
-{- | The manifest of an instrumented module without candidates, for the module with this name whose source path relative to the session root is given.
+{- | The manifest of an instrumented module without candidates, for the module with this name, this plumbing fixture as its source file, and this source path relative to the session root.
 It carries the plugin's identity, the digest of the session file's bytes, the workspace's unit id, and the digest of the source file's bytes.
 -}
-expectedManifest :: Workspace -> SessionFile -> Text -> Text -> IO ByteString
-expectedManifest workspace session moduleName relativePath = do
-    source <- ByteString.readFile (plumbing (Text.unpack relativePath))
+expectedManifest :: Workspace -> SessionFile -> Text -> FilePath -> Text -> IO ByteString
+expectedManifest workspace session moduleName fixture relativePath = do
+    source <- ByteString.readFile (plumbing fixture)
     path <- either (\rejection -> assertFailure ("the test expects a rejected source path: " <> show rejection)) pure (parseSourcePath relativePath)
     pure . encodeManifest $
         Manifest
