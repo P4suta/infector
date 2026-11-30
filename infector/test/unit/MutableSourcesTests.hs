@@ -175,6 +175,7 @@ decisionTests =
         , decides "a library's module as not found when only the test suite and the benchmark hold it" sharedSources ["test/Foo.hs", "bench/Foo.hs"] [] [LeftOutModule PublicLibrary "Foo" NotFound]
         , decides "a library's module and never the test suite's or the benchmark's module of the same name" sharedSources ["src/Foo.hs", "test/Foo.hs", "bench/Foo.hs"] ["src/Foo.hs"] []
         , decides "a module in a source directory written with a final slash" [library ["src/"] ["Layout"]] ["src/Layout.hs"] ["src/Layout.hs"] []
+        , decides "a module below a source directory under the directory's own spelling" [library ["./src"] ["A"]] ["./src/A.hs", "src/A.hs"] ["./src/A.hs"] []
         , decides
             "one path for a module that two components list below the same spelling of a directory"
             [library ["src"] ["Shared"], ComponentSources (Executable "tool") ["src"] Set.empty (modules ["Shared"]) Set.empty Set.empty]
