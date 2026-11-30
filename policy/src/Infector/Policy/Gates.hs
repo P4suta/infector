@@ -130,14 +130,33 @@ workflowSyntax =
             ]
         }
 
--- | zizmor in offline mode over GitHub Actions workflow files.
+{- | zizmor in offline mode over GitHub Actions workflow files.
+It receives files because it searches a directory argument for a nested @.github/workflows@ directory.
+Strict collection makes a file that zizmor cannot load fail the run instead of dropping out with a warning.
+-}
 workflowSecurity :: Gate
 workflowSecurity =
     Gate
         { gateName = GateName "workflow-security"
         , gateDefaultTargets = workflowDirectories
-        , gateCovers = \_ _ -> False
-        , gateInvocations = \_ _ -> []
+        , gateCovers = const isWorkflowFile
+        , gateInvocations = \environment workflows ->
+            [ Invocation
+                (Executable "zizmor")
+                ( [ "--offline"
+                  , "--config=" <> repositoryRoot environment </> "policy" </> "workflow-security.yaml"
+                  , "--strict-collection"
+                  , "--no-progress"
+                  , "--color=never"
+                  , "--render-links=never"
+                  , "--show-audit-urls=always"
+                  , "--"
+                  ]
+                    <> toList workflows
+                )
+                (repositoryRoot environment)
+                ToolNamesFiles
+            ]
         }
 
 workflowDirectories :: [Target]

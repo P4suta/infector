@@ -1,0 +1,3 @@
+# zizmor's default audits apply unchanged.
+# The workflow-security gate passes this file explicitly, so neither ZIZMOR_CONFIG nor a configuration file that zizmor would discover can change the result.
+rules: {}
