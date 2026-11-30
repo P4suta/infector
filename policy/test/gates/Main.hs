@@ -6,6 +6,7 @@ import CommandTests (commandTests)
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
+import Data.Maybe (isJust)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.IO qualified as Text
@@ -22,7 +23,7 @@ import Harness (
 import Infector.Policy.Gate (
     Environment (toolSearchPath),
     Executable (Executable),
-    Gate (gateName),
+    Gate (gateName, gateRepairInvocations),
     GateName (gateNameText),
     Outcome (Completed, Unavailable),
     Output (Output),
@@ -31,7 +32,7 @@ import Infector.Policy.Gate (
     Verdict (Accepted, Rejected),
     judge,
  )
-import Infector.Policy.Gates (corePurity, formatCabal, formatHaskell, lint, warnings, workflowSecurity, workflowSyntax)
+import Infector.Policy.Gates (corePurity, formatCabal, formatHaskell, gates, lint, warnings, workflowSecurity, workflowSyntax)
 import Infector.Policy.Run (runGate)
 import ReportTests (reportTests)
 import StagedPlanTests (stagedPlanTests)
@@ -57,7 +58,17 @@ main =
             , commandTests
             , stagedPlanTests
             , reportTests
+            , repairTests
             ]
+
+repairTests :: TestTree
+repairTests =
+    testGroup
+        "gateRepairInvocations"
+        [ testCase "defines a repair for exactly the two format gates" $
+            [gateNameText (gateName gate) | gate <- gates, isJust (gateRepairInvocations gate)]
+                @?= ["format-haskell", "format-cabal"]
+        ]
 
 judgeTests :: TestTree
 judgeTests =
