@@ -87,6 +87,9 @@ outcomeTests =
             manifest <- emptyModule
             encodeManifest manifest{manifestOutcome = InternalError "exception: \"boom\"\n"}
                 @?= internalErrorJson "exception: \\\"boom\\\"\\n"
+        , testCase "keeps the detail key of an internal error whose rendered exception is empty" $ do
+            manifest <- emptyModule
+            encodeManifest manifest{manifestOutcome = InternalError ""} @?= internalErrorJson ""
         ]
 
 orderingTests :: TestTree
