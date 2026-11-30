@@ -25,10 +25,13 @@ module Infector.Protocol.Session (
 ) where
 
 import Data.ByteString (ByteString)
+import Data.Foldable (find)
 import Data.Kind (Type)
 import Data.Set (Set)
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Text.Encoding (encodeUtf8)
 import Infector.Protocol.Digest (Digest, digestOf)
 
 -- | A path that starts with @/@, where the command-line tool and the plugin put canonical real paths.
@@ -64,7 +67,18 @@ newtype SessionRefusal
 
 -- | The exact bytes of the session file, or the refusal that names the first unrepresentable path, checking the root first and then the files in ascending order.
 encodeSession :: Session -> Either SessionRefusal ByteString
-encodeSession _ = Right ""
+encodeSession session = case find unrepresentable paths of
+    Just path -> Left (UnrepresentablePath path)
+    Nothing -> Right (encodeUtf8 (Text.unlines (sessionHeader : map renderAbsolutePath paths)))
+  where
+    paths :: [AbsolutePath]
+    paths = sessionRoot session : Set.toAscList (sessionMutableFiles session)
+
+    unrepresentable :: AbsolutePath -> Bool
+    unrepresentable (AbsolutePath path) = Text.any (`elem` ['\n', '\r']) path
+
+sessionHeader :: Text
+sessionHeader = "infector-session 1"
 
 -- | Why bytes are not a session file, with line numbers that count from 1.
 type SessionDecodeFailure :: Type
