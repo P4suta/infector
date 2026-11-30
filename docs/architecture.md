@@ -1036,20 +1036,26 @@ Another links an executable with the plugin and runs it with exactly the environ
 Its plugin tests cover the manifest of a mutable module at `-O0` and `-O1`, module identity by real path, the atomic write of a manifest, and the fatal failures.
 They also cover the recompilation fingerprint and the plugin identity.
 Later work adds the product's other unit tests, property tests, and contract tests to the same command.
+Further end-to-end tests are to copy other unmodified fixture Cabal projects to temporary directories and run the real pipeline with the real `cabal` and GHC.
 
 The switch tests of the compile suite fail until the plugin switches the arithmetic operator.
 Their fixture programs live under `infector/plugin/fixtures/switch`, and each prints one line per site, so a test compares whole outputs.
 Baseline tests build each program without the plugin and check its printed lines and the text at each span that a test names, so they pass already.
 The traversal tests expect one mutant per traversal form in exact manifest bytes, with its declaration path, and an activation that changes that form's line alone.
+An alternative of a `\case` counts among those forms.
 The activation tests run every site at `-O0` and `-O1`.
 The sites include a function that another module inlines at `-O1`, a function with a `Num` constraint used at `Int` and at `Double`, both variants, and two sites in one function.
 An unknown id and an empty `INFECTOR_ACTIVE` change nothing.
 Without variables, the instrumented executable prints what the executable built without the plugin prints at both levels.
 The rejection tests expect the exact entries of `span-text-mismatch`, `section-minus-ambiguity`, and `other-file` beside an accepted site of the same module, and a rejected site never switches.
+Two of those entries come from `LINE` pragmas that name the module's own file by another spelling, one beyond the file's end and one on other text.
 Unary negation, a module's own operator named `+`, and a module outside the mutable set yield no candidate.
+A plus sign in an instance method, a pattern binding, a list element, or a statement of a `do` block appears nowhere in the manifest and never switches.
 A helper plugin removes or changes a copy of a fixture's source file after GHC hashed it, and the module then compiles unchanged with an `internal-error` manifest.
+A copy with a comment that isn't UTF-8 gives the same result without the helper.
+The behaviour tests of the rejections, the non-candidates, the uncovered forms, and the absorbed failures run at `-O0` and `-O1`.
 Every test that expects nothing to change also expects a change in the same session, so a plugin that switches nothing fails it.
-Further end-to-end tests are to copy other unmodified fixture Cabal projects to temporary directories and run the real pipeline with the real `cabal` and GHC.
+The tests pin none of the three limits that the scope section names.
 
 The compile suite runs GHC in-process through the `ghc` library and registers `Infector.Plugin.plugin` as a static plugin.
 Besides `ghc-api`, the compile suite is thus the one component that lists the `ghc` library as a direct dependency.
