@@ -46,7 +46,8 @@ runGate environment gate targets = do
     discoveries <- traverse (discover environment) targets
     case plan environment gate discoveries of
         Left rejection -> pure (Rejected rejection)
-        Right invocations -> conclude . toList <$> traverse (execute environment) invocations
+        Right invocations ->
+            conclude . toList <$> traverse (\invocation -> (invocation,) <$> execute environment invocation) invocations
 
 -- | Lists the files of a target, resolved against the repository root unless absolute.
 discover :: Environment -> Target -> IO Discovery

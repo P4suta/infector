@@ -9,6 +9,7 @@ module Infector.Policy.Gate (
     Environment (..),
     Executable (..),
     Invocation (..),
+    Attribution (..),
     Discovery (..),
     Output (..),
     Outcome (..),
@@ -54,13 +55,23 @@ data Environment = Environment
     }
     deriving stock (Eq, Show)
 
--- | A command line and the directory it runs in.
+-- | A command line, the directory it runs in, and how its findings name the offending file.
 type Invocation :: Type
 data Invocation = Invocation
     { invocationExecutable :: Executable
     , invocationArguments :: [String]
     , invocationDirectory :: FilePath
+    , invocationAttribution :: Attribution
     }
+    deriving stock (Eq, Show)
+
+-- | How the findings of a failing invocation name the offending file.
+type Attribution :: Type
+data Attribution
+    = -- | The tool's report names every offending file.
+      ToolNamesFiles
+    | -- | The invocation checks this one file, and the tool's report leaves its path out.
+      CheckedFile FilePath
     deriving stock (Eq, Show)
 
 -- | What the adapter found at one target.
@@ -150,8 +161,17 @@ judge (Completed ExitSuccess _) = Accepted
 judge (Completed (ExitFailure _) (Output output errors)) = Rejected (Findings (Diagnostic (appendLines output errors)))
 
 -- | Interprets every finished invocation of a gate and keeps the findings of each.
-conclude :: [Outcome] -> Verdict
-conclude = foldr (combine . judge) Accepted
+conclude :: [(Invocation, Outcome)] -> Verdict
+conclude = foldr (combine . assess) Accepted
+  where
+    assess :: (Invocation, Outcome) -> Verdict
+    assess (invocation, outcome) = attribute (invocationAttribution invocation) (judge outcome)
+
+-- | Names the checked file in findings whose report leaves it out.
+attribute :: Attribution -> Verdict -> Verdict
+attribute (CheckedFile path) (Rejected (Findings diagnostic)) =
+    Rejected (Findings (Diagnostic (Text.pack path <> ": " <> diagnosticText diagnostic)))
+attribute _ verdict = verdict
 
 {- | Combines two verdicts in order.
 A refusal other than findings means the gate could not check everything, so it outweighs findings.

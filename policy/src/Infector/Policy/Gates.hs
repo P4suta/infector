@@ -14,6 +14,7 @@ import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Text (Text)
 import Infector.Policy.Gate (
+    Attribution (CheckedFile, ToolNamesFiles),
     Environment (repositoryRoot),
     Executable (Executable),
     Gate (Gate, gateCovers, gateDefaultTargets, gateInvocations, gateName),
@@ -39,12 +40,28 @@ formatHaskell =
                 (Executable "fourmolu")
                 (["--mode", "check", "--config", repositoryRoot environment </> "fourmolu.yaml", "--"] <> toList sources)
                 (repositoryRoot environment)
+                ToolNamesFiles
                 :| []
         }
 
--- | cabal-gild in check mode over package descriptions.
+-- | cabal-gild in check mode over package descriptions, one file per run because its report names no file.
 formatCabal :: Gate
-formatCabal = stub "format-cabal" "cabal-gild" [Target "policy/infector-policy.cabal"]
+formatCabal =
+    Gate
+        { gateName = GateName "format-cabal"
+        , gateDefaultTargets = [Target "policy/infector-policy.cabal"]
+        , gateCovers = const (\path -> takeExtension path == ".cabal")
+        , gateInvocations = \environment descriptions ->
+            fmap
+                ( \description ->
+                    Invocation
+                        (Executable "cabal-gild")
+                        ["--mode=check", "--", description]
+                        (repositoryRoot environment)
+                        (CheckedFile description)
+                )
+                descriptions
+        }
 
 -- | HLint with the project configuration over Haskell sources.
 lint :: Gate
@@ -71,5 +88,5 @@ stub name executable targets =
         , gateDefaultTargets = targets
         , gateCovers = const (const False)
         , gateInvocations = \environment _ ->
-            Invocation (Executable executable) [] (repositoryRoot environment) :| []
+            Invocation (Executable executable) [] (repositoryRoot environment) ToolNamesFiles :| []
         }
