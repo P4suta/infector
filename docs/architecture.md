@@ -763,7 +763,8 @@ infector decodes its environment, its arguments, and its paths as UTF-8 whatever
 A byte that isn't UTF-8 decodes as a lone surrogate, so a changed value or an argument with such a byte fails.
 The inherited list is one environment string, so the operating system's limit for one string bounds its length, and a failure to start cabal is an infrastructure error.
 The pure half of the protocol lives with its tests in `Infector.Core.CaptureProtocol`, `Infector.Core.EnvironmentChange`, `Infector.Core.CaptureFile`, and `Infector.Core.CaptureWrapper`.
-The mode in `captureDirectoryOf`, the rule for a name with a control character, and the code `unexpected-failure` are stubs, and the adapter doesn't end an unnamed failure that way yet.
+The mode in `captureDirectoryOf`, the rule for a name with a control character, and the code `unexpected-failure` are stubs.
+The executable doesn't call `captureDirectoryOf` yet, and the adapter doesn't end an unnamed failure that way yet.
 
 The campaign key covers only the captured changes.
 infector reads a captured `HPCTIXFILE` only as the sign that the build has coverage turned on.
@@ -1299,7 +1300,7 @@ The suite sets its file-system and foreign encodings to UTF-8 with round trips.
 The process library encodes the environment with the first and the arguments with the second.
 Its tests pin the wrapper mode for a nonempty `INFECTOR_CAPTURE_DIR` before any argument counts as an option, and the command-line tool for an empty one.
 They pin the success with its exact capture, empty output streams, one file, an empty working directory, and a suite that never runs.
-Each failure code that the environment and the arguments reach has its whole shape checked.
+Each failure code that the environment and the arguments reach, apart from `unwritable-capture-directory`, has its whole shape checked.
 That shape is status 5, the marker alone with its line, the line on standard error, and nothing on standard output.
 A group searches for a secret value and an inherited segment of the snapshot.
 It reads the names and the contents of every file under the test's temporary root, and both output streams.
@@ -1308,7 +1309,7 @@ Further tests pin UTF-8 without a locale and the working directory's physical sp
 A capture directory that doesn't exist and one without write permission both give `unwritable-capture-directory`.
 Two tests pin a `+RTS -N -RTS` section among the suite's arguments and a `GHCRTS` that cabal added as the suite's own.
 A fresh build without `-rtsopts=ignoreAll` failed both with status 1.
-An incremental build kept the old link, since GHC doesn't relink for a changed link flag alone.
+In an incremental build on macOS without the flag, the executable kept its old behavior.
 A stand-in shell removes its directory before it replaces itself with the wrapper, which must then end with `unexpected-failure` and status 5.
 A variable whose name holds a line feed must give the code alone.
 On macOS, the executable that GHC built got `__CF_USER_TEXT_ENCODING` with a value of its own, also over a synthetic value.
