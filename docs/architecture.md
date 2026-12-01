@@ -92,6 +92,7 @@ In the first campaign, `runCampaign` of `Infector.Core.RunCampaign` holds the wh
 `Infector.Core.CampaignProgram` defines that program: it finishes with its result, or it performs one request of the closed type `Step` and continues with the answer.
 The result of `runCampaign` is a `RunOutcome`: a usage error, a campaign failure, or a completed campaign.
 The program builds no line and picks no status, and `outcomeExit` alone turns that ending into the lines for standard error and the exit status.
+Each check that can fail is a named pure function of the core that gives its result or a campaign failure, and the program only threads those results.
 The interpreter in the adapter answers each request and decides nothing, since every choice and the order of every step live in the program.
 A request either answers what it couldn't do, such as a file that the interpreter can't read, and the program decides on that answer.
 Or its failure ends the run with the status 5 and the fixed line that `abortLine` gives for the request.
@@ -701,8 +702,9 @@ It then makes the workspace's directories, lists the runs directory, and removes
 It makes the run's directory with a request that answers whether the directory is new.
 A listed directory must exist, so a trace directory or the capture directory that vanished ends the run and never reads as empty.
 A run directory that already exists fails the campaign, which makes everything below the run's directory new by construction.
-It makes the workspace's other directories and writes the `.gitignore` and the session file, and a failed write names the path.
-It then runs cabal once with the capture's environment and reads the capture directory's entries, the markers' lines, and the build's outcome.
+It writes the `.gitignore` and the session file, and a failed write names the path.
+It makes the capture directory just before it runs cabal once with the capture's environment.
+It then reads the capture directory's entries, the markers' lines, and the build's outcome.
 A marker's line comes from its bytes as UTF-8 with the replacement character for a bad byte, the first line only, and then inert text.
 It reads the plan, the captures, and the suites' setups.
 The walk below the build directory for the manifests doesn't follow symbolic links.
@@ -1533,7 +1535,7 @@ They pin an unknown option followed by a separate value, a bare `--`, and both f
 They also pin a failed baseline over an earlier suite's unknown traced name and paths that aren't valid Unicode kept as given.
 The sixth takes a noncharacter as the wrapper's unassigned example.
 
-Further tests in `infector-test` pin the campaign program, and the decisions behind them are stubs so far.
+Further tests in `infector-test` pin the campaign program and the decisions behind it.
 The mutant phase takes a map, and its tests run the mutants in ascending order of their ids.
 Those tests pass, and a phase that walks the map in descending order fails them.
 Examples pin six more campaign failures, the ending of a raw exit code, and a marker's line from its bytes.
@@ -1553,8 +1555,9 @@ The closed program adds tests for a signal that ended cabal and for the values t
 Others cover paths and random bytes that the protocol can't use, and reads decided before any write.
 Further tests of the world refuse a reused or disagreeing trace directory, a run unlike its capture, and a list of a missing directory.
 The properties now search every persisted channel for inherited values, take containment's exception from generated report targets, and see earlier runs.
-Until the implementation lands, 51 of the suite's 556 tests fail, and each is a test that this paragraph names.
-Three tests of the world itself pass, and so do two pins.
+With the program in place, all 556 tests of the suite pass.
+Before it landed, 51 of them failed, and each was a test that this paragraph names.
+Three tests of the world itself passed already, and so did two pins.
 The pins hold a repeated unit id that isn't valid Unicode and a failed run that leaves only a foreign name.
 
 The switch tests of the compile suite check how the plugin switches the arithmetic operator.
