@@ -716,6 +716,9 @@ Under an inherited variable's name, the capture never holds that variable's inhe
 Two limits stay: a segment that cabal copied from another variable counts as added text, and so does inherited text inside a longer new segment.
 The wrapper writes the run id, the executable, the arguments, the working directory, and its observation to one file in `INFECTOR_CAPTURE_DIR`, and it exits with status 0 without running the suite.
 The file [`infector/fixtures/capture-files/example.json`](../infector/fixtures/capture-files/example.json) shows the format `infector-capture`.
+The same executable writes the file moments before the parent reads it, so the parent reads exactly the writer's image of the file's value.
+The reader decodes the file, validates it, encodes the value again, and compares the bytes, and another layout fails at the offset of its first differing byte.
+It also refuses a composition of added items alone, and the resolution refuses a removed name that the same observation sets or composes, since no wrapper writes either.
 The run id is a digest of the salt in a role of its own, so the parent refuses a capture of another campaign as stale.
 
 The protocol fails closed.
@@ -1222,13 +1225,14 @@ They pin the salt's bytes and its strict parser and the run id's own role.
 They pin fingerprints that depend on the salt, the role, and every character, also a lone surrogate.
 They pin the plain splitting into segments, the snapshot without names of infector, the inherited list with its strict parser, and the three variables of cabal's environment.
 Examples pin the observation around repeated and empty segments, removal by fingerprint, the refusal of a lone surrogate bound for the disk, and both limits of the per-name rule.
-Others pin the resolution and each of its refusals.
+Others pin the resolution and each of its refusals, a contradictory removal included.
 Properties run the whole path over generated snapshots and generated changes of cabal and check fidelity, the shape of the observation, and removal.
 A further property draws inherited segments from an alphabet that no other text of the capture file uses and finds none of them in the file's bytes.
 The capture file has a golden file, `infector/fixtures/capture-files/example.json`, written by hand with literal digests.
-A round trip, the report's encoding of an item, the order of its collections, and each refusal of its reader complete those tests.
+A round trip, the report's encoding of an item, and the order of its collections complete those tests.
+Each refusal of its reader edits the golden file once, and other layouts of the same value fail at their first differing byte.
 Throwaway correct versions of the three modules passed every one of them, so each property meets its `cover` too.
-Until the protocol, the observation, the resolution, and the file follow these rules, 93 tests of `infector-test` fail.
+Until the protocol, the observation, the resolution, and the file follow these rules, 101 tests of `infector-test` fail.
 
 The switch tests of the compile suite check how the plugin switches the arithmetic operator.
 Their fixture programs live under `infector/plugin/fixtures/switch`, and each prints one line per site, so a test compares whole outputs.
