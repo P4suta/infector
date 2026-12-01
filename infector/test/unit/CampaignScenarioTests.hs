@@ -89,6 +89,7 @@ import LayoutProject (
     root,
     runDirectoryOf,
     sessionFile,
+    suiteArguments,
     suiteExecutable,
     suiteId,
     twoSuiteWorld,
@@ -107,6 +108,7 @@ campaignScenarioTests =
             , testCase "refuses a read of a path that no scenario put there" unknownRead
             , testCase "refuses a list of a directory that doesn't exist or is a regular file" missingListing
             , testCase "refuses a suite run whose trace directory differs from its INFECTOR_TRACE" mismatchedTrace
+            , testCase "refuses a suite run with other arguments or another working directory than its capture" mismatchedRun
             ]
         , testGroup
             "completed campaigns"
@@ -208,7 +210,7 @@ reusedTraceDirectory = do
     values <- either assertFailure pure fixture
     (killed, _, _, notActivated) <- mutantIds values
     let trace = runDirectoryOf values </> "trace"
-        runOf mutant = SuiteRun suiteExecutable [] root (Map.fromList [("INFECTOR_TRACE", trace), ("INFECTOR_ACTIVE", digits mutant)]) trace
+        runOf mutant = SuiteRun suiteExecutable suiteArguments root (Map.fromList [("INFECTOR_TRACE", trace), ("INFECTOR_ACTIVE", digits mutant)]) trace
         -- Two runs in one trace directory, the first of this mutant.
         twice :: MutantId -> Program ()
         twice mutant = do
@@ -228,11 +230,22 @@ unknownRead = do
     values <- either assertFailure pure fixture
     assertRefused "which no scenario put there" (interpret (layoutWorld values) (void $ request (ReadFileBytes (root </> "missing.hs") id)))
 
+mismatchedRun :: Assertion
+mismatchedRun = do
+    values <- either assertFailure pure fixture
+    let trace = runDirectoryOf values </> "trace"
+        runWith arguments' directory = SuiteRun suiteExecutable arguments' directory (Map.fromList [("INFECTOR_TRACE", trace)]) trace
+        programOf :: SuiteRun -> Program ()
+        programOf suiteRun = do
+            request (MakeDirectories [trace] ())
+            void $ request (RunSuite suiteRun (trace <> ".stdout") (trace <> ".stderr") id)
+    mapM_ (assertRefused "other arguments or another working directory" . interpret (layoutWorld values) . programOf) [runWith (suiteArguments <> ["--extra"]) root, runWith suiteArguments "/work"]
+
 mismatchedTrace :: Assertion
 mismatchedTrace = do
     values <- either assertFailure pure fixture
     let trace = runDirectoryOf values </> "trace"
-        suiteRun = SuiteRun suiteExecutable [] root (Map.fromList [("INFECTOR_TRACE", trace)]) (trace <> "-other")
+        suiteRun = SuiteRun suiteExecutable suiteArguments root (Map.fromList [("INFECTOR_TRACE", trace)]) (trace <> "-other")
         program :: Program ()
         program = do
             request (MakeDirectories [trace, trace <> "-other"] ())

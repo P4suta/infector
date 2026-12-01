@@ -11,6 +11,7 @@ module LayoutProject (
     arguments,
     root,
     suiteId,
+    suiteArguments,
     suiteExecutable,
     sessionFile,
     runDirectoryOf,
@@ -82,6 +83,10 @@ root = "/work/layout"
 
 suiteId :: Text
 suiteId = "layout:test:layout-test"
+
+-- | The test options that cabal passes to every suite, which the capture records and every run repeats.
+suiteArguments :: [String]
+suiteArguments = ["--hide-successes"]
 
 suiteExecutable :: FilePath
 suiteExecutable = root </> "dist-infector/build/layout-test/layout-test"
@@ -214,7 +219,7 @@ projectWorld values suites =
                 , cabalAdded = ("HASKELL_DIST_DIR", root </> "dist-infector/build/layout-0")
                 , cabalPrepended = root </> "dist-infector/bin"
                 , cabalRemoved = Just "LANG"
-                , cabalSuites = [(executable, [], root) | (_, executable, _) <- suites]
+                , cabalSuites = [(executable, suiteArguments, root) | (_, executable, _) <- suites]
                 , cabalOutputs =
                     [ ("cache/plan.json", RegularFile (planWith [(name, executable) | (name, executable, _) <- suites]))
                     , ("build/layout-0/Layout.infector.json", RegularFile (encodeManifest (manifestOf values (fixtureLayout values) "Layout" layoutSource (map fst (fixtureRecords values)))))

@@ -217,6 +217,12 @@ answer world step = case step of
             view = RunView (runExecutable run) (runArguments run) (runWorkingDirectory run) (Map.toList environment) (runTraceDirectory run)
         trace <- maybe (Left "a suite run without INFECTOR_TRACE") Right (Map.lookup "INFECTOR_TRACE" environment)
         if runTraceDirectory run == trace then Right () else Left ("the run's trace directory " <> runTraceDirectory run <> " differs from its INFECTOR_TRACE " <> trace)
+        -- The capture recorded each suite's arguments and working directory, so a run must repeat them.
+        case [(options, package) | (executable, options, package) <- cabalSuites (worldCabal world), executable == runExecutable run] of
+            [(options, package)]
+                | (options, package) == (runArguments run, runWorkingDirectory run) -> Right ()
+                | otherwise -> Left ("the run of " <> runExecutable run <> " has other arguments or another working directory than its capture")
+            _ -> Left ("cabal ran no suite with the executable " <> runExecutable run)
         if trace `elem` [viewTrace earlier | RanSuite earlier _ _ <- worldLog world] then Left ("the trace directory " <> trace <> " was one that an earlier suite run used") else Right ()
         requireDirectory world "run a suite with the trace directory" trace
         if null (children world trace) then Right () else Left ("the trace directory " <> trace <> " isn't empty when its suite starts")
