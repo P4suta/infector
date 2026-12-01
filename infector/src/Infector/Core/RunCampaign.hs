@@ -13,6 +13,8 @@ The program ends with a usage error, a campaign failure, or a completed campaign
 @outcomeExit@ alone turns that ending into the lines for standard error and the exit status.
 
 A usage error ends the program at once, without a request.
+The program decides everything that it can decide from reads before its first write, so a run that can't start leaves the project without @dist-infector@.
+That covers the package description and its test suites, a path that isn't Unicode, the session, the environment, and the random bytes.
 Otherwise the program reads the project root, its one package description, its test suites, and its mutable sources, and it makes the session.
 It takes the environment's snapshot, 16 random bytes for the salt, and the path of the running executable.
 It removes the earlier runs, makes the run's new directory and the workspace's directories, and writes the @.gitignore@ and the session file.

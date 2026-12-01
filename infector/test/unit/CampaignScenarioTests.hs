@@ -7,7 +7,7 @@ module CampaignScenarioTests (campaignScenarioTests) where
 
 import CampaignWorld (
     Entry (Directory, RegularFile, SymbolicLink, Unreadable),
-    Event (DrewRandom, RanCabal, RanSuite, RemovedRuns, Wrote),
+    Event (DrewRandom, MadeDirectories, MadeNewDirectory, RanCabal, RanSuite, RemovedRuns, Wrote),
     RunView (viewEnvironment, viewExecutable),
     SuiteAct (SuiteAct),
     World (worldCabal, worldEntries, worldEnvironment, worldLog, worldRandom, worldRoot, worldSuites, worldUnwritable),
@@ -169,6 +169,20 @@ withActs executable acts world = world{worldSuites = Map.insert executable acts 
 
 ranCabal :: World -> Bool
 ranCabal world = not (null [() | RanCabal{} <- worldLog world])
+
+-- | Whether the log holds no request that changes the file system or starts a process, so the project stays without @dist-infector@.
+changedNothing :: World -> Bool
+changedNothing world = null [() | event <- worldLog world, changes event]
+  where
+    changes :: Event -> Bool
+    changes event = case event of
+        MadeDirectories _ -> True
+        MadeNewDirectory _ _ -> True
+        RemovedRuns _ _ -> True
+        Wrote{} -> True
+        RanCabal{} -> True
+        RanSuite{} -> True
+        _ -> False
 
 digits :: MutantId -> String
 digits = Text.unpack . renderMutantId
@@ -337,10 +351,11 @@ projectShape = do
             , (withEntry (root </> "other.cabal") (Just (RegularFile (descriptionWith ["layout-test"]))), AmbiguousPackageDescriptions ["layout.cabal", "other.cabal"])
             , (withEntry (root </> ".cabal") (Just (RegularFile (descriptionWith ["layout-test"]))) . withEntry description Nothing, MissingPackageDescription)
             , (withEntry description (Just (RegularFile (descriptionWith []))), PackageWithoutTestSuite description)
+            , (withEntry description (Just Unreadable), UnreadableFile description)
             , (withEntry description (Just (RegularFile broken)), fromLeft MissingPackageDescription (requireTestSuites description broken))
             ]
     results <- traverse (\(change, _) -> campaign (change (layoutWorld values)) arguments) cases
-    [(outcome, ranCabal world) | (outcome, world) <- results] @?= [(stopped failure, False) | (_, failure) <- cases]
+    [(outcome, changedNothing world) | (outcome, world) <- results] @?= [(stopped failure, True) | (_, failure) <- cases]
 
 cabalFailures :: Assertion
 cabalFailures = do
@@ -504,12 +519,12 @@ protocolFailures = do
     decodeFailure <- either pure (const (assertFailure "expected a plan that doesn't decode")) (decodeBuildPlan "{")
     let world = layoutWorld values
         cases =
-            [ (withOutput "cache/plan.json" (Just (RegularFile "{")) world, UndecodablePlan plan decodeFailure, True)
-            , (withEntry (root </> "src/Other.hs") (Just (SymbolicLink linked)) (withEntry linked (Just (RegularFile otherSource)) world), RefusedSession (UnrepresentablePath unrepresentable), False)
-            , (world{worldEnvironment = [("INFECTOR_ACTIVE", "0000000000000000")]}, EnvironmentWithoutVariables, False)
+            [ (withOutput "cache/plan.json" (Just (RegularFile "{")) world, UndecodablePlan plan decodeFailure, False)
+            , (withEntry (root </> "src/Other.hs") (Just (SymbolicLink linked)) (withEntry linked (Just (RegularFile otherSource)) world), RefusedSession (UnrepresentablePath unrepresentable), True)
+            , (world{worldEnvironment = [("INFECTOR_ACTIVE", "0000000000000000")]}, EnvironmentWithoutVariables, True)
             ]
     results <- traverse (\(changed, _, _) -> campaign changed arguments) cases
-    [(outcome, ranCabal after) | (outcome, after) <- results] @?= [(stopped failure, cabal) | (_, failure, cabal) <- cases]
+    [(outcome, changedNothing after) | (outcome, after) <- results] @?= [(stopped failure, unchanged) | (_, failure, unchanged) <- cases]
 
 {- | A root whose canonical path holds a lone surrogate, and a mutable file whose symbolic link leads to such a path.
 Each fails with the path as given, and nothing converts the path lossily.
@@ -525,7 +540,7 @@ pathsNotUnicode = do
             , (withEntry (root </> "src/Other.hs") (Just (SymbolicLink strangeSource)) (withEntry strangeSource (Just (RegularFile otherSource)) world), PathNotUnicode strangeSource)
             ]
     results <- traverse (\(changed, _) -> campaign changed arguments) cases
-    map fst results @?= [stopped failure | (_, failure) <- cases]
+    [(outcome, changedNothing after) | (outcome, after) <- results] @?= [(stopped failure, True) | (_, failure) <- cases]
 
 -- | The world with its project below another root, which every entry below the old root follows.
 relocated :: FilePath -> World -> World
@@ -542,5 +557,5 @@ randomBytes = do
     values <- either assertFailure pure fixture
     (_, full) <- campaign (layoutWorld values) arguments
     [count | DrewRandom count <- worldLog full] @?= [16]
-    (outcome, _) <- campaign ((layoutWorld values){worldRandom = [ByteString.pack [1 .. 8]]}) arguments
-    outcome @?= stopped (UnusableRandomBytes 8)
+    (outcome, after) <- campaign ((layoutWorld values){worldRandom = [ByteString.pack [1 .. 8]]}) arguments
+    (outcome, changedNothing after) @?= (stopped (UnusableRandomBytes 8), True)
