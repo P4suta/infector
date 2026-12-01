@@ -50,9 +50,10 @@ instance Monad Program where
 
 {- | One request of a program, with what it needs and the continuation that takes its answer.
 
-A request answers what it can't do in one of two ways, which each constructor names.
-Either the answer itself says so, and the program decides what follows.
-Or the interpreter ends the run with the status 5 and the fixed line that 'abortLine' gives for the request.
+A request answers what it can't do in one of two ways.
+The failures that a constructor's documentation names as answers come back in the answer, and the program decides what follows.
+Any other failure of input or output, of any request, ends the run with the status 5 and the fixed line that 'abortLine' gives for the request.
+An exception that's no failure of input or output escapes the interpreter.
 -}
 type Step :: Type -> Type
 
@@ -136,28 +137,29 @@ data Step next
 request :: Step a -> Program a
 request step = Perform (fmap Finish step)
 
-{- | The line that the interpreter prints when it can't answer this request, and then ends the run with the status 5.
-A request whose answer says what it couldn't do gives nothing, since the program decides on that answer.
-Each line starts with @infector: @, names the request's directory or path through @inertText@, and holds no value of the environment.
+{- | The line that the interpreter prints when this request fails in a way that its answer doesn't carry, and then ends the run with the status 5.
+Every request has one, also a request whose answer carries the failures that its documentation names.
+Each line starts with @infector: @, names the request's directory, path, or executable through @inertText@, and holds no value of the environment.
+The stub gives a placeholder for the requests whose answer carries their failures.
 -}
-abortLine :: Step next -> Maybe Text
+abortLine :: Step next -> Text
 abortLine step = case step of
-    CanonicalWorkingDirectory _ -> Just (line "can't resolve the working directory")
-    RegularFilesIn directory _ -> Just (line ("can't list the regular files in " <> inert directory))
-    ReadFileBytes _ _ -> Nothing
-    ExistingRegularFiles directory _ _ -> Just (line ("can't check which source files exist below " <> inert directory))
-    CanonicalPath path _ -> Just (line ("can't resolve the canonical path of " <> inert path))
-    EnvironmentEntries _ -> Just (line "can't read the environment")
-    RandomBytes _ _ -> Just (line "can't get random bytes")
-    ExecutablePath _ -> Just (line "can't find the path of the infector executable")
-    MakeDirectories directories _ -> Just (line ("can't make the directories " <> Text.intercalate ", " (map inert directories)))
-    MakeNewDirectory directory _ -> Just (line ("can't make the directory " <> inert directory))
-    RemoveRuns directory _ _ -> Just (line ("can't remove the earlier runs in " <> inert directory))
-    WriteFileAtomically{} -> Nothing
-    RunCabal{} -> Nothing
-    DirectoryEntries directory _ -> Just (line ("can't list " <> inert directory))
-    RegularFilesBelow directory _ -> Just (line ("can't walk " <> inert directory))
-    RunSuite{} -> Nothing
+    CanonicalWorkingDirectory _ -> line "can't resolve the working directory"
+    RegularFilesIn directory _ -> line ("can't list the regular files in " <> inert directory)
+    ReadFileBytes{} -> line "unanswered request"
+    ExistingRegularFiles directory _ _ -> line ("can't check which source files exist below " <> inert directory)
+    CanonicalPath path _ -> line ("can't resolve the canonical path of " <> inert path)
+    EnvironmentEntries _ -> line "can't read the environment"
+    RandomBytes _ _ -> line "can't get random bytes"
+    ExecutablePath _ -> line "can't find the path of the infector executable"
+    MakeDirectories directories _ -> line ("can't make the directories " <> Text.intercalate ", " (map inert directories))
+    MakeNewDirectory directory _ -> line ("can't make the directory " <> inert directory)
+    RemoveRuns directory _ _ -> line ("can't remove the earlier runs in " <> inert directory)
+    WriteFileAtomically{} -> line "unanswered request"
+    RunCabal{} -> line "unanswered request"
+    DirectoryEntries directory _ -> line ("can't list " <> inert directory)
+    RegularFilesBelow directory _ -> line ("can't walk " <> inert directory)
+    RunSuite{} -> line "unanswered request"
   where
     line :: Text -> Text
     line = ("infector: " <>)

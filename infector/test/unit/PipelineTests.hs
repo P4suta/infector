@@ -156,8 +156,7 @@ pipelineTests =
                 [outcomeExit (CampaignCompleted (summarize statuses)) | statuses <- [[], [Killed, Survived], [Killed, Timeout]]]
                     @?= [([], GatePassed), ([], UndetectedMutants), ([], InconclusiveResults)]
             , testCase "ends a request that the interpreter couldn't answer with its one line and the status 5" $ do
-                line <- maybe (assertFailure "expected the fixed line of a request for random bytes") pure (abortLine (RandomBytes 16 id))
-                interpretedExit (Left line) @?= (["infector: can't get random bytes"], InfrastructureError)
+                interpretedExit (Left (abortLine (RandomBytes 16 id))) @?= (["infector: can't get random bytes"], InfrastructureError)
                 exitStatusCode InfrastructureError @?= 5
             , testCase "ends a program's outcome as outcomeExit ends it" $ do
                 layout <- either (assertFailure . show) pure (parseSourcePath "src/Layout.hs")

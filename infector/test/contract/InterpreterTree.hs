@@ -54,9 +54,8 @@ answer step = perform step >>= either (\line -> assertFailure ("expected an answ
 -- | Expects the request to end with exactly its fixed line.
 abortsWithItsLine :: Step a -> Assertion
 abortsWithItsLine step = do
-    line <- maybe (assertFailure "expected a request with a fixed line") pure (abortLine step)
     result <- perform step
-    either (@?= line) (const (assertFailure ("expected the line " <> show line <> ", but the interpreter answered"))) result
+    either (@?= abortLine step) (const (assertFailure ("expected the line " <> show (abortLine step) <> ", but the interpreter answered"))) result
 
 -- | Whether the test runs as the superuser, for whom a missing read permission doesn't stop a read.
 superuser :: IO Bool

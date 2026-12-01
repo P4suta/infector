@@ -4,9 +4,9 @@
 It decides nothing, since every choice and the order of every step live in the program.
 'perform' answers one request, and 'interpret' performs a program's requests in order.
 
-A request that the interpreter can't answer gives exactly its @abortLine@ and never the text of the operating system's error.
-A request whose answer carries its failure never gives such a line.
-Asynchronous exceptions pass through, so an interruption still reaches the caller.
+A request's own handling turns the failures that its documentation names into answers.
+Any other @IOException@ of any request gives exactly the request's @abortLine@ and never the text of the operating system's error.
+An exception that's no @IOException@ escapes to the caller, so an interruption still reaches it.
 
 Four requests stay stubs: @EnvironmentEntries@, @CanonicalWorkingDirectory@, @ExecutablePath@, and @RunCabal@.
 A stub touches nothing: the first three give their fixed line, and @RunCabal@ answers that cabal didn't start.
@@ -64,7 +64,7 @@ perform step = pure $ case step of
     RunSuite _ _ _ continue -> Right (continue Nothing)
   where
     aborted :: Either Text next
-    aborted = maybe (Left "infector: unexpected failure") Left (abortLine step)
+    aborted = Left (abortLine step)
 
 {- | The program's value after its requests in order, or the fixed line of the first request that the interpreter couldn't answer.
 No request runs after that one.

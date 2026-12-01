@@ -15,7 +15,7 @@ import Infector.Core.CampaignProgram (
 import InterpreterTree (namesIn, withBase)
 import System.FilePath ((</>))
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
+import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 
 interpreterProgramTests :: TestTree
 interpreterProgramTests =
@@ -56,7 +56,6 @@ programStops = withBase $ \base -> do
             request (MakeDirectories [base </> "before"] ())
             void (request listing)
             request (MakeDirectories [base </> "after"] ())
-    line <- maybe (assertFailure "expected the fixed line of a listing") pure (abortLine listing)
     result <- interpret program
     names <- namesIn base
-    (result, names) @?= (Left line, ["before"])
+    (result, names) @?= (Left (abortLine listing), ["before"])
