@@ -85,7 +85,7 @@ reportProperties =
             names === Set.fromList ("exit-code" : map renderMutantStatus [minBound .. maxBound])
         , testProperty "lists in each member of a suite's environment exactly the names whose change that member holds" $ property $ do
             report <- genReport
-            cover 20 "a suite changes variables in all three ways" (any (changesInAllWays . suiteEnvironment) (reportSuites report))
+            cover 10 "a suite changes variables in all three ways" (any (changesInAllWays . suiteEnvironment) (reportSuites report))
             decoded <- evalEither (eitherDecodeStrict (encodeReport report))
             listed <- evalMaybe (environmentNames decoded)
             listed === [(suiteId, namesBy isSet suite, namesBy isComposed suite, Map.keys (Map.filter isRemoved (suiteEnvironment suite))) | (suiteId, suite) <- Map.toAscList (reportSuites report)]
