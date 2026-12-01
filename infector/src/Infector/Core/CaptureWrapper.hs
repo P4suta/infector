@@ -23,8 +23,10 @@ import Data.Kind (Type)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Word (Word8)
-import Infector.Core.CaptureProtocol (InheritedRejection, SaltRejection)
-import Infector.Core.EnvironmentChange (ObservationFailure)
+import Infector.Core.CaptureProtocol (InheritedRejection (MalformedInheritedList), SaltRejection (MalformedSalt))
+import Infector.Core.EnvironmentChange (
+    ObservationFailure (InheritedListOfAnotherRun, InheritedListOfAnotherSeparator, NameNotUnicode, ValueNotUnicode),
+ )
 import Infector.Protocol.Digest (digestOf, renderDigest)
 
 -- | What the wrapper writes to the capture directory.
@@ -92,7 +94,19 @@ The observation's failures give @name-not-unicode@, @value-not-unicode@, @inheri
 The adapter's own failure gives @unwritable-capture-directory@.
 -}
 renderWrapperFailure :: WrapperFailure -> Text
-renderWrapperFailure _ = "stub"
+renderWrapperFailure failure = case failure of
+    MissingSalt -> "missing-salt"
+    RejectedSalt MalformedSalt -> "malformed-salt"
+    MissingInheritedList -> "missing-inherited-list"
+    RejectedInheritedList MalformedInheritedList -> "malformed-inherited-list"
+    MissingSuiteExecutable -> "missing-suite-executable"
+    ArgumentNotUnicode -> "argument-not-unicode"
+    WorkingDirectoryNotUnicode -> "working-directory-not-unicode"
+    ObservationFailed NameNotUnicode -> "name-not-unicode"
+    ObservationFailed (ValueNotUnicode name) -> "value-not-unicode " <> name
+    ObservationFailed InheritedListOfAnotherRun -> "inherited-list-of-another-run"
+    ObservationFailed InheritedListOfAnotherSeparator -> "inherited-list-of-another-separator"
+    UnwritableCaptureDirectory -> "unwritable-capture-directory"
 
 -- | The content of a failure marker: the failure's line and one line feed, in UTF-8.
 failureMarkerContent :: WrapperFailure -> ByteString
