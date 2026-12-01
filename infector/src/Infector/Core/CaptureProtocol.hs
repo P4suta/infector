@@ -35,7 +35,7 @@ module Infector.Core.CaptureProtocol (
 
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
-import Data.Char (intToDigit)
+import Data.Char (digitToInt, intToDigit, isDigit)
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Map.Strict (Map)
@@ -67,7 +67,17 @@ renderSalt (Salt bytes) = concatMap hexByte (ByteString.unpack bytes)
 
 -- | Reads exactly 32 lowercase hexadecimal digits, the inverse of 'renderSalt', and refuses every other text, the empty one included.
 parseSalt :: String -> Either SaltRejection Salt
-parseSalt _ = Right (Salt mempty)
+parseSalt text
+    | length text == 2 * saltLength && all isLowerHexDigit text = Right (Salt (ByteString.pack (bytesOf text)))
+    | otherwise = Left MalformedSalt
+  where
+    isLowerHexDigit :: Char -> Bool
+    isLowerHexDigit character = isDigit character || ('a' <= character && character <= 'f')
+
+    bytesOf :: String -> [Word8]
+    bytesOf digits = case digits of
+        high : low : rest -> fromIntegral (16 * digitToInt high + digitToInt low) : bytesOf rest
+        _ -> []
 
 -- | Why a text isn't a rendered salt.
 type SaltRejection :: Type
