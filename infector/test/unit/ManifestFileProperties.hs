@@ -6,7 +6,12 @@ The encoder sorts each collection, while the equality of manifests compares coll
 One property compares encodings, with collections in any order and often tied on their first fields.
 The other generates collections in which each start line exceeds the one before, so the encoder keeps their order, and compares the manifests themselves.
 -}
-module ManifestFileProperties (manifestFileProperties) where
+module ManifestFileProperties (
+    manifestFileProperties,
+    crowded,
+    genRawMutant,
+    buildMutant,
+) where
 
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty)

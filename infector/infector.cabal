@@ -75,12 +75,14 @@ test-suite infector-test
     ManifestFileProperties
     ManifestFileTests
     MutableSourcesTests
+    ReportProperties
     ReportTests
     ResultTests
     SharedContractFiles
     ToolFixtures
 
   build-depends:
+    aeson ^>=2.3.3,
     bytestring ^>=0.12.2,
     containers ^>=0.8,
     hedgehog ^>=1.7,

@@ -1,0 +1,169 @@
+{-# LANGUAGE OverloadedStrings #-}
+
+{- | Properties of the report's encoding over generated reports.
+The oracle builds the expected JSON value with aeson from the report's fields and its own rules.
+It shares no code with the encoder apart from the mutant id.
+aeson's objects ignore the order of members, so the order of members has tests of its own on the bytes.
+-}
+module ReportProperties (reportProperties) where
+
+import Data.Aeson (Value, eitherDecodeStrict, object, (.=))
+import Data.Aeson.Key qualified as Key
+import Data.List (sortOn)
+import Data.Map.Strict qualified as Map
+import Data.Set qualified as Set
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Data.Traversable (for)
+import Generators (buildSourcePath, genSourcePath, genText)
+import Hedgehog (Gen, PropertyT, evalEither, forAll, property, (===))
+import Hedgehog.Gen qualified as Gen
+import Hedgehog.Range qualified as Range
+import Infector.Core.Report (
+    Report (Report, reportFiles, reportSuites),
+    ReportedMutant (ReportedMutant, reportedRecord, reportedStatus),
+    SuiteRecord (SuiteRecord, suiteCabalEnvironment, suiteCabalRemoved, suiteCabalSearchPaths, suiteExecutable, suiteWorkingDirectory),
+    encodeReport,
+ )
+import Infector.Core.Result (MutantStatus (Ignored, Killed, NotActivated, NotReached, OutputLimit, Survived, Timeout))
+import Infector.Core.SearchPath (SearchPathItem (AddedSegment, InheritedSegment, InheritedValue))
+import Infector.Protocol.Manifest (
+    MutantRecord (mutantOperator, mutantOriginal, mutantReplacement, mutantSpan, mutantVariant),
+    mutantRecordId,
+ )
+import Infector.Protocol.MutantIdentity (
+    SourcePath,
+    SourceSpan,
+    renderMutantId,
+    renderOperatorId,
+    renderSourcePath,
+    spanEndColumn,
+    spanEndLine,
+    spanStartColumn,
+    spanStartLine,
+ )
+import ManifestFileProperties (buildMutant, crowded, genRawMutant)
+import Test.Tasty (TestTree, testGroup)
+import Test.Tasty.Hedgehog (testProperty)
+
+reportProperties :: TestTree
+reportProperties =
+    testGroup
+        "report properties"
+        [ testProperty "encodes every generated report as JSON whose members hold the report's values and its derived summary" $ property $ do
+            report <- genReport
+            decoded <- evalEither (eitherDecodeStrict (encodeReport report))
+            decoded === expectedValue report
+        ]
+
+-- | Up to three suites and up to three files, each file with up to eight mutants that often tie on their first fields.
+genReport :: PropertyT IO Report
+genReport = do
+    suites <- forAll (Gen.map (Range.linear 0 3) ((,) <$> genText <*> genSuiteRecord))
+    paths <- traverse buildSourcePath =<< forAll (Gen.list (Range.linear 0 3) genSourcePath)
+    files <- for paths $ \path -> do
+        records <- traverse buildMutant =<< forAll (crowded genRawMutant)
+        statuses <- forAll (Gen.list (Range.singleton (length records)) Gen.enumBounded)
+        pure (path, zipWith ReportedMutant records statuses)
+    pure Report{reportSuites = suites, reportFiles = Map.fromList files}
+
+genSuiteRecord :: Gen SuiteRecord
+genSuiteRecord = do
+    executable <- genText
+    workingDirectory <- genText
+    environment <- Gen.map (Range.linear 0 4) ((,) <$> genText <*> genText)
+    searchPaths <- Gen.map (Range.linear 0 3) ((,) <$> genText <*> Gen.list (Range.linear 0 4) genItem)
+    removed <- Gen.list (Range.linear 0 3) genText
+    pure
+        SuiteRecord
+            { suiteExecutable = Text.unpack executable
+            , suiteWorkingDirectory = Text.unpack workingDirectory
+            , suiteCabalEnvironment = environment
+            , suiteCabalSearchPaths = searchPaths
+            , suiteCabalRemoved = Set.fromList removed
+            }
+  where
+    genItem :: Gen SearchPathItem
+    genItem = Gen.choice [AddedSegment <$> genText, InheritedSegment <$> Gen.int (Range.linear 0 20), pure InheritedValue]
+
+-- | The JSON value that the report's encoding must hold, from the format's rules.
+expectedValue :: Report -> Value
+expectedValue report =
+    object
+        [ "format" .= ("infector-report" :: Text)
+        , "format-number" .= (1 :: Int)
+        , "suites" .= [suiteValue suiteId suite | (suiteId, suite) <- Map.toAscList (reportSuites report)]
+        , "summary" .= object ([Key.fromText (statusName status) .= length (filter (== status) statuses) | status <- statusOrder] <> ["exit-code" .= exitCode])
+        , "files" .= [object ["path" .= renderSourcePath path, "mutants" .= map (mutantValue path) (sortOn (keyOrder . reportedRecord) mutants)] | (path, mutants) <- Map.toAscList (reportFiles report)]
+        ]
+  where
+    statuses :: [MutantStatus]
+    statuses = map reportedStatus (concat (Map.elems (reportFiles report)))
+
+    exitCode :: Int
+    exitCode
+        | any (`elem` [Survived, NotReached]) statuses = 1
+        | any (`elem` [NotActivated, Timeout, OutputLimit]) statuses = 2
+        | otherwise = 0
+
+suiteValue :: Text -> SuiteRecord -> Value
+suiteValue suiteId suite =
+    object
+        [ "id" .= suiteId
+        , "executable" .= Text.pack (suiteExecutable suite)
+        , "working-directory" .= Text.pack (suiteWorkingDirectory suite)
+        , "cabal-environment" .= object [Key.fromText name .= value | (name, value) <- Map.toList (suiteCabalEnvironment suite)]
+        , "cabal-search-paths" .= object [Key.fromText name .= map itemValue items | (name, items) <- Map.toList (suiteCabalSearchPaths suite)]
+        , "cabal-removed" .= Set.toAscList (suiteCabalRemoved suite)
+        ]
+  where
+    itemValue :: SearchPathItem -> Value
+    itemValue item = case item of
+        AddedSegment segment -> object ["kind" .= ("added" :: Text), "segment" .= segment]
+        InheritedSegment index -> object ["kind" .= ("inherited-segment" :: Text), "index" .= index]
+        InheritedValue -> object ["kind" .= ("inherited-value" :: Text)]
+
+mutantValue :: SourcePath -> ReportedMutant -> Value
+mutantValue path (ReportedMutant record status) =
+    object
+        [ "id" .= renderMutantId (mutantRecordId path record)
+        , "operator" .= renderOperatorId (mutantOperator record)
+        , "variant" .= mutantVariant record
+        , "span" .= object ["start-line" .= spanStartLine site, "start-column" .= spanStartColumn site, "end-line" .= spanEndLine site, "end-column" .= spanEndColumn site]
+        , "original" .= mutantOriginal record
+        , "replacement" .= mutantReplacement record
+        , "status" .= statusName status
+        ]
+  where
+    site :: SourceSpan
+    site = mutantSpan record
+
+-- | The order of a manifest's mutants: start line, start column, operator, variant, end line, end column, original text, and replacement text.
+keyOrder :: MutantRecord -> (Int, Int, Text, Text, Int, Int, Text, Text)
+keyOrder record =
+    ( spanStartLine site
+    , spanStartColumn site
+    , renderOperatorId (mutantOperator record)
+    , mutantVariant record
+    , spanEndLine site
+    , spanEndColumn site
+    , mutantOriginal record
+    , mutantReplacement record
+    )
+  where
+    site :: SourceSpan
+    site = mutantSpan record
+
+-- | The statuses in the order of the summary.
+statusOrder :: [MutantStatus]
+statusOrder = [Killed, Survived, NotReached, NotActivated, Timeout, OutputLimit, Ignored]
+
+statusName :: MutantStatus -> Text
+statusName status = case status of
+    Killed -> "killed"
+    Survived -> "survived"
+    NotReached -> "not-reached"
+    NotActivated -> "not-activated"
+    Timeout -> "timeout"
+    OutputLimit -> "output-limit"
+    Ignored -> "ignored"
