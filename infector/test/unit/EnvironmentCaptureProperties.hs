@@ -17,6 +17,7 @@ import Data.List (intercalate, isPrefixOf)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
+import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
 import Hedgehog (Gen, LabelName, PropertyT, cover, evalEither, evalMaybe, forAll, property, (===))
@@ -35,7 +36,7 @@ import Infector.Core.CaptureProtocol (
  )
 import Infector.Core.EnvironmentChange (
     Observation (observedChanges, observedRemoved),
-    ObservedChange (ObservedComposed),
+    ObservedChange (ObservedComposed, ObservedSet),
     Resolution (resolvedChanges, resolvedEnvironment),
     SearchPathItem (AddedSegment),
     VariableChange (Removed),
@@ -72,6 +73,17 @@ environmentCaptureProperties =
             observedRemoved observation === Set.fromList (map (nameFingerprint (captureSalt capture)) missing)
             resolution <- evalEither (resolve capture)
             [name | (name, Removed) <- Map.toList (resolvedChanges resolution)] === map Text.pack missing
+        , testProperty "writes no segment of a variable's inherited value as added text or in a set value under that variable's name" $ property $ do
+            capture <- genCapture
+            observation <- evalEither (observe capture)
+            let separator = captureSeparator capture
+                inheritedSegments :: Text -> [String]
+                inheritedSegments name = maybe [] (plainSplit separator) (Map.lookup (Text.unpack name) (captureSnapshot capture))
+                writtenSegments :: ObservedChange -> [String]
+                writtenSegments change = case change of
+                    ObservedSet value -> plainSplit separator (Text.unpack value)
+                    ObservedComposed items -> [Text.unpack segment | AddedSegment segment <- toList (compositionItems items)]
+            [(name, segment) | (name, change) <- Map.toList (observedChanges observation), segment <- writtenSegments change, segment `elem` inheritedSegments name] === []
         , testProperty "writes no inherited segment into the capture file, whose bytes read back as the capture" $ property $ do
             capture <- genCaptureWith disjointAlphabet
             observation <- evalEither (observe capture)
