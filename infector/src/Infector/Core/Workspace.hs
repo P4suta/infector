@@ -97,7 +97,7 @@ captureDirectory run = run </> "captures"
 
 -- | Each suite's value with the suite's number, its position in the ascending order of the suites' ids counted from 1, so no suite lacks a number.
 numberedSuites :: Map Text a -> Map Text (Int, a)
-numberedSuites = Map.map (0,)
+numberedSuites suites = snd (Map.mapAccum (\number value -> (number + 1, (number, value))) 1 suites)
 
 -- | The trace directory of the baseline of the suite with this number, @baseline/\<number\>@ in a run's directory.
 baselineTraceDirectory :: FilePath -> Int -> FilePath
