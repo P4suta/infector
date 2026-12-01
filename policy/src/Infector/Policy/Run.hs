@@ -1,12 +1,14 @@
 -- | The adapter that discovers targets, runs a gate's tools, and returns the verdict.
 module Infector.Policy.Run (runGate, discover, runSuites) where
 
+import Control.Exception (bracket)
 import Control.Monad (filterM)
 import Data.ByteString qualified as ByteString
 import Data.Foldable (traverse_)
 import Data.List (sort)
 import Data.Text (Text)
 import Data.Text.Encoding (decodeUtf8Lenient)
+import GHC.IO.Handle (hDuplicate)
 import Infector.Policy.Gate (
     Check (DecideFile, DecideProject, RunTool),
     Discovery (Absent, Present),
@@ -25,7 +27,7 @@ import Infector.Policy.Gate (
     plan,
     toolEnvironment,
  )
-import Infector.Policy.SuiteRun (BuildEnding (BuildWithoutCabal), SuiteRun (SuiteRun))
+import Infector.Policy.SuiteRun (BuildEnding (BuildEnded, BuildWithoutCabal), SuitePlan (planBuild, planTests), SuiteRun (SuiteRun), suitePlan)
 import Infector.Policy.Suites (SuiteTarget)
 import System.Directory (
     doesDirectoryExist,
@@ -36,8 +38,9 @@ import System.Directory (
     pathIsSymbolicLink,
  )
 import System.Environment (getEnvironment)
+import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath (normalise, takeDirectory, takeExtension, (</>))
-import System.IO (IOMode (WriteMode), hClose, withBinaryFile)
+import System.IO (IOMode (WriteMode), hClose, stderr, withBinaryFile)
 import System.IO.Temp (withSystemTempDirectory)
 import System.Process (
     CreateProcess (cwd, env, std_err, std_in, std_out),
@@ -61,7 +64,32 @@ The build runs first, a failed build runs no suite, and otherwise every suite ru
 A tool search path without @cabal@ runs nothing.
 -}
 runSuites :: Environment -> [SuiteTarget] -> IO SuiteRun
-runSuites _ targets = pure (SuiteRun BuildWithoutCabal [(target, Nothing) | target <- targets])
+runSuites environment targets = do
+    found <- findExecutablesInDirectories (toolSearchPath environment) "cabal"
+    case found of
+        [] -> pure (SuiteRun BuildWithoutCabal [(target, Nothing) | target <- targets])
+        program : _ -> do
+            cabal <- makeAbsolute program
+            inherited <- getEnvironment
+            let runCabal :: [String] -> IO ExitCode
+                runCabal arguments = passThrough (proc cabal arguments){cwd = Just (repositoryRoot environment), env = Just (toolEnvironment environment inherited)}
+                plannedRun :: SuitePlan
+                plannedRun = suitePlan targets
+            built <- runCabal (planBuild plannedRun)
+            SuiteRun (BuildEnded built) <$> case built of
+                ExitSuccess -> traverse (\(target, arguments) -> (target,) . Just <$> runCabal arguments) (planTests plannedRun)
+                ExitFailure _ -> pure [(target, Nothing) | (target, _) <- planTests plannedRun]
+
+{- | Runs a process with standard input at its end and the command's own standard error for both of its output streams, and returns its status.
+Each stream gets a duplicate of standard error, since the start closes the handles that it gets.
+-}
+passThrough :: CreateProcess -> IO ExitCode
+passThrough process =
+    bracket (hDuplicate stderr) hClose $ \output ->
+        bracket (hDuplicate stderr) hClose $ \errors ->
+            withCreateProcess
+                process{std_in = CreatePipe, std_out = UseHandle output, std_err = UseHandle errors}
+                (\input _ _ handle -> traverse_ hClose input >> waitForProcess handle)
 
 -- | Runs one check of a gate and returns its verdict.
 runCheck :: Environment -> Check -> IO Verdict
