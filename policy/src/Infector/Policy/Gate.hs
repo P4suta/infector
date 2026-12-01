@@ -258,7 +258,9 @@ assess invocation outcome = attribute (invocationAttribution invocation) (judge 
 The findings of such a refusal are the decision's diagnostic, which names the files itself.
 -}
 assessOutput :: Invocation -> (Output -> Maybe Diagnostic) -> Outcome -> Verdict
-assessOutput invocation _ = assess invocation
+assessOutput invocation decision outcome = case outcome of
+    Completed ExitSuccess output -> maybe Accepted (Rejected . Findings) (decision output)
+    _ -> assess invocation outcome
 
 -- | Interprets the decision about a file's bytes and names the file in the findings of a refused one.
 decide :: FilePath -> (ByteString -> Maybe Diagnostic) -> ByteString -> Verdict
