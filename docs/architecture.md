@@ -1382,7 +1382,9 @@ The project policy in `cabal/warnings.project` turns on every GHC warning except
 Two of the five are the missed specialisations, since only a dependency can add the pragma that they ask for.
 The gate also refuses a build that exits with status 0 and prints a diagnostic of the compiler.
 GHC 9.14.1 prints a missed specialisation as an error under `-Werror` and still exits with status 0.
-Such a diagnostic is a header with `: error:` or `: warning:` after the last word of the text before it, a Haskell source file with no span or a span.
+Such a diagnostic is a header with `: error:` or `: warning:` after the last word of the text before it, a source file with no span or a span.
+The source file is a Haskell source, or the source of a preprocessor such as `.hsc`, `.chs`, `.x`, `.y`, `.ly`, `.cpphs`, or `.gc`.
+The decision removes every terminal escape sequence first, since GHC with forced colours writes them inside the header, so a configuration that turns colours on hides no diagnostic.
 GHC's placeholders `<no location info>` and `on the commandline` count as locations too, and a header may follow the text of another job on the same line.
 Each finding names the file, the line when the diagnostic has one, and the flags.
 Cabal's progress, its own `Warning:` and `Error:` lines, a line of the linker, and the diagnostics of a C compiler have no such header, so the gate lets them pass.
@@ -1922,6 +1924,7 @@ Cabal's spelling of a suite in a package below the project root, or in a project
 Runs of the contract suite and the acceptance test on Linux stay with the platform unit.
 The `warnings` gate refuses no diagnostic of a C compiler yet, and that waits until the project holds C sources.
 It also misses a diagnostic header that the output of another job splits across lines, which a later change of the decision may close.
+A message of GHC without such a header doesn't count either, and those three are what the rule misses after the colours and the preprocessors.
 
 The first campaign's unit leaves three limits of the process to the supervisor's unit, without tests.
 A process that starts with one of its three standard descriptors closed isn't handled yet, so a file that infector opens could receive that number.

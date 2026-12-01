@@ -43,9 +43,12 @@ data CompilerDiagnostic = CompilerDiagnostic
 
 {- | The header of every diagnostic of the compiler among these lines, in order.
 
+The decision first removes every terminal escape sequence, since GHC with forced colours writes them inside the header.
 A header is an occurrence of @: error:@ or @: warning:@ whose location ends the text before it, and the location decides.
-The location is the last word before that occurrence, a Haskell source file with no span or with a span.
-Its extension is @.hs@, @.lhs@, @.hsig@, @.lhsig@, @.hs-boot@, or @.lhs-boot@.
+The location is the last word before that occurrence, a source file with no span or with a span.
+Its extension is that of a Haskell source, @.hs@, @.lhs@, @.hsig@, @.lhsig@, @.hs-boot@, or @.lhs-boot@.
+It may also be that of a preprocessor's source, @.hsc@, @.chs@, @.x@, @.y@, @.ly@, @.cpphs@, or @.gc@, which the policy states once.
+The core of @infector@ names the same preprocessors for its mutable sources, and the policy package doesn't depend on it.
 A span is a line and a column, a line and two columns, or two pairs of a line and a column.
 Its first number is the diagnostic's line.
 GHC's placeholders @<no location info>@ and @on the commandline@ count as locations as well.

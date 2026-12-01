@@ -1,0 +1,21 @@
+Configuration is affected by cabal.project at
+'/work/scoreboard'.
+Resolving dependencies...
+Build profile: -w ghc-9.14.1 -O1
+In order, the following will be built (use -v for more details):
+ - missed-specialisation-0 (lib) (first run)
+Configuring library for missed-specialisation-0...
+Preprocessing library for missed-specialisation-0...
+Building library for missed-specialisation-0...
+[1 of 1] Compiling Lookup           ( Lookup.hs, /work/scoreboard/dist-newstyle/build/aarch64-osx/ghc-9.14.1/missed-specialisation-0/build/Lookup.o, /work/scoreboard/dist-newstyle/build/aarch64-osx/ghc-9.14.1/missed-specialisation-0/build/Lookup.dyn_o )
+[;1mLookup.hs:11:1: [;1m[35mwarning[0m[0m[;1m: [GHC-40910] [[;1m[35m-Wunused-top-binds[0m[0m[;1m][0m[0m[;1m
+    Defined but not used: ‘unusedScore’[0m[0m
+[;1m[34m   |[0m[0m
+[;1m[34m11 |[0m[0m [;1m[35munusedScore[0m[0m = 0
+[;1m[34m   |[0m[0m[;1m[35m ^^^^^^^^^^^[0m[0m
+
+[;1mLookup.hs: [;1m[31merror[0m[0m[;1m: [[;1m[31m-Wmissed-specialisations[0m[0m[;1m, [;1m[31mWerror=missed-specialisations[0m[0m[;1m][0m[0m[;1m
+    Could not specialise imported function ‘ghc-internal:GHC.Internal.Maybe.$fEqMaybe_$c==’
+      when specialising ‘Data.Map.Internal.$fFoldableMap_$celem’
+    Probable fix: add INLINABLE pragma on ‘ghc-internal:GHC.Internal.Maybe.$fEqMaybe_$c==’[0m[0m
+

@@ -7,6 +7,7 @@ module CompilerDiagnosticsTests (compilerDiagnosticsTests) where
 
 import Data.ByteString qualified as ByteString
 import Data.Text (Text)
+import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8Lenient)
 import Harness (locateEnvironment)
 import Infector.Policy.CompilerDiagnostics (
@@ -66,6 +67,16 @@ recordedTests =
                 @?= [ CompilerDiagnostic "Lookup.hs" (Just 11) CompilerWarning ["-Wunused-top-binds"]
                     , missedSpecialisation CompilerWarning ["-Wmissed-specialisations"] "Lookup.hs"
                     ]
+        , testCase "finds both diagnostics of the small package's build with GHC's colours forced on, which hold no literal header" $ do
+            output <- recorded ("rejected" </> "colored-diagnostics-in-a-small-package.log")
+            ("\ESC[" `Text.isInfixOf` output, ": error:" `Text.isInfixOf` output, compilerDiagnostics output)
+                @?= ( True
+                    , False
+                    ,
+                        [ CompilerDiagnostic "Lookup.hs" (Just 11) CompilerWarning ["-Wunused-top-binds"]
+                        , missedSpecialisation CompilerError ["-Wmissed-specialisations", "Werror=missed-specialisations"] "Lookup.hs"
+                        ]
+                    )
         ]
 
 {- | Examples of the stated rule on single lines, each of them synthetic, since no recorded build of the project printed such a line.
@@ -94,6 +105,24 @@ ruleTests =
             compilerDiagnostics "<no location info>: warning: [GHC-94817] [-Wdeprecated-flags]\non the commandline: warning: [GHC-53692] [-Wdeprecated-flags]\n"
                 @?= [ CompilerDiagnostic "<no location info>" Nothing CompilerWarning ["-Wdeprecated-flags"]
                     , CompilerDiagnostic "on the commandline" Nothing CompilerWarning ["-Wdeprecated-flags"]
+                    ]
+        , testCase "takes a diagnostic located in the source of a preprocessor like one in a Haskell source file" $
+            compilerDiagnostics
+                ( "src/Socket.hsc:12:3: warning: [GHC-40910] [-Wunused-top-binds]\n"
+                    <> "src/Binding.chs:4:1: error: [GHC-83865]\n"
+                    <> "src/Lexer.x:30:7: warning: [-Wincomplete-patterns]\n"
+                    <> "src/Parser.y:41:1: warning: [-Wunused-matches]\n"
+                    <> "src/Grammar.ly:9:2: warning: [-Wunused-matches]\n"
+                    <> "src/Macro.cpphs:2:1: warning: [-Wunused-imports]\n"
+                    <> "src/Struct.gc:5:5: error: [GHC-88464]\n"
+                )
+                @?= [ CompilerDiagnostic "src/Socket.hsc" (Just 12) CompilerWarning ["-Wunused-top-binds"]
+                    , CompilerDiagnostic "src/Binding.chs" (Just 4) CompilerError []
+                    , CompilerDiagnostic "src/Lexer.x" (Just 30) CompilerWarning ["-Wincomplete-patterns"]
+                    , CompilerDiagnostic "src/Parser.y" (Just 41) CompilerWarning ["-Wunused-matches"]
+                    , CompilerDiagnostic "src/Grammar.ly" (Just 9) CompilerWarning ["-Wunused-matches"]
+                    , CompilerDiagnostic "src/Macro.cpphs" (Just 2) CompilerWarning ["-Wunused-imports"]
+                    , CompilerDiagnostic "src/Struct.gc" (Just 5) CompilerError []
                     ]
         , testCase "takes no line of the linker, of cabal, of a C compiler, or of a message's body as a header" $
             compilerDiagnostics
