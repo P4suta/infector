@@ -45,8 +45,8 @@ environmentCaptureTests =
             ]
         , testGroup
             "valid Unicode"
-            [ observesResult "refuses a set value with a lone surrogate, naming the variable alone" [] [("NEW", "a\xD800")] (Left (ValueNotUnicode "NEW"))
-            , observesResult "refuses a name with a lone surrogate without naming it" [] [("NEW\xDC00", "1")] (Left NameNotUnicode)
+            [ observesResult "refuses a set value with a lone surrogate, naming the variable alone" [("PATH", "/bin")] [("PATH", "/bin"), ("NEW", "a\xD800")] (Left (ValueNotUnicode "NEW"))
+            , observesResult "refuses a name with a lone surrogate without naming it" [("PATH", "/bin")] [("PATH", "/bin"), ("NEW\xDC00", "1")] (Left NameNotUnicode)
             , observesResult "refuses an added segment with a lone surrogate, naming the variable alone" [("PATH", "/bin")] [("PATH", "/x\xD800:/bin")] (Left (ValueNotUnicode "PATH"))
             , observesResult "accepts a lone surrogate in the value of an unchanged variable, which stays off the disk" [("ODD", "a\xD800")] [("ODD", "a\xD800"), ("NEW", "1")] (Right ([("NEW", ObservedSet "1")], []))
             , observesResult
@@ -187,7 +187,7 @@ observationTests =
             [("PATH", "/bin")]
             [("PATH", "/bin"), ("INFECTOR_CAPTURE_DIR", "/work/captures"), ("INFECTOR_ACTIVE", "x"), ("NEW", "1")]
             [("NEW", ObservedSet "1")]
-        , observes "keeps the first entry of a repeated name" ':' [] [("NEW", "first"), ("NEW", "second")] [("NEW", ObservedSet "first")]
+        , observes "keeps the first entry of a repeated name" ':' [("PATH", "/bin")] [("PATH", "/bin"), ("NEW", "first"), ("NEW", "second")] [("NEW", ObservedSet "first")]
         , observes "sets a replaced value that keeps no inherited segment" ':' [("PATH", "/a:/b")] [("PATH", "/c")] [("PATH", ObservedSet "/c")]
         , observes "sets an inherited value that became empty, since the empty segment isn't inherited" ':' [("PATH", "/a")] [("PATH", "")] [("PATH", ObservedSet "")]
         , observes "collapses the inherited a:b:a seen as x:a:b:a into the added x and the inherited value" ':' [("PATH", "a:b:a")] [("PATH", "x:a:b:a")] [("PATH", composed [AddedSegment "x", InheritedValue])]
@@ -239,7 +239,8 @@ observesResult description snapshot wrapper expected =
 observation :: Char -> [(String, String)] -> [(String, String)] -> IO (Either ObservationFailure Observation)
 observation separator snapshot wrapper = do
     salt <- fixedSalt
-    pure (observeEnvironment separator salt (inheritedOf separator salt (snapshotOf snapshot)) wrapper)
+    inherited <- maybe (assertFailure "expected the snapshot of an example to have an inherited list") pure (inheritedOf separator salt (snapshotOf snapshot))
+    pure (observeEnvironment separator salt inherited wrapper)
 
 fixedSalt :: IO Salt
 fixedSalt = maybe (assertFailure "expected 16 bytes to make a salt") pure (saltFromBytes (ByteString.pack [1 .. 16]))

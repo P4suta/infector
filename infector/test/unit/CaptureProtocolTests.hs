@@ -17,7 +17,8 @@ import Hedgehog (Gen, evalMaybe, forAll, property, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Infector.Core.CaptureProtocol (
-    InheritedList (InheritedList),
+    CabalEnvironmentFailure (SnapshotWithoutVariables),
+    InheritedList,
     InheritedRejection (MalformedInheritedList),
     NameFingerprint (NameFingerprint),
     RunId (RunId),
@@ -25,7 +26,9 @@ import Infector.Core.CaptureProtocol (
     SaltRejection (MalformedSalt),
     SegmentFingerprint (SegmentFingerprint),
     cabalEnvironment,
+    inheritedListOf,
     inheritedOf,
+    inheritedRecords,
     joinSegments,
     nameFingerprint,
     parseInherited,
@@ -93,20 +96,18 @@ captureProtocolTests =
             [ testCase "adds the capture directory, the salt, and the inherited list to the snapshot" $ do
                 salt <- saltOf [1 .. 16]
                 let snapshot = snapshotOf [("PATH", "/bin:/usr/bin"), ("HOME", "/home/user")]
-                Map.toList (cabalEnvironment ':' salt "/work/captures" snapshot)
-                    @?= [ ("HOME", "/home/user")
+                Map.toList <$> cabalEnvironment ':' salt "/work/captures" snapshot
+                    @?= Right
+                        [ ("HOME", "/home/user")
                         , ("INFECTOR_CAPTURE_DIR", "/work/captures")
-                        , ("INFECTOR_CAPTURE_INHERITED", renderInherited (inheritedOf ':' salt snapshot))
+                        , ("INFECTOR_CAPTURE_INHERITED", maybe "no inherited list" renderInherited (inheritedOf ':' salt snapshot))
                         , ("INFECTOR_CAPTURE_SALT", renderSalt salt)
                         , ("PATH", "/bin:/usr/bin")
                         ]
-            , testCase "adds the three variables to a snapshot without variables, with the inherited list at the separator that it gets" $ do
+            , testCase "refuses a snapshot without variables, also one whose only names start with INFECTOR_, since it has no inherited list" $ do
                 salt <- saltOf [1 .. 16]
-                Map.toList (cabalEnvironment ';' salt "/work/captures" (snapshotOf []))
-                    @?= [ ("INFECTOR_CAPTURE_DIR", "/work/captures")
-                        , ("INFECTOR_CAPTURE_INHERITED", renderInherited (inheritedOf ';' salt (snapshotOf [])))
-                        , ("INFECTOR_CAPTURE_SALT", renderSalt salt)
-                        ]
+                [Map.toList <$> cabalEnvironment ':' salt "/work/captures" (snapshotOf entries) | entries <- [[], [("INFECTOR_ACTIVE", "1")]]]
+                    @?= [Left SnapshotWithoutVariables, Left SnapshotWithoutVariables]
             ]
         ]
   where
@@ -128,9 +129,12 @@ inheritedListTests :: TestTree
 inheritedListTests =
     testGroup
         "inherited list"
-        [ testCase "renders the list of a snapshot without variables as the version and a semicolon alone" $ do
+        [ testCase "has no inherited list for a snapshot without variables, and one for a snapshot with a variable" $ do
             salt <- saltOf [1 .. 16]
-            renderInherited (inheritedOf ':' salt (snapshotOf [])) @?= "1;"
+            [isJust (inheritedOf ':' salt (snapshotOf entries)) | entries <- [[], [("PATH", "/bin")]]] @?= [False, True]
+        , testCase "builds a list of at least one record and nothing of none" $ do
+            let one = Map.singleton (NameFingerprint (digestOf "name")) (SegmentFingerprint (digestOf "segment") :| [])
+            [isJust (inheritedListOf records) | records <- [Map.empty, one]] @?= [False, True]
         , testCase "renders one record per variable in the ascending order of the name fingerprints, with the segment fingerprints in order" $ do
             salt <- saltOf [1 .. 16]
             let variables :: [(String, String)]
@@ -139,15 +143,15 @@ inheritedListTests =
                 record (name, value) = (hex (nameDigest salt name), [hex (segmentDigest salt name segment) | segment <- plainSplit ':' value])
                 records :: [(String, [String])]
                 records = sortOn fst (map record variables)
-            renderInherited (inheritedOf ':' salt (snapshotOf variables))
-                @?= "1;" <> intercalate "," [name <> "=" <> intercalate "." segments | (name, segments) <- records]
+            renderInherited <$> inheritedOf ':' salt (snapshotOf variables)
+                @?= Just ("1;" <> intercalate "," [name <> "=" <> intercalate "." segments | (name, segments) <- records])
         , testCase "gives a variable with the empty value one segment fingerprint" $ do
             salt <- saltOf [1 .. 16]
-            let InheritedList records = inheritedOf ':' salt (snapshotOf [("EMPTY", "")])
-            Map.toList records @?= [(nameFingerprint salt "EMPTY", segmentFingerprint salt "EMPTY" "" :| [])]
+            inheritedEntries <$> inheritedOf ':' salt (snapshotOf [("EMPTY", "")]) @?= Just [(nameFingerprint salt "EMPTY", segmentFingerprint salt "EMPTY" "" :| [])]
         , testProperty "reads every rendered list as that list" $ property $ do
-            records <- forAll (Gen.map (Range.linear 0 5) ((,) . NameFingerprint <$> genDigest <*> Gen.nonEmpty (Range.linear 1 4) (SegmentFingerprint <$> genDigest)))
-            fmap inheritedEntries (parseInherited (renderInherited (InheritedList records))) === Right (Map.toList records)
+            records <- forAll (Gen.map (Range.linear 1 5) ((,) . NameFingerprint <$> genDigest <*> Gen.nonEmpty (Range.linear 1 4) (SegmentFingerprint <$> genDigest)))
+            list <- evalMaybe (inheritedListOf records)
+            fmap inheritedEntries (parseInherited (renderInherited list)) === Right (Map.toList records)
         , testCase "refuses the empty string and every malformed one" $
             [(text, inheritedEntries <$> parseInherited text) | text <- malformed]
                 @?= [(text, Left MalformedInheritedList) | text <- malformed]
@@ -159,6 +163,7 @@ inheritedListTests =
         , "1"
         , "2;"
         , " 1;"
+        , "1;"
         , "1;,"
         , "1;" <> low
         , "1;" <> low <> "="
@@ -186,7 +191,7 @@ genDigest = digestOf <$> Gen.bytes (Range.linear 0 8)
 
 -- | The records of an inherited list in their order.
 inheritedEntries :: InheritedList -> [(NameFingerprint, NonEmpty SegmentFingerprint)]
-inheritedEntries (InheritedList records) = Map.toList records
+inheritedEntries = Map.toList . inheritedRecords
 
 -- | The segments of a value at the separator, by the test's own splitting.
 plainSplit :: Char -> String -> [String]

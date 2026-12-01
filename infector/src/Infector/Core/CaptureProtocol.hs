@@ -22,12 +22,15 @@ module Infector.Core.CaptureProtocol (
     Snapshot,
     snapshotOf,
     snapshotVariables,
-    InheritedList (..),
+    InheritedList,
+    inheritedListOf,
+    inheritedRecords,
     inheritedOf,
     renderInherited,
     parseInherited,
     InheritedRejection (..),
     cabalEnvironment,
+    CabalEnvironmentFailure (..),
 ) where
 
 import Data.ByteString (ByteString)
@@ -112,19 +115,30 @@ newtype Snapshot = Snapshot (Map String String)
 snapshotOf :: [(String, String)] -> Snapshot
 snapshotOf entries = Snapshot (Map.fromList entries)
 
+-- | The variables of a snapshot by their names.
 snapshotVariables :: Snapshot -> Map String String
 snapshotVariables (Snapshot variables) = variables
 
 {- | For each variable of a snapshot, its name fingerprint and the fingerprints of its value's segments in order.
+It holds at least one record, since a list without records would make the wrapper treat every variable as added and write its whole environment.
+Only 'inheritedListOf' builds one, and 'inheritedRecords' gives its records.
 It derives no 'Eq', since a derived 'Eq' over a map of nonempty lists makes GHC 9.14.1 warn of a missed specialisation.
 -}
 type InheritedList :: Type
 newtype InheritedList = InheritedList (Map NameFingerprint (NonEmpty SegmentFingerprint))
     deriving stock (Show)
 
--- | The inherited list of a snapshot, with segments at this separator.
-inheritedOf :: Char -> Salt -> Snapshot -> InheritedList
-inheritedOf _ _ _ = InheritedList Map.empty
+-- | The inherited list of these records, and nothing for no record.
+inheritedListOf :: Map NameFingerprint (NonEmpty SegmentFingerprint) -> Maybe InheritedList
+inheritedListOf records = Just (InheritedList records)
+
+-- | The records of an inherited list by their name fingerprints.
+inheritedRecords :: InheritedList -> Map NameFingerprint (NonEmpty SegmentFingerprint)
+inheritedRecords (InheritedList records) = records
+
+-- | The inherited list of a snapshot, with segments at this separator, and nothing for a snapshot without variables.
+inheritedOf :: Char -> Salt -> Snapshot -> Maybe InheritedList
+inheritedOf _ _ _ = Just (InheritedList Map.empty)
 
 {- | The inherited list as one environment string.
 It starts with the version 1 and a semicolon, so it's never empty.
@@ -136,7 +150,8 @@ renderInherited :: InheritedList -> String
 renderInherited _ = ""
 
 {- | Reads exactly the strings that 'renderInherited' writes and refuses every other string, the empty one included.
-It refuses records out of their ascending order, a repeated name fingerprint, a record without a segment, and a digit that isn't lowercase hexadecimal.
+It refuses a list without a record, records out of their ascending order, a repeated name fingerprint, and a record without a segment.
+It refuses a fingerprint of another length, a digit that isn't lowercase hexadecimal, and any byte after the last record.
 -}
 parseInherited :: String -> Either InheritedRejection InheritedList
 parseInherited _ = Right (InheritedList Map.empty)
@@ -148,9 +163,17 @@ data InheritedRejection = MalformedInheritedList
 
 {- | The environment of the cabal process: the snapshot plus three variables.
 @INFECTOR_CAPTURE_DIR@ holds the capture directory, @INFECTOR_CAPTURE_SALT@ the rendered salt, and @INFECTOR_CAPTURE_INHERITED@ the rendered inherited list of the snapshot.
+A snapshot without variables has no inherited list, so it fails with 'SnapshotWithoutVariables'.
 -}
-cabalEnvironment :: Char -> Salt -> FilePath -> Snapshot -> Map String String
-cabalEnvironment _ _ _ = snapshotVariables
+cabalEnvironment :: Char -> Salt -> FilePath -> Snapshot -> Either CabalEnvironmentFailure (Map String String)
+cabalEnvironment _ _ _ snapshot = Right (snapshotVariables snapshot)
+
+-- | Why the parent can't start cabal for a capture.
+type CabalEnvironmentFailure :: Type
+data CabalEnvironmentFailure
+    = -- | The snapshot holds no variable, so it has no inherited list.
+      SnapshotWithoutVariables
+    deriving stock (Eq, Show)
 
 -- | The one digest that the stubs give.
 stubDigest :: Digest

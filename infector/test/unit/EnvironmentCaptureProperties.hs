@@ -139,11 +139,13 @@ genCaptureWith :: Alphabet -> PropertyT IO Capture
 genCaptureWith alphabet = do
     salt <- evalMaybe . saltFromBytes =<< forAll (Gen.bytes (Range.singleton 16))
     separator <- forAll (Gen.element (":;" :: String))
-    entries <- forAll (Gen.list (Range.linear 0 6) ((,) <$> Gen.element (inheritedNamePool alphabet) <*> genValue separator (inheritedSegment alphabet)))
+    -- A snapshot needs a variable for its inherited list, so the first entry never has a name of infector.
+    first <- forAll ((,) <$> Gen.element (filter (not . isPrefixOf "INFECTOR_") (inheritedNamePool alphabet)) <*> genValue separator (inheritedSegment alphabet))
+    rest <- forAll (Gen.list (Range.linear 0 5) ((,) <$> Gen.element (inheritedNamePool alphabet) <*> genValue separator (inheritedSegment alphabet)))
+    let entries = first : rest
     changes <- forAll (Gen.list (Range.linear 1 4) (genChange separator alphabet))
-    let snapshot = snapshotOf entries
-        cabal = cabalEnvironment separator salt "/work/captures" snapshot
-        wrapper = foldl (flip (applyChange separator)) cabal changes
+    cabal <- evalEither (cabalEnvironment separator salt "/work/captures" (snapshotOf entries))
+    let wrapper = foldl (flip (applyChange separator)) cabal changes
         inherited = Map.fromList (reverse [entry | entry@(name, _) <- entries, not ("INFECTOR_" `isPrefixOf` name)])
     cover 5 "a value repeats a segment" (any (repeats separator) inherited)
     cover 5 "a value is empty" ("" `elem` inherited)
