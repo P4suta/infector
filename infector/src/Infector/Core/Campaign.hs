@@ -125,6 +125,9 @@ buildOutcome ending markerLines
 {- | The decoded captures in ascending order of their paths, which the matching of suites and captures needs before it asks for any canonical path.
 A plan without a local test suite fails with @PlanWithoutLocalTestSuite@ before any capture counts, since a campaign without a suite has nothing to run.
 A capture that doesn't decode fails with @UndecodableCapture@ and its path, the first in ascending order.
+After every capture decoded, a capture whose executable doesn't start with @/@ fails with @CaptureWithRelativeExecutable@, its path, and the executable.
+That capture is the first such one in ascending order, and the program asks for no canonical path after that failure.
+The real cabal passed an absolute path in each measurement, and a relative one can't give the suite cabal's first argument and a reliable resolution at once.
 -}
 decodedCaptures :: [LocalTestSuite] -> [(FilePath, Either CaptureFileFailure CaptureFile)] -> Either CampaignFailure [(FilePath, CaptureFile)]
 decodedCaptures suites files = do

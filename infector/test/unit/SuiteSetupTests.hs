@@ -22,7 +22,7 @@ import Hedgehog.Range qualified as Range
 import Infector.Core.BuildPlan (LocalTestSuite (LocalTestSuite, suiteExecutable, suiteId))
 import Infector.Core.Campaign (CanonicalCapture (CanonicalCapture), CanonicalSuite (CanonicalSuite), canonicalSuiteSetups, decodedCaptures)
 import Infector.Core.CampaignFailure (
-    CampaignFailure (CaptureWithoutSuite, DuplicateCaptures, PlanWithoutLocalTestSuite, SharedSuiteExecutable, SuiteWithoutCapture, SuiteWithoutExecutable, UndecodableCapture, UnresolvableCapture),
+    CampaignFailure (CaptureWithRelativeExecutable, CaptureWithoutSuite, DuplicateCaptures, PlanWithoutLocalTestSuite, SharedSuiteExecutable, SuiteWithoutCapture, SuiteWithoutExecutable, UndecodableCapture, UnresolvableCapture),
     renderCampaignFailure,
  )
 import Infector.Core.CaptureFile (CaptureFile (CaptureFile, captureArguments, captureExecutable, captureObservation, captureRun, captureWorkingDirectory), CaptureFileFailure (MalformedCaptureJson))
@@ -110,6 +110,23 @@ suiteSetupTests =
             salt <- fixedSalt
             [fmap (map fst) (decodedCaptures suites captures) | (suites, captures) <- [([layoutSuite], [("/work/run/captures/b.json", Right (doctestsCapture salt)), ("/work/run/captures/a.json", Right (layoutCapture salt))]), ([], [("/work/run/captures/z.json", Left MalformedCaptureJson)])]]
                 @?= [Right ["/work/run/captures/a.json", "/work/run/captures/b.json"], Left PlanWithoutLocalTestSuite]
+        , testCase "refuses a capture whose executable isn't absolute, naming the first such capture, after the decoding and the check for a suite" $ do
+            salt <- fixedSalt
+            let relativeTo :: Text -> Either CaptureFileFailure CaptureFile
+                relativeTo executable = Right ((layoutCapture salt){captureExecutable = executable})
+                cases :: [([LocalTestSuite], [(FilePath, Either CaptureFileFailure CaptureFile)])]
+                cases =
+                    [ ([layoutSuite], [("/work/run/captures/a.json", Right (layoutCapture salt)), ("/work/run/captures/b.json", relativeTo "dist/layout-test")])
+                    , ([layoutSuite], [("/work/run/captures/c.json", relativeTo "./layout-test"), ("/work/run/captures/b.json", relativeTo "")])
+                    , ([layoutSuite], [("/work/run/captures/a.json", relativeTo "dist/layout-test"), ("/work/run/captures/z.json", Left MalformedCaptureJson)])
+                    , ([], [("/work/run/captures/a.json", relativeTo "dist/layout-test")])
+                    ]
+            [fmap (map fst) (decodedCaptures suites captures) | (suites, captures) <- cases]
+                @?= [ Left (CaptureWithRelativeExecutable "/work/run/captures/b.json" "dist/layout-test")
+                    , Left (CaptureWithRelativeExecutable "/work/run/captures/b.json" "")
+                    , Left (UndecodableCapture "/work/run/captures/z.json" MalformedCaptureJson)
+                    , Left PlanWithoutLocalTestSuite
+                    ]
         , testProperty "matches suites and captures in any order and any spelling, and no failure holds a value of the environment" (property matching)
         ]
 

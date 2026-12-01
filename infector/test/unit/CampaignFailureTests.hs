@@ -19,6 +19,7 @@ import Infector.Core.CampaignFailure (
         CabalDidNotStart,
         CabalKilledBy,
         CaptureFailed,
+        CaptureWithRelativeExecutable,
         CaptureWithoutSuite,
         ConflictingMutantId,
         DisagreeingManifests,
@@ -182,6 +183,7 @@ pathFailures layout mutant =
     , \path -> UnreadablePackage path (UnreadablePackageDescription (DescriptionError 3 5 "unexpected" :| []))
     , PackageWithoutTestSuite
     , (`UndecodableCapture` MalformedCaptureJson)
+    , (`CaptureWithRelativeExecutable` "dist/layout-test")
     , (`UnresolvableCapture` StaleCapture)
     , CaptureWithoutSuite
     , \path -> DuplicateCaptures path ["/work/run/captures/a.json"]
@@ -207,6 +209,7 @@ pathFailures layout mutant =
 textFailures :: MutantId -> [Text -> CampaignFailure]
 textFailures mutant =
     [ \markerLine -> CaptureFailed [markerLine, "missing-salt"]
+    , CaptureWithRelativeExecutable "/work/run/captures/a.json"
     , SuiteWithoutExecutable
     , SuiteWithoutCapture
     , \suite -> BaselineFailedIn suite (ExitedWith 1) "/work/run/baseline/1.stdout" "/work/run/baseline/1.stderr"
@@ -241,6 +244,7 @@ expectedStatus failure = case failure of
     CabalDidNotStart -> InfrastructureError
     BuildFailedWithStatus _ -> BuildFailed
     UndecodableCapture _ _ -> InfrastructureError
+    CaptureWithRelativeExecutable _ _ -> InfrastructureError
     UnresolvableCapture _ _ -> InfrastructureError
     SuiteWithoutExecutable _ -> InfrastructureError
     SuiteWithoutCapture _ -> InfrastructureError
@@ -291,6 +295,7 @@ examples = do
         , (PathNotAbsolute "work/a\nb", "infector: the path work/a<U+000A>b isn't absolute")
         , (UnusableRandomBytes 8, "infector: the system gave 8 random bytes where the campaign needs 16")
         , (UndecodableCapture "/work/run/captures/a.json" MalformedCaptureJson, "infector: the capture file /work/run/captures/a.json doesn't decode")
+        , (CaptureWithRelativeExecutable "/work/run/captures/a.json" "dist\nlayout-test", "infector: the capture file /work/run/captures/a.json names the executable dist<U+000A>layout-test, which isn't an absolute path")
         , (UnresolvableCapture "/work/run/captures/a.json" StaleCapture, "infector: the capture file /work/run/captures/a.json doesn't fit the campaign's snapshot")
         , (SuiteWithoutExecutable "layout:test:layout-test", "infector: the build plan gives the suite layout:test:layout-test no executable")
         , (SuiteWithoutCapture "layout:test:layout-test", "infector: no capture names the executable of the suite layout:test:layout-test")

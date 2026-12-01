@@ -55,6 +55,10 @@ data CampaignFailure
       BuildFailedWithStatus Int
     | -- | The capture file at this path doesn't decode.
       UndecodableCapture FilePath CaptureFileFailure
+    | {- | The capture file at this path names this executable, which doesn't start with @/@.
+      The real cabal passed an absolute path in each measurement, so the campaign stops instead of guessing which file cabal started.
+      -}
+      CaptureWithRelativeExecutable FilePath Text
     | -- | The capture file at this path doesn't resolve with the campaign's salt and snapshot.
       UnresolvableCapture FilePath ResolutionFailure
     | -- | The build plan gives the local test suite with this id no @bin-file@.
@@ -133,6 +137,7 @@ campaignExitStatus failure = case failure of
     CaptureFailed _ -> InfrastructureError
     CabalDidNotStart -> InfrastructureError
     UndecodableCapture _ _ -> InfrastructureError
+    CaptureWithRelativeExecutable _ _ -> BuildFailed
     UnresolvableCapture _ _ -> InfrastructureError
     SuiteWithoutExecutable _ -> InfrastructureError
     SuiteWithoutCapture _ -> InfrastructureError
@@ -181,6 +186,7 @@ renderCampaignFailure failure = case failure of
     CabalDidNotStart -> line "cabal didn't start"
     BuildFailedWithStatus status -> line ("the build failed with status " <> number status)
     UndecodableCapture path _ -> line ("the capture file " <> inert path <> " doesn't decode")
+    CaptureWithRelativeExecutable _ _ -> line "the capture file"
     UnresolvableCapture path _ -> line ("the capture file " <> inert path <> " doesn't fit the campaign's snapshot")
     SuiteWithoutExecutable suite -> line ("the build plan gives the suite " <> inertOf suite <> " no executable")
     SuiteWithoutCapture suite -> line ("no capture names the executable of the suite " <> inertOf suite)

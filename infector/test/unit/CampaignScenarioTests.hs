@@ -36,6 +36,7 @@ import Infector.Core.CampaignFailure (
         CabalDidNotStart,
         CabalKilledBy,
         CaptureFailed,
+        CaptureWithRelativeExecutable,
         CaptureWithoutSuite,
         DuplicateCaptures,
         EnvironmentWithoutVariables,
@@ -133,7 +134,7 @@ campaignScenarioTests =
             , testCase "takes the sources of the directories ., ./src, and ../shared by their canonical paths" sourceDirectorySpellings
             , testCase "starts every suite and writes the report with the spelling that cabal started the suite with" spelledRuns
             , testCase "matches a bin-file that links to the executable that cabal started, which no lexical rule can do" linkedBinFile
-            , testCase "asks for the canonical path of a relative executable as cabal passed it, never joined to the capture's working directory" relativeExecutable
+            , testCase "ends a campaign whose capture names a relative executable with that failure, before any canonical path after cabal" relativeExecutable
             , testCase "writes once to two targets of one path after the join with the root, and twice to two paths of one file" samePathTargets
             ]
         , testGroup
@@ -492,9 +493,8 @@ linkedBinFile = do
     Map.lookup "/work/report.json" (worldEntries world) @?= Just (RegularFile (expectedReport values [(suiteId, suiteExecutable)]))
 
 {- | Cabal passes the suite's executable as a relative path, from the package's directory, which is the capture's working directory.
-The program asks for the canonical path of that relative path as it stands, so the interpreter resolves it from infector's own working directory.
-The world answers no relative path, since it has no working directory of its own, and it refuses the request instead.
-A program that joined the path to the capture's working directory first would get an answer and go on past the match.
+The campaign ends with the failure of a capture with a relative executable, which names the capture file and the executable.
+The program decides that failure before it asks for any canonical path after cabal, so no such request reaches the world.
 -}
 relativeExecutable :: Assertion
 relativeExecutable = do
@@ -502,7 +502,9 @@ relativeExecutable = do
     let relative :: FilePath
         relative = "dist-infector/build/layout-test/layout-test"
         world = withCabal (\cabal -> cabal{cabalSuites = [(relative, options, package) | (_, options, package) <- cabalSuites cabal]}) (layoutWorld values)
-    assertRefused ("the program resolved " <> relative <> ", which doesn't exist") (interpret world (runCampaign ':' arguments))
+    (outcome, after) <- campaign world arguments
+    outcome @?= stopped (CaptureWithRelativeExecutable (runDirectoryOf values </> "captures" </> captureName relative <> ".json") (Text.pack relative))
+    [path | ResolvedPath path <- dropWhile (not . isCabal) (reverse (worldLog after))] @?= []
 
 -- | Whether an event is the request that runs cabal.
 isCabal :: Event -> Bool

@@ -740,8 +740,9 @@ A signal that ended cabal is an infrastructure error of its own, the status 5, s
 `dist-infector/cache/plan.json` gives the local test suites, and each needs the one capture whose executable names the same file as its `bin-file`.
 The program asks for the canonical path of each suite's `bin-file` and of each decoded capture's executable, and the decision compares those canonical paths.
 Lexical normalization isn't the rule, since the real cabal starts a suite as the package's directory, `/./`, and the rest, while `bin-file` holds no `/./`.
-The program asks for a captured executable as cabal passed it, so a relative one resolves from infector's working directory, never from the capture's.
-It names the file that cabal started only when the capture's working directory is the root, and the real cabal passed an absolute path in each measurement.
+After every capture decoded, a captured executable that doesn't start with `/` fails the campaign with the status 5.
+Its line names the capture file and the executable.
+The real cabal passed an absolute path in each measurement, so the campaign stops before any canonical path instead of guessing which file cabal started.
 A suite's runs and the report keep the capture's spelling, so a suite gets the same first argument as under plain `cabal test`.
 A plan without a local test suite fails the campaign, and so do two suites whose `bin-file` names one file, since one capture can't set up two suites.
 Two captures of one file fail as duplicates, and a capture whose executable names no suite's file fails as one without a suite.
@@ -1652,7 +1653,7 @@ A property renders every campaign failure that embeds text with generated text i
 That rendering must hold no steering character but a line feed and must equal the rendering of text that the function already escaped.
 A property of the same form covers every usage error with an argument, and an example writes an argument with a line feed as one line.
 Examples pin the rules for a package description named with a leading dot and for two suites with one `bin-file`.
-Others pin a capture spelled with `/./`, two captures and two suites that spell one file differently, and the order of the decoded captures.
+Others pin a capture spelled with `/./`, two captures and two suites that spell one file differently, the order of the decoded captures, and a relative executable.
 A property generates both spellings of each capture.
 The rules for a plan without a local test suite and for a unit id that isn't valid Unicode have examples as well.
 The exit status and the rendering of each new failure join the two tables of campaign failures.
