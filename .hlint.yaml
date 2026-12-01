@@ -1,3 +1,26 @@
-# HLint's default hints apply unchanged.
-# The lint gate passes this file explicitly, so a .hlint.yaml in a parent directory cannot change the result.
-[]
+# HLint's default hints apply, with the restrictions below.
+# The lint gate passes this file explicitly, so a .hlint.yaml in a parent directory can't change the result.
+
+# The advisory `HSEC-2023-0007` has no fixed release of base, and `osv-scanner.toml` ignores it because of these restrictions.
+# The functions `Numeric.readFloat` and `Text.Read.Lex.numberToRational` take time and memory linear in the number that the input denotes.
+# The advisory names `read` as the mitigation, since the Read instances of Float and Double bound the exponent.
+# HLint can't see the type that a Read-based parser reads, so this project's policy refuses the whole family.
+- functions:
+    - name:
+        - numberToRational
+        - read
+        - readEither
+        - readFloat
+        - readIO
+        - readLn
+        - readMaybe
+        - readPrec
+        - readSigned
+        - reads
+        - readsPrec
+      within: []
+      message: HSEC-2023-0007 leaves base without a fix, so parse numbers with Data.Text.Read instead of a Read-based parser.
+- modules:
+    - name: [Text.Read.Lex]
+      within: []
+      message: HSEC-2023-0007 leaves base without a fix, so parse numbers with Data.Text.Read instead of the lexer of Read.
