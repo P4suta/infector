@@ -253,6 +253,8 @@ readerTests =
             "    \"1f2e3d4c5b6a7980\",\n    \"a1b2c3d4e5f60718\""
             "    \"a1b2c3d4e5f60718\",\n    \"1f2e3d4c5b6a7980\""
             (NonCanonicalCapture . offsetOf "1f2e3d4c5b6a7980")
+        , refusesEdit "a line feed after the final line feed at the length of the writer's image" "\n}\n" "\n}\n\n" (NonCanonicalCapture . ByteString.length)
+        , refusesEdit "the bytes without their final line feed at their own length" "\n}\n" "\n}" (NonCanonicalCapture . subtract 1 . ByteString.length)
         , refusesEdit
             "a repeated removed fingerprint at the byte where the next one starts"
             "    \"1f2e3d4c5b6a7980\","
