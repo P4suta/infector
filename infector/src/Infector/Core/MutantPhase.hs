@@ -15,6 +15,7 @@ import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
+import Data.Semigroup (Arg (Arg))
 import Data.Text (Text)
 import Infector.Core.Result (Classification (Decided, Undecided), MutantStatus, RunObservation, classifyMutant)
 import Infector.Protocol.MutantIdentity (MutantId)
@@ -46,18 +47,16 @@ The end holds every mutant of the input with its status.
 startMutantPhase :: forall suite. Map MutantId (Map Text suite) -> MutantPhase suite
 startMutantPhase reach = nextMutant (Map.toAscList reach) Map.empty
   where
-    -- The step for the remaining mutants, given the statuses decided so far, which skips a mutant that already has one.
+    -- The step for the remaining mutants, given the statuses decided so far, where the input's map gives each mutant once.
     nextMutant :: [(MutantId, Map Text suite)] -> Map MutantId MutantStatus -> MutantPhase suite
     nextMutant remaining statuses = case remaining of
         [] -> PhaseComplete statuses
-        (mutant, suites) : rest
-            | Map.member mutant statuses -> nextMutant rest statuses
-            | otherwise -> nextRun mutant suites Map.empty rest statuses
+        (mutant, suites) : rest -> nextRun mutant (Map.fromDistinctAscList [(Arg suite value, Nothing) | (suite, value) <- Map.toAscList suites]) rest statuses
 
-    -- The step for one mutant with the observations made so far, which the classification alone decides.
-    nextRun :: MutantId -> Map Text suite -> Map Text RunObservation -> [(MutantId, Map Text suite)] -> Map MutantId MutantStatus -> MutantPhase suite
-    nextRun mutant suites made rest statuses = case classifyMutant (Map.union (Just <$> made) (Nothing <$ suites)) of
+    {- The step for one mutant, whose reach holds each suite's id and value as one key with the suite's observation so far.
+    The classification alone decides, and an undecided suite comes back with its value, so the phase looks nothing up.
+    -}
+    nextRun :: MutantId -> Map (Arg Text suite) (Maybe RunObservation) -> [(MutantId, Map Text suite)] -> Map MutantId MutantStatus -> MutantPhase suite
+    nextRun mutant observed rest statuses = case classifyMutant observed of
         Decided status -> nextMutant rest (Map.insert mutant status statuses)
-        Undecided (suite :| _) -> case Map.lookupMin suites of
-            Just (_, value) -> RunNext mutant suite value (\observation -> nextRun mutant suites (Map.insert suite observation made) rest statuses)
-            Nothing -> nextMutant rest statuses
+        Undecided (key@(Arg suite value) :| _) -> RunNext mutant suite value (\observation -> nextRun mutant (Map.insert key (Just observation) observed) rest statuses)
