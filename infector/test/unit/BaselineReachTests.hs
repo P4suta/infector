@@ -50,16 +50,20 @@ baselineReachTests =
             case reach (Set.singleton first) [("layout:test:a", (ExitedWith 0, ["fedcba9876543210"])), ("layout:test:b", (ExitedWith 1, []))] of
                 Left failure@(BaselineFailedIn suite ending _ _) -> (suite, ending, exitStatusCode (campaignExitStatus failure)) @?= ("layout:test:b", ExitedWith 1, 3)
                 other -> assertFailure ("expected the failed baseline of layout:test:b, but got " <> show other)
+        , testCase "gives each reaching suite the value that the caller gave beside its baseline" $ do
+            first <- mutantId "0000000000000001"
+            fmap (fmap Map.toList) (baselineReach (Set.singleton first) (Map.fromList [("layout:test:a", (BaselineRun (ExitedWith 0) ["0000000000000001"] (output "layout:test:a"), 'a')), ("layout:test:b", (BaselineRun (ExitedWith 0) ["0000000000000001"] (output "layout:test:b"), 'b')), ("layout:test:c", (BaselineRun (ExitedWith 0) [] (output "layout:test:c"), 'c'))]))
+                @?= Right (Map.singleton first [("layout:test:a", 'a'), ("layout:test:b", 'b')])
         , testProperty "maps each generated mutant to exactly the generated suites that traced it" (property reaching)
         ]
 
 -- | The reach as nested lists.
 reach :: Set MutantId -> [(Text, (ProcessEnding, [FilePath]))] -> Either CampaignFailure [(MutantId, [Text])]
-reach mutants runs = fmap (Map.toList . fmap Set.toList) (baselineReach mutants (Map.fromList [(suite, BaselineRun ending names (output suite)) | (suite, (ending, names)) <- runs]))
-  where
-    -- Output files named after their suite, so that a failure that names another suite's files differs.
-    output :: Text -> BaselineOutputPaths
-    output suite = BaselineOutputPaths ("/work/run/" <> Text.unpack suite <> ".stdout") ("/work/run/" <> Text.unpack suite <> ".stderr")
+reach mutants runs = fmap (Map.toList . fmap Map.keys) (baselineReach mutants (Map.fromList [(suite, (BaselineRun ending names (output suite), ())) | (suite, (ending, names)) <- runs]))
+
+-- | Output files named after their suite, so that a failure that names another suite's files differs.
+output :: Text -> BaselineOutputPaths
+output suite = BaselineOutputPaths ("/work/run/" <> Text.unpack suite <> ".stdout") ("/work/run/" <> Text.unpack suite <> ".stderr")
 
 mutantId :: Text -> IO MutantId
 mutantId digits = either (\rejection -> assertFailure ("expected a mutant id, but got " <> show rejection)) pure (parseMutantId digits)

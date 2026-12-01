@@ -262,20 +262,29 @@ data BaselineRun = BaselineRun
     deriving stock (Eq, Show)
 
 {- | The suites that reached each mutant in the baseline, given the campaign's mutant ids and each suite's baseline run by the suite's id.
+Each baseline comes beside a value of the caller's.
 A baseline that didn't exit with status 0 fails with @BaselineFailedIn@, the suite, its ending, and the files of its output, so a reader finds what the suite printed.
 A traced name that isn't the id of a mutant of the campaign, in 16 lowercase hexadecimal digits, fails with @UnknownTracedMutant@.
 Every suite's ending counts before any traced name, so a failed baseline wins over an unknown name in another suite.
 A suite's names count in ascending order, so the order of a directory's listing never decides the failure.
-The result maps every mutant id to the set of suites that reached it, the empty set included.
+The result maps every mutant id to the suites that reached it, each with the value that the caller gave beside its baseline.
+A mutant without a reaching suite maps to the empty map.
+The caller thus never looks a reaching suite up again.
 -}
-baselineReach :: Set MutantId -> Map Text BaselineRun -> Either CampaignFailure (Map MutantId (Set Text))
-baselineReach mutants runs = do
+baselineReach :: forall suite. Set MutantId -> Map Text (BaselineRun, suite) -> Either CampaignFailure (Map MutantId (Map Text suite))
+baselineReach mutants runsWithValues = do
     case [(suite, run) | (suite, run) <- Map.toAscList runs, baselineEnding run /= ExitedWith 0] of
         (suite, run) : _ -> Left (BaselineFailedIn suite (baselineEnding run) (baselineOutputStandardOutput (baselineOutput run)) (baselineOutputStandardError (baselineOutput run)))
         [] -> Right ()
     traced <- Map.traverseWithKey (\suite run -> Set.fromList <$> traverse (tracedMutant suite) (sort (baselineTracedNames run))) runs
-    Right (Map.fromSet (\mutant -> Map.keysSet (Map.filter (Set.member mutant) traced)) mutants)
+    Right (Map.fromSet (\mutant -> valued (Map.keysSet (Map.filter (Set.member mutant) traced))) mutants)
   where
+    runs :: Map Text BaselineRun
+    runs = Map.map fst runsWithValues
+
+    valued :: Set Text -> Map Text suite
+    valued reaching = maybe Map.empty (\(_, (_, value)) -> Map.fromSet (const value) reaching) (Map.lookupMin runsWithValues)
+
     tracedMutant :: Text -> FilePath -> Either CampaignFailure MutantId
     tracedMutant suite name = case parseMutantId (Text.pack name) of
         Right mutant | mutant `Set.member` mutants -> Right mutant
