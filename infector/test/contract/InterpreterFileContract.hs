@@ -42,14 +42,14 @@ interpreterFileTests =
         "file system"
         [ testGroup
             "reads"
-            [ testCase "lists regular files and links to them, never a directory named x.cabal or a dangling link" regularFilesIn
+            [ testCase "lists regular files, unreadable ones included, and links to them, never a directory named x.cabal or a dangling link" regularFilesIn
             , testCase "gives the exact bytes of a file and of a link to it" readExactBytes
             , testCaseInfo "gives nothing for a missing path, a dangling link, a directory, and a file without read permission" readNothing
-            , testCase "gives the subset of the paths as given that name regular files, links followed and directories left out" existingRegularFiles
+            , testCase "gives the subset of the paths as given that name regular files, unreadable ones included, links followed, and directories left out" existingRegularFiles
             , testCase "resolves symbolic links and .. to the canonical path of an existing file" canonicalPath
             , testCase "gives the asked count of random bytes, and two answers of 16 bytes differ" randomBytes
             , testCase "lists the names of a directory without . and .., whatever each entry is" directoryEntries
-            , testCase "walks every depth without following links, and gives nothing for a missing directory or a regular file" regularFilesBelow
+            , testCase "walks every depth without following links, lists an unreadable file, and gives nothing for a missing directory or a regular file" regularFilesBelow
             ]
         , testGroup
             "changes"
@@ -72,8 +72,9 @@ regularFilesIn = withBase $ \base -> do
     createFileLink (base </> "target" </> "real.cabal") (base </> "linked.cabal")
     createDirectory (base </> "x.cabal")
     createFileLink (base </> "missing.cabal") (base </> "dangling.cabal")
-    names <- answer (RegularFilesIn base id)
-    sort names @?= ["README", "layout.cabal", "linked.cabal"]
+    ByteString.writeFile (base </> "closed.cabal") "name: closed\n"
+    names <- withMode (base </> "closed.cabal") 0o000 (answer (RegularFilesIn base id))
+    sort names @?= ["README", "closed.cabal", "layout.cabal", "linked.cabal"]
 
 readExactBytes :: Assertion
 readExactBytes = withBase $ \base -> do
@@ -106,8 +107,13 @@ existingRegularFiles = withBase $ \base -> do
     ByteString.writeFile (base </> "src" </> "A.hs") "module A where\n"
     createFileLink (base </> "src" </> "A.hs") (base </> "src" </> "Link.hs")
     createFileLink (base </> "src" </> "Missing.hs") (base </> "src" </> "Dangling.hs")
-    existing <- answer (ExistingRegularFiles base ["src/A.hs", "./src/A.hs", "src/Link.hs", "src/Dir.hs", "src/Missing.hs", "src/Dangling.hs"] id)
-    existing @?= Set.fromList ["src/A.hs", "./src/A.hs", "src/Link.hs"]
+    ByteString.writeFile (base </> "src" </> "Closed.hs") "module Closed where\n"
+    existing <-
+        withMode
+            (base </> "src" </> "Closed.hs")
+            0o000
+            (answer (ExistingRegularFiles base ["src/A.hs", "./src/A.hs", "src/Link.hs", "src/Closed.hs", "src/Dir.hs", "src/Missing.hs", "src/Dangling.hs"] id))
+    existing @?= Set.fromList ["src/A.hs", "./src/A.hs", "src/Link.hs", "src/Closed.hs"]
 
 canonicalPath :: Assertion
 canonicalPath = withBase $ \base -> do
@@ -149,8 +155,9 @@ regularFilesBelow = withBase $ \base -> do
     ByteString.writeFile (base </> "regular") "regular\n"
     createDirectoryLink (base </> "outside") (walked </> "linked-directory")
     createFileLink (walked </> "a.json") (walked </> "linked-file")
-    paths <- answer (RegularFilesBelow walked id)
-    sort paths @?= [walked </> "a.json", walked </> "x/.hidden", walked </> "x/y/b.json"]
+    ByteString.writeFile (walked </> "x" </> "closed.json") "closed\n"
+    paths <- withMode (walked </> "x" </> "closed.json") 0o000 (answer (RegularFilesBelow walked id))
+    sort paths @?= [walked </> "a.json", walked </> "x/.hidden", walked </> "x/closed.json", walked </> "x/y/b.json"]
     others <- traverse (\path -> answer (RegularFilesBelow path id)) [base </> "missing", base </> "regular"]
     others @?= [[], []]
 
