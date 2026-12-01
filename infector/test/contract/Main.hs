@@ -15,6 +15,7 @@ import Data.List (sort)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
+import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
 import ExactEnvironment (Run (runExitCode, runStandardError, runStandardOutput), describeRun, runExactly)
@@ -66,6 +67,12 @@ main = do
             "infector as cabal's test wrapper"
             [ modeTests infector
             , successTest infector
+            , testGroup
+                "fail closed"
+                [ failsClosed infector "fails without the salt" (Map.delete "INFECTOR_CAPTURE_SALT") "missing-salt"
+                , failsClosed infector "fails with the inherited list 1;" (Map.insert "INFECTOR_CAPTURE_INHERITED" "1;") "malformed-inherited-list"
+                ]
+            , unwritableDirectoryTest infector
             , workingDirectoryTest infector
             ]
 
@@ -103,6 +110,30 @@ successTest infector =
         (runStandardOutput run, runStandardError run) @?= ("", "")
         ran <- doesFileExist (layoutSentinel layout)
         assertBool "expected the wrapper not to run the suite, but the suite's sentinel exists" (not ran)
+
+{- | Expects the wrapper's environment after this edit to fail with status 5 and this failure line.
+The capture directory then holds exactly the marker with the line and a line feed, standard error holds the line after its prefix, and standard output stays empty.
+-}
+failsClosed :: FilePath -> String -> (Map String String -> Map String String) -> Text -> TestTree
+failsClosed infector description edit line =
+    testCase description . withLayout $ \layout -> do
+        run <- runWrapper infector layout edit (suiteArguments layout)
+        exitsWith (ExitFailure 5) run
+        let marker = captureName (layoutSuite layout) <> ".failure"
+        entries <- entriesOf (layoutCaptures layout)
+        entries @?= [marker]
+        content <- ByteString.readFile (layoutCaptures layout </> marker)
+        (content, runStandardError run, runStandardOutput run) @?= (encodeUtf8 (line <> "\n"), encodeUtf8 ("infector: capture failed: " <> line <> "\n"), "")
+
+unwritableDirectoryTest :: FilePath -> TestTree
+unwritableDirectoryTest infector =
+    testCase "fails with status 5 and its code on standard error for a capture directory that doesn't exist, and creates no file" . withLayout $ \layout -> do
+        before <- treeOf (layoutRoot layout)
+        run <- runWrapper infector layout (Map.insert "INFECTOR_CAPTURE_DIR" (layoutRoot layout </> "missing")) (suiteArguments layout)
+        exitsWith (ExitFailure 5) run
+        (runStandardError run, runStandardOutput run) @?= ("infector: capture failed: unwritable-capture-directory\n", "")
+        after <- treeOf (layoutRoot layout)
+        after @?= before
 
 workingDirectoryTest :: FilePath -> TestTree
 workingDirectoryTest infector =
