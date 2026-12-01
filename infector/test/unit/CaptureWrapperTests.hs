@@ -155,10 +155,11 @@ captureWrapperTests =
 
     {- One name for each other category that leaves the code alone.
     The category Cf comes twice, as a left-to-right mark and a right-to-left override, and Zl, Zp, Co, and Cn follow.
+    The name for Cn holds a noncharacter, which no version of Unicode assigns, so the name stays unassigned.
     A text can't hold a lone surrogate, the category Cs, so no name here holds one.
     -}
     unsafeNames :: [Text]
-    unsafeNames = ["MARK\x200ENAME", "OVERRIDE\x202ENAME", "LINE\x2028NAME", "PARAGRAPH\x2029NAME", "PRIVATE\xE000NAME", "UNASSIGNED\x0378NAME"]
+    unsafeNames = ["MARK\x200ENAME", "OVERRIDE\x202ENAME", "LINE\x2028NAME", "PARAGRAPH\x2029NAME", "PRIVATE\xE000NAME", "UNASSIGNED\xFFFFNAME"]
 
     renderings :: [(WrapperFailure, Text)]
     renderings =
