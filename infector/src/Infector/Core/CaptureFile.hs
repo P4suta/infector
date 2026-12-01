@@ -22,6 +22,7 @@ import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import Data.Kind (Type)
+import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -146,12 +147,16 @@ captureMembers members = do
         <*> member "arguments" (arrayOf string) members
         <*> member "working-directory" string members
         <*> ( Observation
-                <$> ( Map.union
-                        <$> member "set" (objectOf (fmap Map.fromList . entries (fmap ObservedSet . string))) members
-                        <*> member "composed" (objectOf (fmap Map.fromList . entries (fmap ObservedComposed . compositionValue))) members
-                    )
+                <$> (changes =<< member "set" (objectOf (entries (fmap ObservedSet . string))) members)
                 <*> member "removed" (fmap Set.fromList . arrayOf (fmap NameFingerprint . digest)) members
             )
+  where
+    changes :: [(Text, ObservedChange)] -> Either CaptureFault (Map Text ObservedChange)
+    changes set = do
+        composed <- member "composed" (objectOf (entries (fmap ObservedComposed . compositionValue))) members
+        case Map.lookupMin (Map.intersection (Map.fromList set) (Map.fromList composed)) of
+            Just (name, _) -> Left (formatFault (const (SetAndComposed name)))
+            Nothing -> Right (Map.fromList (set <> composed))
 
 -- | Reads an array of items that the checked constructor accepts, whose defect fails at the array's path.
 compositionValue :: Value -> Either CaptureFault Composition
