@@ -25,7 +25,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Infector.Core.CaptureFile (CaptureFileFailure)
 import Infector.Core.EnvironmentChange (ResolutionFailure)
-import Infector.Core.ExitStatus (ExitStatus (BaselineFailed, BuildFailed, InfrastructureError, UsageError))
+import Infector.Core.ExitStatus (ExitStatus (BaselineFailed, BuildFailed, InfrastructureError))
 import Infector.Core.MutableSources (DescriptionError (DescriptionError), PackageDescriptionFailure (UnreadablePackageDescription))
 import Infector.Core.ProcessEnding (ProcessEnding (ExitedWith, KilledBy))
 import Infector.Protocol.MutantIdentity (MutantId, SourcePath, renderMutantId, renderSourcePath)
@@ -116,11 +116,11 @@ campaignExitStatus failure = case failure of
     DisagreeingManifests _ _ -> InfrastructureError
     ConflictingMutantId _ -> InfrastructureError
     UnknownTracedMutant _ _ -> InfrastructureError
-    ForeignTracedName{} -> UsageError
-    UnexpectedCaptureEntry _ -> UsageError
-    MutantWithoutStatus _ -> UsageError
-    SharedSuiteExecutable _ _ -> UsageError
-    PlanWithoutLocalTestSuite -> UsageError
+    ForeignTracedName{} -> InfrastructureError
+    UnexpectedCaptureEntry _ -> InfrastructureError
+    MutantWithoutStatus _ -> InfrastructureError
+    SharedSuiteExecutable _ _ -> InfrastructureError
+    PlanWithoutLocalTestSuite -> InfrastructureError
 
 {- | The failure as text that starts with @infector: @ and names what failed and which file, suite, or mutant it concerns.
 Missing manifests give one line for the files and then one line for each stale or undecodable manifest, and every other failure gives one line.
