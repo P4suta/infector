@@ -22,6 +22,7 @@ module Infector.Policy.Suites (
 ) where
 
 import Data.ByteString (ByteString)
+import Data.Char (isSpace)
 import Data.Either (partitionEithers)
 import Data.Foldable (toList)
 import Data.Kind (Type)
@@ -29,10 +30,14 @@ import Data.List (group, nub, sort)
 import Data.List.NonEmpty (NonEmpty ((:|)), nonEmpty)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Text.Encoding (decodeUtf8Lenient)
+import Distribution.Fields (Field (Field), FieldLine (FieldLine), Name (Name), readFields)
 import Distribution.PackageDescription (condTestSuites, package, packageDescription, pkgName, unPackageName, unUnqualComponentName)
 import Distribution.PackageDescription.Parsec (parseGenericPackageDescription, runParseResult)
 import Distribution.Parsec (PError (PError), Position (Position))
 import Infector.Policy.Gate (Diagnostic (Diagnostic), ProjectPackage (ProjectPackage))
+import Text.Parsec.Error (ParseError, errorMessages, errorPos, showErrorMessages)
+import Text.Parsec.Pos (sourceColumn, sourceLine)
 
 -- | A test suite as a Cabal target: the name of its package and the name of its @test-suite@ stanza.
 type SuiteTarget :: Type
@@ -139,7 +144,7 @@ packageSuites :: ProjectPackage -> Either SuiteListFinding (FilePath, Text, [Sui
 packageSuites (ProjectPackage directory descriptions) = case descriptions of
     [] -> Left (PackageWithoutDescription directory)
     [(path, bytes)] -> case snd (runParseResult (parseGenericPackageDescription bytes)) of
-        Left (_, PError (Position line column) message :| _) -> Left (UnreadableDescription path line column (Text.unwords (Text.words (Text.pack message))))
+        Left (_, PError (Position line column) message :| _) -> Left (UnreadableDescription path line column (oneLine (Text.pack message)))
         Right description ->
             let name :: Text
                 name = Text.pack (unPackageName (pkgName (package (packageDescription description))))
@@ -198,11 +203,52 @@ The reader refuses the field @optional-packages@, since its globs may name packa
 The gate reads the project file alone and never a file that an @import@ names.
 -}
 projectPackageDirectories :: ByteString -> Either [ProjectFileFinding] [FilePath]
-projectPackageDirectories _ = Right []
+projectPackageDirectories bytes = case readFields bytes of
+    Left failure ->
+        Left [UnreadableProjectFile (sourceLine (errorPos failure)) (sourceColumn (errorPos failure)) (oneLine (errorMessageText failure))]
+    Right fields -> case (optional, packageFields) of
+        ([], [entries]) -> case [UnplainPackageEntry entry | entry <- entries, not (plainDirectory entry)] of
+            [] -> Right (map Text.unpack entries)
+            unplain -> Left unplain
+        _ -> Left (optional <> packagesField)
+      where
+        named :: Text -> [[FieldLine Position]]
+        named wanted = [fieldLines | Field (Name _ name) fieldLines <- fields, Text.toLower (decodeUtf8Lenient name) == wanted]
+
+        packageFields :: [[Text]]
+        packageFields = map entriesOf (named "packages")
+
+        optional :: [ProjectFileFinding]
+        optional = [OptionalPackagesField | not (null (named "optional-packages"))]
+
+        packagesField :: [ProjectFileFinding]
+        packagesField = case packageFields of
+            [] -> [WithoutPackagesField]
+            [_] -> []
+            _ -> [RepeatedPackagesField]
+  where
+    -- The entries of a field's lines, which white space or commas separate.
+    entriesOf :: [FieldLine Position] -> [Text]
+    entriesOf fieldLines = filter (not . Text.null) (Text.split (\character -> character == ',' || isSpace character) (Text.unwords [decodeUtf8Lenient line | FieldLine _ line <- fieldLines]))
+
+    plainDirectory :: Text -> Bool
+    plainDirectory entry = not (Text.any (`elem` ("*?[]{}" :: String)) entry || ".cabal" `Text.isSuffixOf` entry || "/" `Text.isPrefixOf` entry || ":" `Text.isInfixOf` entry)
+
+    errorMessageText :: ParseError -> Text
+    errorMessageText failure = Text.pack (showErrorMessages "or" "unknown parse error" "expecting" "unexpected" "end of input" (errorMessages failure))
 
 -- | One line that names the reason and the entry that it concerns.
 renderProjectFileFinding :: ProjectFileFinding -> Text
-renderProjectFileFinding _ = ""
+renderProjectFileFinding finding = case finding of
+    UnreadableProjectFile line column message -> "Cabal-syntax can't read the project file at line " <> number line <> ", column " <> number column <> ": " <> message
+    WithoutPackagesField -> "the project file has no field packages"
+    RepeatedPackagesField -> "the project file has more than one field packages"
+    UnplainPackageEntry entry -> "the field packages holds " <> entry <> ", which is no plain relative directory"
+    OptionalPackagesField -> "the project file has the field optional-packages, whose packages the gate can't tell"
+
+-- | The words of a message on one line, with each run of white space as one space.
+oneLine :: Text -> Text
+oneLine = Text.unwords . Text.words
 
 -- | The package directories of a project file, or the diagnostic with one line for each reason why the gate can't take them.
 projectPackages :: ByteString -> Either Diagnostic [FilePath]
