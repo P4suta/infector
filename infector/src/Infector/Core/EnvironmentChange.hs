@@ -249,9 +249,20 @@ The environment is the snapshot with every set value, every joined composition, 
 When more than one rule fails, the resolution names one of the failures, and which one stays unspecified.
 -}
 resolveObservation :: Char -> Salt -> Snapshot -> RunId -> Observation -> Either ResolutionFailure Resolution
-resolveObservation _ salt snapshot run _
+resolveObservation _ salt snapshot run observation
     | run /= runIdOf salt = Left StaleCapture
-    | otherwise = Right (Resolution Map.empty (snapshotVariables snapshot))
+    | otherwise = do
+        resolved <- Map.traverseMaybeWithKey resolveChange (observedChanges observation)
+        Right
+            Resolution
+                { resolvedChanges = fst <$> resolved
+                , resolvedEnvironment = Map.union (Map.fromList [(Text.unpack name, value) | (name, (_, value)) <- Map.toList resolved]) (snapshotVariables snapshot)
+                }
+  where
+    resolveChange :: Text -> ObservedChange -> Either ResolutionFailure (Maybe (VariableChange, String))
+    resolveChange _ change = case change of
+        ObservedSet value -> Right (Just (SetTo value, Text.unpack value))
+        ObservedComposed _ -> Right Nothing
 
 -- | Why the parent can't use a capture, which names at most a variable or a fingerprint and never a value.
 type ResolutionFailure :: Type
