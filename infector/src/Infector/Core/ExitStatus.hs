@@ -8,7 +8,7 @@ module Infector.Core.ExitStatus (
 ) where
 
 import Data.Kind (Type)
-import Infector.Core.Result (MutantStatus (NotReached, Survived), Summary, summaryCount)
+import Infector.Core.Result (MutantStatus (NotActivated, NotReached, OutputLimit, Survived, Timeout), Summary, summaryCount)
 
 -- | How a run of @infector@ ends.
 type ExitStatus :: Type
@@ -52,6 +52,7 @@ The function gives no other status, and a threshold of the score is later work.
 completedExitStatus :: Summary -> ExitStatus
 completedExitStatus summary
     | any present [Survived, NotReached] = UndetectedMutants
+    | any present [NotActivated, Timeout, OutputLimit] = InconclusiveResults
     | otherwise = GatePassed
   where
     present :: MutantStatus -> Bool
