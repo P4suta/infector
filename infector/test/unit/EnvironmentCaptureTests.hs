@@ -13,7 +13,7 @@ import Data.Text (Text)
 import Infector.Core.CaptureProtocol (Salt, inheritedOf, nameFingerprint, saltFromBytes, snapshotOf)
 import Infector.Core.EnvironmentChange (
     Observation (Observation),
-    ObservationFailure,
+    ObservationFailure (NameNotUnicode, ValueNotUnicode),
     ObservedChange (ObservedComposed, ObservedSet),
     SearchPathItem (AddedSegment, InheritedSegment, InheritedValue),
     observeEnvironment,
@@ -31,6 +31,19 @@ environmentCaptureTests =
             [ observesResult "removes an inherited name that the wrapper's environment lacks, as its name fingerprint" [("OLD", "1"), ("PATH", "/bin")] [("PATH", "/bin")] (Right ([], ["OLD"]))
             , observesResult "removes an inherited name with the empty value" [("EMPTY", ""), ("PATH", "/bin")] [("PATH", "/bin")] (Right ([], ["EMPTY"]))
             , observesResult "removes one name and sets another in the same observation" [("OLD", "1")] [("NEW", "2")] (Right ([("NEW", ObservedSet "2")], ["OLD"]))
+            ]
+        , testGroup
+            "valid Unicode"
+            [ observesResult "refuses a set value with a lone surrogate, naming the variable alone" [] [("NEW", "a\xD800")] (Left (ValueNotUnicode "NEW"))
+            , observesResult "refuses a name with a lone surrogate without naming it" [] [("NEW\xDC00", "1")] (Left NameNotUnicode)
+            , observesResult "refuses an added segment with a lone surrogate, naming the variable alone" [("PATH", "/bin")] [("PATH", "/x\xD800:/bin")] (Left (ValueNotUnicode "PATH"))
+            , observesResult "accepts a lone surrogate in the value of an unchanged variable, which stays off the disk" [("ODD", "a\xD800")] [("ODD", "a\xD800"), ("NEW", "1")] (Right ([("NEW", ObservedSet "1")], []))
+            , observesResult
+                "accepts a lone surrogate in an inherited segment, which the capture names by its place"
+                [("PATH", "a\xD800:/bin")]
+                [("PATH", "/x:a\xD800:/bin")]
+                (Right ([("PATH", ObservedComposed (AddedSegment "/x" :| [InheritedValue]))], []))
+            , observesResult "accepts a removed name with a lone surrogate, which the capture writes as its fingerprint" [("OLD\xD800", "1")] [] (Right ([], ["OLD\xD800"]))
             ]
         ]
 
