@@ -18,6 +18,7 @@ module Infector.Core.Result (
     summaryCount,
 ) where
 
+import Data.Foldable (toList)
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty)
 import Data.Map.Strict (Map)
@@ -128,7 +129,19 @@ data Summary = Summary
 
 -- | Counts the statuses, so the counters add up to the number of statuses.
 summarize :: (Foldable f) => f MutantStatus -> Summary
-summarize statuses = if null statuses then Summary 1 0 0 0 0 0 0 else Summary 0 0 0 0 0 0 0
+summarize statuses =
+    Summary
+        { summaryKilled = count Killed
+        , summarySurvived = count Survived
+        , summaryNotReached = count NotReached
+        , summaryNotActivated = count NotActivated
+        , summaryTimeout = count Timeout
+        , summaryOutputLimit = count OutputLimit
+        , summaryIgnored = count Ignored
+        }
+  where
+    count :: MutantStatus -> Int
+    count status = length (filter (== status) (toList statuses))
 
 -- | The number of mutants with this status.
 summaryCount :: MutantStatus -> Summary -> Int
