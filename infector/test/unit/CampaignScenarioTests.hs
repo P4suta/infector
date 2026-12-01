@@ -123,6 +123,7 @@ campaignScenarioTests =
             , testCase "ends a campaign whose run directory already exists with the status 5 before cabal starts" existingRunDirectory
             , testCase "names a mutable source, a capture, and the plan that can't be read, never a missing manifest" unreadableFiles
             , testCase "counts a manifest that can't be read as one that doesn't decode, which the missing manifests name" unreadableManifest
+            , testCase "never follows a symbolic link below the build directory to a manifest" linkedManifest
             ]
         ]
 
@@ -430,3 +431,16 @@ unreadableManifest = do
     values <- either assertFailure pure fixture
     (outcome, _) <- campaign (withOutput "build/layout-0/Other.infector.json" (Just Unreadable) (layoutWorld values)) arguments
     outcome @?= stopped (MissingManifests ((fixtureOther values, []) :| []) [root </> "dist-infector/build/layout-0/Other.infector.json"])
+
+-- | The manifest of @src/Other.hs@ below the build directory is a symbolic link to a current manifest elsewhere, which the walk below the build directory never follows.
+linkedManifest :: Assertion
+linkedManifest = do
+    values <- either assertFailure pure fixture
+    let elsewhere = "/work/elsewhere/Other.infector.json" :: FilePath
+        world =
+            withOutput "build/layout-0/Other.infector.json" (Just (SymbolicLink elsewhere))
+                . withEntry elsewhere (Just (RegularFile (encodeManifest (manifestOf values (fixtureOther values) "Other" otherSource []))))
+                . withEntry "/work/elsewhere" (Just Directory)
+                $ layoutWorld values
+    (outcome, _) <- campaign world arguments
+    outcome @?= stopped (MissingManifests ((fixtureOther values, []) :| []) [])
