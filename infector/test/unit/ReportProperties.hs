@@ -13,6 +13,7 @@ import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Foldable (toList)
 import Data.List (sortOn)
 import Data.Map.Strict qualified as Map
+import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -27,7 +28,7 @@ import Infector.Core.Report (
     SuiteRecord (SuiteRecord, suiteCabalEnvironment, suiteCabalRemoved, suiteCabalSearchPaths, suiteExecutable, suiteWorkingDirectory),
     encodeReport,
  )
-import Infector.Core.Result (MutantStatus (Ignored, Killed, NotActivated, NotReached, OutputLimit, Survived, Timeout))
+import Infector.Core.Result (MutantStatus (Ignored, Killed, NotActivated, NotReached, OutputLimit, Survived, Timeout), renderMutantStatus)
 import Infector.Core.SearchPath (SearchPathItem (AddedSegment, InheritedSegment, InheritedValue))
 import Infector.Protocol.Digest (digestOf)
 import Infector.Protocol.Manifest (
@@ -76,8 +77,19 @@ reportProperties =
             fromManifest <- evalMaybe (manifestMutants manifest)
             fromReport <- evalMaybe (reportMutants encoded)
             fromReport === fromManifest
+        , testProperty "names the summary's counters exactly by the rendered statuses, beside exit-code" $ property $ do
+            report <- genReport
+            decoded <- evalEither (eitherDecodeStrict (encodeReport report))
+            names <- evalMaybe (summaryNames decoded)
+            names === Set.fromList ("exit-code" : map renderMutantStatus [minBound .. maxBound])
         ]
   where
+    summaryNames :: Value -> Maybe (Set Text)
+    summaryNames value = do
+        Object members <- Just value
+        Object summary <- KeyMap.lookup "summary" members
+        pure (Set.fromList (map Key.toText (KeyMap.keys summary)))
+
     -- A manifest of the module at this path with this outcome.
     manifestOf :: SourcePath -> ModuleOutcome -> Manifest
     manifestOf path outcome =
