@@ -1,0 +1,64 @@
+{-# LANGUAGE OverloadedStrings #-}
+
+{- | The effects of cabal's test wrapper: it reads the arguments and the working directory, asks 'decideCapture' what to write, and writes it.
+It never runs the suite executable.
+-}
+module Infector.Adapter.CaptureWrapper (captureSuite) where
+
+import Control.Exception (bracketOnError)
+import Data.ByteString (ByteString)
+import Data.ByteString qualified as ByteString
+import Data.Text.Encoding (encodeUtf8)
+import Infector.Core.CaptureWrapper (
+    CaptureDecision (WriteCapture, WriteFailureMarker),
+    WrapperFailure,
+    decideCapture,
+    failureMarkerContent,
+    renderWrapperFailure,
+ )
+import Infector.Core.ExitStatus (ExitStatus (GatePassed, InfrastructureError), exitStatusCode)
+import System.Directory (getCurrentDirectory, removeFile, renameFile)
+import System.Environment (getArgs)
+import System.Exit (ExitCode (ExitFailure, ExitSuccess))
+import System.FilePath (searchPathSeparator, (</>))
+import System.IO (hClose, openBinaryTempFile, stderr)
+
+{- | Writes what the decision names into this capture directory, given the wrapper's whole environment, and gives the wrapper's exit status.
+The working directory comes from the operating system in its physical spelling.
+-}
+captureSuite :: FilePath -> [(String, String)] -> IO ExitCode
+captureSuite directory environment = do
+    arguments <- getArgs
+    workingDirectory <- getCurrentDirectory
+    case decideCapture searchPathSeparator environment arguments workingDirectory of
+        WriteCapture name bytes -> do
+            writeAtomically directory name bytes
+            pure (statusOf GatePassed)
+        WriteFailureMarker name failure -> do
+            writeAtomically directory name (failureMarkerContent failure)
+            reportFailure failure
+
+-- | Writes the failure's line after its prefix to standard error as UTF-8 bytes, and gives the status of an infrastructure error.
+reportFailure :: WrapperFailure -> IO ExitCode
+reportFailure failure = do
+    ByteString.hPut stderr (encodeUtf8 ("infector: capture failed: " <> renderWrapperFailure failure <> "\n"))
+    pure (statusOf InfrastructureError)
+
+statusOf :: ExitStatus -> ExitCode
+statusOf status = case exitStatusCode status of
+    0 -> ExitSuccess
+    code -> ExitFailure code
+
+{- | Writes the bytes to a temporary file in the directory and renames it to the name, so the name appears only with every byte.
+The temporary file starts with a full stop and ends with @.tmp@, and the writer removes it when a step fails.
+-}
+writeAtomically :: FilePath -> FilePath -> ByteString -> IO ()
+writeAtomically directory name bytes =
+    bracketOnError
+        (openBinaryTempFile directory ("." <> name <> ".tmp"))
+        (\(temporary, handle) -> hClose handle >> removeFile temporary)
+        ( \(temporary, handle) -> do
+            ByteString.hPut handle bytes
+            hClose handle
+            renameFile temporary (directory </> name)
+        )
