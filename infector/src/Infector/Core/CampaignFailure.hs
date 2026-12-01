@@ -163,7 +163,9 @@ campaignExitStatus failure = case failure of
 Missing manifests give one line for the files and then one line for each stale or undecodable manifest, and every other failure gives one line.
 Every embedded path, source path, suite id, name, marker's line, and detail goes through @inertText@, so none of its characters can steer a terminal.
 A field that holds one line by nature escapes its line feeds like the other characters, so no embedded text can forge a line.
-Only multi-line detail, the plugin's detail and the message of Cabal-syntax, keeps its line feeds, and each of its continuation lines starts with two spaces.
+Only multi-line detail, the plugin's detail and the message of Cabal-syntax, keeps its line feeds.
+The rendering drops the detail's trailing line feeds, each non-empty continuation line starts with two spaces, and an empty one stays empty.
+No line of a rendering thus consists of spaces alone.
 The failure of an unreadable package description names the first error's line, its column, and its message.
 -}
 renderCampaignFailure :: CampaignFailure -> Text
