@@ -10,13 +10,17 @@ import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
-import Infector.Core.CaptureProtocol (Salt, inheritedOf, nameFingerprint, saltFromBytes, snapshotOf)
+import Infector.Core.CaptureProtocol (RunId, Salt, inheritedOf, nameFingerprint, runIdOf, saltFromBytes, snapshotOf)
 import Infector.Core.EnvironmentChange (
     Observation (Observation),
     ObservationFailure (NameNotUnicode, ValueNotUnicode),
     ObservedChange (ObservedComposed, ObservedSet),
+    Resolution (resolvedChanges, resolvedEnvironment),
+    ResolutionFailure,
     SearchPathItem (AddedSegment, InheritedSegment, InheritedValue),
+    VariableChange (ComposedOf, Removed, SetTo),
     observeEnvironment,
+    resolveObservation,
  )
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
@@ -58,7 +62,67 @@ environmentCaptureTests =
                 [("PATH", "/inherited/longer:/kept")]
                 (Right ([("PATH", ObservedComposed (AddedSegment "/inherited/longer" :| [InheritedSegment 1]))], []))
             ]
+        , resolutionTests
         ]
+
+-- | The changes and the suite's environment that the parent resolves from a capture of its own campaign.
+resolutionTests :: TestTree
+resolutionTests =
+    testGroup
+        "resolution"
+        [ resolves
+            "applies a set value, a composition, and a removal, and keeps an unchanged variable"
+            ':'
+            [("PATH", "/a:/b"), ("HOME", "/home/user"), ("OLD", "1")]
+            ([("NEW", ObservedSet "/work/new"), ("PATH", ObservedComposed (AddedSegment "/x" :| [InheritedValue]))], ["OLD"])
+            (Right ([("NEW", SetTo "/work/new"), ("OLD", Removed), ("PATH", ComposedOf (AddedSegment "/x" :| [InheritedValue]))], [("HOME", "/home/user"), ("NEW", "/work/new"), ("PATH", "/x:/a:/b")]))
+        , resolves
+            "takes inherited segments by their indexes, in the order of the items"
+            ':'
+            [("PATH", "/a:/b:/c")]
+            ([("PATH", ObservedComposed (InheritedSegment 2 :| [AddedSegment "/x", InheritedSegment 0]))], [])
+            (Right ([("PATH", ComposedOf (InheritedSegment 2 :| [AddedSegment "/x", InheritedSegment 0]))], [("PATH", "/c:/x:/a")]))
+        , resolves
+            "takes every segment of an inherited value with repeated segments"
+            ':'
+            [("PATH", "a:b:a")]
+            ([("PATH", ObservedComposed (AddedSegment "x" :| [InheritedValue]))], [])
+            (Right ([("PATH", ComposedOf (AddedSegment "x" :| [InheritedValue]))], [("PATH", "x:a:b:a")]))
+        , resolves
+            "takes the one empty segment of an inherited empty value"
+            ':'
+            [("EMPTY", ""), ("ALSO_EMPTY", "")]
+            ([("EMPTY", ObservedComposed (AddedSegment "a" :| [InheritedValue])), ("ALSO_EMPTY", ObservedComposed (InheritedSegment 0 :| []))], [])
+            (Right ([("ALSO_EMPTY", ComposedOf (InheritedSegment 0 :| [])), ("EMPTY", ComposedOf (AddedSegment "a" :| [InheritedValue]))], [("ALSO_EMPTY", ""), ("EMPTY", "a:")]))
+        , resolves
+            "replaces an inherited value with a set value"
+            ':'
+            [("HOME", "/home/user")]
+            ([("HOME", ObservedSet "/home/other")], [])
+            (Right ([("HOME", SetTo "/home/other")], [("HOME", "/home/other")]))
+        , resolves "sets a variable over a snapshot without variables" ':' [] ([("NEW", ObservedSet "1")], []) (Right ([("NEW", SetTo "1")], [("NEW", "1")]))
+        , resolves
+            "joins the items with the separator that it gets"
+            ';'
+            [("PATH", "/a:/b;/c")]
+            ([("PATH", ObservedComposed (AddedSegment "/x" :| [InheritedValue]))], [])
+            (Right ([("PATH", ComposedOf (AddedSegment "/x" :| [InheritedValue]))], [("PATH", "/x;/a:/b;/c")]))
+        ]
+
+{- | Expects the resolution of an observation of the fixed salt's campaign to give this failure or these changes and this environment, given the snapshot's entries.
+The observation holds these changes and the name fingerprints of these removed names.
+-}
+resolves :: String -> Char -> [(String, String)] -> ([(Text, ObservedChange)], [String]) -> Either ResolutionFailure ([(Text, VariableChange)], [(String, String)]) -> TestTree
+resolves description separator snapshot (changes, removed) expected =
+    testCase description $ do
+        salt <- fixedSalt
+        let observed = Observation (Map.fromList changes) (Set.fromList (map (nameFingerprint salt) removed))
+        resolved separator salt snapshot (runIdOf salt) observed @?= expected
+
+-- | The changes and the environment of a resolution, as lists, since a resolution has no 'Show' instance.
+resolved :: Char -> Salt -> [(String, String)] -> RunId -> Observation -> Either ResolutionFailure ([(Text, VariableChange)], [(String, String)])
+resolved separator salt snapshot run observed =
+    fmap (\resolution -> (Map.toList (resolvedChanges resolution), Map.toList (resolvedEnvironment resolution))) (resolveObservation separator salt (snapshotOf snapshot) run observed)
 
 {- | The observation of a snapshot's variables after cabal changed them.
 Repeated segments get examples of their own, since the whole inherited sequence collapses only at its first occurrence.
