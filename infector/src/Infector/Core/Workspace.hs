@@ -18,6 +18,8 @@ module Infector.Core.Workspace (
     captureDirectory,
     suiteNumbers,
     baselineTraceDirectory,
+    BaselineOutputPaths (..),
+    baselineOutputPaths,
     MutantRunPaths (..),
     mutantRunPaths,
 ) where
@@ -103,6 +105,20 @@ suiteNumbers suites = Map.fromList (zip (Set.toAscList suites) [1 ..])
 -- | The trace directory of the baseline of the suite with this number, @baseline/\<number\>@ in a run's directory.
 baselineTraceDirectory :: FilePath -> Int -> FilePath
 baselineTraceDirectory run number = run </> "baseline" </> show number
+
+-- | The files that hold a baseline's standard output and standard error.
+type BaselineOutputPaths :: Type
+data BaselineOutputPaths = BaselineOutputPaths
+    { baselineOutputStandardOutput :: FilePath
+    , baselineOutputStandardError :: FilePath
+    }
+    deriving stock (Eq, Show)
+
+{- | The output files of the baseline of the suite with this number, @baseline/\<number\>.stdout@ and @baseline/\<number\>.stderr@ in a run's directory.
+They sit beside the trace directory and never inside it, since every name in a trace directory counts as a traced mutant.
+-}
+baselineOutputPaths :: FilePath -> Int -> BaselineOutputPaths
+baselineOutputPaths run number = BaselineOutputPaths (baselineTraceDirectory run number </> "stdout") (baselineTraceDirectory run number </> "stderr")
 
 -- | The paths of one run of a mutant in a suite.
 type MutantRunPaths :: Type

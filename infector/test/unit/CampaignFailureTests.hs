@@ -79,7 +79,7 @@ expectedStatus failure = case failure of
     MixedPluginBuilds _ -> InfrastructureError
     DisagreeingManifests _ _ -> InfrastructureError
     ConflictingMutantId _ -> InfrastructureError
-    BaselineFailedIn _ _ -> BaselineFailed
+    BaselineFailedIn{} -> BaselineFailed
     UnknownTracedMutant _ _ -> InfrastructureError
     ForeignTracedName{} -> InfrastructureError
     UnexpectedCaptureEntry _ -> InfrastructureError
@@ -118,8 +118,8 @@ examples = do
         , (MixedPluginBuilds ["/work/build/a.infector.json", "/work/build/b.infector.json"], "infector: the current manifests come from different builds of the plugin: /work/build/a.infector.json, /work/build/b.infector.json")
         , (DisagreeingManifests layout ["/work/build/a.infector.json", "/work/build/b.infector.json"], "infector: the current manifests of src/Layout.hs disagree: /work/build/a.infector.json, /work/build/b.infector.json")
         , (ConflictingMutantId mutant, "infector: two different mutants have the id 0123456789abcdef")
-        , (BaselineFailedIn "layout:test:layout-test" (ExitedWith 1), "infector: the baseline of the suite layout:test:layout-test exited with status 1")
-        , (BaselineFailedIn "layout:test:layout-test" (KilledBy 9), "infector: the baseline of the suite layout:test:layout-test died of signal 9")
+        , (BaselineFailedIn "layout:test:layout-test" (ExitedWith 1) "/work/run/baseline/1.stdout" "/work/run/baseline/1.stderr", "infector: the baseline of the suite layout:test:layout-test exited with status 1, and its output is in /work/run/baseline/1.stdout and /work/run/baseline/1.stderr")
+        , (BaselineFailedIn "layout:test:layout-test" (KilledBy 9) "/work/run/baseline/1.stdout" "/work/run/baseline/1.stderr", "infector: the baseline of the suite layout:test:layout-test died of signal 9, and its output is in /work/run/baseline/1.stdout and /work/run/baseline/1.stderr")
         , (UnknownTracedMutant "layout:test:layout-test" "fedcba9876543210", "infector: the baseline of the suite layout:test:layout-test traced fedcba9876543210, which is no mutant of the campaign")
         , (ForeignTracedName mutant "layout:test:layout-test" "fedcba9876543210", "infector: the run of the mutant 0123456789abcdef in the suite layout:test:layout-test left fedcba9876543210 in its trace directory, where only the active mutant writes")
         , (UnexpectedCaptureEntry ".0123456789abcdef.json4242.tmp", "infector: the capture directory holds .0123456789abcdef.json4242.tmp, which is neither a capture nor a failure marker")

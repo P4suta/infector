@@ -70,8 +70,8 @@ data CampaignFailure
       DisagreeingManifests SourcePath [FilePath]
     | -- | Two different mutant records have this id.
       ConflictingMutantId MutantId
-    | -- | The baseline of the suite with this id ended this way, which isn't the status 0.
-      BaselineFailedIn Text ProcessEnding
+    | -- | The baseline of the suite with this id ended this way, which isn't the status 0, with the files of its standard output and its standard error.
+      BaselineFailedIn Text ProcessEnding FilePath FilePath
     | -- | The baseline of the suite with this id traced this name, which isn't the id of a mutant of the campaign.
       UnknownTracedMutant Text FilePath
     | {- | The run of this mutant in the suite with this id left this name in its trace directory, which isn't the mutant's id.
@@ -90,7 +90,7 @@ A failed build gives @BuildFailed@, a failed baseline gives @BaselineFailed@, an
 campaignExitStatus :: CampaignFailure -> ExitStatus
 campaignExitStatus failure = case failure of
     BuildFailedWithStatus _ -> BuildFailed
-    BaselineFailedIn _ _ -> BaselineFailed
+    BaselineFailedIn{} -> BaselineFailed
     MissingPackageDescription -> InfrastructureError
     AmbiguousPackageDescriptions _ -> InfrastructureError
     UnreadablePackage _ _ -> InfrastructureError
@@ -142,7 +142,7 @@ renderCampaignFailure failure = case failure of
     MixedPluginBuilds manifests -> line ("the current manifests come from different builds of the plugin: " <> paths manifests)
     DisagreeingManifests file manifests -> line ("the current manifests of " <> renderSourcePath file <> " disagree: " <> paths manifests)
     ConflictingMutantId mutant -> line ("two different mutants have the id " <> renderMutantId mutant)
-    BaselineFailedIn suite ending -> line ("the baseline of the suite " <> suite <> " " <> endingText ending)
+    BaselineFailedIn suite ending _ _ -> line ("the baseline of the suite " <> suite <> " " <> endingText ending)
     UnknownTracedMutant suite name -> line ("the baseline of the suite " <> suite <> " traced " <> Text.pack name <> ", which is no mutant of the campaign")
     ForeignTracedName{} -> "stub"
     UnexpectedCaptureEntry _ -> "stub"

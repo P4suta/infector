@@ -13,7 +13,9 @@ import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Infector.Core.CaptureProtocol (RunId (RunId))
 import Infector.Core.Workspace (
+    BaselineOutputPaths (BaselineOutputPaths),
     MutantRunPaths (MutantRunPaths),
+    baselineOutputPaths,
     baselineTraceDirectory,
     buildDirectory,
     captureDirectory,
@@ -60,6 +62,8 @@ workspaceTests =
             mutant <- either (assertFailure . show) pure (parseMutantId "fedcba9876543210")
             (baselineTraceDirectory "/work/run" 2, mutantRunPaths "/work/run" mutant 3)
                 @?= ("/work/run/baseline/2", MutantRunPaths "/work/run/mutants/fedcba9876543210/3/trace" "/work/run/mutants/fedcba9876543210/3/stdout" "/work/run/mutants/fedcba9876543210/3/stderr")
+        , testCase "places a baseline's output files beside its trace directory, never inside it" $
+            baselineOutputPaths "/work/run" 2 @?= BaselineOutputPaths "/work/run/baseline/2.stdout" "/work/run/baseline/2.stderr"
         , testCase "takes the other run ids among the entries of runs as earlier runs, in ascending order" $ do
             run <- runId "0123456789abcdef"
             earlierRuns run ["fedcba9876543210", "0123456789abcdef", "notes", "FEDCBA9876543210", ".DS_Store", "0000000000000001", "0123456789abcde"]

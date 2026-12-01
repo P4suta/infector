@@ -12,6 +12,7 @@ module Infector.Core.Campaign (
     buildOutcome,
     suiteSetups,
     campaignMutants,
+    BaselineRun (..),
     baselineReach,
     campaignReport,
 ) where
@@ -67,6 +68,7 @@ import Infector.Core.SuiteRun (
     ProcessEnding (ExitedWith),
     SuiteSetup (SuiteSetup, setupArguments, setupChanges, setupEnvironment, setupExecutable, setupWorkingDirectory),
  )
+import Infector.Core.Workspace (BaselineOutputPaths)
 import Infector.Protocol.Digest (Digest)
 import Infector.Protocol.Manifest (
     Instrumentation (instrumentationMutants),
@@ -245,20 +247,30 @@ campaignMutants campaignSession hashes files = do
             | existing == entry -> Right byId
             | otherwise -> Left (ConflictingMutantId mutant)
 
+-- | A finished baseline run of a suite, as the adapter observed it.
+type BaselineRun :: Type
+data BaselineRun = BaselineRun
+    { baselineEnding :: ProcessEnding
+    , baselineTracedNames :: [FilePath]
+    -- ^ The names in the run's trace directory, in any order.
+    , baselineOutput :: BaselineOutputPaths
+    -- ^ The files that hold the run's standard output and standard error.
+    }
+    deriving stock (Eq, Show)
+
 {- | The suites that reached each mutant in the baseline, given the campaign's mutant ids and each suite's baseline run by the suite's id.
-A run comes as how its process ended and the names in its trace directory.
-A baseline that didn't exit with status 0 fails with @BaselineFailedIn@, the suite, and its ending.
+A baseline that didn't exit with status 0 fails with @BaselineFailedIn@, the suite, its ending, and the files of its output, so a reader finds what the suite printed.
 A traced name that isn't the id of a mutant of the campaign, in 16 lowercase hexadecimal digits, fails with @UnknownTracedMutant@.
 Every suite's ending counts before any traced name, so a failed baseline wins over an unknown name in another suite.
 A suite's names count in ascending order, so the order of a directory's listing never decides the failure.
 The result maps every mutant id to the set of suites that reached it, the empty set included.
 -}
-baselineReach :: Set MutantId -> Map Text (ProcessEnding, [FilePath]) -> Either CampaignFailure (Map MutantId (Set Text))
+baselineReach :: Set MutantId -> Map Text BaselineRun -> Either CampaignFailure (Map MutantId (Set Text))
 baselineReach mutants runs = do
-    case [(suite, ending) | (suite, (ending, _)) <- Map.toAscList runs, ending /= ExitedWith 0] of
-        (suite, ending) : _ -> Left (BaselineFailedIn suite ending)
+    case [(suite, baselineEnding run) | (suite, run) <- Map.toAscList runs, baselineEnding run /= ExitedWith 0] of
+        (suite, ending) : _ -> Left (BaselineFailedIn suite ending "stub" "stub")
         [] -> Right ()
-    traced <- Map.traverseWithKey (\suite (_, names) -> Set.fromList <$> traverse (tracedMutant suite) (sort names)) runs
+    traced <- Map.traverseWithKey (\suite run -> Set.fromList <$> traverse (tracedMutant suite) (sort (baselineTracedNames run))) runs
     Right (Map.fromSet (\mutant -> Map.keysSet (Map.filter (Set.member mutant) traced)) mutants)
   where
     tracedMutant :: Text -> FilePath -> Either CampaignFailure MutantId

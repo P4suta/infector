@@ -12,9 +12,10 @@ import Data.Text qualified as Text
 import Hedgehog (PropertyT, cover, evalEither, forAll, property, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
-import Infector.Core.Campaign (baselineReach)
+import Infector.Core.Campaign (BaselineRun (BaselineRun), baselineReach)
 import Infector.Core.CampaignFailure (CampaignFailure (BaselineFailedIn, UnknownTracedMutant))
 import Infector.Core.SuiteRun (ProcessEnding (ExitedWith, KilledBy))
+import Infector.Core.Workspace (BaselineOutputPaths (BaselineOutputPaths))
 import Infector.Protocol.MutantIdentity (MutantId, parseMutantId, renderMutantId)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
@@ -32,13 +33,13 @@ baselineReachTests =
                 @?= Right [(first, ["layout:test:a"]), (second, ["layout:test:a", "layout:test:b"]), (third, [])]
         , testCase "gives no reach for a campaign without mutants" $
             reach Set.empty [("layout:test:a", (ExitedWith 0, []))] @?= Right []
-        , testCase "fails a baseline that exited with another status than 0, naming the suite and its ending" $ do
+        , testCase "fails a baseline that exited with another status than 0, naming the suite, its ending, and its output files" $ do
             first <- mutantId "0000000000000001"
             reach (Set.singleton first) [("layout:test:a", (ExitedWith 0, [])), ("layout:test:b", (ExitedWith 1, ["0000000000000001"]))]
-                @?= Left (BaselineFailedIn "layout:test:b" (ExitedWith 1))
+                @?= Left (BaselineFailedIn "layout:test:b" (ExitedWith 1) "/work/run/layout:test:b.stdout" "/work/run/layout:test:b.stderr")
         , testCase "fails a baseline that a signal ended" $ do
             first <- mutantId "0000000000000001"
-            reach (Set.singleton first) [("layout:test:a", (KilledBy 9, []))] @?= Left (BaselineFailedIn "layout:test:a" (KilledBy 9))
+            reach (Set.singleton first) [("layout:test:a", (KilledBy 9, []))] @?= Left (BaselineFailedIn "layout:test:a" (KilledBy 9) "/work/run/layout:test:a.stdout" "/work/run/layout:test:a.stderr")
         , testCase "fails a traced name that isn't the id of a mutant of the campaign" $ do
             first <- mutantId "0000000000000001"
             [reach (Set.singleton first) [("layout:test:a", (ExitedWith 0, ["0000000000000001", name]))] | name <- ["fedcba9876543210", "core", "000000000000000A"]]
@@ -48,7 +49,11 @@ baselineReachTests =
 
 -- | The reach as nested lists.
 reach :: Set MutantId -> [(Text, (ProcessEnding, [FilePath]))] -> Either CampaignFailure [(MutantId, [Text])]
-reach mutants runs = fmap (Map.toList . fmap Set.toList) (baselineReach mutants (Map.fromList runs))
+reach mutants runs = fmap (Map.toList . fmap Set.toList) (baselineReach mutants (Map.fromList [(suite, BaselineRun ending names (output suite)) | (suite, (ending, names)) <- runs]))
+  where
+    -- Output files named after their suite, so that a failure that names another suite's files differs.
+    output :: Text -> BaselineOutputPaths
+    output suite = BaselineOutputPaths ("/work/run/" <> Text.unpack suite <> ".stdout") ("/work/run/" <> Text.unpack suite <> ".stderr")
 
 mutantId :: Text -> IO MutantId
 mutantId digits = either (\rejection -> assertFailure ("expected a mutant id, but got " <> show rejection)) pure (parseMutantId digits)
