@@ -6,7 +6,7 @@ Each scenario runs the real program in a world that checks every request's assum
 module CampaignScenarioTests (campaignScenarioTests) where
 
 import CampaignWorld (
-    Entry (RegularFile),
+    Entry (Directory, RegularFile, SymbolicLink),
     Event (RanCabal, RanSuite, RemovedRuns, Wrote),
     RunView (viewEnvironment, viewExecutable),
     SuiteAct (SuiteAct),
@@ -114,6 +114,10 @@ campaignScenarioTests =
             , testCase "ends a missing, a stale, and an internal-error manifest with the status 5" manifestFailures
             , testCase "ends a failed baseline with 3 and its output files, and a foreign traced name with 5" runFailures
             , testCase "ends a completed campaign whose report can't be written with the status 5" unwritableReport
+            ]
+        , testGroup
+            "the project root"
+            [ testCase "takes a symbolic link to a package description as the description, and never a directory named like one" rootEntries
             ]
         ]
 
@@ -371,3 +375,18 @@ unwritableReport = do
     (outcome, world) <- campaign ((layoutWorld values){worldUnwritable = Set.singleton "/work/report.json"}) arguments
     outcome @?= stopped (UnwritableFile "/work/report.json")
     length [() | RanSuite{} <- worldLog world] @?= 4
+
+{- | A root whose package description is a symbolic link to a file elsewhere, beside a directory named like a package description.
+The request for the root's regular files follows the link, as cabal does, and never lists the directory.
+-}
+rootEntries :: Assertion
+rootEntries = do
+    values <- either assertFailure pure fixture
+    let world =
+            withEntry (root </> "old.cabal") (Just Directory)
+                . withEntry (root </> "layout.cabal") (Just (SymbolicLink "/work/shared/layout.cabal"))
+                . withEntry "/work/shared/layout.cabal" (Just (RegularFile (descriptionWith ["layout-test"])))
+                . withEntry "/work/shared" (Just Directory)
+                $ layoutWorld values
+    (outcome, _) <- campaign world arguments
+    outcome @?= Outcome [] UndetectedMutants
