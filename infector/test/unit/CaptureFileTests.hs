@@ -188,9 +188,18 @@ readerTests =
             case decodeCaptureFile (ByteString.take (ByteString.length golden `div` 2) golden) of
                 Left (MalformedCaptureJson _) -> pure ()
                 result -> assertFailure ("expected malformed JSON with any message, but got " <> show result)
+        , testCase "refuses a top-level value that isn't an object, also an array that holds the golden capture" $ do
+            golden <- readToolFixture "capture-files/example.json"
+            [decodeCaptureFile bytes | bytes <- ["[]\n", "\"infector-capture\"\n", "[\n" <> golden <> "]\n"]] @?= replicate 3 (Left (WrongCaptureMemberType [] ObjectType))
+        , refusesEdit "a capture without its format" "  \"format\": \"infector-capture\",\n" "" (const (MissingCaptureMember [MemberKey "format"]))
+        , refusesEdit "a format that isn't a string" "\"format\": \"infector-capture\"" "\"format\": 1" (const (WrongCaptureMemberType [MemberKey "format"] StringType))
         , refusesEdit "another format" "\"format\": \"infector-capture\"" "\"format\": \"infector-report\"" (const (UnknownCaptureFormat "infector-report"))
         , refusesEdit "another format number" "\"format-number\": 1," "\"format-number\": 2," (const (UnsupportedCaptureFormatNumber 2))
         , refusesEdit "a format number that is a string" "\"format-number\": 1," "\"format-number\": \"1\"," (const (WrongCaptureMemberType [MemberKey "format-number"] IntegerType))
+        , refusesEdit "the format number 1.0 at the byte after its integer part" "\"format-number\": 1," "\"format-number\": 1.0," (NonCanonicalCapture . (+ 18) . offsetOf "\"format-number\": 1,")
+        , refusesEdit "the format number 1e0 at the byte after its integer part" "\"format-number\": 1," "\"format-number\": 1e0," (NonCanonicalCapture . (+ 18) . offsetOf "\"format-number\": 1,")
+        , refusesEdit "a set value that isn't a string" "    \"layout_datadir\": \"/work/layout/.\"" "    \"layout_datadir\": 1" (const (WrongCaptureMemberType [MemberKey "set", MemberKey "layout_datadir"] StringType))
+        , refusesEdit "a composed value that isn't an array" pathMember "    \"PATH\": {}," (const (WrongCaptureMemberType [MemberKey "composed", MemberKey "PATH"] ArrayType))
         , refusesEdit "a capture without its run id" "  \"run\": \"0123456789abcdef\",\n" "" (const (MissingCaptureMember [MemberKey "run"]))
         , refusesEdit "a run id in uppercase digits" "\"run\": \"0123456789abcdef\"" "\"run\": \"0123456789ABCDEF\"" (const (InvalidCaptureDigest [MemberKey "run"]))
         , refusesEdit "set variables in an array" setMember "  \"set\": []," (const (WrongCaptureMemberType [MemberKey "set"] ObjectType))
@@ -226,6 +235,21 @@ readerTests =
             "      {\n        \"kind\": \"inherited-value\"\n      }"
             "      \"inherited-value\""
             (const (WrongCaptureMemberType [MemberKey "composed", MemberKey "PATH", ArrayElement 1] ObjectType))
+        , refusesEdit
+            "an item that isn't an object at the start of its composition, which a reader that skips items would accept"
+            "      {\n        \"kind\": \"added\",\n        \"segment\": \"/work/layout/share\"\n      }"
+            "      \"added\""
+            (const (WrongCaptureMemberType [MemberKey "composed", MemberKey "XDG_DATA_DIRS", ArrayElement 0] ObjectType))
+        , refusesEdit
+            "an item without its kind"
+            "      {\n        \"kind\": \"inherited-value\"\n      }"
+            "      {}"
+            (const (MissingCaptureMember [MemberKey "composed", MemberKey "PATH", ArrayElement 1, MemberKey "kind"]))
+        , refusesEdit
+            "an item whose kind isn't a string"
+            "        \"kind\": \"inherited-value\""
+            "        \"kind\": 1"
+            (const (WrongCaptureMemberType [MemberKey "composed", MemberKey "PATH", ArrayElement 1, MemberKey "kind"] StringType))
         , refusesEdit
             "removed fingerprints in an object"
             "  \"removed\": [\n    \"1f2e3d4c5b6a7980\",\n    \"a1b2c3d4e5f60718\"\n  ]"
