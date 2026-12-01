@@ -62,6 +62,12 @@ campaignMutantsTests =
         , testCase "refuses a mutable file without any manifest" $ do
             fixture <- campaign
             mutants fixture [("/work/build/layout.infector.json", Right (layoutManifest fixture))] @?= Left (MissingManifests ((fixtureOther fixture, []) :| []) [])
+        , testCase "names both mutable files without a current manifest, each with its own stale manifest, in ascending order" $ do
+            fixture <- campaign
+            let stale :: Manifest -> Manifest
+                stale manifest = manifest{manifestSession = foreignSession}
+            mutants fixture [("/work/build/other.infector.json", Right (stale (otherManifest fixture))), ("/work/build/broken.infector.json", Left (MalformedJson "cut")), ("/work/build/layout.infector.json", Right (stale (layoutManifest fixture)))]
+                @?= Left (MissingManifests ((fixtureLayout fixture, ["/work/build/layout.infector.json"]) :| [(fixtureOther fixture, ["/work/build/other.infector.json"])]) ["/work/build/broken.infector.json"])
         , testGroup
             "manifests that aren't current"
             [ ignoredBeside "of another session" (\fixture -> (otherManifest fixture){manifestSession = foreignSession})
