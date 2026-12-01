@@ -21,13 +21,23 @@ import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Infector.Core.BuildPlan (UnitId (UnitId))
-import Infector.Core.CabalInvocation (CabalTestRequest (CabalTestRequest))
+import Infector.Core.CabalInvocation (
+    CabalTestRequest (
+        CabalTestRequest,
+        requestBuildDirectory,
+        requestExtraArguments,
+        requestPluginPackageDb,
+        requestPluginUnitId,
+        requestSessionFile,
+        requestTestWrapper
+    ),
+ )
 import Infector.Core.CampaignFailure (CampaignFailure (CabalDidNotStart, UnexpectedCaptureEntry))
 import Infector.Core.CaptureWrapper (unnamedFailureMarker)
-import Infector.Core.CommandLine (RunOptions, UsageError)
+import Infector.Core.CommandLine (RunOptions (optionPluginPackageDb, optionPluginUnitId), UsageError)
 import Infector.Core.ExitStatus (ExitStatus (Interrupted))
 import Infector.Core.Result (MutantStatus, Summary)
+import Infector.Core.Workspace (buildDirectory, sessionFilePath)
 import Infector.Protocol.Digest (Digest, digestOf, parseDigest)
 import Infector.Protocol.Manifest (MutantRecord)
 import Infector.Protocol.MutantIdentity (MutantId, SourcePath, parseSourcePath)
@@ -68,7 +78,15 @@ The build directory and the session file come from the workspace, the plugin com
 The request passes no extra argument.
 -}
 cabalRequest :: RunOptions -> FilePath -> SessionDigest -> FilePath -> CabalTestRequest
-cabalRequest _ _ _ _ = CabalTestRequest "stub" "stub" (UnitId "stub") "stub" "stub" ["stub"]
+cabalRequest options root digest executable =
+    CabalTestRequest
+        { requestBuildDirectory = buildDirectory root
+        , requestPluginPackageDb = optionPluginPackageDb options
+        , requestPluginUnitId = optionPluginUnitId options
+        , requestSessionFile = sessionFilePath root digest
+        , requestTestWrapper = executable
+        , requestExtraArguments = []
+        }
 
 {- | The current hash of each mutable file by its source path, which @campaignMutants@ takes.
 It takes the session and the digest of each file's bytes by the file's absolute path.
