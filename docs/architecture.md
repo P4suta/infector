@@ -699,13 +699,17 @@ The same snapshot serves the fingerprints and the later replay of each suite.
 The parent starts cabal with the snapshot and three more variables.
 `INFECTOR_CAPTURE_DIR` holds the capture directory, and `INFECTOR_CAPTURE_SALT` holds a fresh random salt of 16 bytes as 32 lowercase hexadecimal digits.
 `INFECTOR_CAPTURE_INHERITED` holds the inherited list, which gives each variable of the snapshot as the fingerprint of its name and the fingerprints of its value's segments in order.
+The list holds at least one record, since a list without records would make the wrapper write its whole environment.
+The parent thus refuses to start cabal for a snapshot without variables.
 A value splits at the platform's search-path separator by plain splitting, so empty segments stay and the empty value has one empty segment.
 A fingerprint is a digest over the salt, its role, and its strings, and the digest reads every character, so no lone surrogate turns into another character before the hash.
 
 The wrapper compares its own environment with the inherited list and skips the names that start with `INFECTOR_`.
-It writes a variable that isn't inherited with its value, and it leaves out an inherited variable whose segments all match.
+It writes a variable that isn't inherited with its value, and it leaves out an inherited variable whose segment fingerprints equal its record in order.
 For an inherited variable with other segments, it writes the items of the new value.
-The whole inherited value counts as one item where it occurs as one run, another inherited segment counts by its index, and every other segment counts as added text.
+The whole inherited value counts as one item at the first occurrence of the inherited sequence as one run.
+Another inherited segment counts by the first index with its fingerprint, and every other segment counts as added text.
+A composition is a checked type with at least one inherited item and no negative index, so neither the file nor the resolution ever holds another.
 When the items hold no inherited one, the wrapper writes the whole new value instead.
 The wrapper writes an inherited variable that its environment lacks as the fingerprint of its name, since it can't know the name.
 The parent maps that fingerprint back to the name through its snapshot.
@@ -718,7 +722,8 @@ The wrapper writes the run id, the executable, the arguments, the working direct
 The file [`infector/fixtures/capture-files/example.json`](../infector/fixtures/capture-files/example.json) shows the format `infector-capture`.
 The same executable writes the file moments before the parent reads it, so the parent reads exactly the writer's image of the file's value.
 The reader decodes the file, validates it, encodes the value again, and compares the bytes, and another layout fails at the offset of its first differing byte.
-It also refuses a composition of added items alone, and the resolution refuses a removed name that the same observation sets or composes, since no wrapper writes either.
+A composition that the checked type refuses fails the reader with that type's defect.
+The resolution refuses a removed name that the same observation sets or composes, since no wrapper writes either.
 The run id is a digest of the salt in a role of its own, so the parent refuses a capture of another campaign as stale.
 
 The protocol fails closed.
@@ -1227,12 +1232,14 @@ They pin the plain splitting into segments, the snapshot without names of infect
 Examples pin the observation around repeated and empty segments, removal by fingerprint, the refusal of a lone surrogate bound for the disk, and both limits of the per-name rule.
 Others pin the resolution and each of its refusals, a contradictory removal included.
 Properties run the whole path over generated snapshots and generated changes of cabal and check fidelity, the shape of the observation, and removal.
+Another property states the leak rule directly: under an inherited name, no added segment and no segment of a set value equals a segment of that name's snapshot value.
 A further property draws inherited segments from an alphabet that no other text of the capture file uses and finds none of them in the file's bytes.
+Labels require each constructor of a change and each special case of the changed variable, such as an inherited value that becomes empty.
 The capture file has a golden file, `infector/fixtures/capture-files/example.json`, written by hand with literal digests.
 A round trip, the report's encoding of an item, and the order of its collections complete those tests.
 Each refusal of its reader edits the golden file once, and other layouts of the same value fail at their first differing byte.
 Throwaway correct versions of the three modules passed every one of them, so each property meets its `cover` too.
-Until the protocol, the observation, the resolution, and the file follow these rules, 103 tests of `infector-test` fail.
+Until the protocol, the observation, the resolution, and the file follow these rules, 115 tests of `infector-test` fail.
 
 The switch tests of the compile suite check how the plugin switches the arithmetic operator.
 Their fixture programs live under `infector/plugin/fixtures/switch`, and each prints one line per site, so a test compares whole outputs.
