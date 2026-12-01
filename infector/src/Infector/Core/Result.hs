@@ -113,6 +113,7 @@ The result is never 'Ignored', and never 'NotReached' when a suite reached the m
 -}
 classifyMutant :: forall suite. Map suite (Maybe RunObservation) -> Classification suite
 classifyMutant observations
+    | KilledRun `elem` verdicts = Decided Killed
     | not (null missing) = Decided Ignored
     | Just runs <- nonEmpty verdicts = Decided (verdictStatus (maximum runs))
     -- Without a missing run and without a verdict, no suite reached the mutant.
