@@ -37,7 +37,7 @@ import Infector.Policy.Report (GateResult (Ran), Report (reportStandardOutput), 
 import Infector.Policy.Run (runGate)
 import Infector.Policy.SuiteRun (BuildEnding (BuildEnded), SuiteRun (SuiteRun), suiteRunReport)
 import Infector.Policy.Suites (SuiteTarget (SuiteTarget), fastSuites, renderSuiteTarget)
-import System.Directory (canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, emptyPermissions, findExecutable, listDirectory, removeDirectoryRecursive, setOwnerExecutable, setOwnerReadable, setPermissions)
+import System.Directory (canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, emptyPermissions, findExecutable, listDirectory, removeDirectoryRecursive, removeFile, setOwnerExecutable, setOwnerReadable, setPermissions)
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath ((</>))
@@ -283,6 +283,15 @@ main =
                     assertContains StandardOutput ["pin: failed\n  osv-scanner isn't on the tool search path\n", "count: not run, because the pin failed\n"] run
                     invocations <- scannerInvocations root
                     invocations @?= []
+                , testCase "says that the scan couldn't run and leaves the count out when the repository holds no freeze file" . withScratch $ \scratch -> do
+                    (root, tools) <- standInScanner scratch pinnedScanner acceptedFreeze (StandInScanner "2.7.1" ("control-match.json", 1) ("no-match.json", 0))
+                    removeFile (root </> "cabal.project.freeze")
+                    run <- runRepositoryGatesOn (Just [tools, "/usr/bin", "/bin"]) root ["advisories"]
+                    assertExit (ExitFailure 1) run
+                    assertContains StandardOutput ["scan: failed\n  the scan couldn't run, status 127\n", "count: not run, because the scan couldn't run\n"] run
+                    invocations <- scannerInvocations root
+                    map snd invocations @?= map invocationArguments [versionInvocation, refreshInvocation, controlInvocation, scanInvocation]
+                    assertOffline invocations
                 ]
             ]
 
@@ -403,6 +412,7 @@ repositoryFreeze = "scans" </> "repository.freeze"
 The stand-in appends a line to the file @scanner-invocations@ in that root for each run, with the database's variable, a bar, and its arguments.
 It answers @--version@ with the version line, a run that names the rejecting fixture with the control's answer, and any other run with the scan's answer.
 An answer prints a recorded JSON fixture and ends with its status, and the stand-in writes nowhere but that file.
+Like the real scanner, it ends a scan with status 127 and prints nothing when the root holds no freeze file.
 -}
 standInScanner :: FilePath -> Text -> FilePath -> StandInScanner -> IO (FilePath, FilePath)
 standInScanner scratch mise freeze (StandInScanner version (controlJson, controlStatus) (scanJson, scanStatus)) = do
@@ -425,6 +435,7 @@ standInScanner scratch mise freeze (StandInScanner version (controlJson, control
         , "  --version) printf 'osv-scanner version: " <> version <> "\\n'; exit 0 ;;"
         , "  *known-advisory*) /bin/cat " <> quoted (fixtures </> "scans" </> controlJson) <> "; exit " <> Text.pack (show controlStatus) <> " ;;"
         , "esac"
+        , "[ -f cabal.project.freeze ] || exit 127"
         , "/bin/cat " <> quoted (fixtures </> "scans" </> scanJson)
         , "exit " <> Text.pack (show scanStatus)
         ]
