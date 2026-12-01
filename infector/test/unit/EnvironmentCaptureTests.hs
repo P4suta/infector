@@ -10,7 +10,7 @@ import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
-import Infector.Core.CaptureProtocol (Salt, inheritedOf, saltFromBytes, snapshotOf)
+import Infector.Core.CaptureProtocol (Salt, inheritedOf, nameFingerprint, saltFromBytes, snapshotOf)
 import Infector.Core.EnvironmentChange (
     Observation (Observation),
     ObservationFailure,
@@ -26,6 +26,12 @@ environmentCaptureTests =
     testGroup
         "environment capture"
         [ observationTests
+        , testGroup
+            "removal"
+            [ observesResult "removes an inherited name that the wrapper's environment lacks, as its name fingerprint" [("OLD", "1"), ("PATH", "/bin")] [("PATH", "/bin")] (Right ([], ["OLD"]))
+            , observesResult "removes an inherited name with the empty value" [("EMPTY", ""), ("PATH", "/bin")] [("PATH", "/bin")] (Right ([], ["EMPTY"]))
+            , observesResult "removes one name and sets another in the same observation" [("OLD", "1")] [("NEW", "2")] (Right ([("NEW", ObservedSet "2")], ["OLD"]))
+            ]
         ]
 
 {- | The observation of a snapshot's variables after cabal changed them.
@@ -80,6 +86,16 @@ observes description separator snapshot wrapper changes =
     testCase description $ do
         result <- observation separator snapshot wrapper
         result @?= Right (Observation (Map.fromList changes) Set.empty)
+
+{- | Expects the observation of the wrapper's entries at a colon to give this failure, or these changes and the removed names, given the snapshot's entries.
+The test turns each removed name into its name fingerprint under the fixed salt.
+-}
+observesResult :: String -> [(String, String)] -> [(String, String)] -> Either ObservationFailure ([(Text, ObservedChange)], [String]) -> TestTree
+observesResult description snapshot wrapper expected =
+    testCase description $ do
+        salt <- fixedSalt
+        result <- observation ':' snapshot wrapper
+        result @?= fmap (\(changes, removed) -> Observation (Map.fromList changes) (Set.fromList (map (nameFingerprint salt) removed))) expected
 
 -- | The observation of the wrapper's entries under the fixed salt, given the snapshot's entries.
 observation :: Char -> [(String, String)] -> [(String, String)] -> IO (Either ObservationFailure Observation)
