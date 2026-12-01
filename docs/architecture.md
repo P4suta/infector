@@ -694,6 +694,10 @@ The Custom package relinked its shared library on every `cabal test`.
 
 Cabal runs each suite through the wrapper and passes it the suite executable and its arguments.
 When `INFECTOR_CAPTURE_DIR` is nonempty, infector acts as the wrapper before it parses any argument, and an empty value counts as absent.
+The pure function `captureDirectoryOf` decides that mode from the environment's entries.
+Only the first entry of the name counts, so an empty first entry leaves the command-line tool even beside a later nonempty one.
+The executable links with `-rtsopts=ignoreAll`, so GHC's runtime reads neither a `+RTS` section among the arguments nor `GHCRTS`.
+Both belong to the suite, whose arguments and environment the wrapper captures.
 The wrapper's environment holds the user's entire environment, secrets included, so no value of the inherited environment may reach the disk.
 
 Before starting cabal, the parent takes one snapshot of its environment without the names that start with `INFECTOR_`, and the first entry of a repeated name counts.
@@ -747,15 +751,19 @@ A failure writes no capture file and exits with status 5.
 It writes the marker `<digits>.failure`, which holds the failure's line and a line feed, and standard error holds `infector: capture failed: ` followed by that line.
 Without any argument, the marker takes the fixed name `missing-suite-executable.failure`.
 The line is a kebab-case code and at most a variable's name, and it never holds a value, an argument, or a path.
+A name that holds a control character, any character of Unicode's general category Cc, leaves the code alone, so the line never breaks.
 The decision's codes are `missing-salt`, `malformed-salt`, `missing-inherited-list`, `malformed-inherited-list`, `missing-suite-executable`, `argument-not-unicode`, and `working-directory-not-unicode`.
 The observation adds `name-not-unicode`, `value-not-unicode` with the variable's name, `inherited-list-of-another-run`, and `inherited-list-of-another-separator`.
 A capture directory that refuses the file gives `unwritable-capture-directory` on standard error, and no file appears.
+Any other failure in wrapper mode, such as a working directory that the operating system can't give, ends with status 5 and `unexpected-failure` on standard error.
+The wrapper then writes nothing else, so no message of GHC's with a path escapes.
 When more than one failure applies, which one the wrapper names stays unspecified.
 Text that goes to the disk must be valid Unicode.
 infector decodes its environment, its arguments, and its paths as UTF-8 whatever the locale, and it writes UTF-8.
 A byte that isn't UTF-8 decodes as a lone surrogate, so a changed value or an argument with such a byte fails.
 The inherited list is one environment string, so the operating system's limit for one string bounds its length, and a failure to start cabal is an infrastructure error.
 The pure half of the protocol lives with its tests in `Infector.Core.CaptureProtocol`, `Infector.Core.EnvironmentChange`, `Infector.Core.CaptureFile`, and `Infector.Core.CaptureWrapper`.
+The mode in `captureDirectoryOf`, the rule for a name with a control character, and the code `unexpected-failure` are stubs, and the adapter doesn't end an unnamed failure that way yet.
 
 The campaign key covers only the captured changes.
 infector reads a captured `HPCTIXFILE` only as the sign that the build has coverage turned on.
@@ -1275,8 +1283,12 @@ Others pin the observation's failure for a list of another run or another separa
 An example pins the resolution's refusal of a set name of infector, and a composed one may fail either way, since the snapshot lacks such a name too.
 The wrapper's decision has an example for each failure with its code and marker name, and one for the success, whose bytes equal the encoding of the expected capture.
 Others pin an executable alone, an argument with a space, the first of two salt entries, and each failure's line.
-A property draws inherited segments in letters of their own and one defect of the wrapper's input.
+A property draws inherited segments in letters of their own and one defect of the wrapper's input, an inherited list at another separator among them.
 It finds no inherited segment in a capture, a failure's line, or a marker.
+Examples pin the mode for an absent name, an empty value, and a repeated name whose first entry is empty or nonempty.
+Others pin the code alone for six names with a control character, and the line `unexpected-failure`.
+These tests of the mode, of a name with a control character, and of `unexpected-failure` fail until their implementation exists.
+They're 6 of the suite's 372 tests.
 
 The contract suite `infector-contract-test` checks the `infector` executable as cabal's test wrapper from outside the process.
 It names the executable in `build-tool-depends` and starts it from its own search path.
@@ -1286,18 +1298,26 @@ That environment is synthetic, built from a synthetic snapshot through cabal's e
 The suite sets its file-system and foreign encodings to UTF-8 with round trips.
 The process library encodes the environment with the first and the arguments with the second.
 Its tests pin the wrapper mode for a nonempty `INFECTOR_CAPTURE_DIR` before any argument counts as an option, and the command-line tool for an empty one.
-They pin the success with its exact capture, empty output streams, one file, and a suite that never runs.
-They pin the failures without the salt and with the inherited list `1;`, each with its marker, its line on standard error, and status 5.
-A group searches every output for a secret value and an inherited segment of the snapshot.
-It covers the success path and each failure path that a black box can reach.
-Further tests pin UTF-8 without a locale, a capture directory that doesn't exist, and the working directory's physical spelling under a symbolic link that `PWD` names.
+They pin the success with its exact capture, empty output streams, one file, an empty working directory, and a suite that never runs.
+Each failure code that the environment and the arguments reach has its whole shape checked.
+That shape is status 5, the marker alone with its line, the line on standard error, and nothing on standard output.
+A group searches for a secret value and an inherited segment of the snapshot.
+It reads the names and the contents of every file under the test's temporary root, and both output streams.
+It covers the success path and each failure path that the wrapper's environment and arguments reach.
+Further tests pin UTF-8 without a locale and the working directory's physical spelling under a symbolic link that `PWD` names.
+A capture directory that doesn't exist and one without write permission both give `unwritable-capture-directory`.
+Two tests pin a `+RTS -N -RTS` section among the suite's arguments and a `GHCRTS` that cabal added as the suite's own.
+A fresh build without `-rtsopts=ignoreAll` failed both with status 1.
+An incremental build kept the old link, since GHC doesn't relink for a changed link flag alone.
+A stand-in shell removes its directory before it replaces itself with the wrapper, which must then end with `unexpected-failure` and status 5.
+A variable whose name holds a line feed must give the code alone.
 On macOS, the executable that GHC built got `__CF_USER_TEXT_ENCODING` with a value of its own, also over a synthetic value.
 The success test thus leaves that variable out of its comparison.
 The design expects a real campaign's parent to hold the same value, and no check has confirmed that yet.
 In a check on macOS, a throwaway executable that set no encoding passed every encoding test, and the test of an added value passed also under a Latin-1 locale.
 The encoding tests thus bite only where the locale decides the encoding, and Linux stays unverified.
 A working directory that isn't valid Unicode stays out of the suite, since the file system of macOS refuses such a name.
-The executable still exits with status 64 for everything, so 21 of the suite's 22 tests fail, and only the test of the command-line tool passes.
+The tests of a name with a line feed and of an unexpected failure fail until their implementation exists, 2 of the suite's 37 tests.
 
 The switch tests of the compile suite check how the plugin switches the arithmetic operator.
 Their fixture programs live under `infector/plugin/fixtures/switch`, and each prints one line per site, so a test compares whole outputs.
