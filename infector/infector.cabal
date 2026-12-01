@@ -26,6 +26,7 @@ library
     Infector.Core.ExitStatus
     Infector.Core.ManifestFile
     Infector.Core.MutableSources
+    Infector.Core.ProcessEnding
     Infector.Core.Report
     Infector.Core.Result
     Infector.Core.SuiteRun

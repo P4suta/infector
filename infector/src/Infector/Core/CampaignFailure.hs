@@ -25,7 +25,7 @@ import Infector.Core.CaptureFile (CaptureFileFailure)
 import Infector.Core.EnvironmentChange (ResolutionFailure)
 import Infector.Core.ExitStatus (ExitStatus (BaselineFailed, BuildFailed, InfrastructureError))
 import Infector.Core.MutableSources (DescriptionError (DescriptionError), PackageDescriptionFailure (UnreadablePackageDescription))
-import Infector.Core.SuiteRun (ProcessEnding (ExitedWith, KilledBy))
+import Infector.Core.ProcessEnding (ProcessEnding (ExitedWith, KilledBy))
 import Infector.Protocol.MutantIdentity (MutantId, SourcePath, renderMutantId, renderSourcePath)
 
 -- | Why a campaign stopped before it had results.

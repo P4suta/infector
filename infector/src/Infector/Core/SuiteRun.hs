@@ -20,17 +20,9 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Infector.Core.CaptureProtocol (isInfectorName)
 import Infector.Core.EnvironmentChange (VariableChange)
+import Infector.Core.ProcessEnding (ProcessEnding (ExitedWith, KilledBy))
 import Infector.Core.Result (RunEnding (Failed, Passed), RunObservation (RunObservation), Witness (Unwitnessed, Witnessed))
 import Infector.Protocol.MutantIdentity (MutantId, renderMutantId)
-
--- | How a process ended.
-type ProcessEnding :: Type
-data ProcessEnding
-    = -- | The process exited with this status.
-      ExitedWith Int
-    | -- | The signal with this number ended the process.
-      KilledBy Int
-    deriving stock (Eq, Show)
 
 {- | A test suite as cabal ran it, which its capture and the snapshot give.
 It has no 'Show' instance, since its environment holds inherited values.
