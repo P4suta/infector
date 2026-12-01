@@ -75,6 +75,11 @@ commandLineTests =
             , refuses "refuses an option in the place of the command" ["--plugin-unit-id", "infector-plugin-0-inplace"] (UnknownCommand "--plugin-unit-id")
             , refuses "refuses an unknown option" (complete <> ["--verbose"]) (UnknownOption "--verbose")
             , refuses "refuses an unknown option with a value after =" (complete <> ["--verbose=1"]) (UnknownOption "--verbose=1")
+            , refuses
+                "refuses an unknown option followed by a separate value, naming the option before any missing option"
+                ["run", "--verbose", "/work/db", "--plugin-package-db", "/work/db"]
+                (UnknownOption "--verbose")
+            , refuses "refuses a bare -- as an unknown option, also with an argument after it" (complete <> ["--", "extra"]) (UnknownOption "--")
             , refuses "refuses an option without its value at the end" ["run", "--plugin-package-db", "/work/db", "--plugin-unit-id"] (MissingValue "--plugin-unit-id")
             , refuses "refuses an empty value as the next argument" ["run", "--plugin-package-db", "", "--plugin-unit-id", "infector-plugin-0-inplace"] (EmptyValue "--plugin-package-db")
             , refuses "refuses an empty value after =" ["run", "--plugin-package-db", "/work/db", "--plugin-unit-id="] (EmptyValue "--plugin-unit-id")
