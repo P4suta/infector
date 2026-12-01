@@ -7,8 +7,9 @@ import Data.Foldable (for_)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Hedgehog (PropertyT, annotateShow, assert, evalEither, forAll, property, withTests, (===))
+import Hedgehog (PropertyT, annotateShow, assert, evalEither, evalMaybe, forAll, property, withTests, (===))
 import InertTextTests (steeringText, steers)
+import Infector.Core.BuildPlan (BuildPlanDecodeFailure (MalformedPlanJson))
 import Infector.Core.CampaignFailure (
     CampaignFailure (
         AmbiguousPackageDescriptions,
@@ -20,6 +21,7 @@ import Infector.Core.CampaignFailure (
         ConflictingMutantId,
         DisagreeingManifests,
         DuplicateCaptures,
+        EnvironmentWithoutVariables,
         ForeignTracedName,
         MissingManifests,
         MissingPackageDescription,
@@ -28,14 +30,19 @@ import Infector.Core.CampaignFailure (
         MutantWithoutStatus,
         PackageWithoutTestSuite,
         PlanWithoutLocalTestSuite,
+        RefusedSession,
         SharedSuiteExecutable,
+        SuiteDidNotStart,
         SuiteWithoutCapture,
         SuiteWithoutExecutable,
         UndecodableCapture,
+        UndecodablePlan,
         UnexpectedCaptureEntry,
         UnknownTracedMutant,
+        UnreadableFile,
         UnreadablePackage,
-        UnresolvableCapture
+        UnresolvableCapture,
+        UnwritableFile
     ),
     campaignExitStatus,
     renderCampaignFailure,
@@ -47,6 +54,8 @@ import Infector.Core.InertText (LineFeeds (KeepLineFeeds), inertText)
 import Infector.Core.MutableSources (DescriptionError (DescriptionError), PackageDescriptionFailure (UnreadablePackageDescription))
 import Infector.Core.SuiteRun (ProcessEnding (ExitedWith, KilledBy))
 import Infector.Protocol.MutantIdentity (MutantId, SourcePath, parseMutantId, parseSourcePath)
+import Infector.Protocol.Path (AbsolutePath, parseAbsolutePath)
+import Infector.Protocol.Session (SessionRejection (FileWithoutSourcePath, UnrepresentablePath))
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
@@ -81,11 +90,14 @@ inertRenderings = do
         sourceText = Text.filter (/= '\\') held
     source <- evalEither (parseSourcePath ("src/" <> sourceText))
     escapedSource <- evalEither (parseSourcePath ("src/" <> inertText KeepLineFeeds (Text.unpack sourceText)))
+    absolute <- evalMaybe (parseAbsolutePath ("/work/" <> held))
+    escapedAbsolute <- evalMaybe (parseAbsolutePath ("/work/" <> inertText KeepLineFeeds (Text.unpack held)))
     let pairs :: [(CampaignFailure, CampaignFailure)]
         pairs =
             [(failure text, failure (Text.unpack (inertText KeepLineFeeds text))) | failure <- pathFailures layout mutant]
                 <> [(failure held, failure (inertText KeepLineFeeds (Text.unpack held))) | failure <- textFailures layout mutant]
                 <> [(failure source, failure escapedSource) | failure <- sourceFailures]
+                <> [(failure absolute, failure escapedAbsolute) | failure <- absoluteFailures]
     for_ pairs $ \(raw, escaped) -> do
         annotateShow raw
         assert (Text.all (\character -> character == '\n' || not (steers character)) (renderCampaignFailure raw))
@@ -110,6 +122,10 @@ pathFailures layout mutant =
     , ForeignTracedName mutant "layout:test:layout-test"
     , UnexpectedCaptureEntry
     , (`SharedSuiteExecutable` ["layout:test:a"])
+    , (`UndecodablePlan` MalformedPlanJson "cut")
+    , UnreadableFile
+    , UnwritableFile
+    , SuiteDidNotStart "layout:test:layout-test"
     ]
 
 -- | Each failure with a suite id, a marker's line, or a detail of the plugin in one place.
@@ -123,7 +139,12 @@ textFailures layout mutant =
     , (`UnknownTracedMutant` "fedcba9876543210")
     , \suite -> ForeignTracedName mutant suite "fedcba9876543210"
     , \suite -> SharedSuiteExecutable "/work/layout/layout-test" [suite, "layout:test:b"]
+    , (`SuiteDidNotStart` "/work/layout/layout-test")
     ]
+
+-- | Each failure with an absolute path in one place, which an absolute path's parser accepts with any character after its first slash.
+absoluteFailures :: [AbsolutePath -> CampaignFailure]
+absoluteFailures = [RefusedSession . UnrepresentablePath, RefusedSession . FileWithoutSourcePath]
 
 -- | Each failure with a source path in one place, which a source path's parser accepts with any character but a backslash.
 sourceFailures :: [SourcePath -> CampaignFailure]
@@ -163,6 +184,12 @@ expectedStatus failure = case failure of
     MutantWithoutStatus _ -> InfrastructureError
     SharedSuiteExecutable _ _ -> InfrastructureError
     PlanWithoutLocalTestSuite -> InfrastructureError
+    UndecodablePlan _ _ -> InfrastructureError
+    RefusedSession _ -> InfrastructureError
+    EnvironmentWithoutVariables -> InfrastructureError
+    UnreadableFile _ -> InfrastructureError
+    UnwritableFile _ -> InfrastructureError
+    SuiteDidNotStart _ _ -> InfrastructureError
 
 -- | One example of each failure, two of a failed baseline, with its rendering.
 examples :: IO [(CampaignFailure, Text)]
@@ -170,6 +197,8 @@ examples = do
     layout <- sourcePath "src/Layout.hs"
     other <- sourcePath "src/Other.hs"
     mutant <- mutantId "0123456789abcdef"
+    unrepresentable <- maybe (assertFailure "expected an absolute path") pure (parseAbsolutePath "/work/layout/src/A\rB.hs")
+    foreignFile <- maybe (assertFailure "expected an absolute path") pure (parseAbsolutePath "/work/other/src/Other.hs")
     pure
         [ (MissingPackageDescription, "infector: the project root holds no .cabal file")
         , (AmbiguousPackageDescriptions ["a.cabal", "b.cabal"], "infector: the project root holds more than one .cabal file: a.cabal, b.cabal")
@@ -205,6 +234,13 @@ examples = do
         , (MutantWithoutStatus mutant, "infector: the mutant phase gave the mutant 0123456789abcdef no status")
         , (SharedSuiteExecutable "/work/layout/layout-test" ["layout:test:a", "layout:test:b"], "infector: more than one suite has the executable /work/layout/layout-test: layout:test:a, layout:test:b")
         , (PlanWithoutLocalTestSuite, "infector: the build plan holds no local test suite")
+        , (UndecodablePlan "/work/layout/dist-infector/cache/plan.json" (MalformedPlanJson "cut"), "infector: the build plan /work/layout/dist-infector/cache/plan.json doesn't decode")
+        , (RefusedSession (UnrepresentablePath unrepresentable), "infector: the session file can't hold /work/layout/src/A<U+000D>B.hs, since none of its lines can hold a line break")
+        , (RefusedSession (FileWithoutSourcePath foreignFile), "infector: no source path leads from the project root to /work/other/src/Other.hs")
+        , (EnvironmentWithoutVariables, "infector: the environment holds no variable apart from those of infector, so a capture has nothing to compare with")
+        , (UnreadableFile "/work/layout/src/Layout.hs", "infector: can't read /work/layout/src/Layout.hs")
+        , (UnwritableFile "/work/layout/dist-infector/.gitignore", "infector: can't write /work/layout/dist-infector/.gitignore")
+        , (SuiteDidNotStart "layout:test:layout-test" "/work/layout/layout-test", "infector: the suite layout:test:layout-test didn't start from /work/layout/layout-test")
         ]
 
 sourcePath :: Text -> IO SourcePath

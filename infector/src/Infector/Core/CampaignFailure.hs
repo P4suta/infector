@@ -5,12 +5,13 @@
 Each failure has an exit status and a rendering.
 No constructor holds a value of the environment.
 Constructors hold paths, suite ids, mutant ids, source paths, statuses, and the failures of other modules.
-Six of them hold text from the file system, which never comes from the environment.
+Seven of them hold text from the file system, which never comes from the environment.
 'CaptureFailed' holds the lines of the wrapper's failure markers, which hold a code and at most a variable's name.
 'UnreadablePackage' holds the messages of Cabal-syntax about the package description.
 'ModuleInternalError' holds the plugin's detail from a manifest.
 'UnknownTracedMutant' and 'ForeignTracedName' hold the name of a file in a trace directory.
 'UnexpectedCaptureEntry' holds the name of a file in the capture directory.
+'UndecodablePlan' holds the JSON parser's message about the build plan, which the rendering leaves out.
 -}
 module Infector.Core.CampaignFailure (
     CampaignFailure (..),
@@ -23,13 +24,15 @@ import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Infector.Core.BuildPlan (BuildPlanDecodeFailure)
 import Infector.Core.CaptureFile (CaptureFileFailure)
 import Infector.Core.EnvironmentChange (ResolutionFailure)
-import Infector.Core.ExitStatus (ExitStatus (BaselineFailed, BuildFailed, InfrastructureError))
+import Infector.Core.ExitStatus (ExitStatus (BaselineFailed, BuildFailed, InfrastructureError, UsageError))
 import Infector.Core.InertText (LineFeeds (KeepLineFeeds), inertText)
 import Infector.Core.MutableSources (DescriptionError (DescriptionError), PackageDescriptionFailure (UnreadablePackageDescription))
 import Infector.Core.ProcessEnding (ProcessEnding (ExitedWith, KilledBy))
 import Infector.Protocol.MutantIdentity (MutantId, SourcePath, renderMutantId, renderSourcePath)
+import Infector.Protocol.Session (SessionRejection)
 
 -- | Why a campaign stopped before it had results.
 type CampaignFailure :: Type
@@ -90,6 +93,18 @@ data CampaignFailure
       SharedSuiteExecutable FilePath [Text]
     | -- | The build plan holds no local test suite, so the campaign has no suite to run.
       PlanWithoutLocalTestSuite
+    | -- | The build plan at this path doesn't decode.
+      UndecodablePlan FilePath BuildPlanDecodeFailure
+    | -- | The protocol refuses the session of the project root and the mutable files.
+      RefusedSession SessionRejection
+    | -- | The environment holds no variable apart from those of infector, so the capture has nothing to compare a suite's environment with.
+      EnvironmentWithoutVariables
+    | -- | The interpreter can't read the bytes of the file at this path.
+      UnreadableFile FilePath
+    | -- | The interpreter can't write the file at this path.
+      UnwritableFile FilePath
+    | -- | The run of the suite with this id didn't start from this executable.
+      SuiteDidNotStart Text FilePath
     deriving stock (Eq, Show)
 
 {- | The exit status of a failed campaign.
@@ -122,6 +137,12 @@ campaignExitStatus failure = case failure of
     MutantWithoutStatus _ -> InfrastructureError
     SharedSuiteExecutable _ _ -> InfrastructureError
     PlanWithoutLocalTestSuite -> InfrastructureError
+    UndecodablePlan _ _ -> UsageError
+    RefusedSession _ -> UsageError
+    EnvironmentWithoutVariables -> UsageError
+    UnreadableFile _ -> UsageError
+    UnwritableFile _ -> UsageError
+    SuiteDidNotStart _ _ -> UsageError
 
 {- | The failure as text that starts with @infector: @ and names what failed and which file, suite, or mutant it concerns.
 Missing manifests give one line for the files and then one line for each stale or undecodable manifest, and every other failure gives one line.
@@ -162,6 +183,12 @@ renderCampaignFailure failure = case failure of
     MutantWithoutStatus mutant -> line ("the mutant phase gave the mutant " <> renderMutantId mutant <> " no status")
     SharedSuiteExecutable executable suites -> line ("more than one suite has the executable " <> inert executable <> ": " <> Text.intercalate ", " (map inertOf suites))
     PlanWithoutLocalTestSuite -> line "the build plan holds no local test suite"
+    UndecodablePlan{} -> "stub"
+    RefusedSession _ -> "stub"
+    EnvironmentWithoutVariables -> "stub"
+    UnreadableFile _ -> "stub"
+    UnwritableFile _ -> "stub"
+    SuiteDidNotStart{} -> "stub"
   where
     line :: Text -> Text
     line = ("infector: " <>)
