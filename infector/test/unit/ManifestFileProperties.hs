@@ -8,6 +8,7 @@ The other generates collections in which each start line exceeds the one before,
 -}
 module ManifestFileProperties (
     manifestFileProperties,
+    genInstrumented,
     crowded,
     genRawMutant,
     buildMutant,

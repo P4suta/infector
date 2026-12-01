@@ -7,8 +7,10 @@ aeson's objects ignore the order of members, so the order of members has tests o
 -}
 module ReportProperties (reportProperties) where
 
-import Data.Aeson (Value, eitherDecodeStrict, object, (.=))
+import Data.Aeson (Value (Array, Object), eitherDecodeStrict, object, (.=))
 import Data.Aeson.Key qualified as Key
+import Data.Aeson.KeyMap qualified as KeyMap
+import Data.Foldable (toList)
 import Data.List (sortOn)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
@@ -16,7 +18,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Traversable (for)
 import Generators (buildSourcePath, genSourcePath, genText)
-import Hedgehog (Gen, PropertyT, evalEither, forAll, property, (===))
+import Hedgehog (Gen, PropertyT, evalEither, evalMaybe, failure, forAll, property, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Infector.Core.Report (
@@ -27,8 +29,15 @@ import Infector.Core.Report (
  )
 import Infector.Core.Result (MutantStatus (Ignored, Killed, NotActivated, NotReached, OutputLimit, Survived, Timeout))
 import Infector.Core.SearchPath (SearchPathItem (AddedSegment, InheritedSegment, InheritedValue))
+import Infector.Protocol.Digest (digestOf)
 import Infector.Protocol.Manifest (
+    Instrumentation (instrumentationMutants),
+    Manifest (Manifest, manifestModule, manifestOutcome, manifestPlugin, manifestSession, manifestSource, manifestUnit),
+    ModuleOutcome (Instrumented, InternalError),
     MutantRecord (mutantOperator, mutantOriginal, mutantReplacement, mutantSpan, mutantVariant),
+    PluginIdentity (PluginIdentity, pluginBuild, pluginVersion),
+    SourceFile (SourceFile, sourceFileHash, sourceFilePath),
+    encodeManifest,
     mutantRecordId,
  )
 import Infector.Protocol.MutantIdentity (
@@ -42,7 +51,8 @@ import Infector.Protocol.MutantIdentity (
     spanStartColumn,
     spanStartLine,
  )
-import ManifestFileProperties (buildMutant, crowded, genRawMutant)
+import Infector.Protocol.Session (sessionDigest)
+import ManifestFileProperties (buildMutant, crowded, genInstrumented, genRawMutant)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.Hedgehog (testProperty)
 
@@ -54,7 +64,51 @@ reportProperties =
             report <- genReport
             decoded <- evalEither (eitherDecodeStrict (encodeReport report))
             decoded === expectedValue report
+        , testProperty "gives each mutant of a file the six key members of the mutant at its place in the manifest's encoding" $ property $ do
+            path <- buildSourcePath =<< forAll genSourcePath
+            outcome <- genInstrumented crowded
+            records <- case outcome of
+                Instrumented instrumentation -> pure (instrumentationMutants instrumentation)
+                InternalError _ -> failure
+            statuses <- forAll (Gen.list (Range.singleton (length records)) Gen.enumBounded)
+            manifest <- evalEither (eitherDecodeStrict (encodeManifest (manifestOf path outcome)))
+            encoded <- evalEither (eitherDecodeStrict (encodeReport Report{reportSuites = Map.empty, reportFiles = Map.singleton path (zipWith ReportedMutant records statuses)}))
+            fromManifest <- evalMaybe (manifestMutants manifest)
+            fromReport <- evalMaybe (reportMutants encoded)
+            fromReport === fromManifest
         ]
+  where
+    -- A manifest of the module at this path with this outcome.
+    manifestOf :: SourcePath -> ModuleOutcome -> Manifest
+    manifestOf path outcome =
+        Manifest
+            { manifestPlugin = PluginIdentity{pluginVersion = "0", pluginBuild = digestOf "plugin"}
+            , manifestSession = sessionDigest "session"
+            , manifestUnit = "layout-0.1.0.0-inplace"
+            , manifestModule = "Layout"
+            , manifestSource = SourceFile{sourceFilePath = path, sourceFileHash = digestOf "source"}
+            , manifestOutcome = outcome
+            }
+
+    manifestMutants :: Value -> Maybe [Value]
+    manifestMutants value = do
+        Object members <- Just value
+        Array mutants <- KeyMap.lookup "mutants" members
+        pure (map keyMembers (toList mutants))
+
+    reportMutants :: Value -> Maybe [Value]
+    reportMutants value = do
+        Object members <- Just value
+        Array files <- KeyMap.lookup "files" members
+        [Object file] <- Just (toList files)
+        Array mutants <- KeyMap.lookup "mutants" file
+        pure (map keyMembers (toList mutants))
+
+    -- The members of a mutant's id and key fields, without any other member.
+    keyMembers :: Value -> Value
+    keyMembers value = case value of
+        Object members -> Object (KeyMap.filterWithKey (\key _ -> key `elem` ["id", "operator", "variant", "span", "original", "replacement"]) members)
+        other -> other
 
 -- | Up to three suites and up to three files, each file with up to eight mutants that often tie on their first fields.
 genReport :: PropertyT IO Report
