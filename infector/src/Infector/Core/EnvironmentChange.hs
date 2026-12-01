@@ -45,6 +45,7 @@ import Infector.Core.CaptureProtocol (
     inheritedRecords,
     inheritedRun,
     inheritedSeparator,
+    isInfectorName,
     joinSegments,
     nameFingerprint,
     runIdOf,
@@ -311,6 +312,7 @@ resolveObservation separator salt snapshot run observation
 
     resolveChange :: Text -> ObservedChange -> Either ResolutionFailure (VariableChange, String)
     resolveChange name change = case change of
+        _ | isInfectorName (Text.unpack name) -> Left (InfectorNameChanged name)
         ObservedSet value -> Right (SetTo value, Text.unpack value)
         ObservedComposed composed -> case Map.lookup (Text.unpack name) variables of
             Nothing -> Left (ComposedNotInherited name)

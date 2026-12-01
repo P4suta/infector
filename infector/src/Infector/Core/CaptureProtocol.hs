@@ -22,6 +22,7 @@ module Infector.Core.CaptureProtocol (
     Snapshot,
     snapshotOf,
     snapshotVariables,
+    isInfectorName,
     InheritedList,
     inheritedListOf,
     inheritedRecords,
