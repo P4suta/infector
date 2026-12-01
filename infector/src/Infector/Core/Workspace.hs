@@ -29,9 +29,11 @@ import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Set (Set)
 import Data.Text (Text)
-import Infector.Core.CaptureProtocol (RunId)
+import Data.Text qualified as Text
+import Infector.Core.CaptureProtocol (RunId (RunId))
+import Infector.Protocol.Digest (renderDigest)
 import Infector.Protocol.MutantIdentity (MutantId)
-import Infector.Protocol.Session (SessionDigest)
+import Infector.Protocol.Session (SessionDigest, sessionFileName)
 
 -- | The build directory @dist-infector@ in the project root.
 buildDirectory :: FilePath -> FilePath
@@ -65,15 +67,19 @@ isManifestFile = isSuffixOf ".infector.json"
 
 -- | The session file below @dist-infector/infector/sessions@, with the name that @sessionFileName@ gives.
 sessionFilePath :: FilePath -> SessionDigest -> FilePath
-sessionFilePath _ _ = "stub"
+sessionFilePath root digest = infectorDirectory root </> "sessions" </> sessionFileName digest
+
+-- | The directory @dist-infector/infector@, which holds infector's own files.
+infectorDirectory :: FilePath -> FilePath
+infectorDirectory root = buildDirectory root </> "infector"
 
 -- | The directory @dist-infector/infector/runs@, which holds one directory for each run.
 runsDirectory :: FilePath -> FilePath
-runsDirectory _ = "stub"
+runsDirectory root = infectorDirectory root </> "runs"
 
 -- | The directory of the run with this id below the runs directory, named by the run id's 16 lowercase hexadecimal digits.
 runDirectory :: FilePath -> RunId -> FilePath
-runDirectory _ _ = "stub"
+runDirectory root (RunId run) = runsDirectory root </> Text.unpack (renderDigest run)
 
 {- | The entries of the runs directory that belong to earlier runs, given the current run's id and the entries' names, in ascending order.
 An entry belongs to an earlier run when its name is 16 lowercase hexadecimal digits other than the current run id's.
@@ -84,7 +90,7 @@ earlierRuns _ _ = ["stub"]
 
 -- | The capture directory @captures@ in a run's directory.
 captureDirectory :: FilePath -> FilePath
-captureDirectory _ = "stub"
+captureDirectory run = run </> "captures"
 
 -- | The number of each suite by its position in the ascending order of the suites' ids, counted from 1.
 suiteNumbers :: Set Text -> Map Text Int
