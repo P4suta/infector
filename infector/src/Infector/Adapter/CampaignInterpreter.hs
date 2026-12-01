@@ -15,7 +15,7 @@ Four requests read the state of the process itself: @CanonicalWorkingDirectory@,
 Cabal gets a standard input at its end from the start, and both of its output streams go to the process's standard error.
 An exception that interrupts the wait for cabal ends cabal first.
 The contract suite performs these four only through whole runs of the executable, never inside its own process.
-Until the executable's wiring lands, they stay stubs that read and change nothing: the first three give their fixed line, and @RunCabal@ answers that cabal didn't start.
+Until the executable's wiring lands, @RunCabal@ stays a stub that starts nothing and answers that cabal didn't start.
 -}
 module Infector.Adapter.CampaignInterpreter (
     perform,
@@ -60,7 +60,8 @@ import Infector.Core.CaptureProtocol (RunId (RunId))
 import Infector.Core.ProcessEnding (ProcessEnding, endingOfCode)
 import Infector.Core.SuiteRun (SuiteRun (runArguments, runEnvironment, runExecutable, runWorkingDirectory))
 import Infector.Protocol.Digest (renderDigest)
-import System.Directory (canonicalizePath, createDirectory, createDirectoryIfMissing, listDirectory, removeDirectoryRecursive, removeFile, renameFile)
+import System.Directory (canonicalizePath, createDirectory, createDirectoryIfMissing, getCurrentDirectory, listDirectory, removeDirectoryRecursive, removeFile, renameFile)
+import System.Environment (getEnvironment, getExecutablePath)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath (takeDirectory, takeFileName, (</>))
 import System.IO (Handle, IOMode (ReadMode, WriteMode), hClose, openBinaryTempFileWithDefaultPermissions, withBinaryFile)
@@ -74,14 +75,14 @@ Each request's own handling gives the answers that its documentation names, and 
 -}
 perform :: forall next. Step next -> IO (Either Text next)
 perform step = case step of
-    CanonicalWorkingDirectory _ -> pure aborted
+    CanonicalWorkingDirectory continue -> answered (continue <$> (canonicalizePath =<< getCurrentDirectory))
     RegularFilesIn directory continue -> answered (continue <$> (filterM (isRegularPath . (directory </>)) =<< listDirectory directory))
     ReadFileBytes path continue -> answered (continue <$> fileBytes path)
     ExistingRegularFiles directory candidates continue -> answered (continue <$> existingRegularFiles directory candidates)
     CanonicalPath path continue -> answered (continue <$> existingCanonicalPath path)
-    EnvironmentEntries _ -> pure aborted
+    EnvironmentEntries continue -> answered (continue <$> getEnvironment)
     RandomBytes count continue -> answered (continue <$> randomBytes count)
-    ExecutablePath _ -> pure aborted
+    ExecutablePath continue -> answered (continue <$> (canonicalizePath =<< getExecutablePath))
     MakeDirectories directories next -> answered (next <$ traverse_ (createDirectoryIfMissing True) directories)
     MakeNewDirectory directory continue -> answered (continue <$> newDirectory directory)
     RemoveRuns directory runs next -> answered (next <$ removeRuns directory runs)
