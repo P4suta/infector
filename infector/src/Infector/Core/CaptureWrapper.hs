@@ -156,7 +156,7 @@ renderWrapperFailure failure = case failure of
     ObservationFailed InheritedListOfAnotherRun -> "inherited-list-of-another-run"
     ObservationFailed InheritedListOfAnotherSeparator -> "inherited-list-of-another-separator"
     UnwritableCaptureDirectory -> "unwritable-capture-directory"
-    UnexpectedFailure -> "stub"
+    UnexpectedFailure -> "unexpected-failure"
 
 -- | The content of a failure marker: the failure's line and one line feed, in UTF-8.
 failureMarkerContent :: WrapperFailure -> ByteString
