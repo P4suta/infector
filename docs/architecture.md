@@ -1557,7 +1557,7 @@ Further tests of the world refuse a reused or disagreeing trace directory, a run
 The properties now search every persisted channel for inherited values, take containment's exception from generated report targets, and see earlier runs.
 With the program in place, all 556 tests of the suite pass.
 Before it landed, 51 of them failed, and each was a test that this paragraph names.
-Three tests of the world itself passed already, and so did two pins.
+Six tests of the world itself passed already, and so did two pins.
 The pins hold a repeated unit id that isn't valid Unicode and a failed run that leaves only a foreign name.
 
 The switch tests of the compile suite check how the plugin switches the arithmetic operator.
