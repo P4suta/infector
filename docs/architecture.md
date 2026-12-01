@@ -766,7 +766,9 @@ It writes the `.gitignore` and the session file, and a failed write names the pa
 It makes the capture directory just before it runs cabal once with the capture's environment.
 It then reads the capture directory's entries, the markers' lines, and the build's outcome.
 A marker's line comes from its bytes as UTF-8 with the replacement character for a bad byte, the first line only, and then inert text.
-It reads the plan, the captures, and the suites' setups.
+It reads the plan and the captures, and `decodedCaptures` decodes the captures in ascending order of their paths.
+It then asks for the canonical path of each suite's `bin-file` in the plan's order and of each decoded capture's executable.
+`canonicalSuiteSetups` matches those canonical paths and gives the suites' setups.
 The walk below the build directory for the manifests doesn't follow symbolic links.
 A mutable source, a capture, or the plan that the interpreter can't read fails the campaign with its path, and a missing hash never turns into missing manifests.
 A manifest that the interpreter can't read counts like one that doesn't decode, and the campaign takes either as a manifest file without a manifest.
