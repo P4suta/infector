@@ -124,7 +124,7 @@ campaignExitStatus failure = case failure of
 
 {- | The failure as text that starts with @infector: @ and names what failed and which file, suite, or mutant it concerns.
 Missing manifests give one line for the files and then one line for each stale or undecodable manifest, and every other failure gives one line.
-Every embedded path, suite id, name, marker's line, and detail goes through @inertText@, so none of its characters can steer a terminal.
+Every embedded path, source path, suite id, name, marker's line, and detail goes through @inertText@, so none of its characters can steer a terminal.
 That keeps the line feeds of embedded text, such as those of a detail of the plugin.
 -}
 renderCampaignFailure :: CampaignFailure -> Text

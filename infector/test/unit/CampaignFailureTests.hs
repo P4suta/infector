@@ -64,7 +64,7 @@ campaignFailureTests =
         , testProperty "renders every embedded text inert, as the inert text function does, with only its line feeds kept" (withTests 200 (property inertRenderings))
         ]
 
-{- | Every failure that embeds a path, a suite id, a name, or a detail, rendered with generated text in that place.
+{- | Every failure that embeds a path, a source path, a suite id, a name, or a detail, rendered with generated text in that place.
 The rendering holds no character that can steer a terminal but a line feed.
 It also equals the rendering of the text that the inert text function already escaped, so the escape is the function's own.
 -}
@@ -76,10 +76,16 @@ inertRenderings = do
     -- A Text replaces a lone surrogate, so a failure that holds a Text gets the text that the Text holds.
     let held :: Text
         held = Text.pack text
-        pairs :: [(CampaignFailure, CampaignFailure)]
+        -- A source path refuses a backslash, so its generated part has none.
+        sourceText :: Text
+        sourceText = Text.filter (/= '\\') held
+    source <- evalEither (parseSourcePath ("src/" <> sourceText))
+    escapedSource <- evalEither (parseSourcePath ("src/" <> inertText KeepLineFeeds (Text.unpack sourceText)))
+    let pairs :: [(CampaignFailure, CampaignFailure)]
         pairs =
             [(failure text, failure (Text.unpack (inertText KeepLineFeeds text))) | failure <- pathFailures layout mutant]
                 <> [(failure held, failure (inertText KeepLineFeeds (Text.unpack held))) | failure <- textFailures layout mutant]
+                <> [(failure source, failure escapedSource) | failure <- sourceFailures]
     for_ pairs $ \(raw, escaped) -> do
         annotateShow raw
         assert (Text.all (\character -> character == '\n' || not (steers character)) (renderCampaignFailure raw))
@@ -117,6 +123,14 @@ textFailures layout mutant =
     , (`UnknownTracedMutant` "fedcba9876543210")
     , \suite -> ForeignTracedName mutant suite "fedcba9876543210"
     , \suite -> SharedSuiteExecutable "/work/layout/layout-test" [suite, "layout:test:b"]
+    ]
+
+-- | Each failure with a source path in one place, which a source path's parser accepts with any character but a backslash.
+sourceFailures :: [SourcePath -> CampaignFailure]
+sourceFailures =
+    [ \file -> MissingManifests ((file, ["/work/build/a.infector.json"]) :| []) []
+    , (`ModuleInternalError` "panic")
+    , (`DisagreeingManifests` ["/work/build/a.infector.json"])
     ]
 
 {- | The exit status that each failure must have.
