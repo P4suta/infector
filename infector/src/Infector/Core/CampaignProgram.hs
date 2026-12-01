@@ -1,4 +1,5 @@
 {-# LANGUAGE DerivingStrategies #-}
+{-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RoleAnnotations #-}
 
 {- | The whole of @infector run@ as one pure program of effect requests.
@@ -19,7 +20,9 @@ import Data.Kind (Type)
 import Data.Map.Strict (Map)
 import Data.Set (Set)
 import Data.Text (Text)
+import Data.Text qualified as Text
 import Infector.Core.CaptureProtocol (RunId)
+import Infector.Core.InertText (LineFeeds (EscapeLineFeeds), inertText)
 import Infector.Core.ProcessEnding (ProcessEnding)
 import Infector.Core.SuiteRun (SuiteRun)
 
@@ -127,4 +130,26 @@ A request whose answer says what it couldn't do gives nothing, since the program
 Each line starts with @infector: @, names the request's directory or path through @inertText@, and holds no value of the environment.
 -}
 abortLine :: Step next -> Maybe Text
-abortLine _ = Nothing
+abortLine step = case step of
+    CanonicalWorkingDirectory _ -> Just (line "can't resolve the working directory")
+    RegularFilesIn directory _ -> Just (line ("can't list the regular files in " <> inert directory))
+    ReadFileBytes _ _ -> Nothing
+    ExistingRegularFiles directory _ _ -> Just (line ("can't check which source files exist below " <> inert directory))
+    CanonicalPath path _ -> Just (line ("can't resolve the canonical path of " <> inert path))
+    EnvironmentEntries _ -> Just (line "can't read the environment")
+    RandomBytes _ _ -> Just (line "can't get random bytes")
+    ExecutablePath _ -> Just (line "can't find the path of the infector executable")
+    MakeDirectories directories _ -> Just (line ("can't make the directories " <> Text.intercalate ", " (map inert directories)))
+    MakeNewDirectory directory _ -> Just (line ("can't make the directory " <> inert directory))
+    RemoveRuns directory _ _ -> Just (line ("can't remove the earlier runs in " <> inert directory))
+    WriteFileAtomically{} -> Nothing
+    RunCabal{} -> Nothing
+    DirectoryEntries directory _ -> Just (line ("can't list " <> inert directory))
+    RegularFilesBelow directory _ -> Just (line ("can't walk " <> inert directory))
+    RunSuite{} -> Nothing
+  where
+    line :: Text -> Text
+    line = ("infector: " <>)
+
+    inert :: FilePath -> Text
+    inert = inertText EscapeLineFeeds
