@@ -254,15 +254,27 @@ resolveObservation :: Char -> Salt -> Snapshot -> RunId -> Observation -> Either
 resolveObservation separator salt snapshot run observation
     | run /= runIdOf salt = Left StaleCapture
     | otherwise = do
+        removed <- traverse removedName (Set.toList (observedRemoved observation))
         resolved <- Map.traverseWithKey resolveChange (observedChanges observation)
         Right
             Resolution
-                { resolvedChanges = fst <$> resolved
-                , resolvedEnvironment = Map.union (Map.fromList [(Text.unpack name, value) | (name, (_, value)) <- Map.toList resolved]) variables
+                { resolvedChanges = Map.union (fst <$> resolved) (Map.fromList [(text, Removed) | (_, text) <- removed])
+                , resolvedEnvironment =
+                    Map.union
+                        (Map.fromList [(Text.unpack name, value) | (name, (_, value)) <- Map.toList resolved])
+                        (Map.withoutKeys variables (Set.fromList (map fst removed)))
                 }
   where
     variables :: Map String String
     variables = snapshotVariables snapshot
+
+    removedName :: NameFingerprint -> Either ResolutionFailure (String, Text)
+    removedName fingerprint = case Map.lookup fingerprint names of
+        Nothing -> Left (UnknownRemovedName fingerprint)
+        Just name -> maybe (Left (RemovedNameNotUnicode fingerprint)) (\text -> Right (name, text)) (unicodeText name)
+
+    names :: Map NameFingerprint String
+    names = Map.fromList [(nameFingerprint salt name, name) | name <- Map.keys variables]
 
     resolveChange :: Text -> ObservedChange -> Either ResolutionFailure (VariableChange, String)
     resolveChange name change = case change of
