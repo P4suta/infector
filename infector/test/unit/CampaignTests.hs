@@ -8,11 +8,11 @@ import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
-import Infector.Core.Campaign (buildOutcome, packageDescriptionFile, requireTestSuites)
+import Infector.Core.Campaign (buildOutcome, packageDescriptionFile, packageShape)
 import Infector.Core.CampaignFailure (
     CampaignFailure (AmbiguousPackageDescriptions, BuildFailedWithStatus, CabalDidNotStart, CabalKilledBy, CaptureFailed, MissingPackageDescription, PackageWithoutTestSuite, UnreadablePackage),
  )
-import Infector.Core.MutableSources (testSuiteNames)
+import Infector.Core.MutableSources (ComponentSources, componentSources, testSuiteNames)
 import Infector.Core.ProcessEnding (ProcessEnding (ExitedWith, KilledBy))
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
@@ -37,13 +37,20 @@ campaignTests =
             , testCase "names no test suite of a description with a library, an executable, and a benchmark alone" $
                 testSuiteNames withoutSuites @?= Right []
             , testCase "gives the test suites of a package that declares them" $
-                requireTestSuites "/work/layout/layout.cabal" withSuites @?= Right ("layout-test" :| ["doctests"])
+                fst <$> packageShape descriptionPath withSuites @?= Right ("layout-test" :| ["doctests"])
+            , testCase "gives the components that componentSources gives, for each package with a test suite" $ do
+                let packages :: [ByteString]
+                    packages = [withSuites, withSourceDirectories]
+                    components :: [Either CampaignFailure [ComponentSources]]
+                    components = map (either (Left . UnreadablePackage descriptionPath) Right . componentSources) packages
+                map (either (const 0) length) components @?= [1, 2 :: Int]
+                map (fmap snd . packageShape descriptionPath) packages @?= components
             , testCase "refuses a package without a test suite before cabal starts" $
-                requireTestSuites "/work/layout/layout.cabal" withoutSuites @?= Left (PackageWithoutTestSuite "/work/layout/layout.cabal")
-            , testCase "refuses a description that Cabal-syntax can't read, naming its path" $
-                case (testSuiteNames unreadable, requireTestSuites "/work/layout/layout.cabal" unreadable) of
-                    (Left _, Left (UnreadablePackage "/work/layout/layout.cabal" _)) -> pure ()
-                    results -> assertFailure ("expected both functions to refuse the description, but got " <> show results)
+                packageShape descriptionPath withoutSuites @?= Left (PackageWithoutTestSuite descriptionPath)
+            , testCase "refuses a description that Cabal-syntax can't read, naming its path and Cabal-syntax's failure" $
+                case (testSuiteNames unreadable, componentSources unreadable) of
+                    (Left _, Left failure) -> packageShape descriptionPath unreadable @?= Left (UnreadablePackage descriptionPath failure)
+                    results -> assertFailure ("expected Cabal-syntax to refuse the description, but got " <> show results)
             ]
         , testGroup
             "build outcome"
@@ -105,6 +112,32 @@ withoutSuites =
         , "  main-is: Bench.hs"
         , "  build-depends: base"
         ]
+
+-- | A package whose library, executable, and test suite each name a source directory.
+withSourceDirectories :: ByteString
+withSourceDirectories =
+    description
+        [ "library"
+        , "  exposed-modules: Layout"
+        , "  other-modules: Layout.Internal"
+        , "  hs-source-dirs: src"
+        , "  build-depends: base"
+        , ""
+        , "executable layout"
+        , "  main-is: Main.hs"
+        , "  hs-source-dirs: app"
+        , "  build-depends: base"
+        , ""
+        , "test-suite layout-test"
+        , "  type: exitcode-stdio-1.0"
+        , "  main-is: Main.hs"
+        , "  hs-source-dirs: test"
+        , "  build-depends: base"
+        ]
+
+-- | The path of the package description in each case.
+descriptionPath :: FilePath
+descriptionPath = "/work/layout/layout.cabal"
 
 -- | Bytes whose stanza header Cabal-syntax can't read.
 unreadable :: ByteString

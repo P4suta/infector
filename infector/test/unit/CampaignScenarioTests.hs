@@ -25,7 +25,7 @@ import Data.Set qualified as Set
 import Data.Text qualified as Text
 import Infector.Core.BuildPlan (UnitId (UnitId), decodeBuildPlan)
 import Infector.Core.CabalInvocation (CabalTestRequest (CabalTestRequest), cabalTestArguments)
-import Infector.Core.Campaign (requireTestSuites)
+import Infector.Core.Campaign (packageShape)
 import Infector.Core.CampaignFailure (
     CampaignFailure (
         AmbiguousPackageDescriptions,
@@ -393,7 +393,7 @@ projectShape = do
             , (withEntry (root </> ".cabal") (Just (RegularFile (descriptionWith ["layout-test"]))) . withEntry description Nothing, MissingPackageDescription)
             , (withEntry description (Just (RegularFile (descriptionWith []))), PackageWithoutTestSuite description)
             , (withEntry description (Just Unreadable), UnreadableFile description)
-            , (withEntry description (Just (RegularFile broken)), fromLeft MissingPackageDescription (requireTestSuites description broken))
+            , (withEntry description (Just (RegularFile broken)), fromLeft MissingPackageDescription (packageShape description broken))
             ]
     results <- traverse (\(change, _) -> campaign (change (layoutWorld values)) arguments) cases
     [(outcome, changedNothing world) | (outcome, world) <- results] @?= [(stopped failure, True) | (_, failure) <- cases]
