@@ -263,14 +263,27 @@ componentDecisions exists sources =
     candidates name = [directoryPrefix directory <> modulePathOf name <> suffix | directory <- sourcesDirectories sources, suffix <- haskellSuffixes]
 
     inDirectories :: FilePath -> [FilePath]
-    inDirectories path = [directoryPrefix directory <> path | directory <- sourcesDirectories sources]
+    inDirectories = inSourceDirectories sources
+
+-- | A path relative to a source directory, in each source directory of a component, in the order of the directories.
+inSourceDirectories :: ComponentSources -> FilePath -> [FilePath]
+inSourceDirectories sources path = [directoryPrefix directory <> path | directory <- sourcesDirectories sources]
 
 {- | Every path that @mutableSources@ may ask about for these components, relative to the package directory, in ascending order without repeats.
 They're the candidates of each module with each Haskell suffix and each suffix of a preprocessor in each source directory, and the candidates of each main file.
 The campaign asks once which of them exist, so the decision never needs to know about any other path.
 -}
 candidatePaths :: [ComponentSources] -> [FilePath]
-candidatePaths _ = []
+candidatePaths packageComponents = Set.toAscList (Set.fromList (concatMap candidatesOf packageComponents))
+  where
+    candidatesOf :: ComponentSources -> [FilePath]
+    candidatesOf sources =
+        [ candidate
+        | name <- Set.toList (sourcesModules sources)
+        , suffix <- haskellSuffixes <> preprocessorSuffixes
+        , candidate <- inSourceDirectories sources (modulePathOf name <> suffix)
+        ]
+            <> [candidate | mainFile <- Set.toList (sourcesMainFiles sources), candidate <- inSourceDirectories sources mainFile]
 
 -- | Why a main file with an existing candidate stays out, by the suffix that its @main-is@ path ends with, or nothing for a Haskell source file.
 mainFileExclusion :: FilePath -> Maybe LeftOutReason
