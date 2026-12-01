@@ -38,8 +38,10 @@ import Data.ByteString qualified as ByteString
 import Data.ByteString.Builder (Builder)
 import Data.ByteString.Builder qualified as Builder
 import Data.Char (digitToInt, intToDigit, isDigit, ord)
+import Data.Foldable (toList)
 import Data.Kind (Type)
-import Data.List.NonEmpty (NonEmpty ((:|)))
+import Data.List (intercalate)
+import Data.List.NonEmpty (NonEmpty ((:|)), (<|))
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Word (Word8)
@@ -148,11 +150,13 @@ segmentRole = 2
 Empty segments stay, so the empty value has one empty segment, and joining the segments with the separator gives the value back.
 -}
 splitSegments :: Char -> String -> NonEmpty String
-splitSegments _ value = value :| []
+splitSegments separator value = case break (== separator) value of
+    (segment, _ : rest) -> segment <| splitSegments separator rest
+    (segment, []) -> segment :| []
 
 -- | Joins segments with the search-path separator, the inverse of 'splitSegments'.
 joinSegments :: Char -> NonEmpty String -> String
-joinSegments _ = concat
+joinSegments separator segments = intercalate [separator] (toList segments)
 
 {- | The parent's environment without the names that start with @INFECTOR_@, taken once.
 The same snapshot serves the fingerprints and the later replay of a suite's environment.
