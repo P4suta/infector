@@ -124,6 +124,7 @@ data Step next
       The answer is cabal's ending, or nothing when cabal didn't start, which the program decides on.
       A @cabal@ that the search path doesn't hold is one that didn't start.
       When an exception interrupts the wait for cabal, the interpreter ends the process and passes the exception on.
+      Cabal gets its three standard streams and no other descriptor of infector.
       -}
       RunCabal [String] (Map String String) FilePath (Maybe ProcessEnding -> next)
     | {- | The names of the entries directly in this directory, in any order.
@@ -146,6 +147,7 @@ data Step next
       That covers a missing or non-executable executable, a missing working directory, and an output file that the interpreter can't create.
       After a suite that didn't start, each output file is absent or empty.
       When an exception interrupts the wait for the process, the interpreter ends the process and passes the exception on.
+      The process gets its three standard streams and no other descriptor of infector.
       -}
       RunSuite SuiteRun FilePath FilePath (Maybe ProcessEnding -> next)
     deriving stock (Functor)

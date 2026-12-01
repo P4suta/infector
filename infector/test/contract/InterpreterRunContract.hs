@@ -8,7 +8,8 @@ Each run has a deadline, so a stand-in that never ends fails its test.
 -}
 module InterpreterRunContract (interpreterRunTests) where
 
-import Control.Concurrent (threadDelay)
+import Control.Concurrent (forkIO, threadDelay)
+import Control.Concurrent.MVar (newEmptyMVar, putMVar, takeMVar)
 import Control.Exception (IOException, bracket, finally, try)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
@@ -27,7 +28,7 @@ import InterpreterTree (answer, expectedBytes, namesIn, withBase)
 import ProcessLock (exclusively)
 import System.Directory (createDirectory, doesFileExist, doesPathExist, getPermissions, setOwnerExecutable, setPermissions)
 import System.FilePath ((</>))
-import System.Posix.IO (FdOption (CloseOnExec), closeFd, createPipe, dup, dupTo, setFdOption, stdInput)
+import System.Posix.IO (FdOption (CloseOnExec), closeFd, createPipe, dup, dupTo, fdToHandle, setFdOption, stdInput)
 import System.Posix.Signals (nullSignal, sigKILL, signalProcess)
 import System.Posix.Types (ProcessID)
 import System.Timeout (timeout)
@@ -45,6 +46,7 @@ interpreterRunTests =
         , testCase "answers the status of a suite that exited with 0 and with 3, and the signal of a suite that killed itself" endings
         , testCase "answers that a suite didn't start for each failure before the process exists, and no process ran" notStarted
         , testCase "ends the suite's process when an exception interrupts the wait, and passes the exception on" interruptedWait
+        , testCase "gives the suite its three standard streams and no other descriptor of the test" noOtherDescriptor
         ]
 
 -- | The arguments of the exact run, with a space, an empty argument, and a non-ASCII argument.
@@ -258,3 +260,31 @@ interruptedWait = withBase $ \base -> do
 
     endProcess :: ProcessID -> IO ()
     endProcess process = either (\(_ :: IOException) -> ()) id <$> try (signalProcess sigKILL process)
+
+{- | The test holds a pipe whose writing end a child could inherit, and it starts a stand-in that marks its start and sleeps for three seconds.
+While the stand-in still runs, the test closes its own writing end and reads the pipe.
+The read reaches the end within one second only when no child holds a copy of the writing end.
+The stand-in ends by itself, so an interpreter that passes the descriptor on leaves no process behind.
+The whole case holds the process-wide lock, so no other test's child can inherit the pipe.
+-}
+noOtherDescriptor :: Assertion
+noOtherDescriptor = withBase $ \base -> exclusively $ do
+    let suite = base </> "holding-suite"
+        started = base </> "started"
+    standIn suite [": > " <> quoted started, "exec /bin/sleep 3"]
+    (readEnd, writeEnd) <- createPipe
+    reader <- fdToHandle readEnd
+    finished <- newEmptyMVar
+    _ <- forkIO (try (perform (RunSuite (plainRun base suite []) (base </> "stdout") (base </> "stderr") id)) >>= putMVar finished)
+    running <- waitFor started (30 :: Int)
+    closeFd writeEnd
+    ended <- timeout 1000000 (ByteString.hGetContents reader)
+    result <- timeout (20 * 1000000) (takeMVar finished)
+    (running, ended, fmap (either (\(failure :: IOException) -> Left (show failure)) (either (Left . show) Right)) result)
+        @?= (True, Just "", Just (Right (Just (ExitedWith 0))))
+  where
+    -- Whether the file appears, asked every tenth of a second for this many tries.
+    waitFor :: FilePath -> Int -> IO Bool
+    waitFor path tries = do
+        exists <- doesFileExist path
+        if exists then pure True else if tries <= 0 then pure False else threadDelay 100000 >> waitFor path (tries - 1)
