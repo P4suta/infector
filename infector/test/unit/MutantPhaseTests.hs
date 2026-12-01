@@ -37,23 +37,28 @@ mutantPhaseTests =
     testGroup
         "mutant phase"
         [ testCase "ends at once with no status for no mutant" $
-            drive 5 (const passedWithWitness) (startMutantPhase Map.empty) @?= Right ([], [])
+            drive 5 (const passedWithWitness) (phaseOf Map.empty) @?= Right ([], [])
         , testCase "runs one mutant in its one suite and ends it survived" $ do
             mutant <- mutantId 1
-            drive 5 (const passedWithWitness) (startMutantPhase (Map.singleton mutant (Set.singleton "pkg:test:a"))) @?= Right ([(mutant, "pkg:test:a")], [(mutant, Survived)])
+            drive 5 (const passedWithWitness) (phaseOf (Map.singleton mutant (Set.singleton "pkg:test:a"))) @?= Right ([(mutant, "pkg:test:a")], [(mutant, Survived)])
         , testCase "stops a mutant after a kill in the first of its three suites" $ do
             mutant <- mutantId 1
-            drive 5 (const failedWithWitness) (startMutantPhase (Map.singleton mutant (Set.fromList ["pkg:test:c", "pkg:test:a", "pkg:test:b"]))) @?= Right ([(mutant, "pkg:test:a")], [(mutant, Killed)])
+            drive 5 (const failedWithWitness) (phaseOf (Map.singleton mutant (Set.fromList ["pkg:test:c", "pkg:test:a", "pkg:test:b"]))) @?= Right ([(mutant, "pkg:test:a")], [(mutant, Killed)])
         , testCase "ends a mutant without a reaching suite not-reached without a run" $ do
             mutant <- mutantId 1
-            drive 5 (const passedWithWitness) (startMutantPhase (Map.singleton mutant Set.empty)) @?= Right ([], [(mutant, NotReached)])
+            drive 5 (const passedWithWitness) (phaseOf (Map.singleton mutant Set.empty)) @?= Right ([], [(mutant, NotReached)])
         , testCase "runs the mutants in ascending order of their ids and each in its suites in ascending order" $ do
             later <- mutantId 2
             earlier <- mutantId 1
-            drive 9 (const passedWithWitness) (startMutantPhase (Map.fromList [(later, Set.fromList ["pkg:test:b", "pkg:test:a"]), (earlier, Set.singleton "pkg:test:c")]))
+            drive 9 (const passedWithWitness) (phaseOf (Map.fromList [(later, Set.fromList ["pkg:test:b", "pkg:test:a"]), (earlier, Set.singleton "pkg:test:c")]))
                 @?= Right ([(earlier, "pkg:test:c"), (later, "pkg:test:a"), (later, "pkg:test:b")], [(earlier, Survived), (later, Survived)])
         , testProperty "asks only for runs of the reach, decides every mutant as the classification does, and follows the model's order" (withTests 300 (property phase))
+        , testProperty "gives each requested run the input's value for that mutant and that suite" (withTests 300 (property values))
         ]
+
+-- | The phase of a reach whose value for each suite is the suite's id.
+phaseOf :: Map MutantId (Set Text) -> MutantPhase Text
+phaseOf = startMutantPhase . Map.map (Map.fromSet id)
 
 passedWithWitness :: RunObservation
 passedWithWitness = RunObservation Passed Witnessed
@@ -64,10 +69,10 @@ failedWithWitness = RunObservation Failed Witnessed
 {- | The runs that a phase asks for in their order, and the statuses at its end, given an oracle of observations.
 A phase that asks for more runs than the budget fails, so a wrong phase can't loop.
 -}
-drive :: Int -> ((MutantId, Text) -> RunObservation) -> MutantPhase -> Either String ([(MutantId, Text)], [(MutantId, MutantStatus)])
+drive :: Int -> ((MutantId, Text) -> RunObservation) -> MutantPhase suite -> Either String ([(MutantId, Text)], [(MutantId, MutantStatus)])
 drive budget oracle step = case step of
     PhaseComplete statuses -> Right ([], Map.toList statuses)
-    RunNext mutant suite continue
+    RunNext mutant suite _ continue
         | budget <= 0 -> Left "the phase asked for more runs than its budget"
         | otherwise -> first ((mutant, suite) :) <$> drive (budget - 1) oracle (continue (oracle (mutant, suite)))
 
@@ -109,7 +114,7 @@ phase = do
     cover 10 "a mutant is killed before its last suite" killedEarly
     cover 10 "a mutant has no reaching suite" (any (Set.null . snd) reach)
     cover 5 "a mutant survives in more than one suite" (any (\(mutant, suites) -> Set.size suites > 1 && all (\suite -> oracle (mutant, suite) == passedWithWitness) suites) reach)
-    (runs, ended) <- either (\problem -> annotate problem >> failure) pure (drive pairs oracle (startMutantPhase reachMap))
+    (runs, ended) <- either (\problem -> annotate problem >> failure) pure (drive pairs oracle (phaseOf reachMap))
     let statuses = Map.fromList ended
         runsOfMutant mutant = [suite | (other, suite) <- runs, other == mutant]
     Map.keysSet statuses === Set.fromList mutants
@@ -134,3 +139,19 @@ phase = do
             , (3, pure failedWithWitness)
             , (1, Gen.element [RunObservation ending witness | ending <- [Passed, Failed, TimedOut, ExceededOutputLimit], witness <- [Witnessed, Unwitnessed]])
             ]
+
+-- | A generated reach whose value for each pair is the pair itself, so a run that carries another pair's value shows.
+values :: PropertyT IO ()
+values = do
+    count <- forAll (Gen.int (Range.linear 1 4))
+    mutants <- traverse (evalEither . parseMutantId . digitsOf) [1 .. count]
+    reach <- forAll (Map.fromList <$> traverse (\mutant -> (mutant,) . Set.fromList <$> Gen.subsequence ["pkg:test:a", "pkg:test:b", "pkg:test:c"]) mutants)
+    observation <- forAll (Gen.element [passedWithWitness, RunObservation Passed Unwitnessed])
+    cover 20 "a mutant runs in more than one suite" (any ((> 1) . Set.size) reach)
+    let carried :: Int -> MutantPhase (MutantId, Text) -> [((MutantId, Text), (MutantId, Text))]
+        carried budget step = case step of
+            RunNext mutant suite value continue | budget > 0 -> ((mutant, suite), value) : carried (budget - 1) (continue observation)
+            _ -> []
+        requested = carried 20 (startMutantPhase (Map.mapWithKey (\mutant suites -> Map.fromSet (mutant,) suites) reach))
+    assert (not (null requested) || all Set.null reach)
+    [value | (_, value) <- requested] === [pair | (pair, _) <- requested]

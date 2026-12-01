@@ -159,13 +159,13 @@ suiteRuns = do
             Just (SuiteAct traced ending) -> RunObservation (if ending == Just (ExitedWith 0) then Passed else Failed) (if Text.unpack (renderMutantId mutant) `elem` traced then Witnessed else Unwitnessed)
             Nothing -> RunObservation Failed Unwitnessed
     cover 10 "a mutant runs in two suites" (any ((> 1) . Set.size) (Map.elems reach) && length suites > 1)
-    expectedRuns <- evalEither (drive 100 oracle (startMutantPhase reach))
+    expectedRuns <- evalEither (drive 100 oracle (startMutantPhase (Map.map (Map.fromSet id) reach)))
     runs === baselines <> [(identifier, Just (Text.unpack (renderMutantId mutant))) | (mutant, identifier) <- expectedRuns]
   where
-    drive :: Int -> (MutantId -> Text -> RunObservation) -> MutantPhase -> Either String [(MutantId, Text)]
+    drive :: Int -> (MutantId -> Text -> RunObservation) -> MutantPhase Text -> Either String [(MutantId, Text)]
     drive budget oracle step = case step of
         PhaseComplete _ -> Right []
-        RunNext mutant identifier continue
+        RunNext mutant identifier _ continue
             | budget <= 0 -> Left "the phase asked for more runs than its budget"
             | otherwise -> ((mutant, identifier) :) <$> drive (budget - 1) oracle (continue (oracle mutant identifier))
 
