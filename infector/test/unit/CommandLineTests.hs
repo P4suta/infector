@@ -23,6 +23,7 @@ import Infector.Core.CommandLine (
         RepeatedOption,
         ReportWithoutPath,
         UnexpectedArgument,
+        UnitIdNotUnicode,
         UnknownCommand,
         UnknownOption,
         UnknownReportFormat
@@ -63,6 +64,10 @@ commandLineTests =
                 "keeps a = inside a report's path"
                 ["run", "--plugin-package-db", "/work/db", "--plugin-unit-id", "infector-plugin-0-inplace", "--report", "json=/work/a=b.json"]
                 (runOptions [JsonReport "/work/a=b.json"])
+            , parses
+                "keeps a package database and a report's path that aren't valid Unicode as given"
+                ["run", "--plugin-package-db", "/work/db\xDCFF", "--plugin-unit-id", "infector-plugin-0-inplace", "--report", "json=/work/r\xDCFE.json"]
+                RunOptions{optionPluginPackageDb = "/work/db\xDCFF", optionPluginUnitId = UnitId "infector-plugin-0-inplace", optionReports = [JsonReport "/work/r\xDCFE.json"]}
             , testProperty "reads the options in any order as the same options" $ property $ do
                 reports <- forAll (Gen.list (Range.linear 0 3) (Gen.element ["/work/a.json", "/work/b.json", "/work/c d.json"]))
                 groups <- forAll (Gen.shuffle (["--plugin-package-db", "/work/db"] : ["--plugin-unit-id=infector-plugin-0-inplace"] : [["--report", "json=" <> path] | path <- reports]))
@@ -94,6 +99,9 @@ commandLineTests =
             , refuses "refuses a report without =" (complete <> ["--report", "json"]) (ReportWithoutPath "json")
             , refuses "refuses an argument that isn't an option" (complete <> ["extra"]) (UnexpectedArgument "extra")
             , refuses "refuses an argument with one dash" (complete <> ["-v"]) (UnexpectedArgument "-v")
+            , testCase "refuses a unit id that isn't valid Unicode, as the next argument or after =" $
+                [parseCommandLine ("run" : "--plugin-package-db" : "/work/db" : unitId) | unitId <- [["--plugin-unit-id", "infector-plugin\xDCFF"], ["--plugin-unit-id=infector-\xDC80plugin"]]]
+                    @?= replicate 2 (Left UnitIdNotUnicode)
             ]
         , testGroup
             "renderings"
@@ -114,6 +122,8 @@ commandLineTests =
                     annotateShow (failure argument)
                     assert (Text.all (not . steers) (renderUsageError (failure argument)))
                     renderUsageError (failure argument) === renderUsageError (failure (Text.unpack (inertText EscapeLineFeeds argument)))
+            , testCase "renders a unit id that isn't valid Unicode by the option alone" $
+                renderUsageError UnitIdNotUnicode @?= "infector: the value of --plugin-unit-id isn't valid Unicode"
             , testCase "names the command and each of its options in the usage text" $
                 assertBool ("expected the command and its options in the usage text, but got " <> show usageText) (all (`Text.isInfixOf` usageText) ["infector run", "--plugin-package-db DIR", "--plugin-unit-id ID", "--report json=PATH"])
             ]

@@ -56,6 +56,8 @@ An option takes its value after @=@ in the same argument, or else as the next ar
 @--report@ may appear any number of times, and its value is a format, @=@, and a path, where the one format is @json@.
 An empty value fails with 'EmptyValue' before any other rule for that value, and an unknown option fails with 'UnknownOption' whether a value follows it or not.
 A bare @--@ is an unknown option too, since @run@ takes no argument that isn't an option.
+A value of @--plugin-unit-id@ with a lone surrogate, which GHC gives for bytes that aren't UTF-8, fails with 'UnitIdNotUnicode'.
+The package database and a report's path stay as given, since a path needs no valid Unicode.
 A value of @--report@ without @=@ fails with 'ReportWithoutPath', and an empty path fails with 'EmptyValue'.
 Apart from those two orders, when more than one error applies, the parser names one of them, and which one stays unspecified.
 -}
@@ -127,7 +129,7 @@ runOptions values =
             | null path -> Left (EmptyValue (optionName Report))
             | otherwise -> Right (JsonReport path)
 
--- | Why arguments aren't a command line of @infector@, where every error but 'NoCommand' names the offending argument or option.
+-- | Why arguments aren't a command line of @infector@, where every error but 'NoCommand' and 'UnitIdNotUnicode' names the offending argument or option.
 type UsageError :: Type
 data UsageError
     = -- | No argument names a command.
@@ -150,10 +152,13 @@ data UsageError
       ReportWithoutPath String
     | -- | This argument after the command isn't an option.
       UnexpectedArgument String
+    | -- | The value of @--plugin-unit-id@ isn't valid Unicode, and the error holds no value, so no rendering can print it.
+      UnitIdNotUnicode
     deriving stock (Eq, Show)
 
 {- | The usage error as one line that starts with @infector: @, names the error, and then names the offending argument after a colon.
 The argument goes through @inertText@ with line feeds escaped, so the line never breaks or reorders and no character of the argument can steer a terminal.
+'UnitIdNotUnicode' names the option and never its value.
 -}
 renderUsageError :: UsageError -> Text
 renderUsageError failure = case failure of
@@ -167,6 +172,7 @@ renderUsageError failure = case failure of
     UnknownReportFormat value -> naming "report format other than json" value
     ReportWithoutPath value -> naming "report without a path" value
     UnexpectedArgument argument -> naming "argument that isn't an option" argument
+    UnitIdNotUnicode -> "stub"
   where
     -- The error's line, which names the argument unless a character of it could break the line.
     naming :: Text -> String -> Text
