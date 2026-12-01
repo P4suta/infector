@@ -61,6 +61,8 @@ executable infector
   import: language
   hs-source-dirs: app
   main-is: Main.hs
+  -- As cabal's test wrapper, the executable must see a suite's runtime options as arguments and ignore GHCRTS.
+  ghc-options: -rtsopts=ignoreAll
   build-depends:
     bytestring ^>=0.12.2,
     infector,
