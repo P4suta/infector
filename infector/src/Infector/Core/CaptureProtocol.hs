@@ -35,7 +35,9 @@ module Infector.Core.CaptureProtocol (
 
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
-import Data.Char (digitToInt, intToDigit, isDigit)
+import Data.ByteString.Builder (Builder)
+import Data.ByteString.Builder qualified as Builder
+import Data.Char (digitToInt, intToDigit, isDigit, ord)
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Map.Strict (Map)
@@ -91,7 +93,26 @@ newtype RunId = RunId Digest
 
 -- | The run id of a salt: a digest over the salt in a role of its own, so it never equals a fingerprint.
 runIdOf :: Salt -> RunId
-runIdOf _ = RunId stubDigest
+runIdOf salt = RunId (saltedDigest runRole salt [])
+
+{- | The digest of a role, the salt, and strings.
+The input is one byte for the role, the 16 bytes of the salt, and then each string in order.
+A string is the number of its characters in eight bytes and then each character's code point in four bytes, all big-endian.
+Every character keeps its own code point, a lone surrogate included, and each string carries its length.
+Two different roles, salts, or lists of strings thus never give the same input.
+-}
+saltedDigest :: Word8 -> Salt -> [String] -> Digest
+saltedDigest role (Salt bytes) strings = digestOf (ByteString.toStrict (Builder.toLazyByteString input))
+  where
+    input :: Builder
+    input = Builder.word8 role <> Builder.byteString bytes <> foldMap stringBytes strings
+
+    stringBytes :: String -> Builder
+    stringBytes text = Builder.word64BE (fromIntegral (length text)) <> foldMap (Builder.word32BE . fromIntegral . ord) text
+
+-- | The role byte of a run id.
+runRole :: Word8
+runRole = 0
 
 -- | The salted digest of a variable's name.
 type NameFingerprint :: Type
