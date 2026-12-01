@@ -20,7 +20,7 @@ import Data.String (fromString)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
-import EnvironmentCaptureProperties (Capture (captureEntries, captureSeparator, captureSnapshot, captureWrapper), disjointAlphabet, genCaptureWith, plainSplit)
+import EnvironmentCaptureProperties (Capture (captureEntries, captureSalt, captureSeparator, captureSnapshot, captureWrapper), disjointAlphabet, genCaptureWith, plainSplit)
 import Hedgehog (Gen, PropertyT, annotate, assert, cover, evalEither, evalMaybe, failure, forAll, property, withTests, (/==), (===))
 import Hedgehog.Gen qualified as Gen
 import Infector.Core.CaptureFile (CaptureFile (CaptureFile, captureArguments, captureExecutable, captureObservation, captureRun, captureWorkingDirectory), decodeCaptureFile, encodeCaptureFile)
@@ -217,6 +217,7 @@ data Defect
     | EmptyInheritedList
     | MalformInheritedList
     | ListOfAnotherRun
+    | ListAtAnotherSeparator
     | NoArgument
     | ArgumentWithSurrogate
     | DirectoryWithSurrogate
@@ -242,6 +243,7 @@ noInheritedSegment = do
             [] -> "QRST"
         environment = captureWrapper capture
         foreignList = maybe "" renderInherited (inheritedOf separator other (snapshotOf (captureEntries capture)))
+        otherSeparatorList = maybe "" renderInherited (inheritedOf (if separator == ':' then ';' else ':') (captureSalt capture) (snapshotOf (captureEntries capture)))
         (entries, arguments, directory) = case defect of
             NoDefect -> (environment, suiteArguments, suiteDirectory)
             DropSalt -> (Map.delete "INFECTOR_CAPTURE_SALT" environment, suiteArguments, suiteDirectory)
@@ -251,6 +253,7 @@ noInheritedSegment = do
             EmptyInheritedList -> (Map.insert "INFECTOR_CAPTURE_INHERITED" "" environment, suiteArguments, suiteDirectory)
             MalformInheritedList -> (Map.insert "INFECTOR_CAPTURE_INHERITED" ("1;" <> bait) environment, suiteArguments, suiteDirectory)
             ListOfAnotherRun -> (Map.insert "INFECTOR_CAPTURE_INHERITED" foreignList environment, suiteArguments, suiteDirectory)
+            ListAtAnotherSeparator -> (Map.insert "INFECTOR_CAPTURE_INHERITED" otherSeparatorList environment, suiteArguments, suiteDirectory)
             NoArgument -> (environment, [], suiteDirectory)
             ArgumentWithSurrogate -> (environment, [layoutExecutable, "--pattern=" <> bait <> "\xDCFF"], suiteDirectory)
             DirectoryWithSurrogate -> (environment, suiteArguments, "/work/" <> bait <> "\xDCFF")

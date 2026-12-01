@@ -122,6 +122,7 @@ failClosedTests infector =
         , failsClosed infector "fails without the inherited list" (Map.delete "INFECTOR_CAPTURE_INHERITED") "missing-inherited-list"
         , failsClosed infector "fails with the inherited list 1;" (Map.insert "INFECTOR_CAPTURE_INHERITED" "1;") "malformed-inherited-list"
         , failsClosed infector "fails with an inherited list of another salt's run" (Map.insert "INFECTOR_CAPTURE_INHERITED" listOfAnotherRun) "inherited-list-of-another-run"
+        , failsClosed infector "fails with an inherited list at another separator" (Map.insert "INFECTOR_CAPTURE_INHERITED" listAtAnotherSeparator) "inherited-list-of-another-separator"
         , failsClosed infector "fails with a changed name that isn't UTF-8" (Map.insert "NEW\xDCFF" "1") "name-not-unicode"
         , failsClosed infector "fails with a changed search path that isn't UTF-8, naming the variable" (Map.adjust ('\xDCFF' :) "PATH") "value-not-unicode PATH"
         , failsClosedWith infector "fails without any argument under the fixed marker" id (const []) (const "missing-suite-executable.failure") "missing-suite-executable"
@@ -151,6 +152,13 @@ failsClosedWith infector description edit arguments markerName line =
 suiteMarker :: Layout -> FilePath
 suiteMarker = (<> ".failure") . captureName . layoutSuite
 
+-- | The rendered inherited list of the snapshot under the campaign's salt, split at a separator that isn't the platform's.
+listAtAnotherSeparator :: String
+listAtAnotherSeparator = maybe "" renderInherited (saltFromBytes (ByteString.pack [1 .. 16]) >>= \salt -> inheritedOf otherSeparator salt (snapshotOf snapshotEntries))
+  where
+    otherSeparator :: Char
+    otherSeparator = if searchPathSeparator == ':' then ';' else ':'
+
 -- | The rendered inherited list of the snapshot under another salt, whose run id isn't the campaign's.
 listOfAnotherRun :: String
 listOfAnotherRun = maybe "" renderInherited (saltFromBytes (ByteString.pack [2 .. 17]) >>= \other -> inheritedOf searchPathSeparator other (snapshotOf snapshotEntries))
@@ -170,6 +178,7 @@ noInheritedValueTests infector =
         , leaves "without the inherited list" (const (Map.delete "INFECTOR_CAPTURE_INHERITED")) suiteArguments (ExitFailure 5) marker
         , leaves "with the inherited list 1;" (const (Map.insert "INFECTOR_CAPTURE_INHERITED" "1;")) suiteArguments (ExitFailure 5) marker
         , leaves "with an inherited list of another salt's run" (const (Map.insert "INFECTOR_CAPTURE_INHERITED" listOfAnotherRun)) suiteArguments (ExitFailure 5) marker
+        , leaves "with an inherited list at another separator" (const (Map.insert "INFECTOR_CAPTURE_INHERITED" listAtAnotherSeparator)) suiteArguments (ExitFailure 5) marker
         , leaves "without any argument" (const id) (const []) (ExitFailure 5) (const (Just "missing-suite-executable.failure"))
         , leaves "with an argument that isn't UTF-8" (const id) (\layout -> [layoutSuite layout, "--pattern=\xDCFF"]) (ExitFailure 5) marker
         , leaves "with a changed name that isn't UTF-8" (const (Map.insert "NEW\xDCFF" "1")) suiteArguments (ExitFailure 5) marker
