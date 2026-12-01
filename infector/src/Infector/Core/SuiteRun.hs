@@ -17,6 +17,7 @@ import Data.Kind (Type)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
+import Infector.Core.CaptureProtocol (isInfectorName)
 import Infector.Core.EnvironmentChange (VariableChange)
 import Infector.Core.Result (RunEnding (TimedOut), RunObservation (RunObservation), Witness (Unwitnessed))
 import Infector.Protocol.MutantIdentity (MutantId)
@@ -63,7 +64,14 @@ data SuiteRun = SuiteRun
 The environment is the suite's environment without any name that starts with @INFECTOR_@, plus @INFECTOR_TRACE@ with the trace directory.
 -}
 baselineRun :: SuiteSetup -> FilePath -> SuiteRun
-baselineRun _ _ = stubRun
+baselineRun setup trace =
+    SuiteRun
+        { runExecutable = setupExecutable setup
+        , runArguments = setupArguments setup
+        , runWorkingDirectory = setupWorkingDirectory setup
+        , runEnvironment = Map.insert "INFECTOR_TRACE" trace (Map.filterWithKey (\name _ -> not (isInfectorName name)) (setupEnvironment setup))
+        , runTraceDirectory = trace
+        }
 
 {- | The run of a mutant in a suite, given the run's trace directory.
 The environment is the one of the baseline run plus @INFECTOR_ACTIVE@ with the mutant's id in 16 lowercase hexadecimal digits.
