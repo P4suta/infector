@@ -218,10 +218,10 @@ readerTests =
             "\"index\": \"0\""
             (const (WrongCaptureMemberType [MemberKey "composed", MemberKey "XDG_DATA_DIRS", ArrayElement 1, MemberKey "index"] IntegerType))
         , refusesEdit
-            "an item of an unknown kind"
-            "\"kind\": \"inherited-value\""
-            "\"kind\": \"copied\""
-            (const (UnknownItemKind [MemberKey "composed", MemberKey "PATH", ArrayElement 1, MemberKey "kind"] "copied"))
+            "an item of an unknown kind beside an inherited item"
+            "        \"kind\": \"inherited-segment\",\n        \"index\": 0"
+            "        \"kind\": \"copied\",\n        \"index\": 0"
+            (const (UnknownItemKind [MemberKey "composed", MemberKey "XDG_DATA_DIRS", ArrayElement 1, MemberKey "kind"] "copied"))
         , refusesEdit "a composition without an item" pathMember "    \"PATH\": []," (const (EmptyComposition [MemberKey "composed", MemberKey "PATH"]))
         , refusesEdit
             "a composition of added items alone, which the wrapper never writes"
