@@ -33,7 +33,15 @@ data ExitStatus
 
 -- | The status that the process exits with: 0, 1, 2, 3, 4, 5, 64, and 130, in the order of the constructors.
 exitStatusCode :: ExitStatus -> Int
-exitStatusCode _ = -1
+exitStatusCode status = case status of
+    GatePassed -> 0
+    UndetectedMutants -> 1
+    InconclusiveResults -> 2
+    BaselineFailed -> 3
+    BuildFailed -> 4
+    InfrastructureError -> 5
+    UsageError -> 64
+    Interrupted -> 130
 
 {- | The status of a completed campaign, from the counts of its results.
 A @survived@ or a @not-reached@ mutant gives 'UndetectedMutants', also beside inconclusive results.
