@@ -262,7 +262,19 @@ data InheritedRejection = MalformedInheritedList
 A snapshot without variables has no inherited list, so it fails with 'SnapshotWithoutVariables'.
 -}
 cabalEnvironment :: Char -> Salt -> FilePath -> Snapshot -> Either CabalEnvironmentFailure (Map String String)
-cabalEnvironment _ _ _ snapshot = Right (snapshotVariables snapshot)
+cabalEnvironment separator salt directory snapshot = case inheritedOf separator salt snapshot of
+    Nothing -> Left SnapshotWithoutVariables
+    Just inherited ->
+        Right
+            ( Map.union
+                ( Map.fromList
+                    [ ("INFECTOR_CAPTURE_DIR", directory)
+                    , ("INFECTOR_CAPTURE_SALT", renderSalt salt)
+                    , ("INFECTOR_CAPTURE_INHERITED", renderInherited inherited)
+                    ]
+                )
+                (snapshotVariables snapshot)
+            )
 
 -- | Why the parent can't start cabal for a capture.
 type CabalEnvironmentFailure :: Type
