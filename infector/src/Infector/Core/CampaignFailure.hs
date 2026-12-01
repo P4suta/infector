@@ -30,7 +30,7 @@ import Infector.Core.EnvironmentChange (ResolutionFailure)
 import Infector.Core.ExitStatus (ExitStatus (BaselineFailed, BuildFailed, InfrastructureError, UsageError))
 import Infector.Core.InertText (LineFeeds (KeepLineFeeds), inertText)
 import Infector.Core.MutableSources (DescriptionError (DescriptionError), PackageDescriptionFailure (UnreadablePackageDescription))
-import Infector.Core.ProcessEnding (ProcessEnding (ExitedWith, KilledBy))
+import Infector.Core.ProcessEnding (ProcessEnding (DidNotStart, ExitedWith, KilledBy))
 import Infector.Protocol.MutantIdentity (MutantId, SourcePath, renderMutantId, renderSourcePath)
 import Infector.Protocol.Session (SessionRejection)
 
@@ -213,3 +213,4 @@ renderCampaignFailure failure = case failure of
     endingText ending = case ending of
         ExitedWith status -> "exited with status " <> number status
         KilledBy signal -> "died of signal " <> number signal
+        DidNotStart -> "didn't start"

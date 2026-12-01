@@ -9,6 +9,9 @@ import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text qualified as Text
+import Hedgehog (forAll, property, (===))
+import Hedgehog.Gen qualified as Gen
+import Hedgehog.Range qualified as Range
 import Infector.Core.BuildPlan (UnitId (UnitId))
 import Infector.Core.CabalInvocation (CabalTestRequest (CabalTestRequest, requestBuildDirectory, requestExtraArguments, requestPluginPackageDb, requestPluginUnitId, requestSessionFile, requestTestWrapper))
 import Infector.Core.CampaignFailure (CampaignFailure (BuildFailedWithStatus, MissingManifests, MutantWithoutStatus, UnexpectedCaptureEntry))
@@ -16,6 +19,7 @@ import Infector.Core.CaptureWrapper (unnamedFailureMarker)
 import Infector.Core.CommandLine (ReportRequest (JsonReport), RunOptions (RunOptions), UsageError (UnknownCommand), usageText)
 import Infector.Core.ExitStatus (ExitStatus (BuildFailed, GatePassed, InconclusiveResults, InfrastructureError, UndetectedMutants, UsageError))
 import Infector.Core.Pipeline (CaptureEntries (CaptureEntries), RunOutcome (CampaignCompleted, CampaignStopped, UsageFailed), cabalRequest, captureEntries, currentHashes, outcomeExit, reportedFiles)
+import Infector.Core.ProcessEnding (ProcessEnding (ExitedWith, KilledBy), endingOfCode)
 import Infector.Core.Result (MutantStatus (Killed, Survived, Timeout), summarize)
 import Infector.Protocol.Digest (digestOf)
 import Infector.Protocol.Manifest (MutantRecord (MutantRecord), mutantRecordId)
@@ -24,12 +28,21 @@ import Infector.Protocol.Path (parseAbsolutePath)
 import Infector.Protocol.Session (session, sessionDigest, sessionFileName)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
+import Test.Tasty.Hedgehog (testProperty)
 
 pipelineTests :: TestTree
 pipelineTests =
     testGroup
         "pipeline"
         [ testGroup
+            "process endings"
+            [ testCase "reads 0 and a positive code as the status and a negative code as the signal of its absolute value" $
+                map endingOfCode [0, 1, 3, 255, -9, -15] @?= [ExitedWith 0, ExitedWith 1, ExitedWith 3, ExitedWith 255, KilledBy 9, KilledBy 15]
+            , testProperty "never reads a code as a process that didn't start" $ property $ do
+                code <- forAll (Gen.int (Range.linearFrom 0 (-64) 255))
+                endingOfCode code === (if code < 0 then KilledBy (negate code) else ExitedWith code)
+            ]
+        , testGroup
             "capture directory"
             [ testCase "sorts the capture files and the failure markers, the fixed marker included" $
                 captureEntries ["fedcba9876543210.failure", unnamedFailureMarker, "fedcba9876543210.json", "0123456789abcdef.json"]
