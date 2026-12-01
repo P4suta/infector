@@ -96,9 +96,9 @@ resolutionTests =
         [ resolves
             "applies a set value, a composition, and a removal, and keeps an unchanged variable"
             ':'
-            [("PATH", "/a:/b"), ("HOME", "/home/user"), ("OLD", "1")]
+            [("PATH", "/a:/b"), ("HOME", "/work/home"), ("OLD", "1")]
             ([("NEW", ObservedSet "/work/new"), ("PATH", observedComposed (AddedSegment "/x" :| [InheritedValue]))], ["OLD"])
-            (Right ([("NEW", SetTo "/work/new"), ("OLD", Removed), ("PATH", composedOf (AddedSegment "/x" :| [InheritedValue]))], [("HOME", "/home/user"), ("NEW", "/work/new"), ("PATH", "/x:/a:/b")]))
+            (Right ([("NEW", SetTo "/work/new"), ("OLD", Removed), ("PATH", composedOf (AddedSegment "/x" :| [InheritedValue]))], [("HOME", "/work/home"), ("NEW", "/work/new"), ("PATH", "/x:/a:/b")]))
         , resolves
             "takes inherited segments by their indexes, in the order of the items"
             ':'
@@ -120,9 +120,9 @@ resolutionTests =
         , resolves
             "replaces an inherited value with a set value"
             ':'
-            [("HOME", "/home/user")]
-            ([("HOME", ObservedSet "/home/other")], [])
-            (Right ([("HOME", SetTo "/home/other")], [("HOME", "/home/other")]))
+            [("HOME", "/work/home")]
+            ([("HOME", ObservedSet "/work/other")], [])
+            (Right ([("HOME", SetTo "/work/other")], [("HOME", "/work/other")]))
         , resolves "sets a variable over a snapshot without variables" ':' [] ([("NEW", ObservedSet "1")], []) (Right ([("NEW", SetTo "1")], [("NEW", "1")]))
         , resolves
             "joins the items with the separator that it gets"
@@ -195,7 +195,7 @@ observationTests :: TestTree
 observationTests =
     testGroup
         "observation"
-        [ observes "leaves an unchanged variable out, beside a changed one" ':' [("HOME", "/home/user"), ("PATH", "/bin")] [("HOME", "/home/user"), ("PATH", "/x:/bin")] [("PATH", composed [AddedSegment "/x", InheritedValue])]
+        [ observes "leaves an unchanged variable out, beside a changed one" ':' [("HOME", "/work/home"), ("PATH", "/bin")] [("HOME", "/work/home"), ("PATH", "/x:/bin")] [("PATH", composed [AddedSegment "/x", InheritedValue])]
         , observes "sets a variable that isn't inherited to its value" ':' [("PATH", "/bin")] [("PATH", "/bin"), ("NEW", "/work/new")] [("NEW", ObservedSet "/work/new")]
         , observes
             "leaves every name that starts with INFECTOR_ out, inherited or not"

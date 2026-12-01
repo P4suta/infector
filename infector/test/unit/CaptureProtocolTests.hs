@@ -87,7 +87,7 @@ captureProtocolTests =
                 "keeps names that only resemble the prefix, beside a name with the prefix"
                 [("INFECTOR", "1"), ("infector_run", "2"), ("XINFECTOR_RUN", "3"), ("INFECTOR_RUN", "4")]
                 [("INFECTOR", "1"), ("XINFECTOR_RUN", "3"), ("infector_run", "2")]
-            , snapshots "keeps the first entry of a repeated name" [("HOME", "/home/first"), ("PATH", "/bin"), ("HOME", "/home/second")] [("HOME", "/home/first"), ("PATH", "/bin")]
+            , snapshots "keeps the first entry of a repeated name" [("HOME", "/work/first"), ("PATH", "/bin"), ("HOME", "/work/second")] [("HOME", "/work/first"), ("PATH", "/bin")]
             , snapshots "keeps a variable with the empty value, beside a dropped name" [("EMPTY", ""), ("INFECTOR_ACTIVE", "")] [("EMPTY", "")]
             ]
         , inheritedListTests
@@ -95,10 +95,10 @@ captureProtocolTests =
             "cabal's environment"
             [ testCase "adds the capture directory, the salt, and the inherited list to the snapshot" $ do
                 salt <- saltOf [1 .. 16]
-                let snapshot = snapshotOf [("PATH", "/bin:/usr/bin"), ("HOME", "/home/user")]
+                let snapshot = snapshotOf [("PATH", "/bin:/usr/bin"), ("HOME", "/work/home")]
                 Map.toList <$> cabalEnvironment ':' salt "/work/captures" snapshot
                     @?= Right
-                        [ ("HOME", "/home/user")
+                        [ ("HOME", "/work/home")
                         , ("INFECTOR_CAPTURE_DIR", "/work/captures")
                         , ("INFECTOR_CAPTURE_INHERITED", maybe "no inherited list" renderInherited (inheritedOf ':' salt snapshot))
                         , ("INFECTOR_CAPTURE_SALT", renderSalt salt)
@@ -148,7 +148,7 @@ inheritedListTests =
         , testCase "renders one record per variable in the ascending order of the name fingerprints, with the segment fingerprints in order" $ do
             salt <- saltOf [1 .. 16]
             let variables :: [(String, String)]
-                variables = [("PATH", "/a::/b"), ("HOME", "/home/user"), ("EMPTY", "")]
+                variables = [("PATH", "/a::/b"), ("HOME", "/work/home"), ("EMPTY", "")]
                 record :: (String, String) -> (String, [String])
                 record (name, value) = (hex (nameDigest salt name), [hex (segmentDigest salt name segment) | segment <- plainSplit ':' value])
                 records :: [(String, [String])]
