@@ -56,7 +56,7 @@ import System.Exit (ExitCode (ExitFailure, ExitSuccess), die)
 import System.FilePath (searchPathSeparator, (</>))
 import System.IO.Temp (withSystemTempDirectory)
 import Test.Tasty (TestTree, defaultMain, testGroup)
-import Test.Tasty.HUnit (Assertion, assertBool, assertFailure, testCase, (@?=))
+import Test.Tasty.HUnit (Assertion, assertBool, assertFailure, testCase, testCaseInfo, (@?=))
 
 {- | Sets the suite's own encodings to UTF-8 with round trips, so a lone surrogate in a string reaches a process as the byte it stands for.
 The process library encodes the environment with the file-system encoding and the arguments with the foreign encoding.
@@ -171,18 +171,20 @@ closedWith layout run marker line = do
 {- | A working directory whose name isn't UTF-8 fails with @working-directory-not-unicode@ and the whole shape of a failure.
 The test first tries to create such a directory in the temporary root.
 A file system that refuses the name, such as the one of macOS, leaves nothing to check, and the test passes without a run there.
+The test's output says whether the wrapper ran.
 -}
 workingDirectoryNotUnicodeTest :: FilePath -> TestTree
 workingDirectoryNotUnicodeTest infector =
-    testCase "fails with working-directory-not-unicode inside a directory whose name isn't UTF-8, where the file system allows such a name" . withLayout $ \layout -> do
+    testCaseInfo "fails with working-directory-not-unicode inside a directory whose name isn't UTF-8, where the file system allows such a name" . withLayout $ \layout -> do
         let directory = layoutRoot layout </> "work\xDCFF"
         created <- try (createDirectory directory)
         case created of
-            Left (_ :: IOException) -> pure ()
+            Left (_ :: IOException) -> pure "the file system refused the name, so the wrapper didn't run"
             Right () -> do
                 environment <- wrapperEnvironment [] (layoutCaptures layout) id
                 run <- runExactly infector directory (suiteArguments layout) environment
                 closedWith layout run (suiteMarker layout) "working-directory-not-unicode"
+                pure "the wrapper ran inside the directory"
 
 -- | The failure marker of the stand-in suite's executable.
 suiteMarker :: Layout -> FilePath
