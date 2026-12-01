@@ -10,16 +10,20 @@ module Infector.Core.Pipeline (
     cabalRequest,
     currentHashes,
     reportedFiles,
+    RunOutcome (..),
+    outcomeExit,
 ) where
 
 import Data.Kind (Type)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
+import Data.Text (Text)
 import Infector.Core.BuildPlan (UnitId (UnitId))
 import Infector.Core.CabalInvocation (CabalTestRequest (CabalTestRequest))
 import Infector.Core.CampaignFailure (CampaignFailure (CabalDidNotStart))
-import Infector.Core.CommandLine (RunOptions)
-import Infector.Core.Result (MutantStatus)
+import Infector.Core.CommandLine (RunOptions, UsageError)
+import Infector.Core.ExitStatus (ExitStatus (Interrupted))
+import Infector.Core.Result (MutantStatus, Summary)
 import Infector.Protocol.Digest (Digest, digestOf)
 import Infector.Protocol.Manifest (MutantRecord)
 import Infector.Protocol.MutantIdentity (MutantId, SourcePath, parseSourcePath)
@@ -64,3 +68,22 @@ A status of an id that isn't a mutant of the campaign stays out.
 -}
 reportedFiles :: Map SourcePath (Map MutantId MutantRecord) -> Map MutantId MutantStatus -> Either CampaignFailure (Map SourcePath [(MutantRecord, MutantStatus)])
 reportedFiles _ _ = Left CabalDidNotStart
+
+-- | How a run of @infector@ ended.
+type RunOutcome :: Type
+data RunOutcome
+    = -- | The command line was wrong.
+      UsageFailed UsageError
+    | -- | The campaign stopped with this failure before it had results.
+      CampaignStopped CampaignFailure
+    | -- | The campaign completed with these counts of its results.
+      CampaignCompleted Summary
+    deriving stock (Eq, Show)
+
+{- | The lines that @infector@ writes to its standard error, each without its line feed, and the status that it exits with.
+A usage error gives its line, then the lines of the usage text, and @UsageError@.
+A campaign failure gives the lines of its rendering and its own exit status.
+A completed campaign gives no line and the status of its counts.
+-}
+outcomeExit :: RunOutcome -> ([Text], ExitStatus)
+outcomeExit _ = ([], Interrupted)

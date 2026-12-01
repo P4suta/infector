@@ -8,13 +8,15 @@ import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
+import Data.Text qualified as Text
 import Infector.Core.BuildPlan (UnitId (UnitId))
 import Infector.Core.CabalInvocation (CabalTestRequest (CabalTestRequest, requestBuildDirectory, requestExtraArguments, requestPluginPackageDb, requestPluginUnitId, requestSessionFile, requestTestWrapper))
-import Infector.Core.CampaignFailure (CampaignFailure (MutantWithoutStatus, UnexpectedCaptureEntry))
+import Infector.Core.CampaignFailure (CampaignFailure (BuildFailedWithStatus, MissingManifests, MutantWithoutStatus, UnexpectedCaptureEntry))
 import Infector.Core.CaptureWrapper (unnamedFailureMarker)
-import Infector.Core.CommandLine (ReportRequest (JsonReport), RunOptions (RunOptions))
-import Infector.Core.Pipeline (CaptureEntries (CaptureEntries), cabalRequest, captureEntries, currentHashes, reportedFiles)
-import Infector.Core.Result (MutantStatus (Killed, Survived))
+import Infector.Core.CommandLine (ReportRequest (JsonReport), RunOptions (RunOptions), UsageError (UnknownCommand), usageText)
+import Infector.Core.ExitStatus (ExitStatus (BuildFailed, GatePassed, InconclusiveResults, InfrastructureError, UndetectedMutants, UsageError))
+import Infector.Core.Pipeline (CaptureEntries (CaptureEntries), RunOutcome (CampaignCompleted, CampaignStopped, UsageFailed), cabalRequest, captureEntries, currentHashes, outcomeExit, reportedFiles)
+import Infector.Core.Result (MutantStatus (Killed, Survived, Timeout), summarize)
 import Infector.Protocol.Digest (digestOf)
 import Infector.Protocol.Manifest (MutantRecord (MutantRecord), mutantRecordId)
 import Infector.Protocol.MutantIdentity (MutantId, SourcePath, parseOperatorId, parseSourcePath, sourceSpan)
@@ -73,6 +75,20 @@ pipelineTests =
                 (layout, other, first, second) <- twoMutants
                 let missing = min (mutantRecordId layout first) (mutantRecordId layout second)
                 fmap Map.toList (reportedFiles (campaign layout other first second) Map.empty) @?= Left (MutantWithoutStatus missing)
+            ]
+        , testGroup
+            "end of a run"
+            [ testCase "writes a usage error's line and then the usage text, and exits with the usage status" $
+                outcomeExit (UsageFailed (UnknownCommand "build")) @?= ("infector: unknown command: build" : Text.lines usageText, UsageError)
+            , testCase "writes each line of a campaign failure and exits with the failure's status" $ do
+                layout <- either (assertFailure . show) pure (parseSourcePath "src/Layout.hs")
+                [outcomeExit (CampaignStopped failure) | failure <- [BuildFailedWithStatus 1, MissingManifests ((layout, ["/work/build/a.infector.json"]) :| []) []]]
+                    @?= [ (["infector: the build failed with status 1"], BuildFailed)
+                        , (["infector: no current manifest exists for src/Layout.hs", "infector: the manifest /work/build/a.infector.json is stale for src/Layout.hs"], InfrastructureError)
+                        ]
+            , testCase "writes no line for a completed campaign and exits with the status of its counts" $
+                [outcomeExit (CampaignCompleted (summarize statuses)) | statuses <- [[], [Killed, Survived], [Killed, Timeout]]]
+                    @?= [([], GatePassed), ([], UndetectedMutants), ([], InconclusiveResults)]
             ]
         ]
   where
