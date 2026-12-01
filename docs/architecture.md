@@ -109,8 +109,11 @@ Its standard input is at its end from the start, so it never reads infector's ow
 Cabal gets infector's standard error itself for both of its output streams, and the interpreter relays nothing.
 Cabal's bytes thus arrive in the order in which cabal wrote them, and before any line that infector writes after cabal ended.
 An exception that interrupts the wait for cabal or a suite terminates and reaps that process first, so no zombie remains.
-Until the executable's wiring lands, the four stay stubs that read and change nothing.
-The first three give their fixed line, and the request for cabal answers that cabal didn't start.
+The working directory and the executable's path come from the operating system, and the interpreter canonicalizes both.
+The interpreter finds `cabal` on infector's own search path and makes the found path absolute, and a search path without `cabal` answers that cabal didn't start.
+Cabal's two output streams get duplicates of infector's standard error, since a start closes the handles that it gets.
+Cabal and every suite start through one shared helper, which gives the child `/dev/null` as its standard input and no descriptor of infector apart from its three standard streams.
+An interrupted wait sends the process library's termination signal and then waits for the process again.
 The other twelve requests act on the real file system and real processes.
 One shared handler gives a request's fixed line for each `IOException` that the request didn't answer.
 A regular file is what a status that follows symbolic links calls one, so a directory, a dangling link, and a loop of links never count.
@@ -124,7 +127,7 @@ The core also decides the end of a run, so the executable's `main` decides nothi
 `interpretedExit` takes the interpreter's result and gives a request's fixed line alone with the status 5, or an outcome's lines and status through `outcomeExit`.
 `standardErrorBytes` writes each line with one line feed in UTF-8.
 `unexpectedFailureExit` gives the fixed line `infector: unexpected failure` and the status 5 for a synchronous exception that escaped the interpreter, without any text of the exception.
-The wired `main` keeps today's wrapper mode, which the environment decides before any argument counts.
+`main` keeps the wrapper's mode first, which the environment decides before any argument counts.
 Otherwise it passes the arguments to `runCampaign` with the platform's search-path separator, and `interpret` runs the program.
 `interpretedExit` and `standardErrorBytes` then give the bytes for standard error and the exit status.
 A synchronous exception that escapes ends the run through `unexpectedFailureExit`.
@@ -1395,7 +1398,7 @@ Canned endings would answer that request as if nothing were wrong.
 
 The contract suite checks the interpreter itself on real temporary trees with real processes, and its cases follow the world's branches.
 Each test works in a fresh root, and every path that a request names sits at least two levels below it.
-The tests never perform the four stubs, since those read or change the state of the test's own process.
+The tests never perform the four requests that read the process's own state inside the test's process, since those would read or change that process's state.
 Suite stand-ins are shell scripts that only check, take synthetic expectations, and give their verdict by their exit status.
 Each run of a stand-in has a deadline, and the test's own standard input is a pipe that stays open while the run checks its standard input.
 One process-wide lock covers every start of a child process and every swap of that standard input, so test threads can't interleave them.
@@ -1437,6 +1440,7 @@ The exact report of the first whole run checks the expectation that parent and w
 
 What the whole runs can't check stays open.
 No whole run pins the descriptors or the interrupted wait of cabal, only those of a suite inside the interpreter's contract.
+Cabal starts and waits through the suite's own helper, so the suite's pins cover that code for cabal as well.
 A working directory and an executable path that skip canonicalization pass the whole runs on macOS, since the system calls there already give the physical path.
 
 Further plans give the tests with real processes the run with real cabal under a synthetic environment and the acceptance test.
@@ -1661,7 +1665,9 @@ The wiring's cycle adds tests as well.
 In `infector-test`, a scenario pins a library whose source directories are `.`, `./src`, and `../shared`, and a test of the world pins a walk of a named link.
 In `infector-contract-test`, cases pin the interrupted wait of a suite, a child's descriptors, and paths that lead nowhere.
 Others pin a write over a link, the canonical path of a directory, missing permissions, and the whole runs.
-Until the wiring lands, all 573 tests of `infector-test` pass, and 15 of the 79 tests of `infector-contract-test` fail.
+With the wiring in place, all 573 tests of `infector-test` and all 79 tests of `infector-contract-test` pass.
+Before it landed, 15 of the 79 failed.
+The exact reports of the whole runs passed on macOS, so the parent and the wrapper held the same `__CF_USER_TEXT_ENCODING` there.
 
 The switch tests of the compile suite check how the plugin switches the arithmetic operator.
 Their fixture programs live under `infector/plugin/fixtures/switch`, and each prints one line per site, so a test compares whole outputs.
