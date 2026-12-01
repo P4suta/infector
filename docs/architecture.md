@@ -96,6 +96,15 @@ Each check that can fail is a named pure function of the core that gives its res
 The interpreter in the adapter answers each request and decides nothing, since every choice and the order of every step live in the program.
 A request either answers what it couldn't do, such as a file that the interpreter can't read, and the program decides on that answer.
 Or its failure ends the run with the status 5 and the fixed line that `abortLine` gives for the request.
+`Infector.Adapter.CampaignInterpreter` holds that interpreter: `perform` answers one request, and `interpret` performs a program's requests in order.
+`interpret` stops at the first request that it can't answer, so no later request runs.
+A fixed line never holds the text of the operating system's error, and an asynchronous exception passes through.
+Four requests stay stubs for now: the environment, the working directory, the executable's path, and cabal.
+Each stub reads and changes nothing, the first three give their fixed line, and the request for cabal answers that cabal didn't start.
+The core also decides the end of a run, so the executable's `main` decides nothing.
+`interpretedExit` takes the interpreter's result and gives a request's fixed line alone with the status 5, or an outcome's lines and status through `outcomeExit`.
+`standardErrorBytes` writes each line with one line feed in UTF-8.
+`unexpectedFailureExit` gives the fixed line `infector: unexpected failure` and the status 5 for a synchronous exception that escaped the interpreter, without any text of the exception.
 The requests form the sequential subset of the first campaign, which runs one process at a time without a deadline.
 Parallel runs and deadlines extend `Step` with the engine's later units.
 
@@ -691,6 +700,7 @@ A plan without a local test suite fails the campaign, and so do two suites with 
 The campaign program takes its steps in a fixed order.
 It reads the command line, and a usage error ends the program without a request.
 It reads the root's regular files, its one package description, and its test suites.
+`packageShape` gives the test suites and the component sources from one parse of the description.
 The request for the root's regular files follows symbolic links, as cabal does when it reads a package description, and a directory never counts, not even one named `x.cabal`.
 It asks once which of the component sources' candidate paths exist, decides the mutable sources, resolves each one's canonical path, and makes the session.
 The root and every canonical path pass through `protocolPath`, the one place where a path from an answer turns into text.
@@ -699,6 +709,7 @@ It takes the environment's snapshot, 16 random bytes for the salt and the run id
 An answer of another count than 16 random bytes fails the campaign with that count.
 Every failure that the program can decide from these reads comes before its first write, so a run that can't start leaves the project without `dist-infector`.
 It then makes the workspace's directories, lists the runs directory, and removes the earlier runs if there are any.
+The removal takes each named entry whatever its kind, a symbolic link without its target, and a name without an entry is no failure.
 It makes the run's directory with a request that answers whether the directory is new.
 A listed directory must exist, so a trace directory or the capture directory that vanished ends the run and never reads as empty.
 A run directory that already exists fails the campaign, which makes everything below the run's directory new by construction.
@@ -711,8 +722,11 @@ The walk below the build directory for the manifests doesn't follow symbolic lin
 A mutable source, a capture, or the plan that the interpreter can't read fails the campaign with its path, and a missing hash never turns into missing manifests.
 A manifest that the interpreter can't read counts like one that doesn't decode, and the campaign takes either as a manifest file without a manifest.
 Such a file is a hint when a mutable file lacks a current manifest.
-After the runs, the program writes the report's bytes to each target, and a report that the interpreter can't write ends a completed campaign with the status 5.
+After the runs, the program writes the report's bytes to every target, also after a write that failed, so each target that can take the report gets it.
+A target that the interpreter couldn't write then ends a completed campaign with the status 5.
+The failure names the first such target in the order of the command line.
 A report's relative path names a file below the project root, which is the working directory.
+Two targets that are one path after that join give one write, and the rule compares paths and not files, so `./a.json` and `a.json` stay two writes.
 The files below `dist-infector/build` whose names end in `.infector.json` are the manifests.
 A manifest is current when it decodes and its session digest, source path, and source hash fit the campaign, and the campaign ignores every other manifest.
 Every mutable file needs a current manifest, and current manifests must agree on the plugin's build and, for one file, on their outcome.
@@ -1337,8 +1351,10 @@ It checks what each request assumes at the moment of the request.
 At the cabal request, the session file named in `-fplugin-opt` must hold the session's bytes, and the capture directory of `INFECTOR_CAPTURE_DIR` must exist and be empty.
 At a suite request, the trace directory of `INFECTOR_TRACE` must exist, be empty, and equal the run's own trace directory, and no earlier run may have used it.
 The run's arguments and working directory must equal those that cabal ran the suite with, and the directory of each output file must exist.
+A missing working directory and an output file that the world can't create answer that the suite didn't start.
 A write needs its directory, and a write onto a directory answers false and leaves the directory unchanged.
 A new directory needs its parent, and a listed directory must exist.
+A removal of runs needs the runs directory, takes each named entry whatever its kind, and leaves a link's target.
 The world gives a scenario's random bytes unchanged, whatever their count.
 The world's cabal changes the environment that it gets as cabal would, with an added variable, a prepended search-path segment, and a removed variable.
 It calls the real wrapper's decision for each suite with that environment and puts what the decision says into the capture directory.
@@ -1351,9 +1367,31 @@ A program that reused one trace directory for two runs fails at the second run's
 The world refuses a trace directory that an earlier run used, also an empty one.
 Canned endings would answer that request as if nothing were wrong.
 
-Tests with real processes are to keep what the world can't show, and none of them exists yet.
-The plan gives them the interpreter's fidelity for each request, such as a symbolic link at the root, a walk that doesn't follow links, and an atomic write.
-It also gives them a few whole runs on a simulated project, the run with real cabal under a synthetic environment, and the acceptance test.
+The contract suite checks the interpreter itself on real temporary trees with real processes, and its cases follow the world's branches.
+Each test works in a fresh root, and every path that a request names sits at least two levels below it.
+The tests never perform the four stubs, since those read or change the state of the test's own process.
+Suite stand-ins are shell scripts that only check, take synthetic expectations, and give their verdict by their exit status.
+Each run of a stand-in has a deadline, and the test's own standard input is a pipe that stays open while the run checks its standard input.
+
+The world and the real file system differ where the world's literal paths can't follow a link or a `..`.
+The world refuses a directory made through a link to a directory, and the real request makes it.
+The world lists nothing in a directory reached through a link, and a real listing gives the target's entries.
+The world refuses a canonical path with a `..` segment, and the real request resolves it.
+A walk whose own path is a link to a directory gives nothing in the world, and the throwaway interpreter that made the contract pass walked the target.
+The world refuses a write and a suite's output below a missing directory, since the program must make that directory.
+The real requests answer false and that the suite didn't start.
+The world answers false for a new directory where any entry exists, and the request's documentation names only an existing directory.
+The program never makes these requests in these shapes, so no scenario depends on either side.
+
+What the stand-ins can't check stays open.
+A suite that inherits a standard input at its end looks like a suite that got one.
+The test makes its own standard input a pipe that stays open for that reason.
+A umask of 077 gives a temporary file's bits and a plain creation's bits alike.
+The test of the permission bits can't tell the two apart then.
+The superuser reads and lists everything, so the cases of a missing read permission run only for another user.
+The four stubs have no test with real effects.
+
+Further plans give the tests with real processes a few whole runs on a simulated project, the run with real cabal under a synthetic environment, and the acceptance test.
 
 ### Planned product verification
 
@@ -1559,6 +1597,16 @@ With the program in place, all 556 tests of the suite pass.
 Before it landed, 51 of them failed, and each was a test that this paragraph names.
 Six tests of the world itself passed already, and so did two pins.
 The pins hold a repeated unit id that isn't valid Unicode and a failed run that leaves only a foreign name.
+
+The interpreter's cycle adds tests in both suites.
+In `infector-test`, examples keep the spaces of a detail line, and scenarios pin relative canonical paths and an answer of 17 random bytes before any change.
+Examples pin `packageShape` beside `componentSources`, the end of a run, and the report targets of one path.
+Scenarios pin earlier runs of any kind, failures before a suite's process, and every report target after a failed write.
+Others pin an unreadable failure marker and a linked source that the interpreter can't read.
+The generated worlds hold earlier runs that are files and links.
+In `infector-contract-test`, the interpreter's contract covers every file-system request, the suite runs, and whole programs.
+Before the interpreter landed, 11 of the 571 tests of `infector-test` and 18 of the 62 tests of `infector-contract-test` failed.
+A throwaway interpreter outside the repository passed every one, and variants of it failed the tests that name their faults.
 
 The switch tests of the compile suite check how the plugin switches the arithmetic operator.
 Their fixture programs live under `infector/plugin/fixtures/switch`, and each prints one line per site, so a test compares whole outputs.
