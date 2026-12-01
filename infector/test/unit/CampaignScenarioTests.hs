@@ -39,6 +39,7 @@ import Infector.Core.CampaignFailure (
         ModuleInternalError,
         PackageWithoutTestSuite,
         RunDirectoryExists,
+        SuiteDidNotStart,
         SuiteWithoutCapture,
         UnexpectedCaptureEntry,
         UnknownTracedMutant,
@@ -54,7 +55,7 @@ import Infector.Core.CommandLine (UsageError (EmptyValue, MissingOption, Missing
 import Infector.Core.EnvironmentChange (ResolutionFailure (StaleCapture))
 import Infector.Core.ExitStatus (ExitStatus (GatePassed, InconclusiveResults, UndetectedMutants))
 import Infector.Core.Pipeline (RunOutcome (CampaignStopped, UsageFailed), outcomeExit)
-import Infector.Core.ProcessEnding (ProcessEnding (ExitedWith))
+import Infector.Core.ProcessEnding (ProcessEnding (DidNotStart, ExitedWith))
 import Infector.Core.RunCampaign (runCampaign)
 import Infector.Core.SuiteRun (SuiteRun (SuiteRun))
 import Infector.Core.Workspace (BaselineOutputPaths (BaselineOutputPaths), baselineOutputPaths, gitignoreContent, runsDirectory)
@@ -64,6 +65,7 @@ import Infector.Protocol.MutantIdentity (MutantId, renderMutantId)
 import Infector.Protocol.Session (sessionDigest)
 import LayoutProject (
     Fixture (fixtureIds, fixtureLayout, fixtureOther, fixtureRecords, fixtureRun, fixtureSession),
+    actsOf,
     arguments,
     descriptionWith,
     doctestsExecutable,
@@ -124,6 +126,7 @@ campaignScenarioTests =
             , testCase "names a mutable source, a capture, and the plan that can't be read, never a missing manifest" unreadableFiles
             , testCase "counts a manifest that can't be read as one that doesn't decode, which the missing manifests name" unreadableManifest
             , testCase "never follows a symbolic link below the build directory to a manifest" linkedManifest
+            , testCase "ends a baseline and a mutant's run that didn't start with the status 5, naming the suite and its executable" suitesThatDidNotStart
             ]
         ]
 
@@ -444,3 +447,13 @@ linkedManifest = do
                 $ layoutWorld values
     (outcome, _) <- campaign world arguments
     outcome @?= stopped (MissingManifests ((fixtureOther values, []) :| []) [])
+
+-- | A baseline that didn't start, and a run of the survived mutant that didn't start.
+suitesThatDidNotStart :: Assertion
+suitesThatDidNotStart = do
+    values <- either assertFailure pure fixture
+    (_, survived, _, _) <- mutantIds values
+    let notStarted = [(active, if active == Just (digits survived) then SuiteAct [] DidNotStart else act) | (active, act) <- actsOf values]
+        cases = [withActs suiteExecutable [(Nothing, SuiteAct [] DidNotStart)], withActs suiteExecutable notStarted]
+    results <- traverse (\change -> campaign (change (layoutWorld values)) arguments) cases
+    map fst results @?= replicate 2 (stopped (SuiteDidNotStart suiteId suiteExecutable))
