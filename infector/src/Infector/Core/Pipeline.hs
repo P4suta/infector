@@ -12,8 +12,10 @@ module Infector.Core.Pipeline (
     reportedFiles,
     RunOutcome (..),
     outcomeExit,
+    markerLine,
 ) where
 
+import Data.ByteString (ByteString)
 import Data.Either (isRight)
 import Data.Kind (Type)
 import Data.List (sort)
@@ -130,3 +132,10 @@ outcomeExit outcome = case outcome of
     UsageFailed failure -> (renderUsageError failure : Text.lines usageText, UsageError)
     CampaignStopped failure -> (Text.lines (renderCampaignFailure failure), campaignExitStatus failure)
     CampaignCompleted summary -> ([], completedExitStatus summary)
+
+{- | The line of a failure marker from the marker's bytes, as a campaign failure holds it.
+The bytes decode as UTF-8, and each byte that isn't UTF-8 becomes the replacement character.
+Only the text before the first line feed counts, and it then goes through @inertText@, so a corrupt marker can't steer a terminal.
+-}
+markerLine :: ByteString -> Text
+markerLine _ = "stub"

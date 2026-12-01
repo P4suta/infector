@@ -8,17 +8,20 @@ import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
+import Data.Text (Text)
 import Data.Text qualified as Text
-import Hedgehog (forAll, property, (===))
+import Data.Text.Encoding (encodeUtf8)
+import Hedgehog (assert, forAll, property, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
+import InertTextTests (steers)
 import Infector.Core.BuildPlan (UnitId (UnitId))
 import Infector.Core.CabalInvocation (CabalTestRequest (CabalTestRequest, requestBuildDirectory, requestExtraArguments, requestPluginPackageDb, requestPluginUnitId, requestSessionFile, requestTestWrapper))
 import Infector.Core.CampaignFailure (CampaignFailure (BuildFailedWithStatus, MissingManifests, ModuleInternalError, MutantWithoutStatus, UnexpectedCaptureEntry, UnreadableFile))
 import Infector.Core.CaptureWrapper (unnamedFailureMarker)
 import Infector.Core.CommandLine (ReportRequest (JsonReport), RunOptions (RunOptions), UsageError (UnknownCommand), usageText)
 import Infector.Core.ExitStatus (ExitStatus (BuildFailed, GatePassed, InconclusiveResults, InfrastructureError, UndetectedMutants, UsageError))
-import Infector.Core.Pipeline (CaptureEntries (CaptureEntries), RunOutcome (CampaignCompleted, CampaignStopped, UsageFailed), cabalRequest, captureEntries, currentHashes, outcomeExit, reportedFiles)
+import Infector.Core.Pipeline (CaptureEntries (CaptureEntries), RunOutcome (CampaignCompleted, CampaignStopped, UsageFailed), cabalRequest, captureEntries, currentHashes, markerLine, outcomeExit, reportedFiles)
 import Infector.Core.ProcessEnding (ProcessEnding (ExitedWith, KilledBy), endingOfCode)
 import Infector.Core.Result (MutantStatus (Killed, Survived, Timeout), summarize)
 import Infector.Protocol.Digest (digestOf)
@@ -41,6 +44,19 @@ pipelineTests =
             , testProperty "never reads a code as a process that didn't start" $ property $ do
                 code <- forAll (Gen.int (Range.linearFrom 0 (-64) 255))
                 endingOfCode code === (if code < 0 then KilledBy (negate code) else ExitedWith code)
+            ]
+        , testGroup
+            "failure markers"
+            [ testCase "takes a marker's first line, decodes bad bytes as replacement characters, and makes the line inert" $
+                map markerLine ["missing-salt\n", "value-not-unicode PATH\n", "\xff\xfe-x\nsecond line\n", "a\ESC[31m\r\nb", "", "\n"]
+                    @?= ["missing-salt", "value-not-unicode PATH", "\xFFFD\xFFFD-x", "a<U+001B>[31m<U+000D>", "", ""]
+            , testProperty "never gives a line feed or a character that can steer a terminal, and keeps a plain first line" $ property $ do
+                bytes <- forAll (Gen.bytes (Range.linear 0 40))
+                let line :: Text
+                    line = markerLine bytes
+                assert (Text.all (\character -> character /= '\n' && not (steers character)) line)
+                plain <- forAll (Gen.text (Range.linear 0 20) Gen.alphaNum)
+                markerLine (encodeUtf8 (plain <> "\nrest")) === plain
             ]
         , testGroup
             "capture directory"
