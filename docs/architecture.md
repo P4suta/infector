@@ -835,7 +835,7 @@ A composition is a checked type with at least one inherited item and no negative
 When the items hold no inherited one, the wrapper writes the whole new value instead.
 The wrapper writes an inherited variable that its environment lacks as the fingerprint of its name, since it can't know the name.
 The parent maps that fingerprint back to the name through its snapshot.
-A `#!/bin/sh` hop in front of cabal, such as the acceptance test's cabal stand-in, strips `DYLD_LIBRARY_PATH` and `DYLD_INSERT_LIBRARIES` on macOS and adds `_`, `PWD`, and `SHLVL`.
+A `#!/bin/sh` hop in front of cabal, such as the acceptance test's cabal stand-in, strips `DYLD_LIBRARY_PATH` and `DYLD_INSERT_LIBRARIES` on macOS and adds `_`, `PWD`, and `SHLVL`, and `OLDPWD` after a `cd`.
 The capture thus names no fixed list of variables, and a user who runs a suite outside cabal unsets the names that the report lists in `cabal-removed`.
 
 Under an inherited variable's name, the capture never holds that variable's inherited value or one of its segments.
@@ -1415,9 +1415,28 @@ What the stand-ins can't check stays open.
 A umask of 077 gives a temporary file's bits and a plain creation's bits alike.
 The test of the permission bits can't tell the two apart then.
 The superuser reads and lists everything, so the cases of a missing read permission run only for another user.
-The four stubs have no test with real effects.
+The four requests that read the process's own state have no test inside the suite's process, only through whole runs.
 
-Further plans give the tests with real processes a few whole runs on a simulated project, the run with real cabal under a synthetic environment, and the acceptance test.
+Whole runs of `infector run` through the executable pin the wiring on a simulated project in a fresh temporary tree.
+One helper is the only way that the contract suite starts `infector run`.
+It refuses a working directory less than two levels below the per-test root.
+It checks the directory as given and again after its links.
+It gives the process exactly the stated environment, the process lock, and a deadline.
+The test computes what cabal would leave, and a cabal stand-in on a search path of per-test directories copies that tree below `--builddir`.
+Before that, the stand-in replays every precondition that the model world checks for cabal and calls the real wrapper for each suite.
+It changes the environment as cabal does, and it removes the names that its own shell adds, `OLDPWD` included after its `cd`, before it calls the wrapper.
+The suite stand-ins act by `INFECTOR_ACTIVE`, record each value that they get, and check the replayed environment.
+The runs pin the report of three statuses, two suites with a not-activated mutant, and no leak of a marker with a positive control.
+Others pin seven failures, a start through links with a repeated name, a second run, and cabal's output on infector's standard error.
+In the first whole run, `__CF_USER_TEXT_ENCODING` didn't appear among cabal's changes in the report, which agrees with the expectation that parent and wrapper hold the same value.
+
+What the whole runs can't check stays open.
+The helper gives infector a standard input at its end, so a cabal that inherits it looks like one that got its own.
+No whole run pins the descriptors or the interrupted wait of cabal, only those of a suite inside the interpreter's contract.
+A working directory and an executable path that skip canonicalization pass the whole runs on macOS, since the system calls there already give the physical path.
+
+Further plans give the tests with real processes the run with real cabal under a synthetic environment and the acceptance test.
+The acceptance test also searches its campaign's outputs for a marker variable and a marker segment of the search path, with a positive control.
 
 ### Planned product verification
 
@@ -1633,6 +1652,12 @@ The generated worlds hold earlier runs that are files and links.
 In `infector-contract-test`, the interpreter's contract covers every file-system request, the suite runs, and whole programs.
 With the interpreter in place, all 572 tests of `infector-test` and all 63 tests of `infector-contract-test` pass.
 Before it landed, 12 and 19 of them failed.
+
+The wiring's cycle adds tests as well.
+In `infector-test`, a scenario pins a library whose source directories are `.`, `./src`, and `../shared`, and a test of the world pins a walk of a named link.
+In `infector-contract-test`, cases pin the interrupted wait of a suite, a child's descriptors, and paths that lead nowhere.
+Others pin a write over a link, the canonical path of a directory, missing permissions, and the whole runs.
+Until the wiring lands, all 573 tests of `infector-test` pass, and 15 of the 79 tests of `infector-contract-test` fail.
 
 The switch tests of the compile suite check how the plugin switches the arithmetic operator.
 Their fixture programs live under `infector/plugin/fixtures/switch`, and each prints one line per site, so a test compares whole outputs.
