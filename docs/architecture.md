@@ -105,8 +105,10 @@ The working directory is the canonical path of the process's working directory.
 The environment comes in the operating system's order, with every repeated name kept.
 The executable's path is canonical and absolute, since it lands in `--test-wrapper`, and cabal's arguments must be identical between runs.
 Cabal is the program `cabal` that infector's own search path names, run with exactly the request's arguments, environment, and working directory.
-Its standard input is at its end from the start, and both of its output streams go to infector's standard error.
-An exception that interrupts the wait for cabal ends cabal first.
+Its standard input is at its end from the start, so it never reads infector's own standard input.
+Cabal gets infector's standard error itself for both of its output streams, and the interpreter relays nothing.
+Cabal's bytes thus arrive in the order in which cabal wrote them, and before any line that infector writes after cabal ended.
+An exception that interrupts the wait for cabal or a suite terminates and reaps that process first, so no zombie remains.
 Until the executable's wiring lands, the four stay stubs that read and change nothing.
 The first three give their fixed line, and the request for cabal answers that cabal didn't start.
 The other twelve requests act on the real file system and real processes.

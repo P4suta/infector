@@ -123,10 +123,12 @@ data Step next
       -}
       WriteFileAtomically FilePath ByteString (Bool -> next)
     | {- | Run the program @cabal@ that infector's own search path names, with exactly these arguments, exactly this environment, and this working directory.
-      Cabal's standard input is at its end from the start, and both of cabal's output streams go to infector's standard error.
+      Cabal's standard input is at its end from the start, and it never reads infector's own standard input.
+      Cabal gets infector's standard error itself for both of its output streams, and the interpreter relays nothing.
+      Cabal's bytes thus arrive in the order in which cabal wrote them, and before any line that infector writes after cabal ended.
       The answer is cabal's ending, or nothing when cabal didn't start, which the program decides on.
       A @cabal@ that the search path doesn't hold is one that didn't start.
-      When an exception interrupts the wait for cabal, the interpreter ends the process and passes the exception on.
+      When an exception interrupts the wait for cabal, the interpreter terminates and reaps the process and passes the exception on, so no zombie remains.
       Cabal gets its three standard streams and no other descriptor of infector.
       -}
       RunCabal [String] (Map String String) FilePath (Maybe ProcessEnding -> next)
@@ -149,7 +151,7 @@ data Step next
       Every failure before the process exists means that the suite didn't start.
       That covers a missing or non-executable executable, a missing working directory, and an output file that the interpreter can't create.
       After a suite that didn't start, each output file is absent or empty.
-      When an exception interrupts the wait for the process, the interpreter ends the process and passes the exception on.
+      When an exception interrupts the wait for the process, the interpreter terminates and reaps the process and passes the exception on, so no zombie remains.
       The process gets its three standard streams and no other descriptor of infector.
       -}
       RunSuite SuiteRun FilePath FilePath (Maybe ProcessEnding -> next)

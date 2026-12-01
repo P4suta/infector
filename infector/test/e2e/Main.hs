@@ -266,6 +266,8 @@ buildsOnce campaign = do
 {- | The marker variable's value and the marker segment of the search path appear in no name and no bytes of a file below @dist-infector/infector@.
 They appear neither in the report nor on either stream.
 The positive control: the same search finds each value that cabal set for the suite, and the capture files below @dist-infector/infector@ hold it.
+The search compares raw bytes, so the markers and the control values hold only characters that JSON writes unescaped.
+A control value that needs an escape fails the test instead of passing it.
 -}
 leavesNoMarker :: Campaign -> Assertion
 leavesNoMarker campaign = do
