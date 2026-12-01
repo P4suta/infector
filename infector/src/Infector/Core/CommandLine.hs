@@ -15,8 +15,10 @@ module Infector.Core.CommandLine (
 ) where
 
 import Data.Kind (Type)
+import Data.List (isPrefixOf)
 import Data.Text (Text)
-import Infector.Core.BuildPlan (UnitId)
+import Data.Text qualified as Text
+import Infector.Core.BuildPlan (UnitId (UnitId))
 
 -- | What the command line asks @infector@ to do.
 type Command :: Type
@@ -56,7 +58,72 @@ A value of @--report@ without @=@ fails with 'ReportWithoutPath', and an empty p
 Apart from those two orders, when more than one error applies, the parser names one of them, and which one stays unspecified.
 -}
 parseCommandLine :: [String] -> Either UsageError Command
-parseCommandLine _ = Left (UnknownCommand "stub")
+parseCommandLine arguments = case arguments of
+    [] -> Left NoCommand
+    "run" : rest -> RunCommand <$> (runOptions =<< optionValues rest)
+    command : _ -> Left (UnknownCommand command)
+
+-- | An option of @run@.
+type RunOption :: Type
+data RunOption = PluginPackageDb | PluginUnitId | Report
+    deriving stock (Bounded, Enum, Eq)
+
+-- | The name of an option on the command line.
+optionName :: RunOption -> String
+optionName option = case option of
+    PluginPackageDb -> "--plugin-package-db"
+    PluginUnitId -> "--plugin-unit-id"
+    Report -> "--report"
+
+-- | Each option of @run@ by its name on the command line.
+runOptionNames :: [(String, RunOption)]
+runOptionNames = [(optionName option, option) | option <- [minBound .. maxBound]]
+
+{- | The options after the command, each with its nonempty value, in the order of the arguments.
+An option takes its value after @=@ in the same argument, or else as the next argument.
+-}
+optionValues :: [String] -> Either UsageError [(RunOption, String)]
+optionValues arguments = case arguments of
+    [] -> Right []
+    argument : rest
+        | "--" `isPrefixOf` argument -> case break (== '=') argument of
+            (name, attached) -> case lookup name runOptionNames of
+                Nothing -> Left (UnknownOption argument)
+                Just option -> case (attached, rest) of
+                    ('=' : value, _) -> withValue option value rest
+                    (_, value : later) -> withValue option value later
+                    (_, []) -> Left (MissingValue name)
+        | otherwise -> Left (UnexpectedArgument argument)
+  where
+    withValue :: RunOption -> String -> [String] -> Either UsageError [(RunOption, String)]
+    withValue option value later
+        | null value = Left (EmptyValue (optionName option))
+        | otherwise = ((option, value) :) <$> optionValues later
+
+-- | The options of @run@ from the options' values, each required option exactly once.
+runOptions :: [(RunOption, String)] -> Either UsageError RunOptions
+runOptions values =
+    RunOptions
+        <$> exactlyOnce PluginPackageDb
+        <*> (UnitId . Text.pack <$> exactlyOnce PluginUnitId)
+        <*> traverse reportRequest (valuesOf Report)
+  where
+    valuesOf :: RunOption -> [String]
+    valuesOf option = [value | (each, value) <- values, each == option]
+
+    exactlyOnce :: RunOption -> Either UsageError String
+    exactlyOnce option = case valuesOf option of
+        [value] -> Right value
+        [] -> Left (MissingOption (optionName option))
+        _ -> Left (RepeatedOption (optionName option))
+
+    reportRequest :: String -> Either UsageError ReportRequest
+    reportRequest value = case break (== '=') value of
+        (_, []) -> Left (ReportWithoutPath value)
+        (format, _ : path)
+            | format /= "json" -> Left (UnknownReportFormat value)
+            | null path -> Left (EmptyValue (optionName Report))
+            | otherwise -> Right (JsonReport path)
 
 -- | Why arguments aren't a command line of @infector@, where every error but 'NoCommand' names the offending argument or option.
 type UsageError :: Type
