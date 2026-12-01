@@ -5,27 +5,28 @@ The golden's run id and fingerprints are literal digits, since the byte layout o
 -}
 module CaptureFileTests (captureFileTests) where
 
-import Data.Aeson (Key, Value (Array, Object), eitherDecodeStrict)
+import Control.Monad (when)
+import Data.Aeson (Key, Value (Array, Object), eitherDecodeStrict, encode)
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
+import Data.ByteString.Lazy qualified as LazyByteString
 import Data.Foldable (toList)
 import Data.List (sortOn)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Data.Text.Encoding (encodeUtf8)
+import Data.Text.Encoding (decodeUtf8, encodeUtf8)
 import Generators (genText)
 import Hedgehog (Gen, evalMaybe, forAll, property, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Infector.Core.CaptureFile (
     CaptureFile (CaptureFile, captureArguments, captureExecutable, captureObservation, captureRun, captureWorkingDirectory),
-    CaptureFileFailure (EmptyComposition, InvalidCaptureDigest, MalformedCaptureJson, MissingCaptureMember, NegativeSegmentIndex, SetAndComposed, UnknownCaptureFormat, UnknownItemKind, UnsupportedCaptureFormatNumber, WrongCaptureMemberType),
+    CaptureFileFailure (EmptyComposition, InvalidCaptureDigest, MalformedCaptureJson, MissingCaptureMember, NegativeSegmentIndex, NonCanonicalCapture, SetAndComposed, UnknownCaptureFormat, UnknownItemKind, UnsupportedCaptureFormatNumber, WrongCaptureMemberType),
     JsonType (IntegerType, ObjectType, StringType),
     MemberStep (ArrayElement, MemberKey),
     decodeCaptureFile,
@@ -177,71 +178,113 @@ exampleCapture = do
     buildDirectory :: Text
     buildDirectory = "/work/layout/dist-infector/build/aarch64-osx/ghc-9.14.1/layout-0.1.0.0"
 
-{- | The reader's refusals, each of a capture on one line in which one member differs from a valid capture.
-The valid capture itself reads, so the reader accepts any layout of the JSON.
+{- | The reader's refusals, each of the golden file with one edit, so the edit is the file's only defect.
+The reader accepts exactly the writer's image, so every other layout of the same value fails at its first differing byte.
 -}
 readerTests :: TestTree
 readerTests =
     testGroup
         "reader"
-        [ testCase "reads a valid capture on one line" $ do
-            run <- digest "0123456789abcdef"
-            decodeCaptureFile (captureWith [])
-                @?= Right (CaptureFile (RunId run) "/work/layout/layout-test" [] "/work/layout" (Observation (Map.singleton "PATH" (ObservedComposed (AddedSegment "/x" :| [InheritedValue]))) Set.empty))
-        , testCase "refuses bytes that aren't JSON" $ do
+        [ testCase "refuses bytes that aren't JSON" $ do
             golden <- readToolFixture "capture-files/example.json"
             case decodeCaptureFile (ByteString.take (ByteString.length golden `div` 2) golden) of
                 Left (MalformedCaptureJson _) -> pure ()
                 result -> assertFailure ("expected malformed JSON with any message, but got " <> show result)
-        , refuses "another format" [("format", "\"infector-report\"")] (UnknownCaptureFormat "infector-report")
-        , refuses "another format number" [("format-number", "2")] (UnsupportedCaptureFormatNumber 2)
-        , refuses "a format number that is a string" [("format-number", "\"1\"")] (WrongCaptureMemberType [MemberKey "format-number"] IntegerType)
-        , refuses "a capture without its run id" [("run", "")] (MissingCaptureMember [MemberKey "run"])
-        , refuses "a run id in uppercase digits" [("run", "\"0123456789ABCDEF\"")] (InvalidCaptureDigest [MemberKey "run"])
-        , refuses "set variables in an array" [("set", "[]")] (WrongCaptureMemberType [MemberKey "set"] ObjectType)
-        , refuses "an argument that is a number" [("arguments", "[1]")] (WrongCaptureMemberType [MemberKey "arguments", ArrayElement 0] StringType)
-        , refuses "a removed fingerprint that isn't 16 hexadecimal digits" [("removed", "[\"0123\"]")] (InvalidCaptureDigest [MemberKey "removed", ArrayElement 0])
-        , refuses
-            "a negative index"
-            [("composed", "{\"PATH\": [{\"kind\": \"inherited-segment\", \"index\": -1}]}")]
-            (NegativeSegmentIndex [MemberKey "composed", MemberKey "PATH", ArrayElement 0, MemberKey "index"])
-        , refuses
+        , refusesEdit "another format" "\"format\": \"infector-capture\"" "\"format\": \"infector-report\"" (const (UnknownCaptureFormat "infector-report"))
+        , refusesEdit "another format number" "\"format-number\": 1," "\"format-number\": 2," (const (UnsupportedCaptureFormatNumber 2))
+        , refusesEdit "a format number that is a string" "\"format-number\": 1," "\"format-number\": \"1\"," (const (WrongCaptureMemberType [MemberKey "format-number"] IntegerType))
+        , refusesEdit "a capture without its run id" "  \"run\": \"0123456789abcdef\",\n" "" (const (MissingCaptureMember [MemberKey "run"]))
+        , refusesEdit "a run id in uppercase digits" "\"run\": \"0123456789abcdef\"" "\"run\": \"0123456789ABCDEF\"" (const (InvalidCaptureDigest [MemberKey "run"]))
+        , refusesEdit "set variables in an array" setMember "  \"set\": []," (const (WrongCaptureMemberType [MemberKey "set"] ObjectType))
+        , refusesEdit "an argument that is a number" "    \"--hide-successes\"," "    1," (const (WrongCaptureMemberType [MemberKey "arguments", ArrayElement 0] StringType))
+        , refusesEdit
+            "a removed fingerprint that isn't 16 hexadecimal digits"
+            "\"1f2e3d4c5b6a7980\""
+            "\"1f2e\""
+            (const (InvalidCaptureDigest [MemberKey "removed", ArrayElement 0]))
+        , refusesEdit "a negative index" "\"index\": 0" "\"index\": -1" (const (NegativeSegmentIndex [MemberKey "composed", MemberKey "XDG_DATA_DIRS", ArrayElement 1, MemberKey "index"]))
+        , refusesEdit
             "an index that is a string"
-            [("composed", "{\"PATH\": [{\"kind\": \"inherited-segment\", \"index\": \"0\"}]}")]
-            (WrongCaptureMemberType [MemberKey "composed", MemberKey "PATH", ArrayElement 0, MemberKey "index"] IntegerType)
-        , refuses
+            "\"index\": 0"
+            "\"index\": \"0\""
+            (const (WrongCaptureMemberType [MemberKey "composed", MemberKey "XDG_DATA_DIRS", ArrayElement 1, MemberKey "index"] IntegerType))
+        , refusesEdit
             "an item of an unknown kind"
-            [("composed", "{\"PATH\": [{\"kind\": \"copied\"}]}")]
-            (UnknownItemKind [MemberKey "composed", MemberKey "PATH", ArrayElement 0, MemberKey "kind"] "copied")
-        , refuses "a composition without an item" [("composed", "{\"PATH\": []}")] (EmptyComposition [MemberKey "composed", MemberKey "PATH"])
-        , refuses "a name that is both set and composed" [("set", "{\"PATH\": \"/x\"}")] (SetAndComposed "PATH")
+            "\"kind\": \"inherited-value\""
+            "\"kind\": \"copied\""
+            (const (UnknownItemKind [MemberKey "composed", MemberKey "PATH", ArrayElement 1, MemberKey "kind"] "copied"))
+        , refusesEdit "a composition without an item" pathMember "    \"PATH\": []," (const (EmptyComposition [MemberKey "composed", MemberKey "PATH"]))
+        , refusesEdit
+            "a name that is both set and composed"
+            "    \"HASKELL_DIST_DIR\": \"dist-infector/build/aarch64-osx/ghc-9.14.1/layout-0.1.0.0/t/layout-test\","
+            "    \"HASKELL_DIST_DIR\": \"dist-infector/build/aarch64-osx/ghc-9.14.1/layout-0.1.0.0/t/layout-test\",\n    \"PATH\": \"/x\","
+            (const (SetAndComposed "PATH"))
+        , testCase "refuses the golden capture in compact JSON at its second byte" $ do
+            golden <- readToolFixture "capture-files/example.json"
+            value <- either (\problem -> assertFailure ("expected the golden file to parse, but " <> problem)) pure (eitherDecodeStrict golden :: Either String Value)
+            decodeCaptureFile (LazyByteString.toStrict (encode value)) @?= Left (NonCanonicalCapture 1)
+        , refusesEdit "an extra member at its first byte" "  \"run\":" "  \"extra\": 1,\n  \"run\":" (NonCanonicalCapture . offsetOf "run\":")
+        , refusesEdit
+            "a repeated key at the first byte where it differs from the next key"
+            "  \"format-number\": 1,"
+            "  \"format\": \"infector-capture\",\n  \"format-number\": 1,"
+            (NonCanonicalCapture . (+ 6) . offsetOf "format-number")
+        , refusesEdit
+            "members in another order at the first moved byte"
+            "  \"format-number\": 1,\n  \"run\": \"0123456789abcdef\","
+            "  \"run\": \"0123456789abcdef\",\n  \"format-number\": 1,"
+            (NonCanonicalCapture . offsetOf "format-number")
+        , refusesEdit
+            "removed fingerprints out of their order at the first one"
+            "    \"1f2e3d4c5b6a7980\",\n    \"a1b2c3d4e5f60718\""
+            "    \"a1b2c3d4e5f60718\",\n    \"1f2e3d4c5b6a7980\""
+            (NonCanonicalCapture . offsetOf "1f2e3d4c5b6a7980")
+        , refusesEdit
+            "a repeated removed fingerprint at the byte where the next one starts"
+            "    \"1f2e3d4c5b6a7980\","
+            "    \"1f2e3d4c5b6a7980\",\n    \"1f2e3d4c5b6a7980\","
+            (NonCanonicalCapture . offsetOf "a1b2c3d4e5f60718")
         ]
   where
-    refuses :: String -> [(Text, Text)] -> CaptureFileFailure -> TestTree
-    refuses description replacements failure = testCase ("refuses " <> description) (decodeCaptureFile (captureWith replacements) @?= Left failure)
+    setMember :: Text
+    setMember =
+        Text.intercalate
+            "\n"
+            [ "  \"set\": {"
+            , "    \"HASKELL_DIST_DIR\": \"dist-infector/build/aarch64-osx/ghc-9.14.1/layout-0.1.0.0/t/layout-test\","
+            , "    \"layout_datadir\": \"/work/layout/.\""
+            , "  },"
+            ]
 
-{- | A capture on one line whose members follow the writer's order, with these members replaced.
-An empty replacement leaves its member out.
+    pathMember :: Text
+    pathMember =
+        Text.intercalate
+            "\n"
+            [ "    \"PATH\": ["
+            , "      {"
+            , "        \"kind\": \"added\","
+            , "        \"segment\": \"/work/layout/dist-infector/build/aarch64-osx/ghc-9.14.1/layout-0.1.0.0/x/layout-tool/build/layout-tool\""
+            , "      },"
+            , "      {"
+            , "        \"kind\": \"inherited-value\""
+            , "      }"
+            , "    ],"
+            ]
+
+{- | Expects the golden file with one edit to fail this way.
+The edit replaces the one occurrence of a text, and the failure may depend on the golden's bytes, such as the offset of a byte.
 -}
-captureWith :: [(Text, Text)] -> ByteString
-captureWith replacements =
-    encodeUtf8 ("{" <> Text.intercalate ", " [quoted key <> ": " <> value | (key, original) <- members, let { value = fromMaybe original (lookup key replacements) }, not (Text.null value)] <> "}")
-  where
-    members :: [(Text, Text)]
-    members =
-        [ ("format", "\"infector-capture\"")
-        , ("format-number", "1")
-        , ("run", "\"0123456789abcdef\"")
-        , ("executable", "\"/work/layout/layout-test\"")
-        , ("arguments", "[]")
-        , ("working-directory", "\"/work/layout\"")
-        , ("set", "{}")
-        , ("composed", "{\"PATH\": [{\"kind\": \"added\", \"segment\": \"/x\"}, {\"kind\": \"inherited-value\"}]}")
-        , ("removed", "[]")
-        ]
+refusesEdit :: String -> Text -> Text -> (ByteString -> CaptureFileFailure) -> TestTree
+refusesEdit description original replacement failure =
+    testCase ("refuses " <> description) $ do
+        golden <- readToolFixture "capture-files/example.json"
+        let text = decodeUtf8 golden
+        when (Text.count original text /= 1) (assertFailure ("expected one occurrence of the edited text in the golden file: " <> show original))
+        decodeCaptureFile (encodeUtf8 (Text.replace original replacement text)) @?= Left (failure golden)
 
-    quoted :: Text -> Text
-    quoted key = "\"" <> key <> "\""
+-- | The offset of the first occurrence of a text in the golden's bytes.
+offsetOf :: ByteString -> ByteString -> Int
+offsetOf needle bytes = ByteString.length (fst (ByteString.breakSubstring needle bytes))
 
 -- | The needles that occur in the bytes, in the order of their first occurrence.
 orderOfAppearance :: [ByteString] -> ByteString -> [ByteString]

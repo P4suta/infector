@@ -52,9 +52,13 @@ Names and fingerprints follow their ascending order, and every collection stays 
 encodeCaptureFile :: CaptureFile -> ByteString
 encodeCaptureFile _ = renderJson (JsonObject [])
 
-{- | Reads a capture file in any layout of its JSON, and gives back the capture that 'encodeCaptureFile' wrote.
+{- | Reads exactly the bytes that 'encodeCaptureFile' writes, since the same executable wrote the file moments earlier.
+It decodes the bytes, validates the value, encodes the value again, and compares the two encodings.
 It validates the format, the format number, every member's JSON type, the digits of the run id and of each fingerprint, and each item's @kind@.
 An index must be nonnegative, a composition must hold an item, and no name may be both set and composed.
+Bytes that differ from the writer's image of their value fail with 'NonCanonicalCapture' at the offset of the first byte that differs.
+That covers another layout, an extra member, a repeated key, members in another order, and an unsorted or repeated entry of @removed@.
+When more than one rule fails, the reader names one of the failures, and which one stays unspecified.
 -}
 decodeCaptureFile :: ByteString -> Either CaptureFileFailure CaptureFile
 decodeCaptureFile _ = Right (CaptureFile (RunId (digestOf mempty)) "" [] "" (Observation Map.empty Set.empty))
@@ -82,4 +86,6 @@ data CaptureFileFailure
       EmptyComposition [MemberStep]
     | -- | This name is both set and composed.
       SetAndComposed Text
+    | -- | The bytes differ from the writer's image of their value, first at this offset counted from 0.
+      NonCanonicalCapture Int
     deriving stock (Eq, Show)
