@@ -20,13 +20,16 @@ import Data.Bits (shiftR, (.&.), (.|.))
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Char (ord)
-import Data.Foldable (traverse_)
 import Data.Kind (Type)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
 import Data.Word (Word8)
-import Infector.Core.CaptureProtocol (InheritedRejection (MalformedInheritedList), SaltRejection (MalformedSalt), parseInherited, parseSalt)
+import Infector.Core.CaptureFile (
+    CaptureFile (CaptureFile, captureArguments, captureExecutable, captureObservation, captureRun, captureWorkingDirectory),
+    encodeCaptureFile,
+ )
+import Infector.Core.CaptureProtocol (InheritedRejection (MalformedInheritedList), SaltRejection (MalformedSalt), parseInherited, parseSalt, runIdOf)
 import Infector.Core.EnvironmentChange (
     ObservationFailure (InheritedListOfAnotherRun, InheritedListOfAnotherSeparator, NameNotUnicode, ValueNotUnicode),
     observeEnvironment,
@@ -66,13 +69,27 @@ When more than one failure applies, the decision names one of them, and which on
 decideCapture :: Char -> [(String, String)] -> [String] -> FilePath -> CaptureDecision
 decideCapture separator entries arguments directory = case arguments of
     [] -> WriteFailureMarker unnamedFailureMarker MissingSuiteExecutable
-    executable : _ -> either (WriteFailureMarker (captureName executable <> ".failure")) id $ do
+    executable : suiteArguments -> either (WriteFailureMarker (digits <> ".failure")) (WriteCapture (digits <> ".json") . encodeCaptureFile) $ do
         salt <- protocolValue "INFECTOR_CAPTURE_SALT" MissingSalt (first RejectedSalt . parseSalt)
         inherited <- protocolValue "INFECTOR_CAPTURE_INHERITED" MissingInheritedList (first RejectedInheritedList . parseInherited)
-        _ <- first ObservationFailed (observeEnvironment separator salt inherited entries)
-        traverse_ (maybe (Left ArgumentNotUnicode) Right . unicodeText) arguments
-        _ <- maybe (Left WorkingDirectoryNotUnicode) Right (unicodeText directory)
-        Right (WriteCapture "stub.json" "stub")
+        observation <- first ObservationFailed (observeEnvironment separator salt inherited entries)
+        executableText <- argumentText executable
+        suiteTexts <- traverse argumentText suiteArguments
+        workingDirectory <- maybe (Left WorkingDirectoryNotUnicode) Right (unicodeText directory)
+        Right
+            CaptureFile
+                { captureRun = runIdOf salt
+                , captureExecutable = executableText
+                , captureArguments = suiteTexts
+                , captureWorkingDirectory = workingDirectory
+                , captureObservation = observation
+                }
+      where
+        digits :: String
+        digits = captureName executable
+
+        argumentText :: String -> Either WrapperFailure Text
+        argumentText = maybe (Left ArgumentNotUnicode) Right . unicodeText
   where
     -- The first entry of a protocol variable, read by its parser, where an empty value counts as absent.
     protocolValue :: String -> WrapperFailure -> (String -> Either WrapperFailure a) -> Either WrapperFailure a
