@@ -14,11 +14,12 @@ module Infector.Core.SuiteRun (
 ) where
 
 import Data.Kind (Type)
+import Data.List (sort)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Infector.Core.CampaignFailure (CampaignFailure)
+import Infector.Core.CampaignFailure (CampaignFailure (ForeignTracedName))
 import Infector.Core.CaptureProtocol (isInfectorName)
 import Infector.Core.EnvironmentChange (VariableChange)
 import Infector.Core.ProcessEnding (ProcessEnding (ExitedWith, KilledBy))
@@ -83,8 +84,13 @@ Only the active mutant's guard writes during the run, so the trace directory hol
 Any other name fails with @ForeignTracedName@, an infrastructure error, which names the first other name in ascending order.
 -}
 observeMutantRun :: MutantId -> Text -> ProcessEnding -> [FilePath] -> Either CampaignFailure RunObservation
-observeMutantRun mutant _ ending names = Right (RunObservation runEnding witness)
+observeMutantRun mutant suite ending names = case sort (filter (/= active) names) of
+    other : _ -> Left (ForeignTracedName mutant suite other)
+    [] -> Right (RunObservation runEnding witness)
   where
+    active :: FilePath
+    active = Text.unpack (renderMutantId mutant)
+
     runEnding :: RunEnding
     runEnding = case ending of
         ExitedWith 0 -> Passed
@@ -92,5 +98,5 @@ observeMutantRun mutant _ ending names = Right (RunObservation runEnding witness
 
     witness :: Witness
     witness
-        | Text.unpack (renderMutantId mutant) `elem` names = Witnessed
+        | active `elem` names = Witnessed
         | otherwise = Unwitnessed
