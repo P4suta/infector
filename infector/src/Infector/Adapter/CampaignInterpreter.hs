@@ -23,6 +23,7 @@ import Data.Foldable (traverse_)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
+import Data.Text qualified as Text
 import Foreign.C.Error (Errno (Errno), eLOOP, eNOTDIR)
 import GHC.IO.Exception (IOException (ioe_errno))
 import Infector.Core.CampaignProgram (
@@ -47,12 +48,14 @@ import Infector.Core.CampaignProgram (
     ),
     abortLine,
  )
-import System.Directory (canonicalizePath, createDirectory, createDirectoryIfMissing, listDirectory, removeFile, renameFile)
+import Infector.Core.CaptureProtocol (RunId (RunId))
+import Infector.Protocol.Digest (renderDigest)
+import System.Directory (canonicalizePath, createDirectory, createDirectoryIfMissing, listDirectory, removeDirectoryRecursive, removeFile, renameFile)
 import System.FilePath (takeDirectory, takeFileName, (</>))
 import System.IO (IOMode (ReadMode), hClose, openBinaryTempFileWithDefaultPermissions, withBinaryFile)
 import System.IO.Error (isAlreadyExistsError, isDoesNotExistError)
 import System.Posix.Directory (closeDirStream, openDirStream)
-import System.Posix.Files (getFileStatus, isRegularFile)
+import System.Posix.Files (FileStatus, getFileStatus, getSymbolicLinkStatus, isDirectory, isRegularFile)
 
 {- | The answer to one request, or the request's fixed line when the interpreter can't answer it.
 Each request's own handling gives the answers that its documentation names, and one wrapper turns any other @IOException@ into the fixed line.
@@ -69,7 +72,7 @@ perform step = case step of
     ExecutablePath _ -> pure aborted
     MakeDirectories directories next -> answered (next <$ traverse_ (createDirectoryIfMissing True) directories)
     MakeNewDirectory directory continue -> answered (continue <$> newDirectory directory)
-    RemoveRuns{} -> pure aborted
+    RemoveRuns directory runs next -> answered (next <$ removeRuns directory runs)
     WriteFileAtomically path bytes continue -> answered (continue <$> writeAtomically path bytes)
     RunCabal _ _ _ continue -> pure (Right (continue Nothing))
     DirectoryEntries directory continue -> answered (continue <$> listDirectory directory)
@@ -110,6 +113,25 @@ A negative count fails as the read of a negative count fails.
 -}
 randomBytes :: Int -> IO ByteString
 randomBytes count = withBinaryFile "/dev/urandom" ReadMode (`ByteString.hGet` count)
+
+{- | Removes each run's entry from this runs directory, the entry named by the run id's 16 lowercase hexadecimal digits.
+The runs directory must exist, and each named entry goes whatever its kind, where a missing one is no failure.
+-}
+removeRuns :: FilePath -> [RunId] -> IO ()
+removeRuns directory runs = do
+    requireDirectory directory
+    traverse_ (\(RunId digest) -> removeEntry (directory </> Text.unpack (renderDigest digest))) runs
+
+{- | Removes the entry at this path without following a symbolic link, and a missing entry is no failure.
+A directory goes with everything below it, where each symbolic link goes without its target, and any other entry, a link included, goes alone.
+-}
+removeEntry :: FilePath -> IO ()
+removeEntry path = tryJust (guard . isDoesNotExistError) (getSymbolicLinkStatus path) >>= either pure removeOf
+  where
+    removeOf :: FileStatus -> IO ()
+    removeOf entry
+        | isDirectory entry = removeDirectoryRecursive path
+        | otherwise = removeFile path
 
 -- | Fails unless the path leads to a directory, since opening a directory's stream fails for a missing path and for any other entry.
 requireDirectory :: FilePath -> IO ()
