@@ -8,9 +8,9 @@ import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
-import Infector.Core.Campaign (packageDescriptionFile, requireTestSuites)
+import Infector.Core.Campaign (CabalEnding (CabalExited, CabalNotStarted), buildOutcome, packageDescriptionFile, requireTestSuites)
 import Infector.Core.CampaignFailure (
-    CampaignFailure (AmbiguousPackageDescriptions, MissingPackageDescription, PackageWithoutTestSuite, UnreadablePackage),
+    CampaignFailure (AmbiguousPackageDescriptions, BuildFailedWithStatus, CabalDidNotStart, CaptureFailed, MissingPackageDescription, PackageWithoutTestSuite, UnreadablePackage),
  )
 import Infector.Core.MutableSources (testSuiteNames)
 import Test.Tasty (TestTree, testGroup)
@@ -40,6 +40,21 @@ campaignTests =
                 case (testSuiteNames unreadable, requireTestSuites "/work/layout/layout.cabal" unreadable) of
                     (Left _, Left (UnreadablePackage "/work/layout/layout.cabal" _)) -> pure ()
                     results -> assertFailure ("expected both functions to refuse the description, but got " <> show results)
+            ]
+        , testGroup
+            "build outcome"
+            [ testCase "goes on after cabal exited with status 0 and no marker" $
+                buildOutcome (CabalExited 0) [] @?= Right ()
+            , testCase "fails with the markers' lines beside cabal's status 0" $
+                buildOutcome (CabalExited 0) ["missing-salt"] @?= Left (CaptureFailed ["missing-salt"])
+            , testCase "fails with the markers' lines in ascending order beside another status, a repeated line included" $
+                buildOutcome (CabalExited 1) ["value-not-unicode PATH", "missing-salt", "missing-salt"] @?= Left (CaptureFailed ["missing-salt", "missing-salt", "value-not-unicode PATH"])
+            , testCase "fails with the markers' lines also beside cabal that didn't start" $
+                buildOutcome CabalNotStarted ["missing-salt"] @?= Left (CaptureFailed ["missing-salt"])
+            , testCase "fails for cabal that didn't start" $
+                buildOutcome CabalNotStarted [] @?= Left CabalDidNotStart
+            , testCase "fails as a failed build with cabal's status other than 0" $
+                [buildOutcome (CabalExited status) [] | status <- [1, 130]] @?= [Left (BuildFailedWithStatus 1), Left (BuildFailedWithStatus 130)]
             ]
         ]
 
