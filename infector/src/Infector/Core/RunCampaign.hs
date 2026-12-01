@@ -1,11 +1,107 @@
+{-# LANGUAGE DerivingStrategies #-}
+{-# LANGUAGE RoleAnnotations #-}
+
 {- | The whole of @infector run@ as one program, from the arguments to how the run ended.
 The program decides every step and its order, and the interpreter only answers its requests.
 -}
 module Infector.Core.RunCampaign (runCampaign) where
 
-import Infector.Core.CampaignFailure (CampaignFailure (PlanWithoutLocalTestSuite))
-import Infector.Core.CampaignProgram (Program (Finish))
-import Infector.Core.Pipeline (RunOutcome (CampaignStopped))
+import Control.Monad (ap)
+import Data.ByteString (ByteString)
+import Data.Foldable (traverse_)
+import Data.Kind (Type)
+import Data.List (sort)
+import Data.Map.Strict (Map)
+import Data.Map.Strict qualified as Map
+import Data.Set qualified as Set
+import Data.Text (Text)
+import Infector.Core.CabalInvocation (cabalTestArguments)
+import Infector.Core.Campaign (
+    BaselineRun (BaselineRun),
+    baselineReach,
+    buildOutcome,
+    campaignMutants,
+    campaignReport,
+    packageDescriptionFile,
+    requireTestSuites,
+    suiteSetups,
+ )
+import Infector.Core.CampaignFailure (CampaignFailure)
+import Infector.Core.CampaignProgram (
+    Program (Finish),
+    Step (
+        CanonicalPath,
+        CanonicalWorkingDirectory,
+        DirectoryEntries,
+        EnvironmentEntries,
+        ExecutablePath,
+        ExistingRegularFiles,
+        MakeDirectories,
+        MakeNewDirectory,
+        RandomBytes,
+        ReadFileBytes,
+        RegularFilesBelow,
+        RegularFilesIn,
+        RemoveRuns,
+        RunCabal,
+        RunSuite,
+        WriteFileAtomically
+    ),
+    request,
+ )
+import Infector.Core.CaptureFile (CaptureFile, CaptureFileFailure, decodeCaptureFile)
+import Infector.Core.CaptureProtocol (runIdOf, saltLength, snapshotOf)
+import Infector.Core.CommandLine (Command (RunCommand), RunOptions (optionReports), parseCommandLine)
+import Infector.Core.MutableSources (MutableSources (mutablePaths), candidatePaths, mutableSources)
+import Infector.Core.MutantPhase (MutantPhase (PhaseComplete, RunNext), startMutantPhase)
+import Infector.Core.Pipeline (
+    CaptureEntries (captureFileNames, failureMarkerNames),
+    RunOutcome (CampaignCompleted, CampaignStopped, UsageFailed),
+    cabalRequest,
+    campaignEnvironment,
+    campaignPlan,
+    captureEntries,
+    currentHashes,
+    markerLine,
+    newRunDirectory,
+    packageComponents,
+    protocolPath,
+    protocolSession,
+    readableFile,
+    reportTargets,
+    reportedFiles,
+    saltOfAnswer,
+    startedSuite,
+    usableManifest,
+    writtenFile,
+ )
+import Infector.Core.Report (encodeReport)
+import Infector.Core.Result (MutantStatus, Summary, summarize)
+import Infector.Core.SuiteRun (SuiteSetup (setupExecutable), baselineRun, mutantRun, observeMutantRun)
+import Infector.Core.Workspace (
+    BaselineOutputPaths (baselineOutputStandardError, baselineOutputStandardOutput),
+    MutantRunPaths (mutantRunStandardError, mutantRunStandardOutput, mutantRunTrace),
+    baselineOutputPaths,
+    baselineTraceDirectory,
+    captureDirectory,
+    earlierRuns,
+    gitignoreContent,
+    gitignorePath,
+    isManifestFile,
+    manifestDirectory,
+    mutantRunPaths,
+    numberedSuites,
+    pathIn,
+    planPath,
+    runDirectory,
+    runsDirectory,
+    sessionFilePath,
+    sessionsDirectory,
+ )
+import Infector.Protocol.Digest (digestOf)
+import Infector.Protocol.Manifest (Manifest)
+import Infector.Protocol.MutantIdentity (MutantId)
+import Infector.Protocol.Session (SessionDigest, encodeSession, sessionDigest)
 
 {- | The campaign of these arguments, given the platform's search-path separator.
 
@@ -19,7 +115,8 @@ Otherwise the program reads the project root, its one package description, its t
 It takes the environment's snapshot, 16 random bytes for the salt, and the path of the running executable.
 It then makes the workspace's directories, lists the runs directory, removes the earlier runs if there are any, and makes the run's new directory.
 It writes the @.gitignore@ and the session file.
-It runs cabal once with the capture's environment and reads the capture directory, the markers' lines, and the build's outcome.
+It makes the capture directory just before it runs cabal once with the capture's environment.
+It then reads the capture directory, the markers' lines, and the build's outcome.
 It reads the plan, the captures, and the suites' setups, then the manifests below the build directory, the mutable files' hashes, and the campaign's mutants.
 It runs each suite's baseline in ascending order of the suites' ids, each in a trace directory that it makes just before the run, and takes the reach.
 The mutant phase then asks for each run, which gets a trace directory made just before it.
@@ -30,4 +127,123 @@ A campaign failure at any step ends the program with that failure.
 A report that the interpreter can't write ends a completed campaign with the failure of an unwritable file.
 -}
 runCampaign :: Char -> [String] -> Program RunOutcome
-runCampaign _ _ = Finish (CampaignStopped PlanWithoutLocalTestSuite)
+runCampaign separator arguments = case parseCommandLine arguments of
+    Left usage -> Finish (UsageFailed usage)
+    Right (RunCommand options) -> either CampaignStopped CampaignCompleted <$> campaignProgram (campaign separator options)
+
+-- | A program that ends at its first campaign failure and otherwise gives its value.
+type Campaign :: Type -> Type
+
+type role Campaign representational
+newtype Campaign a = Campaign {campaignProgram :: Program (Either CampaignFailure a)}
+    deriving stock (Functor)
+
+instance Applicative Campaign where
+    pure = Campaign . Finish . Right
+    (<*>) = ap
+
+instance Monad Campaign where
+    Campaign program >>= continue = Campaign (program >>= either (Finish . Left) (campaignProgram . continue))
+
+-- | The campaign that performs one request and gives its answer.
+ask :: Step a -> Campaign a
+ask = Campaign . fmap Right . request
+
+-- | The campaign that gives the result of a decision or ends with its failure.
+decided :: Either CampaignFailure a -> Campaign a
+decided = Campaign . Finish
+
+-- | The bytes of the file at this path, where a file that the interpreter can't read ends the campaign.
+readBytes :: FilePath -> Campaign ByteString
+readBytes path = decided . readableFile path =<< ask (ReadFileBytes path id)
+
+-- | Writes these bytes to the file at this path, where a write that didn't work ends the campaign.
+writeBytes :: FilePath -> ByteString -> Campaign ()
+writeBytes path bytes = decided . writtenFile path =<< ask (WriteFileAtomically path bytes id)
+
+-- | The campaign of these run options, which ends with the counts of its results.
+campaign :: Char -> RunOptions -> Campaign Summary
+campaign separator options = do
+    root <- ask (CanonicalWorkingDirectory id)
+    description <- pathIn root <$> (decided . packageDescriptionFile =<< ask (RegularFilesIn root id))
+    descriptionBytes <- readBytes description
+    _ <- decided (requireTestSuites description descriptionBytes)
+    components <- decided (packageComponents description descriptionBytes)
+    existing <- ask (ExistingRegularFiles root (candidatePaths components) id)
+    canonical <- traverse (\relative -> ask (CanonicalPath (pathIn root relative) id)) (Set.toAscList (mutablePaths (mutableSources (`Set.member` existing) components)))
+    rootPath <- decided (protocolPath root)
+    files <- decided (Map.fromList <$> traverse (\path -> (,path) <$> protocolPath path) canonical)
+    projectSession <- decided (protocolSession rootPath (Map.keysSet files))
+    snapshot <- snapshotOf <$> ask (EnvironmentEntries id)
+    salt <- decided . saltOfAnswer =<< ask (RandomBytes saltLength id)
+    let run :: FilePath
+        run = runDirectory root (runIdOf salt)
+        captures :: FilePath
+        captures = captureDirectory run
+        sessionBytes :: ByteString
+        sessionBytes = encodeSession projectSession
+        digest :: SessionDigest
+        digest = sessionDigest sessionBytes
+    environment <- decided (campaignEnvironment separator salt captures snapshot)
+    executable <- ask (ExecutablePath id)
+    ask (MakeDirectories [sessionsDirectory root, runsDirectory root] ())
+    runs <- ask (DirectoryEntries (runsDirectory root) id)
+    case earlierRuns (runIdOf salt) runs of
+        [] -> pure ()
+        earlier -> ask (RemoveRuns (runsDirectory root) earlier ())
+    decided . newRunDirectory run =<< ask (MakeNewDirectory run id)
+    writeBytes (gitignorePath root) gitignoreContent
+    writeBytes (sessionFilePath root digest) sessionBytes
+    ask (MakeDirectories [captures] ())
+    ending <- ask (RunCabal (cabalTestArguments (cabalRequest options root digest executable)) environment root id)
+    entries <- decided . captureEntries =<< ask (DirectoryEntries captures id)
+    markerLines <- traverse (fmap markerLine . readBytes . pathIn captures) (failureMarkerNames entries)
+    decided (buildOutcome ending markerLines)
+    suites <- decided . campaignPlan (planPath root) =<< readBytes (planPath root)
+    captureFiles <- traverse (captureOf . pathIn captures) (captureFileNames entries)
+    setups <- decided (suiteSetups separator salt snapshot suites captureFiles)
+    manifests <- traverse manifestOf . sort . filter isManifestFile =<< ask (RegularFilesBelow (manifestDirectory root) id)
+    digests <- traverse (fmap digestOf . readBytes) files
+    mutants <- decided (campaignMutants projectSession (currentHashes projectSession digests) manifests)
+    baselines <- Map.traverseWithKey (baseline run) (numberedSuites setups)
+    reach <- decided (baselineReach (foldMap Map.keysSet mutants) baselines)
+    statuses <- mutantPhase run (startMutantPhase reach)
+    reported <- decided (reportedFiles mutants statuses)
+    traverse_ (`writeBytes` encodeReport (campaignReport setups reported)) (reportTargets root (optionReports options))
+    pure (summarize statuses)
+
+-- | A capture file with its capture or its decoding failure, where a capture file that the interpreter can't read ends the campaign.
+captureOf :: FilePath -> Campaign (FilePath, Either CaptureFileFailure CaptureFile)
+captureOf path = (path,) . decodeCaptureFile <$> readBytes path
+
+-- | A manifest file below the build directory with its manifest, or with nothing when the program can't use it.
+manifestOf :: FilePath -> Campaign (FilePath, Maybe Manifest)
+manifestOf path = (path,) . usableManifest <$> ask (ReadFileBytes path id)
+
+{- | The baseline run of the suite with this id, number, and setup, in a trace directory made just before the run.
+The run comes back beside the suite's number and setup, which the mutant phase then carries.
+-}
+baseline :: FilePath -> Text -> (Int, SuiteSetup) -> Campaign (BaselineRun, (Int, SuiteSetup))
+baseline run suite numbered@(number, setup) = do
+    let trace :: FilePath
+        trace = baselineTraceDirectory run number
+        output :: BaselineOutputPaths
+        output = baselineOutputPaths run number
+    ask (MakeDirectories [trace] ())
+    ending <- decided . startedSuite suite (setupExecutable setup) =<< ask (RunSuite (baselineRun setup trace) (baselineOutputStandardOutput output) (baselineOutputStandardError output) id)
+    traced <- ask (DirectoryEntries trace id)
+    pure (BaselineRun ending traced output, numbered)
+
+-- | The statuses that the mutant phase gives from this step on, where each run gets a trace directory made just before it.
+mutantPhase :: FilePath -> MutantPhase (Int, SuiteSetup) -> Campaign (Map MutantId MutantStatus)
+mutantPhase run step = case step of
+    PhaseComplete statuses -> pure statuses
+    RunNext mutant suite (number, setup) continue -> do
+        let paths :: MutantRunPaths
+            paths = mutantRunPaths run mutant number
+            trace :: FilePath
+            trace = mutantRunTrace paths
+        ask (MakeDirectories [trace] ())
+        ending <- decided . startedSuite suite (setupExecutable setup) =<< ask (RunSuite (mutantRun setup trace mutant) (mutantRunStandardOutput paths) (mutantRunStandardError paths) id)
+        observation <- decided . observeMutantRun mutant suite ending =<< ask (DirectoryEntries trace id)
+        mutantPhase run (continue observation)
