@@ -19,8 +19,10 @@ import Data.Kind (Type)
 import Data.List (intercalate, sort)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
+import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8Lenient, encodeUtf8)
+import Data.Text.Read (decimal)
 import Infector.Adapter.CampaignInterpreter (perform)
 import Infector.Core.CampaignProgram (Step (RunSuite))
 import Infector.Core.ProcessEnding (ProcessEnding (ExitedWith, KilledBy))
@@ -35,7 +37,6 @@ import System.Posix.Types (ProcessID)
 import System.Timeout (timeout)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, assertBool, assertFailure, testCase, (@?=))
-import Text.Read (readMaybe)
 
 interpreterRunTests :: TestTree
 interpreterRunTests =
@@ -251,11 +252,17 @@ interruptedWait = withBase $ \base -> do
     standIn suite ["echo $$ > " <> quoted processFile, "exec /bin/sleep 600"]
     result <- exclusively (timeout (2 * 1000000) (perform (RunSuite (plainRun base suite []) (base </> "stdout") (base </> "stderr") id)))
     written <- expectedBytes processFile
-    process <- maybe (assertFailure "expected the stand-in's process id above 1") (pure . fromIntegral) (mfilter (> 1) (readMaybe (takeWhile (/= '\n') (Text.unpack (decodeUtf8Lenient written))) :: Maybe Int))
+    process <- maybe (assertFailure "expected the stand-in's process id above 1") (pure . fromIntegral) (mfilter (> 1) (processId (decodeUtf8Lenient written)))
     gone <- goneWithin process (50 :: Int)
     unless gone (endProcess process)
     (either (const "a fixed line") (const "an answer") <$> result, gone) @?= (Nothing :: Maybe String, True)
   where
+    -- The decimal number on the first line that the stand-in wrote, or nothing when that line holds anything else.
+    processId :: Text -> Maybe Int
+    processId text = case decimal (Text.takeWhile (/= '\n') text) of
+        Right (number, "") -> Just number
+        _ -> Nothing
+
     -- Whether the process has vanished, asked every tenth of a second for this many tries.
     goneWithin :: ProcessID -> Int -> IO Bool
     goneWithin process tries = do
