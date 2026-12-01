@@ -22,7 +22,7 @@ module Infector.Core.EnvironmentChange (
 
 import Data.Foldable (toList)
 import Data.Kind (Type)
-import Data.List (elemIndex, findIndex)
+import Data.List (elemIndex, findIndex, isPrefixOf, tails)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
@@ -176,7 +176,12 @@ observeEnvironment separator salt inherited entries = do
         composeFrom :: [SegmentFingerprint] -> Either ObservationFailure (Text, ObservedChange)
         composeFrom record = do
             text <- nameText name
-            items <- traverse (itemOf text) segments
+            items <- case findIndex (record `isPrefixOf`) (tails (map snd segments)) of
+                Just position -> do
+                    before <- traverse (itemOf text) (take position segments)
+                    after <- traverse (itemOf text) (drop (position + length record) segments)
+                    Right (before <> [InheritedValue] <> after)
+                Nothing -> traverse (itemOf text) segments
             either (const (setTo name value)) (\composed -> Right (text, ObservedComposed composed)) (composition items)
           where
             itemOf :: Text -> (String, SegmentFingerprint) -> Either ObservationFailure SearchPathItem
