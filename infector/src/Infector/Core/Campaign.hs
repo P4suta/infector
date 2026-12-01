@@ -12,19 +12,21 @@ module Infector.Core.Campaign (
     buildOutcome,
     suiteSetups,
     campaignMutants,
+    baselineReach,
 ) where
 
 import Data.ByteString (ByteString)
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty)
 import Data.Map.Strict (Map)
+import Data.Set (Set)
 import Data.Text (Text)
 import Infector.Core.BuildPlan (LocalTestSuite)
 import Infector.Core.CampaignFailure (CampaignFailure (CabalDidNotStart, SuiteWithoutCapture))
 import Infector.Core.CaptureFile (CaptureFile, CaptureFileFailure)
 import Infector.Core.CaptureProtocol (Salt, Snapshot)
 import Infector.Core.ManifestFile (ManifestDecodeFailure)
-import Infector.Core.SuiteRun (SuiteSetup)
+import Infector.Core.SuiteRun (ProcessEnding, SuiteSetup)
 import Infector.Protocol.Digest (Digest)
 import Infector.Protocol.Manifest (Manifest, MutantRecord)
 import Infector.Protocol.MutantIdentity (MutantId, SourcePath)
@@ -96,3 +98,12 @@ The result maps each mutable file's source path to its mutants by id, a file wit
 -}
 campaignMutants :: Session -> Map SourcePath Digest -> [(FilePath, Either ManifestDecodeFailure Manifest)] -> Either CampaignFailure (Map SourcePath (Map MutantId MutantRecord))
 campaignMutants _ _ _ = Left CabalDidNotStart
+
+{- | The suites that reached each mutant in the baseline, given the campaign's mutant ids and each suite's baseline run by the suite's id.
+A run comes as how its process ended and the names in its trace directory.
+A baseline that didn't exit with status 0 fails with @BaselineFailedIn@, the suite, and its ending.
+A traced name that isn't the id of a mutant of the campaign, in 16 lowercase hexadecimal digits, fails with @UnknownTracedMutant@.
+The result maps every mutant id to the set of suites that reached it, the empty set included.
+-}
+baselineReach :: Set MutantId -> Map Text (ProcessEnding, [FilePath]) -> Either CampaignFailure (Map MutantId (Set Text))
+baselineReach _ _ = Left CabalDidNotStart

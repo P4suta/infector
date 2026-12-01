@@ -81,6 +81,7 @@ test-suite infector-test
 
   main-is: Main.hs
   other-modules:
+    BaselineReachTests
     BuildPlanTests
     CabalInvocationTests
     CampaignFailureTests
