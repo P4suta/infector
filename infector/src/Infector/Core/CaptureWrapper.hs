@@ -28,6 +28,7 @@ import Data.Word (Word8)
 import Infector.Core.CaptureProtocol (InheritedRejection (MalformedInheritedList), SaltRejection (MalformedSalt), parseInherited, parseSalt)
 import Infector.Core.EnvironmentChange (
     ObservationFailure (InheritedListOfAnotherRun, InheritedListOfAnotherSeparator, NameNotUnicode, ValueNotUnicode),
+    observeEnvironment,
  )
 import Infector.Protocol.Digest (digestOf, renderDigest)
 
@@ -61,11 +62,12 @@ A failure writes nothing of the environment: no capture file exists, and the mar
 When more than one failure applies, the decision names one of them, and which one stays unspecified.
 -}
 decideCapture :: Char -> [(String, String)] -> [String] -> FilePath -> CaptureDecision
-decideCapture _ entries arguments _ = case arguments of
+decideCapture separator entries arguments _ = case arguments of
     [] -> WriteFailureMarker unnamedFailureMarker MissingSuiteExecutable
     executable : _ -> either (WriteFailureMarker (captureName executable <> ".failure")) id $ do
-        _ <- protocolValue "INFECTOR_CAPTURE_SALT" MissingSalt (first RejectedSalt . parseSalt)
-        _ <- protocolValue "INFECTOR_CAPTURE_INHERITED" MissingInheritedList (first RejectedInheritedList . parseInherited)
+        salt <- protocolValue "INFECTOR_CAPTURE_SALT" MissingSalt (first RejectedSalt . parseSalt)
+        inherited <- protocolValue "INFECTOR_CAPTURE_INHERITED" MissingInheritedList (first RejectedInheritedList . parseInherited)
+        _ <- first ObservationFailed (observeEnvironment separator salt inherited entries)
         Right (WriteCapture "stub.json" "stub")
   where
     -- The first entry of a protocol variable, read by its parser, where an empty value counts as absent.
