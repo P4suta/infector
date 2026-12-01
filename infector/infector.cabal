@@ -81,7 +81,6 @@ executable infector
     bytestring ^>=0.12.2,
     filepath ^>=1.5.4,
     infector,
-    unix ^>=2.8.8,
 
 test-suite infector-test
   import: language

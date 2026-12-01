@@ -18,7 +18,6 @@ import System.Environment (getArgs, getEnvironment)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess), exitWith)
 import System.FilePath (searchPathSeparator)
 import System.IO (stderr)
-import System.Posix.Signals (Handler (Ignore), installHandler, sigPIPE)
 
 {- | Sets the file-system and foreign encodings to UTF-8 with round trips before anything else.
 The environment, the arguments, and paths then decode as UTF-8 under any locale, and a byte that isn't UTF-8 becomes a lone surrogate.
@@ -50,13 +49,11 @@ main = do
             exitWith (exitCodeOf status)
 
 {- | Writes the bytes to standard error after the program finished and every child ended, and drops a write that fails, so the status stands.
-Infector ignores the broken-pipe signal from here on, so a reader that has gone gives a failed write instead of ending infector.
-No child starts any more, so no child inherits that disposition.
+Infector never changes the disposition of the broken-pipe signal.
+GHC's runtime already catches that signal, so a write into a pipe without a reader fails with an error, which the write drops.
 -}
 deliver :: ByteString -> IO ()
-deliver bytes = do
-    _ <- installHandler sigPIPE Ignore Nothing
-    handle (\(_ :: IOException) -> pure ()) (ByteString.hPut stderr bytes)
+deliver bytes = handle (\(_ :: IOException) -> pure ()) (ByteString.hPut stderr bytes)
 
 -- | Whether an exception is asynchronous, such as an interruption, which goes on instead of ending the run as an unexpected failure.
 isAsynchronous :: SomeException -> Bool
