@@ -22,12 +22,17 @@ module Infector.Policy.Suites (
 ) where
 
 import Data.ByteString (ByteString)
+import Data.Either (partitionEithers)
 import Data.Foldable (toList)
 import Data.Kind (Type)
-import Data.List.NonEmpty (nonEmpty)
+import Data.List (group, nub, sort)
+import Data.List.NonEmpty (NonEmpty ((:|)), nonEmpty)
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Infector.Policy.Gate (Diagnostic (Diagnostic), ProjectPackage)
+import Distribution.PackageDescription (condTestSuites, package, packageDescription, pkgName, unPackageName, unUnqualComponentName)
+import Distribution.PackageDescription.Parsec (parseGenericPackageDescription, runParseResult)
+import Distribution.Parsec (PError (PError), Position (Position))
+import Infector.Policy.Gate (Diagnostic (Diagnostic), ProjectPackage (ProjectPackage))
 
 -- | A test suite as a Cabal target: the name of its package and the name of its @test-suite@ stanza.
 type SuiteTarget :: Type
@@ -97,13 +102,73 @@ Neither list may be empty.
 A description that Cabal-syntax can't read gives that finding alone for its package, and no finding of a missing suite for a target that it might hold.
 -}
 suiteListFindings :: [SuiteTarget] -> [SuiteTarget] -> [ProjectPackage] -> [SuiteListFinding]
-suiteListFindings _ _ _ = []
+suiteListFindings fast slow packages =
+    unreadable
+        <> [finding | (path, _, targets) <- readable, target <- targets, finding <- placement path target]
+        <> listFindings FastSuites fast
+        <> listFindings SlowSuites slow
+  where
+    unreadable :: [SuiteListFinding]
+    readable :: [(FilePath, Text, [SuiteTarget])]
+    (unreadable, readable) = partitionEithers (map packageSuites packages)
+
+    known :: [SuiteTarget]
+    known = [target | (_, _, targets) <- readable, target <- targets]
+
+    -- A target whose package no readable description names might lie in a description that Cabal-syntax can't read.
+    mightBeUnread :: SuiteTarget -> Bool
+    mightBeUnread target = not (null [() | UnreadableDescription{} <- unreadable]) && suitePackage target `notElem` [name | (_, name, _) <- readable]
+
+    placement :: FilePath -> SuiteTarget -> [SuiteListFinding]
+    placement path target = case (target `elem` fast, target `elem` slow) of
+        (False, False) -> [UnlistedSuite path target]
+        (True, True) -> [DoublyListedSuite path target]
+        _ -> []
+
+    listFindings :: SuiteList -> [SuiteTarget] -> [SuiteListFinding]
+    listFindings list targets
+        | null targets = [EmptySuiteList list]
+        | otherwise =
+            [RepeatedSuite list target | target : _ : _ <- group (sort targets)]
+                <> [MissingSuite list target | target <- nub targets, target `notElem` known, not (mightBeUnread target)]
+
+{- | The finding of a package directory without exactly one readable description, or the description's path, its package's name, and its suites' targets.
+The directory's descriptions come in ascending order of their paths.
+-}
+packageSuites :: ProjectPackage -> Either SuiteListFinding (FilePath, Text, [SuiteTarget])
+packageSuites (ProjectPackage directory descriptions) = case descriptions of
+    [] -> Left (PackageWithoutDescription directory)
+    [(path, bytes)] -> case snd (runParseResult (parseGenericPackageDescription bytes)) of
+        Left (_, PError (Position line column) message :| _) -> Left (UnreadableDescription path line column (Text.unwords (Text.words (Text.pack message))))
+        Right description ->
+            let name :: Text
+                name = Text.pack (unPackageName (pkgName (package (packageDescription description))))
+             in Right (path, name, [SuiteTarget name (Text.pack (unUnqualComponentName suite)) | (suite, _) <- condTestSuites description])
+    several -> Left (PackageWithDescriptions directory (map fst several))
 
 {- | One line that names what the finding concerns: the path of the directory or the description, the list, and the target as Cabal names it.
 The two lists are the fast suites and the slow suites.
 -}
 renderSuiteListFinding :: SuiteListFinding -> Text
-renderSuiteListFinding _ = ""
+renderSuiteListFinding finding = case finding of
+    PackageWithoutDescription directory -> Text.pack directory <> " holds no package description"
+    PackageWithDescriptions directory paths -> Text.pack directory <> " holds more than one package description: " <> Text.intercalate ", " (map Text.pack paths)
+    UnreadableDescription path line column message ->
+        Text.pack path <> ": Cabal-syntax can't read the description at line " <> number line <> ", column " <> number column <> ": " <> message
+    UnlistedSuite path target -> Text.pack path <> ": the test suite " <> renderSuiteTarget target <> " is in neither the fast nor the slow suites"
+    DoublyListedSuite path target -> Text.pack path <> ": the test suite " <> renderSuiteTarget target <> " is in both the fast and the slow suites"
+    RepeatedSuite list target -> "the " <> listName list <> " suites name " <> renderSuiteTarget target <> " more than once"
+    MissingSuite list target -> "the " <> listName list <> " suites name " <> renderSuiteTarget target <> ", which no package of the project has"
+    EmptySuiteList list -> "the " <> listName list <> " suites name no suite"
+  where
+    listName :: SuiteList -> Text
+    listName list = case list of
+        FastSuites -> "fast"
+        SlowSuites -> "slow"
+
+-- | A line or column number in decimal.
+number :: Int -> Text
+number = Text.pack . show
 
 -- | The diagnostic of a project whose test suites the two lists don't partition, with one line for each finding, or nothing.
 suiteListDiagnostic :: [SuiteTarget] -> [SuiteTarget] -> [ProjectPackage] -> Maybe Diagnostic
