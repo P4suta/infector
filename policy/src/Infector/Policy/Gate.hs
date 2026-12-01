@@ -164,9 +164,9 @@ data Attribution
 -- | What the adapter found at one target.
 type Discovery :: Type
 data Discovery
-    = -- | The target does not exist.
+    = -- | The target doesn't exist.
       Absent Target
-    | -- | The target exists and holds these files, each joined to the target's path, including the target itself when it is a file.
+    | -- | The target exists and holds these files, each joined to the target's path, including the target itself when it's a file.
       Present Target [FilePath]
     deriving stock (Eq, Show)
 
@@ -181,7 +181,7 @@ data Output = Output
 -- | What happened when the adapter ran an invocation.
 type Outcome :: Type
 data Outcome
-    = -- | The executable is not on the tool search path.
+    = -- | The executable isn't on the tool search path.
       Unavailable Executable
     | -- | The tool ran and exited.
       Completed ExitCode Output
@@ -199,9 +199,9 @@ data Rejection
       Findings Diagnostic
     | -- | No target holds an input that the gate covers.
       EmptyCoverage
-    | -- | A target does not exist.
+    | -- | A target doesn't exist.
       MissingTarget Target
-    | -- | The gate's executable is not on the tool search path.
+    | -- | The gate's executable isn't on the tool search path.
       MissingTool Executable
     deriving stock (Eq, Show)
 
@@ -277,7 +277,7 @@ attribute (CheckedFile path) (Rejected (Findings diagnostic)) =
 attribute _ verdict = verdict
 
 {- | Combines two verdicts in order.
-A refusal other than findings means the gate could not check everything, so it outweighs findings.
+A refusal other than findings means the gate couldn't check everything, so it outweighs findings.
 -}
 combine :: Verdict -> Verdict -> Verdict
 combine Accepted later = later
