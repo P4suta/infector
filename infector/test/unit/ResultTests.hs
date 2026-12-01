@@ -11,6 +11,7 @@ import Data.Maybe (isNothing)
 import Data.Text (Text)
 import Hedgehog (Gen, cover, forAll, property, success, (===))
 import Hedgehog.Gen qualified as Gen
+import Hedgehog.Range qualified as Range
 import Infector.Core.Result (
     Classification (Decided, Undecided),
     MutantStatus (Ignored, Killed, NotActivated, NotReached, OutputLimit, Survived, Timeout),
@@ -19,6 +20,8 @@ import Infector.Core.Result (
     Witness (Unwitnessed, Witnessed),
     classifyMutant,
     renderMutantStatus,
+    summarize,
+    summaryCount,
  )
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
@@ -41,7 +44,20 @@ resultTests =
         , verdictTests
         , mutantResultTests
         , classificationProperties
+        , testGroup
+            "summary"
+            [ testProperty "counts each status as often as the statuses hold it" $ property $ do
+                statuses <- forAll (Gen.list (Range.linear 0 30) Gen.enumBounded)
+                [(status, summaryCount status (summarize statuses)) | status <- allStatuses]
+                    === [(status, length (filter (== status) statuses)) | status <- allStatuses]
+            , testProperty "gives counters that add up to the number of statuses" $ property $ do
+                statuses <- forAll (Gen.list (Range.linear 0 30) Gen.enumBounded)
+                sum [summaryCount status (summarize statuses) | status <- allStatuses] === length statuses
+            ]
         ]
+  where
+    allStatuses :: [MutantStatus]
+    allStatuses = [minBound .. maxBound]
 
 {- | Properties of the classification over generated runs of up to four suites.
 The generator gives a third of the maps one run for every suite, and a run passed with a witness in one case of six.
