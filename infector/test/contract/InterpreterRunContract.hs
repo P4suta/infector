@@ -11,6 +11,7 @@ module InterpreterRunContract (interpreterRunTests) where
 import Control.Exception (bracket)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
+import Data.Kind (Type)
 import Data.List (intercalate, sort)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
@@ -20,6 +21,7 @@ import Infector.Core.CampaignProgram (Step (RunSuite))
 import Infector.Core.ProcessEnding (ProcessEnding (ExitedWith, KilledBy))
 import Infector.Core.SuiteRun (SuiteRun (SuiteRun))
 import InterpreterTree (answer, namesIn, withBase)
+import ProcessLock (exclusively)
 import System.Directory (createDirectory, doesFileExist, doesPathExist, getPermissions, setOwnerExecutable, setPermissions)
 import System.FilePath ((</>))
 import System.Posix.IO (closeFd, createPipe, dup, dupTo, stdInput)
@@ -69,11 +71,27 @@ standIn path body = do
     permissions <- getPermissions path
     setPermissions path (setOwnerExecutable True permissions)
 
--- | The ending of a run of a suite, which must end within its deadline.
-runWithin :: SuiteRun -> FilePath -> FilePath -> IO (Maybe ProcessEnding)
-runWithin run standardOutput standardError =
-    timeout (20 * 1000000) (answer (RunSuite run standardOutput standardError id))
-        >>= maybe (assertFailure "the run passed its deadline of 20 seconds") pure
+-- | What the test process's own standard input is during a run.
+type ParentInput :: Type
+data ParentInput
+    = -- | The standard input that the test process has.
+      SharedInput
+    | -- | A pipe whose writing end stays open, so a suite that inherits it never reaches its end.
+      OpenPipe
+
+{- | The ending of a run of a suite, which must end within its deadline.
+The run holds the process-wide lock, and it swaps the test's own standard input for an open pipe only while it holds the lock.
+-}
+runWithin :: ParentInput -> SuiteRun -> FilePath -> FilePath -> IO (Maybe ProcessEnding)
+runWithin input run standardOutput standardError =
+    exclusively . parent $
+        timeout (20 * 1000000) (answer (RunSuite run standardOutput standardError id))
+            >>= maybe (assertFailure "the run passed its deadline of 20 seconds") pure
+  where
+    parent :: IO a -> IO a
+    parent = case input of
+        SharedInput -> id
+        OpenPipe -> withOpenStandardInput
 
 -- | A minimal run of this stand-in with these arguments in the base directory.
 plainRun :: FilePath -> FilePath -> [String] -> SuiteRun
@@ -104,7 +122,7 @@ exactRun = withBase $ \base -> do
                , "[ \"$actual\" = \"$expected\" ] || exit 104"
                , "exit 0"
                ]
-    ending <- runWithin (SuiteRun suite exactArguments directory environment trace) (base </> "stdout") (base </> "stderr")
+    ending <- runWithin SharedInput (SuiteRun suite exactArguments directory environment trace) (base </> "stdout") (base </> "stderr")
     ending @?= Just (ExitedWith 0)
 
 {- | The stand-in replaces itself with @cat@, which copies its standard input to its standard output.
@@ -117,11 +135,13 @@ standardInputAtEnd :: Assertion
 standardInputAtEnd = withBase $ \base -> do
     let suite = base </> "stdin-suite"
     standIn suite ["exec /bin/cat"]
-    ending <- withOpenStandardInput (runWithin (plainRun base suite []) (base </> "stdout") (base </> "stderr"))
+    ending <- runWithin OpenPipe (plainRun base suite []) (base </> "stdout") (base </> "stderr")
     output <- ByteString.readFile (base </> "stdout")
     (ending, output) @?= (Just (ExitedWith 0), "")
 
--- | Runs an action while the test's own standard input is a pipe whose writing end stays open, and restores the standard input afterward.
+{- | Runs an action while the test's own standard input is a pipe whose writing end stays open, and restores the standard input afterward.
+Only 'runWithin' calls it, inside the process-wide lock, so no other test's child can inherit the pipe.
+-}
 withOpenStandardInput :: IO a -> IO a
 withOpenStandardInput action =
     bracket (dup stdInput) (\saved -> dupTo saved stdInput >> closeFd saved) $ \_ ->
@@ -150,7 +170,7 @@ completeOutputs = withBase $ \base -> do
         , "/usr/bin/yes standard-error-line | /usr/bin/head -c " <> show mebibyte <> " 1>&2"
         , "exit 0"
         ]
-    ending <- runWithin (plainRun base suite []) standardOutput standardError
+    ending <- runWithin SharedInput (plainRun base suite []) standardOutput standardError
     ending @?= Just (ExitedWith 0)
     outputs <- traverse ByteString.readFile [standardOutput, standardError]
     assertBool
@@ -163,7 +183,7 @@ endings = withBase $ \base -> do
         killing = base </> "killing-suite"
     standIn exiting ["exit \"$1\""]
     standIn killing ["kill -KILL $$", "exit 0"]
-    results <- traverse (\(suite, arguments) -> runWithin (plainRun base suite arguments) (base </> "stdout") (base </> "stderr")) [(exiting, ["0"]), (exiting, ["3"]), (killing, [])]
+    results <- traverse (\(suite, arguments) -> runWithin SharedInput (plainRun base suite arguments) (base </> "stdout") (base </> "stderr")) [(exiting, ["0"]), (exiting, ["3"]), (killing, [])]
     results @?= [Just (ExitedWith 0), Just (ExitedWith 3), Just (KilledBy 9)]
 
 {- | A missing executable, an executable without its executable bit, a missing working directory, an output file below a missing directory, and an output path that names a directory.
@@ -189,7 +209,7 @@ notStarted = withBase $ \base -> do
             , (plainRun base suite [], base </> "missing-directory" </> "stdout")
             , (plainRun base suite [], outputDirectory)
             ]
-    results <- traverse (\(run, standardOutput) -> runWithin run standardOutput standardError) cases
+    results <- traverse (\(run, standardOutput) -> runWithin SharedInput run standardOutput standardError) cases
     ran <- doesPathExist sentinel
     outputs <- traverse absentOrEmpty ([standardOutput | (_, standardOutput) <- take 4 cases] <> [standardError])
     directory <- namesIn outputDirectory

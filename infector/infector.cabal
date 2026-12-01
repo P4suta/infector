@@ -150,6 +150,7 @@ test-suite infector-contract-test
     InterpreterProgramContract
     InterpreterRunContract
     InterpreterTree
+    ProcessLock
 
   -- The threaded runtime lets a deadline interrupt the wait for a suite stand-in.
   ghc-options: -threaded

@@ -15,6 +15,7 @@ import Data.Foldable (traverse_)
 import Data.Kind (Type)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8Lenient)
+import ProcessLock (exclusively)
 import System.Exit (ExitCode)
 import System.FilePath ((</>))
 import System.IO (IOMode (WriteMode), hClose, withBinaryFile)
@@ -38,10 +39,11 @@ data Run = Run
 {- | Runs an executable in a directory with arguments and exactly the given environment, and waits for it to exit.
 The process gets the given list as its whole environment, so it inherits no variable of the suite.
 Standard input is at its end, and both output streams go to files.
+The run holds the process-wide lock, so no swap of the suite's own standard input happens while the process starts.
 -}
 runExactly :: FilePath -> FilePath -> [String] -> [(String, String)] -> IO Run
 runExactly executable directory arguments environment =
-    withSystemTempDirectory "infector-contract-streams" $ \streams -> do
+    exclusively . withSystemTempDirectory "infector-contract-streams" $ \streams -> do
         let outputPath = streams </> "stdout"
             errorPath = streams </> "stderr"
         exitCode <-
