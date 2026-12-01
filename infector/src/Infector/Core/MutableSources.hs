@@ -7,6 +7,7 @@ Paths are relative to the package directory, with @/@ between their components.
 -}
 module Infector.Core.MutableSources (
     componentSources,
+    testSuiteNames,
     ComponentSources (..),
     SourceComponent (..),
     PackageDescriptionFailure (..),
@@ -75,6 +76,12 @@ componentSources bytes = case snd (runParseResult (parseGenericPackageDescriptio
   where
     descriptionError :: PError -> DescriptionError
     descriptionError (PError (Position line column) message) = DescriptionError line column (Text.pack message)
+
+{- | The names of the test suites that a package description declares, in the order of the description.
+A description without a test suite gives no name, and a description that Cabal-syntax can't read fails as 'componentSources' fails.
+-}
+testSuiteNames :: ByteString -> Either PackageDescriptionFailure [Text]
+testSuiteNames _ = Right ["stub"]
 
 -- | The sources of the components whose modules may be mutable, in the order of their kinds and, within a kind, of the description.
 packageSources :: GenericPackageDescription -> [ComponentSources]

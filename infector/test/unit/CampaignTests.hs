@@ -1,0 +1,94 @@
+{-# LANGUAGE OverloadedStrings #-}
+
+-- | The decisions of a campaign about the project's shape and the build's outcome.
+module CampaignTests (campaignTests) where
+
+import Data.ByteString (ByteString)
+import Data.List.NonEmpty (NonEmpty ((:|)))
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Data.Text.Encoding (encodeUtf8)
+import Infector.Core.Campaign (packageDescriptionFile, requireTestSuites)
+import Infector.Core.CampaignFailure (
+    CampaignFailure (AmbiguousPackageDescriptions, MissingPackageDescription, PackageWithoutTestSuite, UnreadablePackage),
+ )
+import Infector.Core.MutableSources (testSuiteNames)
+import Test.Tasty (TestTree, testGroup)
+import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
+
+campaignTests :: TestTree
+campaignTests =
+    testGroup
+        "campaign"
+        [ testGroup
+            "project shape"
+            [ testCase "takes the one regular file whose name ends in .cabal" $
+                packageDescriptionFile ["README.md", "layout.cabal", "cabal.project", "layout.cabal.orig"] @?= Right "layout.cabal"
+            , testCase "refuses a root without a .cabal file" $
+                packageDescriptionFile ["README.md", "cabal.project", "layout.cabal.orig"] @?= Left MissingPackageDescription
+            , testCase "refuses a root with several .cabal files, naming them in ascending order" $
+                packageDescriptionFile ["b.cabal", "README.md", "a.cabal"] @?= Left (AmbiguousPackageDescriptions ["a.cabal", "b.cabal"])
+            , testCase "names the test suites of a description in its order" $
+                testSuiteNames withSuites @?= Right ["layout-test", "doctests"]
+            , testCase "names no test suite of a description with a library, an executable, and a benchmark alone" $
+                testSuiteNames withoutSuites @?= Right []
+            , testCase "gives the test suites of a package that declares them" $
+                requireTestSuites "/work/layout/layout.cabal" withSuites @?= Right ("layout-test" :| ["doctests"])
+            , testCase "refuses a package without a test suite before cabal starts" $
+                requireTestSuites "/work/layout/layout.cabal" withoutSuites @?= Left (PackageWithoutTestSuite "/work/layout/layout.cabal")
+            , testCase "refuses a description that Cabal-syntax can't read, naming its path" $
+                case (testSuiteNames unreadable, requireTestSuites "/work/layout/layout.cabal" unreadable) of
+                    (Left _, Left (UnreadablePackage "/work/layout/layout.cabal" _)) -> pure ()
+                    results -> assertFailure ("expected both functions to refuse the description, but got " <> show results)
+            ]
+        ]
+
+-- | A package with a library, two test suites, and a benchmark between them.
+withSuites :: ByteString
+withSuites =
+    description
+        [ "library"
+        , "  exposed-modules: Layout"
+        , "  build-depends: base"
+        , ""
+        , "test-suite layout-test"
+        , "  type: exitcode-stdio-1.0"
+        , "  main-is: Main.hs"
+        , "  build-depends: base"
+        , ""
+        , "benchmark layout-bench"
+        , "  type: exitcode-stdio-1.0"
+        , "  main-is: Bench.hs"
+        , "  build-depends: base"
+        , ""
+        , "test-suite doctests"
+        , "  type: exitcode-stdio-1.0"
+        , "  main-is: Doctests.hs"
+        , "  build-depends: base"
+        ]
+
+-- | A package with a library, an executable, and a benchmark, and no test suite.
+withoutSuites :: ByteString
+withoutSuites =
+    description
+        [ "library"
+        , "  exposed-modules: Layout"
+        , "  build-depends: base"
+        , ""
+        , "executable layout"
+        , "  main-is: Main.hs"
+        , "  build-depends: base"
+        , ""
+        , "benchmark layout-bench"
+        , "  type: exitcode-stdio-1.0"
+        , "  main-is: Bench.hs"
+        , "  build-depends: base"
+        ]
+
+-- | Bytes whose stanza header Cabal-syntax can't read.
+unreadable :: ByteString
+unreadable = description ["test-suite"]
+
+-- | A package description with these lines after its header.
+description :: [Text] -> ByteString
+description stanzas = encodeUtf8 (Text.unlines (["cabal-version: 3.0", "name: layout", "version: 0.1.0.0", ""] <> stanzas))

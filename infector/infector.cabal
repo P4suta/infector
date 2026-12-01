@@ -16,6 +16,7 @@ library
     Infector.Adapter.CaptureWrapper
     Infector.Core.BuildPlan
     Infector.Core.CabalInvocation
+    Infector.Core.Campaign
     Infector.Core.CampaignFailure
     Infector.Core.CaptureFile
     Infector.Core.CaptureProtocol
@@ -83,6 +84,7 @@ test-suite infector-test
     BuildPlanTests
     CabalInvocationTests
     CampaignFailureTests
+    CampaignTests
     CaptureFileTests
     CaptureProtocolTests
     CaptureWrapperTests
