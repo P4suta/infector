@@ -104,6 +104,16 @@ captureProtocolTests =
                         , ("INFECTOR_CAPTURE_SALT", renderSalt salt)
                         , ("PATH", "/bin:/usr/bin")
                         ]
+            , testCase "gives the inherited list at the separator that it gets" $ do
+                salt <- saltOf [1 .. 16]
+                let snapshot = snapshotOf [("PATH", "/a:/b;/c")]
+                Map.toList <$> cabalEnvironment ';' salt "/work/captures" snapshot
+                    @?= Right
+                        [ ("INFECTOR_CAPTURE_DIR", "/work/captures")
+                        , ("INFECTOR_CAPTURE_INHERITED", maybe "no inherited list" renderInherited (inheritedOf ';' salt snapshot))
+                        , ("INFECTOR_CAPTURE_SALT", renderSalt salt)
+                        , ("PATH", "/a:/b;/c")
+                        ]
             , testCase "refuses a snapshot without variables, also one whose only names start with INFECTOR_, since it has no inherited list" $ do
                 salt <- saltOf [1 .. 16]
                 [Map.toList <$> cabalEnvironment ':' salt "/work/captures" (snapshotOf entries) | entries <- [[], [("INFECTOR_ACTIVE", "1")]]]
@@ -174,6 +184,10 @@ inheritedListTests =
         , "1;" <> drop 1 low <> "=" <> high
         , "1;" <> high <> "=" <> low <> "," <> low <> "=" <> high
         , "1;" <> low <> "=" <> high <> "," <> low <> "=" <> high
+        , "1;" <> low <> "0=" <> high
+        , "1;" <> low <> "=" <> map toUpper high
+        , "1;" <> low <> "=" <> high <> "\n"
+        , "1;" <> low <> "=" <> high <> " "
         ]
 
     low :: String
