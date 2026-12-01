@@ -3,9 +3,12 @@
 -- | Each campaign failure's exit status and its rendering.
 module CampaignFailureTests (campaignFailureTests) where
 
+import Data.Foldable (for_)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Hedgehog (PropertyT, annotateShow, assert, evalEither, forAll, property, withTests, (===))
+import InertTextTests (steeringText, steers)
 import Infector.Core.CampaignFailure (
     CampaignFailure (
         AmbiguousPackageDescriptions,
@@ -38,11 +41,13 @@ import Infector.Core.CampaignFailure (
 import Infector.Core.CaptureFile (CaptureFileFailure (MalformedCaptureJson))
 import Infector.Core.EnvironmentChange (ResolutionFailure (StaleCapture))
 import Infector.Core.ExitStatus (ExitStatus (BaselineFailed, BuildFailed, InfrastructureError))
+import Infector.Core.InertText (LineFeeds (KeepLineFeeds), inertText)
 import Infector.Core.MutableSources (DescriptionError (DescriptionError), PackageDescriptionFailure (UnreadablePackageDescription))
 import Infector.Core.SuiteRun (ProcessEnding (ExitedWith, KilledBy))
 import Infector.Protocol.MutantIdentity (MutantId, SourcePath, parseMutantId, parseSourcePath)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
+import Test.Tasty.Hedgehog (testProperty)
 
 campaignFailureTests :: TestTree
 campaignFailureTests =
@@ -54,7 +59,61 @@ campaignFailureTests =
         , testCase "renders each failure from infector: on, naming what failed and which file, suite, or mutant it concerns" $ do
             failures <- examples
             [(failure, renderCampaignFailure failure) | (failure, _) <- failures] @?= failures
+        , testProperty "renders every embedded text inert, as the inert text function does, with only its line feeds kept" (withTests 200 (property inertRenderings))
         ]
+
+{- | Every failure that embeds a path, a suite id, a name, or a detail, rendered with generated text in that place.
+The rendering holds no character that can steer a terminal but a line feed.
+It also equals the rendering of the text that the inert text function already escaped, so the escape is the function's own.
+-}
+inertRenderings :: PropertyT IO ()
+inertRenderings = do
+    text <- forAll steeringText
+    layout <- evalEither (parseSourcePath "src/Layout.hs")
+    mutant <- evalEither (parseMutantId "0123456789abcdef")
+    -- A Text replaces a lone surrogate, so a failure that holds a Text gets the text that the Text holds.
+    let held :: Text
+        held = Text.pack text
+        pairs :: [(CampaignFailure, CampaignFailure)]
+        pairs =
+            [(failure text, failure (Text.unpack (inertText KeepLineFeeds text))) | failure <- pathFailures layout mutant]
+                <> [(failure held, failure (inertText KeepLineFeeds (Text.unpack held))) | failure <- textFailures layout mutant]
+    for_ pairs $ \(raw, escaped) -> do
+        annotateShow raw
+        assert (Text.all (\character -> character == '\n' || not (steers character)) (renderCampaignFailure raw))
+        renderCampaignFailure raw === renderCampaignFailure escaped
+
+-- | Each failure with a path or a file's name in one place.
+pathFailures :: SourcePath -> MutantId -> [FilePath -> CampaignFailure]
+pathFailures layout mutant =
+    [ \path -> AmbiguousPackageDescriptions [path, "/work/layout/b.cabal"]
+    , \path -> UnreadablePackage path (UnreadablePackageDescription (DescriptionError 3 5 "unexpected" :| []))
+    , PackageWithoutTestSuite
+    , (`UndecodableCapture` MalformedCaptureJson)
+    , (`UnresolvableCapture` StaleCapture)
+    , CaptureWithoutSuite
+    , \path -> DuplicateCaptures path ["/work/run/captures/a.json"]
+    , DuplicateCaptures "/work/layout/layout-test" . pure
+    , \path -> MissingManifests ((layout, [path]) :| []) [path]
+    , MixedPluginBuilds . pure
+    , DisagreeingManifests layout . pure
+    , \path -> BaselineFailedIn "layout:test:layout-test" (ExitedWith 1) path path
+    , UnknownTracedMutant "layout:test:layout-test"
+    , ForeignTracedName mutant "layout:test:layout-test"
+    , UnexpectedCaptureEntry
+    ]
+
+-- | Each failure with a suite id, a marker's line, or a detail of the plugin in one place.
+textFailures :: SourcePath -> MutantId -> [Text -> CampaignFailure]
+textFailures layout mutant =
+    [ \markerLine -> CaptureFailed [markerLine, "missing-salt"]
+    , SuiteWithoutExecutable
+    , SuiteWithoutCapture
+    , ModuleInternalError layout
+    , \suite -> BaselineFailedIn suite (ExitedWith 1) "/work/run/baseline/1.stdout" "/work/run/baseline/1.stderr"
+    , (`UnknownTracedMutant` "fedcba9876543210")
+    , \suite -> ForeignTracedName mutant suite "fedcba9876543210"
+    ]
 
 {- | The exit status that each failure must have.
 The match names every constructor, so a new failure without a row here stops the build.
