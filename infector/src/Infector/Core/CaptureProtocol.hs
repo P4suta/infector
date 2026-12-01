@@ -130,7 +130,11 @@ The digest's input encodes each character by its code point, so two strings that
 No conversion that loses a character comes before the hash.
 -}
 nameFingerprint :: Salt -> String -> NameFingerprint
-nameFingerprint _ _ = NameFingerprint stubDigest
+nameFingerprint salt name = NameFingerprint (saltedDigest nameRole salt [name])
+
+-- | The role byte of a name fingerprint.
+nameRole :: Word8
+nameRole = 1
 
 -- | The fingerprint of one segment of the value of the variable with this name, under this salt, in the role of a segment.
 segmentFingerprint :: Salt -> String -> String -> SegmentFingerprint
