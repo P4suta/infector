@@ -22,9 +22,10 @@ module Infector.Core.Campaign (
 
 import Control.Monad (foldM, when)
 import Data.ByteString (ByteString)
+import Data.Foldable (toList, traverse_)
 import Data.Kind (Type)
 import Data.List (isPrefixOf, isSuffixOf, nub, sort, sortOn)
-import Data.List.NonEmpty (NonEmpty, nonEmpty)
+import Data.List.NonEmpty (NonEmpty ((:|)), nonEmpty)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (mapMaybe)
@@ -227,7 +228,55 @@ The setup also holds the captured arguments and working directory, the resolved 
 No failure holds a value of the environment.
 -}
 canonicalSuiteSetups :: Char -> Salt -> Snapshot -> [CanonicalSuite] -> [CanonicalCapture] -> Either CampaignFailure (Map Text SuiteSetup)
-canonicalSuiteSetups _ _ _ _ _ = Left PlanWithoutLocalTestSuite
+canonicalSuiteSetups separator salt snapshot suites captures = do
+    when (null suites) (Left PlanWithoutLocalTestSuite)
+    byExecutable <- Map.traverseWithKey oneCapture (Map.fromListWith (flip (<>)) [(canonicalCaptureExecutable capture, capture :| []) | capture <- capturesInOrder])
+    traverse_ (uncurry oneSuite) (Map.toAscList (Map.fromListWith (flip (<>)) [(binFile, canonicalSuiteId suite :| []) | suite <- suitesInOrder, Just binFile <- [canonicalBinFile suite]]))
+    matched <- traverse (matchedWith byExecutable) suitesInOrder
+    let suiteFiles :: Set FilePath
+        suiteFiles = Set.fromList [binFile | (_, binFile, _) <- matched]
+    case [canonicalCapturePath capture | capture <- capturesInOrder, canonicalCaptureExecutable capture `Set.notMember` suiteFiles] of
+        path : _ -> Left (CaptureWithoutSuite path)
+        [] -> Right ()
+    Map.fromList <$> traverse resolved matched
+  where
+    capturesInOrder :: [CanonicalCapture]
+    capturesInOrder = sortOn canonicalCapturePath captures
+
+    suitesInOrder :: [CanonicalSuite]
+    suitesInOrder = sortOn canonicalSuiteId suites
+
+    -- The one capture of a canonical executable, where more than one are duplicates in ascending order of their paths.
+    oneCapture :: FilePath -> NonEmpty CanonicalCapture -> Either CampaignFailure CanonicalCapture
+    oneCapture executable group = case group of
+        capture :| [] -> Right capture
+        _ -> Left (DuplicateCaptures executable (map canonicalCapturePath (toList group)))
+
+    -- The one suite of a canonical bin-file, where more than one share it in ascending order of their ids.
+    oneSuite :: FilePath -> NonEmpty Text -> Either CampaignFailure ()
+    oneSuite binFile group = case group of
+        _ :| [] -> Right ()
+        _ -> Left (SharedSuiteExecutable binFile (toList group))
+
+    matchedWith :: Map FilePath CanonicalCapture -> CanonicalSuite -> Either CampaignFailure (Text, FilePath, CanonicalCapture)
+    matchedWith byExecutable (CanonicalSuite suite binFile) = case binFile of
+        Nothing -> Left (SuiteWithoutExecutable suite)
+        Just file -> maybe (Left (SuiteWithoutCapture suite)) (Right . (suite,file,)) (Map.lookup file byExecutable)
+
+    resolved :: (Text, FilePath, CanonicalCapture) -> Either CampaignFailure (Text, SuiteSetup)
+    resolved (suite, _, CanonicalCapture path capture _) = case resolveObservation separator salt snapshot (captureRun capture) (captureObservation capture) of
+        Left failure -> Left (UnresolvableCapture path failure)
+        Right resolution ->
+            Right
+                ( suite
+                , SuiteSetup
+                    { setupExecutable = Text.unpack (captureExecutable capture)
+                    , setupArguments = map Text.unpack (captureArguments capture)
+                    , setupWorkingDirectory = Text.unpack (captureWorkingDirectory capture)
+                    , setupEnvironment = resolvedEnvironment resolution
+                    , setupChanges = resolvedChanges resolution
+                    }
+                )
 
 {- | The mutants of each mutable file.
 The decision takes the session, the current hash of each mutable file, and each manifest file's path with its manifest.
