@@ -124,7 +124,9 @@ The run's observation comes from its ending and that directory's entries.
 Last, the program writes the report's bytes to each target and ends with the completed campaign's counts.
 A report's relative path names a file below the project root, which is the working directory.
 A campaign failure at any step ends the program with that failure.
-A report that the interpreter can't write ends a completed campaign with the failure of an unwritable file.
+The program writes to every target, also after a write that failed, so each target that can take the report gets it.
+A target that the interpreter couldn't write then ends a completed campaign with the failure of an unwritable file.
+The failure names the first such target in the order of the command line.
 -}
 runCampaign :: Char -> [String] -> Program RunOutcome
 runCampaign separator arguments = case parseCommandLine arguments of

@@ -23,7 +23,7 @@ import Infector.Core.CaptureProtocol (renderSalt, saltFromBytes)
 import Infector.Core.CaptureWrapper (unnamedFailureMarker)
 import Infector.Core.CommandLine (ReportRequest (JsonReport), RunOptions (RunOptions), UsageError (UnknownCommand), usageText)
 import Infector.Core.ExitStatus (ExitStatus (BuildFailed, GatePassed, InconclusiveResults, InfrastructureError, UndetectedMutants, UsageError))
-import Infector.Core.Pipeline (CaptureEntries (CaptureEntries), RunOutcome (CampaignCompleted, CampaignStopped, UsageFailed), cabalRequest, captureEntries, currentHashes, markerLine, outcomeExit, protocolPath, reportedFiles, saltOfAnswer)
+import Infector.Core.Pipeline (CaptureEntries (CaptureEntries), RunOutcome (CampaignCompleted, CampaignStopped, UsageFailed), cabalRequest, captureEntries, currentHashes, markerLine, outcomeExit, protocolPath, reportTargets, reportedFiles, saltOfAnswer)
 import Infector.Core.ProcessEnding (ProcessEnding (ExitedWith, KilledBy), endingOfCode)
 import Infector.Core.Result (MutantStatus (Killed, Survived, Timeout), summarize)
 import Infector.Protocol.Digest (digestOf)
@@ -109,6 +109,16 @@ pipelineTests =
             layoutSource <- either (assertFailure . show) pure (parseSourcePath "src/Layout.hs")
             [Map.toList (currentHashes campaignSession digests) | digests <- [Map.fromList [(layout, digestOf "layout"), (foreignFile, digestOf "foreign")], Map.empty]]
                 @?= [[(layoutSource, digestOf "layout")], []]
+        , testGroup
+            "report targets"
+            [ testCase "joins a relative target with the root and keeps an absolute one, in the order of the command line" $
+                reportTargets "/work/layout" [JsonReport "b.json", JsonReport "/work/a.json", JsonReport "out/c.json"] @?= ["/work/layout/b.json", "/work/a.json", "/work/layout/out/c.json"]
+            , testCase "gives one target for two that are the same path after the join with the root, at the first one's place" $
+                reportTargets "/work/layout" [JsonReport "report.json", JsonReport "/work/other.json", JsonReport "/work/layout/report.json", JsonReport "report.json"]
+                    @?= ["/work/layout/report.json", "/work/other.json"]
+            , testCase "keeps two targets that are different paths of one file" $
+                reportTargets "/work/layout" [JsonReport "./a.json", JsonReport "a.json", JsonReport "out/../a.json"] @?= ["/work/layout/./a.json", "/work/layout/a.json", "/work/layout/out/../a.json"]
+            ]
         , testGroup
             "report's input"
             [ testCase "gives each file its mutants with their statuses in ascending order of their ids, a file without mutants included" $ do

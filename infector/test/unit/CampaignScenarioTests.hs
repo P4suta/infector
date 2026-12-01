@@ -122,6 +122,7 @@ campaignScenarioTests =
             , testCase "removes the earlier run and keeps the session file's path in a second campaign" secondCampaign
             , testCase "removes an earlier run that is a regular file or a symbolic link, and leaves the link's target" earlierRunsOfAnyKind
             , testCase "writes a report with a relative path below the project root, the working directory" relativeReport
+            , testCase "writes once to two targets of one path after the join with the root, and twice to two paths of one file" samePathTargets
             ]
         , testGroup
             "two suites"
@@ -136,6 +137,7 @@ campaignScenarioTests =
             , testCase "ends a missing, a stale, and an internal-error manifest with the status 5" manifestFailures
             , testCase "ends a failed baseline with 3 and its output files, and a foreign traced name with 5" runFailures
             , testCase "ends a completed campaign whose report can't be written with the status 5" unwritableReport
+            , testCase "writes to every report target after a failed write and names the first target that failed" everyReportTarget
             , testCase "ends a completed campaign whose report path names a directory with the status 5, and leaves the directory" reportOntoDirectory
             , testCase "ends a plan that doesn't decode, a session that the protocol refuses, and an environment without variables with the status 5" protocolFailures
             , testCase "refuses a root and a mutable file whose canonical paths aren't valid Unicode, naming each path" pathsNotUnicode
@@ -513,6 +515,43 @@ unwritableReport = do
     (outcome, world) <- campaign ((layoutWorld values){worldUnwritable = Set.singleton "/work/report.json"}) arguments
     outcome @?= stopped (UnwritableFile "/work/report.json")
     length [() | RanSuite{} <- worldLog world] @?= 4
+
+{- | Two report targets, of which the first, the second, or both can't take the report.
+The program writes to every target in the order of the command line, also after a write that failed.
+The failure names the first target that failed, and each writable target holds the report's bytes.
+-}
+everyReportTarget :: Assertion
+everyReportTarget = do
+    values <- either assertFailure pure fixture
+    let targets = ["/work/report.json", "/work/other.json"] :: [FilePath]
+        report = RegularFile (expectedReport values [(suiteId, suiteExecutable)])
+        cases =
+            [ (["/work/report.json"], UnwritableFile "/work/report.json")
+            , (["/work/other.json"], UnwritableFile "/work/other.json")
+            , (targets, UnwritableFile "/work/report.json")
+            ]
+    results <- traverse (\(unwritable, _) -> campaign ((layoutWorld values){worldUnwritable = Set.fromList unwritable}) (reportingTo targets)) cases
+    [(outcome, [(path, worked) | Wrote path _ worked <- reverse (worldLog world), path `elem` targets], [Map.lookup target (worldEntries world) == Just report | target <- targets]) | (outcome, world) <- results]
+        @?= [ (stopped failure, [(target, target `notElem` unwritable) | target <- targets], [target `notElem` unwritable | target <- targets])
+            | (unwritable, failure) <- cases
+            ]
+
+{- | Two report targets that are one path after the join with the root give one write.
+Two paths of one file through a symbolic link stay two writes of the same bytes.
+-}
+samePathTargets :: Assertion
+samePathTargets = do
+    values <- either assertFailure pure fixture
+    let report = expectedReport values [(suiteId, suiteExecutable)]
+        linked = "/work/linked/report.json" :: FilePath
+    (_, joined) <- campaign (layoutWorld values) (reportingTo ["report.json", root </> "report.json"])
+    [path | Wrote path _ _ <- worldLog joined, path == root </> "report.json"] @?= [root </> "report.json"]
+    (_, twice) <- campaign (withEntry "/work/linked" (Just (SymbolicLink "/work")) (layoutWorld values)) (reportingTo ["/work/report.json", linked])
+    [(path, bytes) | Wrote path bytes _ <- reverse (worldLog twice), path `elem` ["/work/report.json", linked]] @?= [("/work/report.json", report), (linked, report)]
+
+-- | The default command line with these report targets in place of its own.
+reportingTo :: [FilePath] -> [String]
+reportingTo targets = take 5 arguments <> concat [["--report", "json=" <> target] | target <- targets]
 
 -- | A report path that names an existing directory, which the write leaves unchanged.
 reportOntoDirectory :: Assertion

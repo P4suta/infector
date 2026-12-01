@@ -246,7 +246,8 @@ usableManifest :: Maybe ByteString -> Maybe Manifest
 usableManifest bytes = bytes >>= either (const Nothing) Just . decodeManifest
 
 {- | The files of the reports on the command line, given the project root, in the order of the command line without repeats.
-Two targets that name one file give one write, so each file gets the report once.
+Two targets that are one path after the join with the root give one write, such as @report.json@ and the root's own @report.json@ given absolute.
+The rule compares paths and not files: @./a.json@ and @a.json@ stay two writes of the same bytes, and so do two paths through a symbolic link.
 -}
 reportTargets :: FilePath -> [ReportRequest] -> [FilePath]
 reportTargets root reports = nubOrd [reportPath root target | JsonReport target <- reports]
