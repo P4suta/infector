@@ -1,0 +1,373 @@
+{-# LANGUAGE OverloadedStrings #-}
+
+{- | Whole campaigns of @infector run@ in the model world, at unit speed.
+Each scenario runs the real program in a world that checks every request's assumptions, and compares the outcome, the requests, and the world at the end.
+-}
+module CampaignScenarioTests (campaignScenarioTests) where
+
+import CampaignWorld (
+    Entry (RegularFile),
+    Event (RanCabal, RanSuite, RemovedRuns, Wrote),
+    RunView (viewEnvironment, viewExecutable),
+    SuiteAct (SuiteAct),
+    World (worldCabal, worldEntries, worldEnvironment, worldLog, worldSuites, worldUnwritable),
+    WorldCabal (cabalCaptureExtras, cabalEnding, cabalOutputs, cabalRemoved, cabalSuites),
+    interpret,
+    (</>),
+ )
+import Control.Monad (void)
+import Data.ByteString qualified as ByteString
+import Data.Either (fromLeft, fromRight)
+import Data.List (isInfixOf, isPrefixOf, sortOn)
+import Data.List.NonEmpty (NonEmpty ((:|)))
+import Data.Map.Strict qualified as Map
+import Data.Set qualified as Set
+import Data.Text qualified as Text
+import Infector.Core.BuildPlan (UnitId (UnitId))
+import Infector.Core.CabalInvocation (CabalTestRequest (CabalTestRequest), cabalTestArguments)
+import Infector.Core.Campaign (CabalEnding (CabalExited, CabalNotStarted), requireTestSuites)
+import Infector.Core.CampaignFailure (
+    CampaignFailure (
+        AmbiguousPackageDescriptions,
+        BaselineFailedIn,
+        BuildFailedWithStatus,
+        CabalDidNotStart,
+        CaptureFailed,
+        ForeignTracedName,
+        MissingManifests,
+        MissingPackageDescription,
+        ModuleInternalError,
+        PackageWithoutTestSuite,
+        SuiteWithoutCapture,
+        UnexpectedCaptureEntry,
+        UnknownTracedMutant,
+        UnresolvableCapture,
+        UnwritableFile
+    ),
+ )
+import Infector.Core.CampaignProgram (Outcome (Outcome), Program, Step (MakeDirectories, ReadFileBytes, RunCabal, RunSuite), request)
+import Infector.Core.CaptureProtocol (RunId (RunId), cabalEnvironment, saltFromBytes, snapshotOf)
+import Infector.Core.CaptureWrapper (CaptureDecision (WriteCapture), captureName, decideCapture)
+import Infector.Core.CommandLine (UsageError (EmptyValue, MissingOption, MissingValue, NoCommand, RepeatedOption, ReportWithoutPath, UnexpectedArgument, UnitIdNotUnicode, UnknownCommand, UnknownOption, UnknownReportFormat))
+import Infector.Core.EnvironmentChange (ResolutionFailure (StaleCapture))
+import Infector.Core.ExitStatus (ExitStatus (GatePassed, InconclusiveResults, UndetectedMutants))
+import Infector.Core.Pipeline (RunOutcome (CampaignStopped, UsageFailed), outcomeExit)
+import Infector.Core.ProcessEnding (ProcessEnding (ExitedWith))
+import Infector.Core.RunCampaign (runCampaign)
+import Infector.Core.SuiteRun (SuiteRun (SuiteRun))
+import Infector.Core.Workspace (BaselineOutputPaths (BaselineOutputPaths), baselineOutputPaths, gitignoreContent, runsDirectory)
+import Infector.Protocol.Digest (renderDigest)
+import Infector.Protocol.Manifest (Manifest (manifestOutcome, manifestSession), ModuleOutcome (InternalError), encodeManifest)
+import Infector.Protocol.MutantIdentity (MutantId, renderMutantId)
+import Infector.Protocol.Session (sessionDigest)
+import LayoutProject (
+    Fixture (fixtureIds, fixtureLayout, fixtureOther, fixtureRecords, fixtureRun, fixtureSession),
+    arguments,
+    descriptionWith,
+    doctestsExecutable,
+    doctestsId,
+    expectedReport,
+    fixture,
+    layoutSource,
+    layoutWorld,
+    manifestOf,
+    otherSource,
+    root,
+    runDirectoryOf,
+    sessionFile,
+    suiteExecutable,
+    suiteId,
+    twoSuiteWorld,
+ )
+import Test.Tasty (TestTree, testGroup)
+import Test.Tasty.HUnit (Assertion, assertBool, assertFailure, testCase, (@?=))
+
+campaignScenarioTests :: TestTree
+campaignScenarioTests =
+    testGroup
+        "campaign scenarios"
+        [ testGroup
+            "the model world"
+            [ testCase "refuses cabal before the session file exists" cabalBeforeSession
+            , testCase "refuses a suite run in a trace directory that an earlier run left names in" reusedTraceDirectory
+            , testCase "refuses a read of a path that no scenario put there" unknownRead
+            ]
+        , testGroup
+            "completed campaigns"
+            [ testCase "ends a campaign of a killed, a survived, a not-reached, and a not-activated mutant with the status 1 and the report" mixedCampaign
+            , testCase "ends a campaign of killed mutants alone with the status 0" allKilled
+            , testCase "ends a campaign of inconclusive results alone with the status 2" onlyInconclusive
+            , testCase "ends a campaign without mutants with the status 0 after the baseline alone" noMutant
+            , testCase "replays cabal's prepended segment and removed variable in every suite run" replay
+            , testCase "removes the earlier run and keeps the session file's path in a second campaign" secondCampaign
+            ]
+        , testGroup
+            "two suites"
+            [ testCase "decides not-activated from a witness in one suite and none in the other, and runs no suite after a kill or outside the reach" twoSuites
+            ]
+        , testGroup
+            "failures"
+            [ testCase "ends each usage error with the status 64 without a request" usageErrors
+            , testCase "ends each failure of the project's shape with the status 5 without a cabal request" projectShape
+            , testCase "ends a failed build with 4, cabal that didn't start with 5, and a failure marker with 5 beside cabal's status 0" cabalFailures
+            , testCase "ends a missing capture, a capture of another campaign, and a stray name in the capture directory with the status 5" captureFailures
+            , testCase "ends a missing, a stale, and an internal-error manifest with the status 5" manifestFailures
+            , testCase "ends a failed baseline with 3 and its output files, and a foreign traced name with 5" runFailures
+            , testCase "ends a completed campaign whose report can't be written with the status 5" unwritableReport
+            ]
+        ]
+
+-- | The outcome of the program in the world, which fails the test when the world refuses a request.
+campaign :: World -> [String] -> IO (Outcome, World)
+campaign world campaignArguments = either assertFailure pure (interpret world (runCampaign ':' campaignArguments))
+
+-- | The outcome of a campaign that stops with this failure.
+stopped :: CampaignFailure -> Outcome
+stopped = uncurry Outcome . outcomeExit . CampaignStopped
+
+withCabal :: (WorldCabal -> WorldCabal) -> World -> World
+withCabal change world = world{worldCabal = change (worldCabal world)}
+
+-- | The world with this entry at this path, or without the path.
+withEntry :: FilePath -> Maybe Entry -> World -> World
+withEntry path entry world = world{worldEntries = Map.alter (const entry) path (worldEntries world)}
+
+-- | The world whose cabal leaves this entry below the build directory, or nothing there.
+withOutput :: FilePath -> Maybe Entry -> World -> World
+withOutput path entry = withCabal (\cabal -> cabal{cabalOutputs = [(other, kept) | (other, kept) <- cabalOutputs cabal, other /= path] <> [(path, new) | Just new <- [entry]]})
+
+withActs :: FilePath -> [(Maybe String, SuiteAct)] -> World -> World
+withActs executable acts world = world{worldSuites = Map.insert executable acts (worldSuites world)}
+
+ranCabal :: World -> Bool
+ranCabal world = not (null [() | RanCabal{} <- worldLog world])
+
+digits :: MutantId -> String
+digits = Text.unpack . renderMutantId
+
+-- | The four mutant ids of the fixture: killed, survived, not reached, and not activated.
+mutantIds :: Fixture -> IO (MutantId, MutantId, MutantId, MutantId)
+mutantIds values = case fixtureIds values of
+    [killed, survived, notReached, notActivated] -> pure (killed, survived, notReached, notActivated)
+    _ -> assertFailure "expected four mutants"
+
+cabalBeforeSession :: Assertion
+cabalBeforeSession = do
+    values <- either assertFailure pure fixture
+    let program :: Program ()
+        program = void $ request (RunCabal (cabalTestArguments (CabalTestRequest (root </> "dist-infector") "/work/db" (UnitId "x") (sessionFile values) "/work/bin/infector" [])) Map.empty root id)
+    assertRefused "the session file doesn't exist" (interpret (layoutWorld values) program)
+
+reusedTraceDirectory :: Assertion
+reusedTraceDirectory = do
+    values <- either assertFailure pure fixture
+    (killed, _, _, _) <- mutantIds values
+    let trace = runDirectoryOf values </> "trace"
+        suiteRun = SuiteRun suiteExecutable [] root (Map.fromList [("INFECTOR_TRACE", trace), ("INFECTOR_ACTIVE", digits killed)]) trace
+        program :: Program ()
+        program = do
+            request (MakeDirectories [trace] ())
+            _ <- request (RunSuite suiteRun (trace <> ".stdout") (trace <> ".stderr") id)
+            void $ request (RunSuite suiteRun (trace <> ".stdout") (trace <> ".stderr") id)
+    assertRefused "isn't empty when its suite starts" (interpret (layoutWorld values) program)
+
+unknownRead :: Assertion
+unknownRead = do
+    values <- either assertFailure pure fixture
+    assertRefused "which no scenario put there" (interpret (layoutWorld values) (void $ request (ReadFileBytes (root </> "missing.hs") id)))
+
+assertRefused :: String -> Either String a -> Assertion
+assertRefused expected result = case result of
+    Left message -> assertBool ("expected a refusal that says " <> show expected <> ", but got " <> show message) (expected `isInfixOf` message)
+    Right _ -> assertFailure ("expected the world to refuse the program with " <> show expected)
+
+-- | The default project, whose four mutants each end with another status.
+mixedCampaign :: Assertion
+mixedCampaign = do
+    values <- either assertFailure pure fixture
+    (outcome, world) <- campaign (layoutWorld values) arguments
+    outcome @?= Outcome [] UndetectedMutants
+    Map.lookup "/work/report.json" (worldEntries world) @?= Just (RegularFile (expectedReport values [(suiteId, suiteExecutable)]))
+    [cabalArguments | RanCabal cabalArguments _ _ <- reverse (worldLog world)]
+        @?= [cabalTestArguments (CabalTestRequest (root </> "dist-infector") "/work/db" (UnitId "infector-plugin-0-inplace") (sessionFile values) "/work/bin/infector" [])]
+    [Map.lookup path (worldEntries world) | path <- [root </> "dist-infector/.gitignore", sessionFile values]]
+        @?= [Just (RegularFile gitignoreContent), Just (RegularFile (fixtureSession values))]
+    length [() | RanSuite{} <- worldLog world] @?= 4
+
+allKilled :: Assertion
+allKilled = do
+    values <- either assertFailure pure fixture
+    let names = map digits (fixtureIds values)
+    (outcome, _) <- campaign (withActs suiteExecutable ((Nothing, SuiteAct names (ExitedWith 0)) : [(Just name, SuiteAct [name] (ExitedWith 1)) | name <- names]) (layoutWorld values)) arguments
+    outcome @?= Outcome [] GatePassed
+
+onlyInconclusive :: Assertion
+onlyInconclusive = do
+    values <- either assertFailure pure fixture
+    let names = map digits (fixtureIds values)
+    (outcome, _) <- campaign (withActs suiteExecutable ((Nothing, SuiteAct names (ExitedWith 0)) : [(Just name, SuiteAct [] (ExitedWith 0)) | name <- names]) (layoutWorld values)) arguments
+    outcome @?= Outcome [] InconclusiveResults
+
+noMutant :: Assertion
+noMutant = do
+    values <- either assertFailure pure fixture
+    let world =
+            withActs suiteExecutable [(Nothing, SuiteAct [] (ExitedWith 0))] $
+                withOutput "build/layout-0/Layout.infector.json" (Just (RegularFile (encodeManifest (manifestOf values (fixtureLayout values) "Layout" layoutSource [])))) (layoutWorld values)
+    (outcome, after) <- campaign world arguments
+    outcome @?= Outcome [] GatePassed
+    length [() | RanSuite{} <- worldLog after] @?= 1
+
+replay :: Assertion
+replay = do
+    values <- either assertFailure pure fixture
+    (_, world) <- campaign (layoutWorld values) arguments
+    let environments = [viewEnvironment view | RanSuite view _ _ <- worldLog world]
+    length environments @?= 4
+    [ (maybe False ((root </> "dist-infector/bin:") `isPrefixOf`) (lookup "PATH" environment), lookup "LANG" environment, lookup "HASKELL_DIST_DIR" environment)
+      | environment <- environments
+      ]
+        @?= replicate 4 (True, Nothing, Just (root </> "dist-infector/build/layout-0"))
+
+secondCampaign :: Assertion
+secondCampaign = do
+    values <- either assertFailure pure fixture
+    (first, afterFirst) <- campaign (layoutWorld values) arguments
+    (second, afterSecond) <- campaign afterFirst{worldLog = []} arguments
+    second @?= first
+    let RunId firstRun = fixtureRun values
+    [removal | removal@RemovedRuns{} <- worldLog afterSecond] @?= [RemovedRuns (runsDirectory root) [Text.unpack (renderDigest firstRun)]]
+    [path | Wrote path _ _ <- worldLog afterSecond, path == sessionFile values] @?= [sessionFile values]
+    Map.member (runDirectoryOf values) (worldEntries afterSecond) @?= False
+
+twoSuites :: Assertion
+twoSuites = do
+    values <- either assertFailure pure fixture
+    (killed, survived, _, notActivated) <- mutantIds values
+    let doctestsActs =
+            [ (Nothing, SuiteAct [digits killed, digits notActivated] (ExitedWith 0))
+            , (Just (digits killed), SuiteAct [digits killed] (ExitedWith 1))
+            , (Just (digits notActivated), SuiteAct [digits notActivated] (ExitedWith 0))
+            ]
+        layoutActs =
+            [ (Nothing, SuiteAct [digits killed, digits survived, digits notActivated] (ExitedWith 0))
+            , (Just (digits killed), SuiteAct [digits killed] (ExitedWith 1))
+            , (Just (digits survived), SuiteAct [digits survived] (ExitedWith 0))
+            , (Just (digits notActivated), SuiteAct [] (ExitedWith 0))
+            ]
+        suiteOf executable = if executable == doctestsExecutable then doctestsId else suiteId
+    (outcome, world) <- campaign (twoSuiteWorld values doctestsActs layoutActs) arguments
+    outcome @?= Outcome [] UndetectedMutants
+    [ (suiteOf (viewExecutable view), active)
+      | RanSuite view _ _ <- reverse (worldLog world)
+      , Just active <- [lookup "INFECTOR_ACTIVE" (viewEnvironment view)]
+      ]
+        @?= concat [runs | (_, runs) <- sortOn fst [(killed, [(doctestsId, digits killed)]), (survived, [(suiteId, digits survived)]), (notActivated, [(doctestsId, digits notActivated), (suiteId, digits notActivated)])]]
+    Map.lookup "/work/report.json" (worldEntries world) @?= Just (RegularFile (expectedReport values [(doctestsId, doctestsExecutable), (suiteId, suiteExecutable)]))
+
+usageErrors :: Assertion
+usageErrors = do
+    values <- either assertFailure pure fixture
+    results <- traverse (\(campaignArguments, _) -> campaign (layoutWorld values) campaignArguments) cases
+    [(outcome, worldLog world) | (outcome, world) <- results] @?= [(uncurry Outcome (outcomeExit (UsageFailed failure)), []) | (_, failure) <- cases]
+  where
+    complete :: [String]
+    complete = ["run", "--plugin-package-db", "/work/db", "--plugin-unit-id", "infector-plugin-0-inplace"]
+
+    cases :: [([String], UsageError)]
+    cases =
+        [ ([], NoCommand)
+        , (["check"], UnknownCommand "check")
+        , (complete <> ["--verbose"], UnknownOption "--verbose")
+        , (["run", "--plugin-package-db", "/work/db", "--plugin-unit-id"], MissingValue "--plugin-unit-id")
+        , (["run", "--plugin-package-db", "", "--plugin-unit-id", "x"], EmptyValue "--plugin-package-db")
+        , (["run", "--plugin-unit-id", "x"], MissingOption "--plugin-package-db")
+        , (complete <> ["--plugin-unit-id", "y"], RepeatedOption "--plugin-unit-id")
+        , (complete <> ["--report", "html=/work/r.html"], UnknownReportFormat "html=/work/r.html")
+        , (complete <> ["--report", "json"], ReportWithoutPath "json")
+        , (complete <> ["extra"], UnexpectedArgument "extra")
+        , (["run", "--plugin-package-db", "/work/db", "--plugin-unit-id", "x\xDCFF"], UnitIdNotUnicode)
+        ]
+
+projectShape :: Assertion
+projectShape = do
+    values <- either assertFailure pure fixture
+    let description = root </> "layout.cabal"
+        broken = "cabal-version: 3.0\nname layout\n" :: ByteString.ByteString
+        cases =
+            [ (withEntry description Nothing, MissingPackageDescription)
+            , (withEntry (root </> "other.cabal") (Just (RegularFile (descriptionWith ["layout-test"]))), AmbiguousPackageDescriptions ["layout.cabal", "other.cabal"])
+            , (withEntry (root </> ".cabal") (Just (RegularFile (descriptionWith ["layout-test"]))) . withEntry description Nothing, MissingPackageDescription)
+            , (withEntry description (Just (RegularFile (descriptionWith []))), PackageWithoutTestSuite description)
+            , (withEntry description (Just (RegularFile broken)), fromLeft MissingPackageDescription (requireTestSuites description broken))
+            ]
+    results <- traverse (\(change, _) -> campaign (change (layoutWorld values)) arguments) cases
+    [(outcome, ranCabal world) | (outcome, world) <- results] @?= [(stopped failure, False) | (_, failure) <- cases]
+
+cabalFailures :: Assertion
+cabalFailures = do
+    values <- either assertFailure pure fixture
+    let cases =
+            [ (withCabal (\cabal -> cabal{cabalEnding = CabalExited 1}), BuildFailedWithStatus 1)
+            , (withCabal (\cabal -> cabal{cabalEnding = CabalNotStarted}), CabalDidNotStart)
+            , (withCabal (\cabal -> cabal{cabalRemoved = Just "INFECTOR_CAPTURE_SALT"}), CaptureFailed ["missing-salt"])
+            ]
+    results <- traverse (\(change, _) -> campaign (change (layoutWorld values)) arguments) cases
+    map fst results @?= [stopped failure | (_, failure) <- cases]
+
+captureFailures :: Assertion
+captureFailures = do
+    values <- either assertFailure pure fixture
+    otherSalt <- maybe (assertFailure "16 bytes make no salt") pure (saltFromBytes (ByteString.pack [101 .. 116]))
+    let captures = runDirectoryOf values </> "captures"
+        name = captureName suiteExecutable <> ".json"
+        foreignEnvironment = fromRight Map.empty (cabalEnvironment ':' otherSalt captures (snapshotOf (worldEnvironment (layoutWorld values))))
+    staleBytes <- case decideCapture ':' (Map.toList foreignEnvironment) [suiteExecutable] root of
+        WriteCapture _ bytes -> pure bytes
+        other -> assertFailure ("expected a capture of another campaign, but got " <> show other)
+    let cases =
+            [ (withCabal (\cabal -> cabal{cabalSuites = []}), SuiteWithoutCapture suiteId)
+            , (withCabal (\cabal -> cabal{cabalSuites = [], cabalCaptureExtras = [(name, RegularFile staleBytes)]}), UnresolvableCapture (captures </> name) StaleCapture)
+            , (withCabal (\cabal -> cabal{cabalCaptureExtras = [("notes.txt", RegularFile "")]}), UnexpectedCaptureEntry "notes.txt")
+            ]
+    results <- traverse (\(change, _) -> campaign (change (layoutWorld values)) arguments) cases
+    map fst results @?= [stopped failure | (_, failure) <- cases]
+
+manifestFailures :: Assertion
+manifestFailures = do
+    values <- either assertFailure pure fixture
+    let otherPath = "build/layout-0/Other.infector.json" :: FilePath
+        layoutPath = "build/layout-0/Layout.infector.json" :: FilePath
+        otherManifest = manifestOf values (fixtureOther values) "Other" otherSource []
+        layoutManifest = manifestOf values (fixtureLayout values) "Layout" layoutSource (map fst (fixtureRecords values))
+        cases =
+            [ (withOutput otherPath Nothing, MissingManifests ((fixtureOther values, []) :| []) [])
+            , (withOutput otherPath (Just (RegularFile (encodeManifest otherManifest{manifestSession = sessionDigest "another session"}))), MissingManifests ((fixtureOther values, [root </> "dist-infector" </> otherPath]) :| []) [])
+            , (withOutput layoutPath (Just (RegularFile (encodeManifest layoutManifest{manifestOutcome = InternalError "panic"}))), ModuleInternalError (fixtureLayout values) "panic")
+            ]
+    results <- traverse (\(change, _) -> campaign (change (layoutWorld values)) arguments) cases
+    map fst results @?= [stopped failure | (_, failure) <- cases]
+
+runFailures :: Assertion
+runFailures = do
+    values <- either assertFailure pure fixture
+    (killed, _, _, _) <- mutantIds values
+    let BaselineOutputPaths standardOutput standardError = baselineOutputPaths (runDirectoryOf values) 1
+        baselineActs = [(Nothing, SuiteAct (map digits (fixtureIds values)) (ExitedWith 0))] :: [(Maybe String, SuiteAct)]
+        cases =
+            [ (withActs suiteExecutable [(Nothing, SuiteAct [] (ExitedWith 1))], BaselineFailedIn suiteId (ExitedWith 1) standardOutput standardError)
+            , (withActs suiteExecutable [(Nothing, SuiteAct ["fedcba9876543210"] (ExitedWith 0))], UnknownTracedMutant suiteId "fedcba9876543210")
+            ,
+                ( withActs suiteExecutable (baselineActs <> [(Just (digits mutant), SuiteAct (if mutant == killed then [digits mutant, "zz"] else []) (ExitedWith 1)) | mutant <- fixtureIds values])
+                , ForeignTracedName killed suiteId "zz"
+                )
+            ]
+    results <- traverse (\(change, _) -> campaign (change (layoutWorld values)) arguments) cases
+    map fst results @?= [stopped failure | (_, failure) <- cases]
+
+unwritableReport :: Assertion
+unwritableReport = do
+    values <- either assertFailure pure fixture
+    (outcome, world) <- campaign ((layoutWorld values){worldUnwritable = Set.singleton "/work/report.json"}) arguments
+    outcome @?= stopped (UnwritableFile "/work/report.json")
+    length [() | RanSuite{} <- worldLog world] @?= 4

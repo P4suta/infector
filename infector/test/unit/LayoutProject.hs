@@ -1,0 +1,290 @@
+{-# LANGUAGE OverloadedStrings #-}
+
+{- | A small project in the model world: one package with two library modules, one test suite, and four mutants of @src/Layout.hs@.
+The plan and the manifests come from the library's own types and encoders, so a scenario can't spell a format by hand.
+Every environment here is synthetic.
+-}
+module LayoutProject (
+    Fixture (..),
+    fixture,
+    layoutWorld,
+    arguments,
+    root,
+    suiteId,
+    suiteExecutable,
+    sessionFile,
+    runDirectoryOf,
+    expectedReport,
+    planWith,
+    actsOf,
+    twoSuiteWorld,
+    projectWorld,
+    doctestsExecutable,
+    doctestsId,
+    manifestOf,
+    descriptionWith,
+    layoutSource,
+    otherSource,
+) where
+
+import CampaignWorld (Entry (Directory, RegularFile), SuiteAct (SuiteAct), World (World, worldCabal, worldEntries, worldEnvironment, worldExecutable, worldLog, worldRandom, worldRoot, worldSeparator, worldSuites, worldUnwritable), WorldCabal (WorldCabal, cabalAdded, cabalCaptureExtras, cabalEnding, cabalOutputs, cabalPrepended, cabalRemoved, cabalSession, cabalSuites), (</>))
+import CompositionExamples (composedOf)
+import Data.Aeson (Value, encode, object, (.=))
+import Data.ByteString (ByteString)
+import Data.ByteString qualified as ByteString
+import Data.ByteString.Lazy qualified as Lazy
+import Data.Kind (Type)
+import Data.List (sortOn)
+import Data.List.NonEmpty (NonEmpty ((:|)))
+import Data.Map.Strict qualified as Map
+import Data.Set qualified as Set
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Data.Text.Encoding (encodeUtf8)
+import Infector.Core.Campaign (CabalEnding (CabalExited))
+import Infector.Core.CaptureProtocol (RunId, runIdOf, saltFromBytes)
+import Infector.Core.EnvironmentChange (SearchPathItem (AddedSegment, InheritedValue), VariableChange (Removed, SetTo))
+import Infector.Core.ProcessEnding (ProcessEnding (ExitedWith))
+import Infector.Core.Report (Report (Report), ReportedMutant (ReportedMutant), SuiteRecord (SuiteRecord), encodeReport)
+import Infector.Core.Result (MutantStatus (Killed, NotActivated, NotReached, Survived))
+import Infector.Core.Workspace (runDirectory, sessionFilePath)
+import Infector.Protocol.Digest (digestOf)
+import Infector.Protocol.Manifest (
+    Instrumentation (Instrumentation),
+    Manifest (Manifest, manifestModule, manifestOutcome, manifestPlugin, manifestSession, manifestSource, manifestUnit),
+    ModuleOutcome (Instrumented),
+    MutantRecord (MutantRecord),
+    PluginIdentity (PluginIdentity),
+    SourceFile (SourceFile),
+    encodeManifest,
+    mutantRecordId,
+ )
+import Infector.Protocol.MutantIdentity (MutantId, SourcePath, parseOperatorId, parseSourcePath, renderMutantId, sourceSpan)
+import Infector.Protocol.Path (parseAbsolutePath)
+import Infector.Protocol.Session (SessionDigest, encodeSession, session, sessionDigest)
+
+-- | The project's values that scenarios compare with.
+type Fixture :: Type
+data Fixture = Fixture
+    { fixtureLayout :: SourcePath
+    , fixtureOther :: SourcePath
+    , fixtureRecords :: [(MutantRecord, MutantStatus)]
+    -- ^ The four mutants of @src/Layout.hs@ with the status that the default suite gives each.
+    , fixtureIds :: [MutantId]
+    -- ^ The ids of those mutants in the same order: killed, survived, not reached, and not activated.
+    , fixtureSession :: ByteString
+    , fixtureDigest :: SessionDigest
+    , fixtureRun :: RunId
+    -- ^ The run id of the world's first random bytes.
+    }
+
+root :: FilePath
+root = "/work/layout"
+
+suiteId :: Text
+suiteId = "layout:test:layout-test"
+
+suiteExecutable :: FilePath
+suiteExecutable = root </> "dist-infector/build/layout-test/layout-test"
+
+-- | The command line of a campaign with a report at @/work/report.json@.
+arguments :: [String]
+arguments = ["run", "--plugin-package-db", "/work/db", "--plugin-unit-id", "infector-plugin-0-inplace", "--report", "json=/work/report.json"]
+
+layoutSource :: ByteString
+layoutSource = "module Layout where\n\nadd :: Int -> Int\nadd x = x + 1\n"
+
+otherSource :: ByteString
+otherSource = "module Other where\n"
+
+-- | The package description with the library and a test suite of each of these names.
+descriptionWith :: [Text] -> ByteString
+descriptionWith suites =
+    encodeUtf8 . Text.unlines $
+        [ "cabal-version: 3.0"
+        , "name: layout"
+        , "version: 0"
+        , "library"
+        , "  exposed-modules: Layout Other"
+        , "  hs-source-dirs: src"
+        , "  build-depends: base"
+        , "  default-language: Haskell2010"
+        ]
+            <> concat
+                [ [ "test-suite " <> name
+                  , "  type: exitcode-stdio-1.0"
+                  , "  main-is: Main.hs"
+                  , "  hs-source-dirs: test"
+                  , "  build-depends: base, layout"
+                  , "  default-language: Haskell2010"
+                  ]
+                | name <- suites
+                ]
+
+-- | The second suite's executable in a project of two suites.
+doctestsExecutable :: FilePath
+doctestsExecutable = root </> "dist-infector/build/layout-doctests/layout-doctests"
+
+-- | The id of the second suite, which comes before the first in ascending order.
+doctestsId :: Text
+doctestsId = "layout:test:layout-doctests"
+
+-- | The values of the project, which fail the test when a library parser refuses one of them.
+fixture :: Either String Fixture
+fixture = do
+    rootPath <- maybe (Left "the root isn't absolute") Right (parseAbsolutePath (Text.pack root))
+    files <- maybe (Left "a mutable file isn't absolute") Right (traverse (parseAbsolutePath . Text.pack . (root </>)) ["src/Layout.hs", "src/Other.hs"])
+    campaignSession <- either (Left . show) Right (session rootPath (Set.fromList files))
+    layout <- either (Left . show) Right (parseSourcePath "src/Layout.hs")
+    other <- either (Left . show) Right (parseSourcePath "src/Other.hs")
+    operator <- either (Left . show) Right (parseOperatorId "arithmetic-operator")
+    spans <- either (Left . show) Right (traverse (\line -> sourceSpan line 9 line 10) [3, 5, 7, 9])
+    salt <- maybe (Left "16 bytes make no salt") Right (saltFromBytes firstRandom)
+    let records = [MutantRecord operator "plus-to-minus" siteSpan "+" "-" ("add" :| []) 1 | siteSpan <- spans]
+        encoded = encodeSession campaignSession
+    pure
+        Fixture
+            { fixtureLayout = layout
+            , fixtureOther = other
+            , fixtureRecords = zip records [Killed, Survived, NotReached, NotActivated]
+            , fixtureIds = map (mutantRecordId layout) records
+            , fixtureSession = encoded
+            , fixtureDigest = sessionDigest encoded
+            , fixtureRun = runIdOf salt
+            }
+
+firstRandom :: ByteString
+firstRandom = ByteString.pack [1 .. 16]
+
+-- | The session file of the project's session.
+sessionFile :: Fixture -> FilePath
+sessionFile values = sessionFilePath root (fixtureDigest values)
+
+-- | The run's directory of the world's first random bytes.
+runDirectoryOf :: Fixture -> FilePath
+runDirectoryOf values = runDirectory root (fixtureRun values)
+
+{- | The default suite's acts: its baseline traces the killed, the survived, and the not-activated mutant.
+The killed mutant fails with a witness, the survived mutant passes with one, and the not-activated mutant passes without one.
+-}
+actsOf :: Fixture -> [(Maybe String, SuiteAct)]
+actsOf values = case map (Text.unpack . renderMutantId) (fixtureIds values) of
+    [killed, survived, _, notActivated] ->
+        [ (Nothing, SuiteAct [killed, survived, notActivated] (ExitedWith 0))
+        , (Just killed, SuiteAct [killed] (ExitedWith 1))
+        , (Just survived, SuiteAct [survived] (ExitedWith 0))
+        , (Just notActivated, SuiteAct [] (ExitedWith 0))
+        ]
+    _ -> []
+
+-- | The world of the project before the campaign.
+layoutWorld :: Fixture -> World
+layoutWorld values = projectWorld values [("layout-test", suiteExecutable, actsOf values)]
+
+{- | The world of a project with a second suite, @layout:test:layout-doctests@, which comes first in ascending order.
+The first acts are the new suite's, and the second are those of @layout:test:layout-test@.
+-}
+twoSuiteWorld :: Fixture -> [(Maybe String, SuiteAct)] -> [(Maybe String, SuiteAct)] -> World
+twoSuiteWorld values doctestsActs layoutActs = projectWorld values [("layout-doctests", doctestsExecutable, doctestsActs), ("layout-test", suiteExecutable, layoutActs)]
+
+-- | The world of the project with a test suite of each name, executable, and acts.
+projectWorld :: Fixture -> [(Text, FilePath, [(Maybe String, SuiteAct)])] -> World
+projectWorld values suites =
+    World
+        { worldRoot = root
+        , worldEntries =
+            Map.fromList
+                [ ("/", Directory)
+                , ("/work", Directory)
+                , (root, Directory)
+                , (root </> "layout.cabal", RegularFile (descriptionWith [name | (name, _, _) <- suites]))
+                , (root </> "README.md", RegularFile "layout\n")
+                , (root </> "src", Directory)
+                , (root </> "src/Layout.hs", RegularFile layoutSource)
+                , (root </> "src/Other.hs", RegularFile otherSource)
+                , (root </> "test", Directory)
+                , (root </> "test/Main.hs", RegularFile "main :: IO ()\nmain = pure ()\n")
+                ]
+        , worldEnvironment = [("PATH", "/usr/bin:/bin"), ("HOME", "/work/home"), ("LANG", "C"), ("INFECTOR_ACTIVE", "0000000000000000")]
+        , worldRandom = [firstRandom, ByteString.pack [17 .. 32]]
+        , worldExecutable = "/work/bin/infector"
+        , worldSeparator = ':'
+        , worldCabal =
+            WorldCabal
+                { cabalEnding = CabalExited 0
+                , cabalAdded = ("HASKELL_DIST_DIR", root </> "dist-infector/build/layout-0")
+                , cabalPrepended = root </> "dist-infector/bin"
+                , cabalRemoved = Just "LANG"
+                , cabalSuites = [(executable, [], root) | (_, executable, _) <- suites]
+                , cabalOutputs =
+                    [ ("cache/plan.json", RegularFile (planWith [(name, executable) | (name, executable, _) <- suites]))
+                    , ("build/layout-0/Layout.infector.json", RegularFile (encodeManifest (manifestOf values (fixtureLayout values) "Layout" layoutSource (map fst (fixtureRecords values)))))
+                    , ("build/layout-0/Other.infector.json", RegularFile (encodeManifest (manifestOf values (fixtureOther values) "Other" otherSource [])))
+                    ]
+                , cabalSession = fixtureSession values
+                , cabalCaptureExtras = []
+                }
+        , worldSuites = Map.fromList [(executable, acts) | (_, executable, acts) <- suites]
+        , worldUnwritable = Set.empty
+        , worldLog = []
+        }
+
+manifestOf :: Fixture -> SourcePath -> Text -> ByteString -> [MutantRecord] -> Manifest
+manifestOf values path moduleName source records =
+    Manifest
+        { manifestPlugin = PluginIdentity "0" (digestOf "plugin build")
+        , manifestSession = fixtureDigest values
+        , manifestUnit = "layout-0-inplace"
+        , manifestModule = moduleName
+        , manifestSource = SourceFile path (digestOf source)
+        , manifestOutcome = Instrumented (Instrumentation records [] [])
+        }
+
+-- | The plan of the project: the library and the test suites of one local package, each suite with its executable.
+planWith :: [(Text, FilePath)] -> ByteString
+planWith suites =
+    Lazy.toStrict . encode $
+        object
+            [ "compiler-id" .= ("ghc-9.14.1" :: Text)
+            , "install-plan" .= (unit "layout-0-inplace" "lib" Nothing : [unit ("layout-0-inplace-" <> name) ("test:" <> name) (Just executable) | (name, executable) <- suites] :: [Value])
+            ]
+  where
+    unit :: Text -> Text -> Maybe FilePath -> Value
+    unit identifier component binFile =
+        object $
+            [ "id" .= identifier
+            , "pkg-name" .= ("layout" :: Text)
+            , "type" .= ("configured" :: Text)
+            , "style" .= ("local" :: Text)
+            , "pkg-src" .= object ["type" .= ("local" :: Text), "path" .= (root <> "/.")]
+            , "dist-dir" .= (root </> "dist-infector/build/layout-0")
+            , "component-name" .= component
+            ]
+                <> ["bin-file" .= path | Just path <- [binFile]]
+
+-- | The report's bytes of a campaign with these suites by id and executable, each with cabal's three changes, and each mutant with its default status.
+expectedReport :: Fixture -> [(Text, FilePath)] -> ByteString
+expectedReport values suites =
+    encodeReport
+        ( Report
+            ( Map.fromList
+                [ ( identifier
+                  , SuiteRecord
+                        executable
+                        root
+                        ( Map.fromList
+                            [ ("HASKELL_DIST_DIR", SetTo (Text.pack (root </> "dist-infector/build/layout-0")))
+                            , ("LANG", Removed)
+                            , ("PATH", composedOf (AddedSegment (Text.pack (root </> "dist-infector/bin")) :| [InheritedValue]))
+                            ]
+                        )
+                  )
+                | (identifier, executable) <- suites
+                ]
+            )
+            ( Map.fromList
+                [ (fixtureLayout values, [ReportedMutant record status | (record, status) <- sortOn (mutantRecordId (fixtureLayout values) . fst) (fixtureRecords values)])
+                , (fixtureOther values, [])
+                ]
+            )
+        )

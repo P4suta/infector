@@ -33,6 +33,7 @@ library
     Infector.Core.ProcessEnding
     Infector.Core.Report
     Infector.Core.Result
+    Infector.Core.RunCampaign
     Infector.Core.SuiteRun
     Infector.Core.Workspace
 
@@ -94,7 +95,9 @@ test-suite infector-test
     CampaignMutantsTests
     CampaignProgramTests
     CampaignReportTests
+    CampaignScenarioTests
     CampaignTests
+    CampaignWorld
     CaptureFileTests
     CaptureProtocolTests
     CaptureWrapperTests
@@ -107,6 +110,7 @@ test-suite infector-test
     FixedSeed
     Generators
     InertTextTests
+    LayoutProject
     ManifestFileProperties
     ManifestFileTests
     MutableSourcesTests

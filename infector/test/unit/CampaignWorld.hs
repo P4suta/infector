@@ -1,0 +1,339 @@
+{-# LANGUAGE DerivingStrategies #-}
+{-# LANGUAGE OverloadedStrings #-}
+
+{- | A model world that answers the campaign program's requests from its own state.
+It holds files, directories, the environment, random bytes, the executable's path, a cabal that acts like cabal, suites that act from a table, and a log of every request.
+It answers each request from its arguments and checks what the request assumes at the time of the request.
+A request that the world can't answer, such as a read of a path that no scenario put there, fails the test with a message.
+-}
+module CampaignWorld (
+    Entry (..),
+    WorldCabal (..),
+    SuiteAct (..),
+    World (..),
+    Event (..),
+    RunView (..),
+    interpret,
+    entriesBelow,
+    parentOf,
+    (</>),
+) where
+
+import Data.ByteString (ByteString)
+import Data.ByteString qualified as ByteString
+import Data.Kind (Type)
+import Data.List (isPrefixOf)
+import Data.Map.Strict (Map)
+import Data.Map.Strict qualified as Map
+import Data.Maybe (mapMaybe)
+import Data.Set (Set)
+import Data.Set qualified as Set
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Infector.Core.Campaign (CabalEnding (CabalNotStarted))
+import Infector.Core.CampaignProgram (
+    Program (Finish, Perform),
+    Step (
+        CanonicalPaths,
+        CanonicalWorkingDirectory,
+        DirectoryEntries,
+        EnvironmentEntries,
+        ExecutablePath,
+        ExistingRegularFiles,
+        MakeDirectories,
+        MakeNewDirectory,
+        RandomBytes,
+        ReadFileBytes,
+        RegularFilesBelow,
+        RegularFilesIn,
+        RemoveRuns,
+        RunCabal,
+        RunSuite,
+        WriteFileAtomically
+    ),
+ )
+import Infector.Core.CaptureProtocol (RunId (RunId))
+import Infector.Core.CaptureWrapper (CaptureDecision (WriteCapture, WriteFailureMarker), decideCapture, failureMarkerContent)
+import Infector.Core.ProcessEnding (ProcessEnding (DidNotStart))
+import Infector.Core.SuiteRun (SuiteRun (runArguments, runEnvironment, runExecutable, runTraceDirectory, runWorkingDirectory))
+import Infector.Protocol.Digest (renderDigest)
+
+-- | One entry of the world's file system, by its absolute path.
+type Entry :: Type
+data Entry
+    = RegularFile ByteString
+    | -- | A regular file whose bytes no read can give.
+      Unreadable
+    | Directory
+    | -- | A symbolic link to this absolute path.
+      SymbolicLink FilePath
+    deriving stock (Eq, Show)
+
+-- | What the world's cabal does with the environment it gets.
+type WorldCabal :: Type
+data WorldCabal = WorldCabal
+    { cabalEnding :: CabalEnding
+    -- ^ How cabal ends, which a cabal that didn't start makes without any effect.
+    , cabalAdded :: (String, String)
+    -- ^ The variable that cabal adds for every suite.
+    , cabalPrepended :: String
+    -- ^ The segment that cabal puts in front of @PATH@.
+    , cabalRemoved :: Maybe String
+    -- ^ The variable that cabal removes, if any.
+    , cabalSuites :: [(FilePath, [String], FilePath)]
+    -- ^ Each suite that cabal runs through the wrapper: its executable, its test options, and its package directory.
+    , cabalOutputs :: [(FilePath, Entry)]
+    -- ^ What cabal leaves below the build directory by the path below it: the plan and the manifests.
+    , cabalSession :: ByteString
+    -- ^ The bytes that the session file must hold when cabal starts.
+    , cabalCaptureExtras :: [(FilePath, Entry)]
+    -- ^ What else appears in the capture directory during the build, by name, such as a stray file or another campaign's capture.
+    }
+
+-- | What a suite does in one run: the names it leaves in its trace directory and its ending.
+type SuiteAct :: Type
+data SuiteAct = SuiteAct [FilePath] ProcessEnding
+    deriving stock (Eq, Show)
+
+-- | The state of the world.
+type World :: Type
+data World = World
+    { worldRoot :: FilePath
+    , worldEntries :: Map FilePath Entry
+    , worldEnvironment :: [(String, String)]
+    , worldRandom :: [ByteString]
+    -- ^ The answers to the requests for random bytes, one after the other.
+    , worldExecutable :: FilePath
+    , worldSeparator :: Char
+    , worldCabal :: WorldCabal
+    , worldSuites :: Map FilePath [(Maybe String, SuiteAct)]
+    -- ^ What each suite's executable does, by the value of @INFECTOR_ACTIVE@ in its run's environment.
+    , worldUnwritable :: Set FilePath
+    -- ^ The paths that a write can't create.
+    , worldLog :: [Event]
+    -- ^ The requests in reverse order.
+    }
+
+-- | A run of a suite as the log shows it.
+type RunView :: Type
+data RunView = RunView
+    { viewExecutable :: FilePath
+    , viewArguments :: [String]
+    , viewDirectory :: FilePath
+    , viewEnvironment :: [(String, String)]
+    , viewTrace :: FilePath
+    }
+    deriving stock (Eq, Show)
+
+-- | One request in the log, with its arguments.
+type Event :: Type
+data Event
+    = AskedWorkingDirectory
+    | ListedRegularFiles FilePath
+    | ReadBytes FilePath
+    | CheckedExisting FilePath [FilePath]
+    | ResolvedPaths [FilePath]
+    | ReadEnvironment
+    | DrewRandom Int
+    | AskedExecutable
+    | MadeDirectories [FilePath]
+    | MadeNewDirectory FilePath Bool
+    | RemovedRuns FilePath [FilePath]
+    | Wrote FilePath ByteString Bool
+    | RanCabal [String] [(String, String)] FilePath
+    | ListedEntries FilePath
+    | Walked FilePath
+    | RanSuite RunView FilePath FilePath
+    deriving stock (Eq, Show)
+
+{- | Runs the program in the world, and gives its result and the world at its end.
+A program that makes more requests than a large bound fails, so a looping program can't hang a test.
+-}
+interpret :: World -> Program a -> Either String (a, World)
+interpret = go (100000 :: Int)
+  where
+    go :: Int -> World -> Program a -> Either String (a, World)
+    go fuel world program = case program of
+        Finish value -> Right (value, world)
+        Perform step
+            | fuel <= 0 -> Left "the program made more requests than the bound"
+            | otherwise -> answer world step >>= \(next, later) -> go (fuel - 1) later next
+
+-- | The answer to one request, from the world's state, and the world after it.
+answer :: World -> Step next -> Either String (next, World)
+answer world step = case step of
+    CanonicalWorkingDirectory continue -> pure (continue (worldRoot world), logged AskedWorkingDirectory world)
+    RegularFilesIn directory continue -> do
+        requireDirectory world "list the regular files in" directory
+        pure (continue [name | (path, name) <- children world directory, isRegular world path], logged (ListedRegularFiles directory) world)
+    ReadFileBytes path continue -> case Map.lookup (resolved world path) (worldEntries world) of
+        Just (RegularFile bytes) -> pure (continue (Just bytes), logged (ReadBytes path) world)
+        Just _ -> pure (continue Nothing, logged (ReadBytes path) world)
+        Nothing -> Left ("the program read " <> path <> ", which no scenario put there")
+    ExistingRegularFiles directory candidates continue -> do
+        requireDirectory world "check the files below" directory
+        pure (continue (Set.fromList [candidate | candidate <- candidates, isRegular world (directory </> candidate)]), logged (CheckedExisting directory candidates) world)
+    CanonicalPaths paths continue -> do
+        mapM_ (\path -> if Map.member (resolved world path) (worldEntries world) then Right () else Left ("the program resolved " <> path <> ", which doesn't exist")) paths
+        pure (continue (Map.fromList [(path, resolved world path) | path <- paths]), logged (ResolvedPaths paths) world)
+    EnvironmentEntries continue -> pure (continue (worldEnvironment world), logged ReadEnvironment world)
+    RandomBytes count continue -> case worldRandom world of
+        bytes : rest
+            | ByteString.length bytes == count -> pure (continue bytes, logged (DrewRandom count) world{worldRandom = rest})
+            | otherwise -> Left ("the program asked for " <> show count <> " random bytes, but the scenario holds " <> show (ByteString.length bytes))
+        [] -> Left "the program asked for more random bytes than the scenario holds"
+    ExecutablePath continue -> pure (continue (worldExecutable world), logged AskedExecutable world)
+    MakeDirectories directories next -> do
+        made <- foldl (\state directory -> state >>= (`makeDirectory` directory)) (Right world) directories
+        pure (next, logged (MadeDirectories directories) made)
+    MakeNewDirectory directory continue -> do
+        requireDirectory world "make a directory in" (parentOf directory)
+        if Map.member directory (worldEntries world)
+            then pure (continue False, logged (MadeNewDirectory directory False) world)
+            else pure (continue True, logged (MadeNewDirectory directory True) (insert directory Directory world))
+    RemoveRuns directory runs next -> do
+        requireDirectory world "remove runs from" directory
+        let names = [Text.unpack (renderDigest digest) | RunId digest <- runs]
+        mapM_ (\name -> requireDirectory world "remove the run" (directory </> name)) names
+        pure (next, logged (RemovedRuns directory names) (foldl (\state name -> removeBelow (directory </> name) state) world names))
+    WriteFileAtomically path bytes continue -> do
+        requireDirectory world ("write " <> path <> " into") (parentOf path)
+        if Set.member path (worldUnwritable world)
+            then pure (continue False, logged (Wrote path bytes False) world)
+            else pure (continue True, logged (Wrote path bytes True) (insert path (RegularFile bytes) world))
+    RunCabal arguments environment directory continue -> do
+        let event = RanCabal arguments (Map.toList environment) directory
+        later <- runCabal world arguments environment directory
+        pure (continue (cabalEnding (worldCabal world)), logged event later)
+    DirectoryEntries directory continue -> pure (continue (map snd (children world directory)), logged (ListedEntries directory) world)
+    RegularFilesBelow directory continue ->
+        pure
+            ( continue [path | (path, entry) <- Map.toList (worldEntries world), (directory <> "/") `isPrefixOf` path, entry == Unreadable || isFile entry]
+            , logged (Walked directory) world
+            )
+    RunSuite run standardOutput standardError continue -> do
+        let environment = runEnvironment run
+            view = RunView (runExecutable run) (runArguments run) (runWorkingDirectory run) (Map.toList environment) (runTraceDirectory run)
+        trace <- maybe (Left "a suite run without INFECTOR_TRACE") Right (Map.lookup "INFECTOR_TRACE" environment)
+        requireDirectory world "run a suite with the trace directory" trace
+        if null (children world trace) then Right () else Left ("the trace directory " <> trace <> " isn't empty when its suite starts")
+        requireDirectory world "put a suite's standard output in" (parentOf standardOutput)
+        requireDirectory world "put a suite's standard error in" (parentOf standardError)
+        SuiteAct traced ending <-
+            maybe
+                (Left ("no scenario expects a run of " <> runExecutable run <> " with INFECTOR_ACTIVE " <> show (Map.lookup "INFECTOR_ACTIVE" environment)))
+                Right
+                (Map.lookup (runExecutable run) (worldSuites world) >>= lookup (Map.lookup "INFECTOR_ACTIVE" environment))
+        let ran =
+                if ending == DidNotStart
+                    then world
+                    else foldl (\state name -> insert (trace </> name) (RegularFile "") state) (insert standardError (RegularFile "") (insert standardOutput (RegularFile "") world)) traced
+        pure (continue ending, logged (RanSuite view standardOutput standardError) ran)
+
+{- | The world after its cabal ran with these arguments, this environment, and this working directory.
+At the start, the session file named in @-fplugin-opt@ must hold the scenario's session bytes, and the capture directory of @INFECTOR_CAPTURE_DIR@ must exist and be empty.
+Cabal changes the environment, calls the real wrapper's decision for each suite, and puts its outputs below the build directory of @--builddir@.
+-}
+runCabal :: World -> [String] -> Map String String -> FilePath -> Either String World
+runCabal world arguments environment directory = do
+    if directory == worldRoot world then Right () else Left ("cabal ran in " <> directory <> " instead of the project root")
+    sessionFile <- single "-fplugin-opt" (mapMaybe (Text.stripPrefix "--ghc-option=-fplugin-opt=Infector.Plugin:" . Text.pack) arguments)
+    case Map.lookup (Text.unpack sessionFile) (worldEntries world) of
+        Just (RegularFile bytes) | bytes == cabalSession cabal -> Right ()
+        Just _ -> Left "the session file doesn't hold the session's bytes when cabal starts"
+        Nothing -> Left "the session file doesn't exist when cabal starts"
+    buildDirectory <- Text.unpack <$> single "--builddir" (mapMaybe (Text.stripPrefix "--builddir=" . Text.pack) arguments)
+    captures <- maybe (Left "cabal got no INFECTOR_CAPTURE_DIR") Right (Map.lookup "INFECTOR_CAPTURE_DIR" environment)
+    requireDirectory world "capture into" captures
+    if null (children world captures) then Right () else Left "the capture directory isn't empty when cabal starts"
+    case cabalEnding cabal of
+        CabalNotStarted -> pure world
+        _ -> do
+            let (addedName, addedValue) = cabalAdded cabal
+                prepended = Map.adjust (\path -> cabalPrepended cabal <> [worldSeparator world] <> path) "PATH" environment
+                suiteEnvironment = maybe id Map.delete (cabalRemoved cabal) (Map.insert addedName addedValue prepended)
+                decisions = [decideCapture (worldSeparator world) (Map.toList suiteEnvironment) (executable : options) package | (executable, options, package) <- cabalSuites cabal]
+                captured = foldl (\state (name, entry) -> insert (captures </> name) entry state) world ([(nameOf decision, RegularFile (bytesOf decision)) | decision <- decisions] <> cabalCaptureExtras cabal)
+            foldl (\state (path, entry) -> state >>= \current -> insertWithParents (buildDirectory </> path) entry current) (Right captured) (cabalOutputs cabal)
+  where
+    cabal :: WorldCabal
+    cabal = worldCabal world
+
+    single :: String -> [Text] -> Either String Text
+    single what found = case found of
+        [one] -> Right one
+        _ -> Left ("cabal's arguments hold " <> show (length found) <> " values of " <> what)
+
+    nameOf :: CaptureDecision -> FilePath
+    nameOf decision = case decision of
+        WriteCapture name _ -> name
+        WriteFailureMarker name _ -> name
+
+    bytesOf :: CaptureDecision -> ByteString
+    bytesOf decision = case decision of
+        WriteCapture _ bytes -> bytes
+        WriteFailureMarker _ failure -> failureMarkerContent failure
+
+logged :: Event -> World -> World
+logged event world = world{worldLog = event : worldLog world}
+
+insert :: FilePath -> Entry -> World -> World
+insert path entry world = world{worldEntries = Map.insert path entry (worldEntries world)}
+
+insertWithParents :: FilePath -> Entry -> World -> Either String World
+insertWithParents path entry world = insert path entry <$> makeDirectory world (parentOf path)
+
+-- | The world with this directory and each of its parents, which fails where a parent is no directory.
+makeDirectory :: World -> FilePath -> Either String World
+makeDirectory world directory
+    | directory == "/" || null directory = Right world
+    | otherwise = case Map.lookup directory (worldEntries world) of
+        Just Directory -> Right world
+        Just _ -> Left ("the program made the directory " <> directory <> ", where a file exists")
+        Nothing -> insert directory Directory <$> makeDirectory world (parentOf directory)
+
+removeBelow :: FilePath -> World -> World
+removeBelow directory world = world{worldEntries = Map.filterWithKey (\path _ -> path /= directory && not ((directory <> "/") `isPrefixOf` path)) (worldEntries world)}
+
+requireDirectory :: World -> String -> FilePath -> Either String ()
+requireDirectory world what directory = case Map.lookup (resolved world directory) (worldEntries world) of
+    Just Directory -> Right ()
+    _ -> Left ("the program tried to " <> what <> " " <> directory <> ", which isn't a directory")
+
+-- | The paths and names of the entries directly in a directory.
+children :: World -> FilePath -> [(FilePath, FilePath)]
+children world directory = [(path, drop (length directory + 1) path) | path <- Map.keys (worldEntries world), parentOf path == directory]
+
+-- | The paths of every entry below a directory, at any depth.
+entriesBelow :: World -> FilePath -> [FilePath]
+entriesBelow world directory = [path | path <- Map.keys (worldEntries world), (directory <> "/") `isPrefixOf` path]
+
+-- | The path that a chain of symbolic links leads to, or the path itself.
+resolved :: World -> FilePath -> FilePath
+resolved world = follow (10 :: Int)
+  where
+    follow :: Int -> FilePath -> FilePath
+    follow budget path = case Map.lookup path (worldEntries world) of
+        Just (SymbolicLink target) | budget > 0 -> follow (budget - 1) target
+        _ -> path
+
+-- | Whether a path is a regular file after its symbolic links.
+isRegular :: World -> FilePath -> Bool
+isRegular world path = maybe False (\entry -> entry == Unreadable || isFile entry) (Map.lookup (resolved world path) (worldEntries world))
+
+isFile :: Entry -> Bool
+isFile entry = case entry of
+    RegularFile _ -> True
+    _ -> False
+
+-- | The directory that holds a path.
+parentOf :: FilePath -> FilePath
+parentOf path = case reverse (dropWhile (/= '/') (reverse path)) of
+    "/" -> "/"
+    "" -> ""
+    withSlash -> init withSlash
+
+(</>) :: FilePath -> FilePath -> FilePath
+parent </> child = parent <> "/" <> child
+
+infixr 5 </>
