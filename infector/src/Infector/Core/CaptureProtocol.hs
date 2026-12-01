@@ -1,0 +1,157 @@
+{-# LANGUAGE DerivingStrategies #-}
+
+{- | The pure half of the protocol between the parent @infector@ and the wrapper that cabal runs for each suite.
+The two speak only through the environment of the cabal process: the parent adds a salt, the capture directory, and the salted fingerprints of its own environment.
+No value of the inherited environment leaves the parent, since the list holds digests only.
+The search-path separator is an argument of every function that needs it, because this module imports nothing below @System@.
+-}
+module Infector.Core.CaptureProtocol (
+    Salt,
+    saltFromBytes,
+    renderSalt,
+    parseSalt,
+    SaltRejection (..),
+    RunId (..),
+    runIdOf,
+    NameFingerprint (..),
+    SegmentFingerprint (..),
+    nameFingerprint,
+    segmentFingerprint,
+    splitSegments,
+    joinSegments,
+    Snapshot,
+    snapshotOf,
+    snapshotVariables,
+    InheritedList (..),
+    inheritedOf,
+    renderInherited,
+    parseInherited,
+    InheritedRejection (..),
+    cabalEnvironment,
+) where
+
+import Data.ByteString (ByteString)
+import Data.Kind (Type)
+import Data.List.NonEmpty (NonEmpty ((:|)))
+import Data.Map.Strict (Map)
+import Data.Map.Strict qualified as Map
+import Infector.Protocol.Digest (Digest, digestOf)
+
+-- | The 16 random bytes that salt every fingerprint of one campaign.
+type Salt :: Type
+newtype Salt = Salt ByteString
+    deriving stock (Eq, Show)
+
+-- | A salt from exactly 16 bytes, and nothing from any other number of bytes.
+saltFromBytes :: ByteString -> Maybe Salt
+saltFromBytes bytes = Just (Salt bytes)
+
+-- | The salt as 32 lowercase hexadecimal digits, two for each byte in order.
+renderSalt :: Salt -> String
+renderSalt _ = "0"
+
+-- | Reads exactly 32 lowercase hexadecimal digits, the inverse of 'renderSalt', and refuses every other text, the empty one included.
+parseSalt :: String -> Either SaltRejection Salt
+parseSalt _ = Right (Salt mempty)
+
+-- | Why a text isn't a rendered salt.
+type SaltRejection :: Type
+data SaltRejection = MalformedSalt
+    deriving stock (Eq, Show)
+
+-- | The id of one campaign's captures, so a capture with another run id is stale.
+type RunId :: Type
+newtype RunId = RunId Digest
+    deriving stock (Eq, Ord, Show)
+
+-- | The run id of a salt: a digest over the salt in a role of its own, so it never equals a fingerprint.
+runIdOf :: Salt -> RunId
+runIdOf _ = RunId stubDigest
+
+-- | The salted digest of a variable's name.
+type NameFingerprint :: Type
+newtype NameFingerprint = NameFingerprint Digest
+    deriving stock (Eq, Ord, Show)
+
+-- | The salted digest of one segment of a variable's value, together with the variable's name.
+type SegmentFingerprint :: Type
+newtype SegmentFingerprint = SegmentFingerprint Digest
+    deriving stock (Eq, Ord, Show)
+
+{- | The fingerprint of a variable's name under this salt.
+A fingerprint is a digest over the salt, its role, and its strings.
+The digest's input encodes each character by its code point, so two strings that differ in any character, a lone surrogate included, hash from different bytes.
+No conversion that loses a character comes before the hash.
+-}
+nameFingerprint :: Salt -> String -> NameFingerprint
+nameFingerprint _ _ = NameFingerprint stubDigest
+
+-- | The fingerprint of one segment of the value of the variable with this name, under this salt, in the role of a segment.
+segmentFingerprint :: Salt -> String -> String -> SegmentFingerprint
+segmentFingerprint _ _ _ = SegmentFingerprint stubDigest
+
+{- | The segments of a value at the search-path separator, by plain splitting.
+Empty segments stay, so the empty value has one empty segment, and joining the segments with the separator gives the value back.
+-}
+splitSegments :: Char -> String -> NonEmpty String
+splitSegments _ value = value :| []
+
+-- | Joins segments with the search-path separator, the inverse of 'splitSegments'.
+joinSegments :: Char -> NonEmpty String -> String
+joinSegments _ = concat
+
+{- | The parent's environment without the names that start with @INFECTOR_@, taken once.
+The same snapshot serves the fingerprints and the later replay of a suite's environment.
+It has no 'Show' instance, so nothing prints an inherited value by accident.
+-}
+type Snapshot :: Type
+newtype Snapshot = Snapshot (Map String String)
+    deriving stock (Eq)
+
+-- | The snapshot of these entries, in which the first entry of a repeated name counts and no name starts with @INFECTOR_@.
+snapshotOf :: [(String, String)] -> Snapshot
+snapshotOf entries = Snapshot (Map.fromList entries)
+
+snapshotVariables :: Snapshot -> Map String String
+snapshotVariables (Snapshot variables) = variables
+
+{- | For each variable of a snapshot, its name fingerprint and the fingerprints of its value's segments in order.
+It derives no 'Eq', since a derived 'Eq' over a map of nonempty lists makes GHC 9.14.1 warn of a missed specialisation.
+-}
+type InheritedList :: Type
+newtype InheritedList = InheritedList (Map NameFingerprint (NonEmpty SegmentFingerprint))
+    deriving stock (Show)
+
+-- | The inherited list of a snapshot, with segments at this separator.
+inheritedOf :: Char -> Salt -> Snapshot -> InheritedList
+inheritedOf _ _ _ = InheritedList Map.empty
+
+{- | The inherited list as one environment string.
+It starts with the version 1 and a semicolon, so it's never empty.
+It continues with one record per variable in the ascending order of the name fingerprints, separated by commas.
+A record is the name fingerprint, an equals sign, and the segment fingerprints in order, separated by full stops, each fingerprint as 16 lowercase hexadecimal digits.
+The operating system's limit for one environment string bounds the string's length.
+-}
+renderInherited :: InheritedList -> String
+renderInherited _ = ""
+
+{- | Reads exactly the strings that 'renderInherited' writes and refuses every other string, the empty one included.
+It refuses records out of their ascending order, a repeated name fingerprint, a record without a segment, and a digit that isn't lowercase hexadecimal.
+-}
+parseInherited :: String -> Either InheritedRejection InheritedList
+parseInherited _ = Right (InheritedList Map.empty)
+
+-- | Why a string isn't a rendered inherited list.
+type InheritedRejection :: Type
+data InheritedRejection = MalformedInheritedList
+    deriving stock (Eq, Show)
+
+{- | The environment of the cabal process: the snapshot plus three variables.
+@INFECTOR_CAPTURE_DIR@ holds the capture directory, @INFECTOR_CAPTURE_SALT@ the rendered salt, and @INFECTOR_CAPTURE_INHERITED@ the rendered inherited list of the snapshot.
+-}
+cabalEnvironment :: Char -> Salt -> FilePath -> Snapshot -> Map String String
+cabalEnvironment _ _ _ = snapshotVariables
+
+-- | The one digest that the stubs give.
+stubDigest :: Digest
+stubDigest = digestOf mempty
