@@ -7,12 +7,14 @@ module EnvironmentCaptureTests (environmentCaptureTests) where
 
 import CompositionExamples (composedOf, observedComposed)
 import Data.ByteString qualified as ByteString
+import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Infector.Core.CaptureProtocol (RunId, Salt, inheritedOf, nameFingerprint, runIdOf, saltFromBytes, snapshotOf)
 import Infector.Core.EnvironmentChange (
+    CompositionDefect (NegativeIndex, NoInheritedItem, NoItem),
     Observation (Observation),
     ObservationFailure (NameNotUnicode, ValueNotUnicode),
     ObservedChange (ObservedSet),
@@ -20,6 +22,8 @@ import Infector.Core.EnvironmentChange (
     ResolutionFailure (ComposedNotInherited, RemovedNameAlsoChanged, RemovedNameNotUnicode, SegmentOutOfRange, StaleCapture, UnknownRemovedName),
     SearchPathItem (AddedSegment, InheritedSegment, InheritedValue),
     VariableChange (Removed, SetTo),
+    composition,
+    compositionItems,
     observeEnvironment,
     resolveObservation,
  )
@@ -30,7 +34,9 @@ environmentCaptureTests :: TestTree
 environmentCaptureTests =
     testGroup
         "environment capture"
-        [ observationTests
+        [ testCase "accepts a composition with an inherited item and nonnegative indexes, and refuses every other list with its defect" $
+            [(items, toList . compositionItems <$> composition items) | (items, _) <- compositions] @?= compositions
+        , observationTests
         , testGroup
             "removal"
             [ observesResult "removes an inherited name that the wrapper's environment lacks, as its name fingerprint" [("OLD", "1"), ("PATH", "/bin")] [("PATH", "/bin")] (Right ([], ["OLD"]))
@@ -152,6 +158,19 @@ resolves description separator snapshot (changes, removed) expected =
 resolved :: Char -> Salt -> [(String, String)] -> RunId -> Observation -> Either ResolutionFailure ([(Text, VariableChange)], [(String, String)])
 resolved separator salt snapshot run observed =
     fmap (\resolution -> (Map.toList (resolvedChanges resolution), Map.toList (resolvedEnvironment resolution))) (resolveObservation separator salt (snapshotOf snapshot) run observed)
+
+-- | Lists of items and what the checked constructor gives for each: the items of the composition, or its defect.
+compositions :: [([SearchPathItem], Either CompositionDefect [SearchPathItem])]
+compositions =
+    [ ([AddedSegment "/x", InheritedValue], Right [AddedSegment "/x", InheritedValue])
+    , ([InheritedSegment 0], Right [InheritedSegment 0])
+    , ([InheritedValue, AddedSegment "/x", InheritedSegment 2], Right [InheritedValue, AddedSegment "/x", InheritedSegment 2])
+    , ([], Left NoItem)
+    , ([AddedSegment "/x"], Left NoInheritedItem)
+    , ([AddedSegment "/x", AddedSegment "/y"], Left NoInheritedItem)
+    , ([InheritedValue, InheritedSegment (-1)], Left (NegativeIndex 1))
+    , ([InheritedSegment 0, InheritedSegment (-2), AddedSegment "/x", InheritedSegment (-3)], Left (NegativeIndex 1))
+    ]
 
 {- | The observation of a snapshot's variables after cabal changed them.
 Repeated segments get examples of their own, since the whole inherited sequence collapses only at its first occurrence.
