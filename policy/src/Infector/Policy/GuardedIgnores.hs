@@ -57,10 +57,12 @@ guardedAdvisories =
 
 {- | The findings of an ignore configuration of the scanner under a list of guarded ignores, one line each, or none for an accepted file.
 The decision reads a stated part of TOML line by line: blank lines, comment lines, the header @[[IgnoredVulns]]@, and the lines of an entry.
-Each line of an entry gives a key, an equals sign, and a string in double quotes.
+Each line of an entry gives a bare key, an equals sign, and a string in double quotes.
 Each entry gives its key @id@ and its key @reason@ once, and a basic string holds no escape.
 Any other line is a finding with its number, and so is any other table, such as @[[PackageOverrides]]@, which can ignore a package without a reason.
+A quoted key and an unknown key are such lines.
 An entry for an advisory that the list doesn't hold is a finding, and so is a listed advisory without an entry.
+A second entry for the same advisory is a finding that names the line of its header.
 An entry without a reason or with an empty one is a finding as well.
 -}
 ignoreConfigurationFindings :: [GuardedIgnore] -> ByteString -> [Text]

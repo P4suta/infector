@@ -393,6 +393,8 @@ guardedIgnoresCases =
             , RejectedCase "entry-without-reason" ["osv-scanner.toml", "HSEC-2023-0007", "reason"]
             , RejectedCase "blank-reason" ["osv-scanner.toml", "HSEC-2023-0007", "reason"]
             , RejectedCase "package-override" ["osv-scanner.toml", "PackageOverrides"]
+            , RejectedCase "duplicate-entry" ["osv-scanner.toml", "HSEC-2023-0007", "line 5"]
+            , RejectedCase "quoted-key" ["osv-scanner.toml", "line 4"]
             , RejectedCase "missing-guard" [".hlint.yaml", "HSEC-2023-0007", "readFloat"]
             , RejectedCase "commented-guard" [".hlint.yaml", "HSEC-2023-0007", "Text.Read.Lex"]
             , RejectedCase "guard-with-exceptions" [".hlint.yaml", "HSEC-2023-0007", "readMaybe"]
