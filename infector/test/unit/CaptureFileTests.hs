@@ -26,7 +26,7 @@ import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Infector.Core.CaptureFile (
     CaptureFile (CaptureFile, captureArguments, captureExecutable, captureObservation, captureRun, captureWorkingDirectory),
-    CaptureFileFailure (EmptyComposition, InvalidCaptureDigest, MalformedCaptureJson, MissingCaptureMember, NegativeSegmentIndex, NonCanonicalCapture, SetAndComposed, UnknownCaptureFormat, UnknownItemKind, UnsupportedCaptureFormatNumber, WrongCaptureMemberType),
+    CaptureFileFailure (CompositionWithoutInherited, EmptyComposition, InvalidCaptureDigest, MalformedCaptureJson, MissingCaptureMember, NegativeSegmentIndex, NonCanonicalCapture, SetAndComposed, UnknownCaptureFormat, UnknownItemKind, UnsupportedCaptureFormatNumber, WrongCaptureMemberType),
     JsonType (IntegerType, ObjectType, StringType),
     MemberStep (ArrayElement, MemberKey),
     decodeCaptureFile,
@@ -214,6 +214,11 @@ readerTests =
             "\"kind\": \"copied\""
             (const (UnknownItemKind [MemberKey "composed", MemberKey "PATH", ArrayElement 1, MemberKey "kind"] "copied"))
         , refusesEdit "a composition without an item" pathMember "    \"PATH\": []," (const (EmptyComposition [MemberKey "composed", MemberKey "PATH"]))
+        , refusesEdit
+            "a composition of added items alone, which the wrapper never writes"
+            "        \"kind\": \"inherited-value\""
+            "        \"kind\": \"added\",\n        \"segment\": \"/work/layout/other\""
+            (const (CompositionWithoutInherited [MemberKey "composed", MemberKey "PATH"]))
         , refusesEdit
             "a name that is both set and composed"
             "    \"HASKELL_DIST_DIR\": \"dist-infector/build/aarch64-osx/ghc-9.14.1/layout-0.1.0.0/t/layout-test\","
