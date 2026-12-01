@@ -59,7 +59,10 @@ type Step :: Type -> Type
 
 type role Step representational
 data Step next
-    = -- | The canonical path of the working directory, which is the project root. A failure ends the run.
+    = {- | The canonical path of the process's working directory, which is the project root.
+      A start through a symbolic link thus gives the link's target.
+      A failure ends the run.
+      -}
       CanonicalWorkingDirectory (FilePath -> next)
     | {- | The names of the regular files directly in this directory, in any order.
       It follows symbolic links, as cabal does when it reads a package description, so a link to a regular file counts.
@@ -82,13 +85,19 @@ data Step next
       A path that doesn't exist and a dangling symbolic link are thus failures, and a failure ends the run.
       -}
       CanonicalPath FilePath (FilePath -> next)
-    | -- | The entries of the environment, in the order that the operating system lists them. A failure ends the run.
+    | {- | The entries of the process's environment, in the order that the operating system lists them, with every repeated name kept.
+      A failure ends the run.
+      -}
       EnvironmentEntries ([(String, String)] -> next)
     | {- | This many random bytes from the operating system's source of randomness.
       A negative count is a failure, and a failure ends the run.
       -}
       RandomBytes Int (ByteString -> next)
-    | -- | The absolute path of the running @infector@ executable. A failure ends the run.
+    | {- | The canonical absolute path of the running @infector@ executable.
+      The interpreter canonicalizes the path, since the answer lands in cabal's @--test-wrapper@, and cabal's arguments must be identical between runs.
+      A start through a symbolic link thus gives the link's target.
+      A failure ends the run.
+      -}
       ExecutablePath (FilePath -> next)
     | -- | Make these directories with their parents, where an existing directory is no failure. A failure ends the run.
       MakeDirectories [FilePath] next
@@ -110,9 +119,11 @@ data Step next
       The written file has the permissions that a plain creation of the file gives under the process's umask, and never the narrower permissions of a temporary file.
       -}
       WriteFileAtomically FilePath ByteString (Bool -> next)
-    | {- | Run cabal with exactly these arguments, exactly this environment, and this working directory.
-      The interpreter gives cabal no standard input and sends both of cabal's output streams to infector's standard error.
+    | {- | Run the program @cabal@ that infector's own search path names, with exactly these arguments, exactly this environment, and this working directory.
+      Cabal's standard input is at its end from the start, and both of cabal's output streams go to infector's standard error.
       The answer is cabal's ending, or nothing when cabal didn't start, which the program decides on.
+      A @cabal@ that the search path doesn't hold is one that didn't start.
+      When an exception interrupts the wait for cabal, the interpreter ends the process and passes the exception on.
       -}
       RunCabal [String] (Map String String) FilePath (Maybe ProcessEnding -> next)
     | {- | The names of the entries directly in this directory, in any order.

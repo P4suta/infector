@@ -7,9 +7,15 @@ Any other @IOException@ of any request gives exactly the request's @abortLine@ a
 An exception that's no @IOException@ escapes to the caller, so an interruption still reaches it.
 A child process whose wait such an exception interrupts ends before the exception goes on.
 
-Four requests stay stubs: @EnvironmentEntries@, @CanonicalWorkingDirectory@, @ExecutablePath@, and @RunCabal@.
-A stub touches nothing: the first three give their fixed line, and @RunCabal@ answers that cabal didn't start.
-They read or change the state of the process itself, so the contract suite never performs them.
+Four requests read the state of the process itself: @CanonicalWorkingDirectory@, @EnvironmentEntries@, @ExecutablePath@, and @RunCabal@.
+@CanonicalWorkingDirectory@ gives the canonical path of the process's working directory.
+@EnvironmentEntries@ gives the process's environment in the operating system's order, with every repeated name kept.
+@ExecutablePath@ gives the canonical absolute path of the running executable, since cabal's arguments must be identical between runs.
+@RunCabal@ starts the program @cabal@ that the process's own search path names.
+Cabal gets a standard input at its end from the start, and both of its output streams go to the process's standard error.
+An exception that interrupts the wait for cabal ends cabal first.
+The contract suite performs these four only through whole runs of the executable, never inside its own process.
+Until the executable's wiring lands, they stay stubs that read and change nothing: the first three give their fixed line, and @RunCabal@ answers that cabal didn't start.
 -}
 module Infector.Adapter.CampaignInterpreter (
     perform,

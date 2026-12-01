@@ -100,8 +100,15 @@ Every request has such a line.
 `Infector.Adapter.CampaignInterpreter` holds that interpreter: `perform` answers one request, and `interpret` performs a program's requests in order.
 `interpret` stops at the first request that it can't answer, so no later request runs.
 A fixed line never holds the text of the operating system's error, and an exception that's no failure of input or output escapes to the caller.
-Four requests stay stubs for now: the environment, the working directory, the executable's path, and cabal.
-Each stub reads and changes nothing, the first three give their fixed line, and the request for cabal answers that cabal didn't start.
+Four requests read the state of the process itself: the working directory, the environment, the executable's path, and cabal.
+The working directory is the canonical path of the process's working directory.
+The environment comes in the operating system's order, with every repeated name kept.
+The executable's path is canonical and absolute, since it lands in `--test-wrapper`, and cabal's arguments must be identical between runs.
+Cabal is the program `cabal` that infector's own search path names, run with exactly the request's arguments, environment, and working directory.
+Its standard input is at its end from the start, and both of its output streams go to infector's standard error.
+An exception that interrupts the wait for cabal ends cabal first.
+Until the executable's wiring lands, the four stay stubs that read and change nothing.
+The first three give their fixed line, and the request for cabal answers that cabal didn't start.
 The other twelve requests act on the real file system and real processes.
 One shared handler gives a request's fixed line for each `IOException` that the request didn't answer.
 A regular file is what a status that follows symbolic links calls one, so a directory, a dangling link, and a loop of links never count.
@@ -115,6 +122,11 @@ The core also decides the end of a run, so the executable's `main` decides nothi
 `interpretedExit` takes the interpreter's result and gives a request's fixed line alone with the status 5, or an outcome's lines and status through `outcomeExit`.
 `standardErrorBytes` writes each line with one line feed in UTF-8.
 `unexpectedFailureExit` gives the fixed line `infector: unexpected failure` and the status 5 for a synchronous exception that escaped the interpreter, without any text of the exception.
+The wired `main` keeps today's wrapper mode, which the environment decides before any argument counts.
+Otherwise it passes the arguments to `runCampaign` with the platform's search-path separator, and `interpret` runs the program.
+`interpretedExit` and `standardErrorBytes` then give the bytes for standard error and the exit status.
+A synchronous exception that escapes ends the run through `unexpectedFailureExit`.
+Nothing ever goes to standard output.
 The requests form the sequential subset of the first campaign, which runs one process at a time without a deadline.
 Parallel runs and deadlines extend `Step` with the engine's later units.
 
@@ -688,6 +700,8 @@ That package must declare a test suite, which the campaign checks before cabal s
 The session file goes below `dist-infector/infector/sessions`, and each run gets a fresh directory below `dist-infector/infector/runs`, named by its run id.
 The adapter removes the directories of earlier runs, which are the other entries of `runs` named by 16 lowercase hexadecimal digits.
 A run's directory holds the capture directory, a trace directory for each suite's baseline, and the trace and output files of each mutant run.
+The capture files stay there until a later run removes the whole directory.
+An early design note had the raw capture files deleted after reading, and the capture file now holds only cabal's changes, so that note no longer applies.
 A baseline's standard output and standard error go to `baseline/<number>.stdout` and `baseline/<number>.stderr`.
 They sit beside the baseline's trace directory and never inside it, since every name in a trace directory counts as a traced mutant.
 The suites there have numbers from 1 in the ascending order of their ids.
