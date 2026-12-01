@@ -38,8 +38,8 @@ import Distribution.Fields (Field (Field, Section), FieldLine (FieldLine), Name 
 import Distribution.PackageDescription (condTestSuites, package, packageDescription, pkgName, unPackageName, unUnqualComponentName)
 import Distribution.PackageDescription.Parsec (parseGenericPackageDescription, runParseResult)
 import Distribution.Parsec (PError (PError), Position (Position))
-import Infector.Policy.Gate (Diagnostic (Diagnostic), ProjectFiles (ProjectFiles), ProjectPackage (ProjectPackage), ProjectPackages (namedPackages))
-import System.FilePath (normalise, takeDirectory, (</>))
+import Infector.Policy.Gate (Diagnostic (Diagnostic), ProjectFiles (ProjectFiles), ProjectPackage (ProjectPackage), ProjectPackages (ProjectPackages, namedPackages))
+import System.FilePath (dropTrailingPathSeparator, makeRelative, normalise, takeDirectory, (</>))
 import Text.Parsec.Error (ParseError, errorMessages, errorPos, showErrorMessages)
 import Text.Parsec.Pos (sourceColumn, sourceLine)
 
@@ -171,7 +171,7 @@ renderSuiteListFinding finding = case finding of
     RepeatedSuite list target -> "the " <> listName list <> " suites name " <> renderSuiteTarget target <> " more than once"
     MissingSuite list target -> "the " <> listName list <> " suites name " <> renderSuiteTarget target <> ", which no package of the project has"
     EmptySuiteList list -> "the " <> listName list <> " suites name no suite"
-    UnnamedDescription _ -> ""
+    UnnamedDescription path -> Text.pack path <> ": the project holds this package description, but its project file names no package directory that holds it"
   where
     listName :: SuiteList -> Text
     listName list = case list of
@@ -188,7 +188,16 @@ The predicate exempts a path relative to the project's directory, such as a path
 A file named @cabal.project.local@ is no package description, so the rule never reads it.
 -}
 unnamedDescriptions :: (FilePath -> Bool) -> ProjectPackages -> [SuiteListFinding]
-unnamedDescriptions _ _ = []
+unnamedDescriptions exempt (ProjectPackages directory named held) =
+    [ UnnamedDescription path
+    | path <- held
+    , not (exempt (makeRelative (normalise directory) (normalise path)))
+    , comparable (takeDirectory (normalise path)) `notElem` [comparable packageDirectory | ProjectPackage packageDirectory _ <- named]
+    ]
+  where
+    -- A directory's path in one spelling, so that two spellings of one directory compare equal.
+    comparable :: FilePath -> FilePath
+    comparable = dropTrailingPathSeparator . normalise
 
 {- | The diagnostic of a project whose test suites the two lists don't partition, or that holds a package description outside its packages, or nothing.
 It has one line for each finding, and the predicate exempts the paths that 'unnamedDescriptions' leaves out.
