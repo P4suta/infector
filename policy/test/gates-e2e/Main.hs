@@ -222,7 +222,7 @@ main =
                 ]
             , testGroup
                 "advisories"
-                [ testCase "runs the four runs of the scanner in order, each scan offline with the database below the repository root, and passes" . withScratch $ \scratch -> do
+                [ testCase "runs the four runs of the scanner in order, every run offline with the database below the repository root, and passes" . withScratch $ \scratch -> do
                     (root, tools) <- standInScanner scratch pinnedScanner acceptedFreeze (StandInScanner "2.7.1" ("control-match.json", 1) ("no-match.json", 0))
                     run <- runRepositoryGatesOn (Just [tools, "/usr/bin", "/bin"]) root ["advisories"]
                     assertExit ExitSuccess run
@@ -275,7 +275,7 @@ main =
                     assertExit (ExitFailure 1) run
                     assertContains StandardOutput ["pin: failed\n  the scanner's version line names 2.6.0, but mise.toml pins 2.7.1\n", "refresh: not run, because the pin failed\n"] run
                     invocations <- scannerInvocations root
-                    map snd invocations @?= [["--version"]]
+                    map snd invocations @?= [["--version", "--offline"]]
                 , testCase "fails the pin when the tool search path holds no scanner" . withScratch $ \scratch -> do
                     (root, _) <- standInScanner scratch pinnedScanner acceptedFreeze (StandInScanner "2.7.1" ("control-match.json", 1) ("no-match.json", 0))
                     run <- runRepositoryGatesOn (Just ["/usr/bin", "/bin"]) root ["advisories"]
@@ -410,7 +410,7 @@ repositoryFreeze = "scans" </> "repository.freeze"
 
 {- | A scratch repository root with the files that identify it, this @mise.toml@, and this freeze file, and a directory with a stand-in @osv-scanner@, which the pair returns.
 The stand-in appends a line to the file @scanner-invocations@ in that root for each run, with the database's variable, a bar, and its arguments.
-It answers @--version@ with the version line, a run that names the rejecting fixture with the control's answer, and any other run with the scan's answer.
+It answers @--version --offline@ with the version line, a run that names the rejecting fixture with the control's answer, and any other run with the scan's answer.
 An answer prints a recorded JSON fixture and ends with its status, and the stand-in writes nowhere but that file.
 Like the real scanner, it ends a scan with status 127 and prints nothing when the root holds no freeze file.
 -}
@@ -432,7 +432,7 @@ standInScanner scratch mise freeze (StandInScanner version (controlJson, control
         [ "#!/bin/sh"
         , "printf '%s|%s\\n' \"$OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY\" \"$*\" >> " <> quoted (root </> "scanner-invocations")
         , "case \"$*\" in"
-        , "  --version) printf 'osv-scanner version: " <> version <> "\\n'; exit 0 ;;"
+        , "  '--version --offline') printf 'osv-scanner version: " <> version <> "\\n'; exit 0 ;;"
         , "  *known-advisory*) /bin/cat " <> quoted (fixtures </> "scans" </> controlJson) <> "; exit " <> Text.pack (show controlStatus) <> " ;;"
         , "esac"
         , "[ -f cabal.project.freeze ] || exit 127"
@@ -452,11 +452,11 @@ scannerInvocations root = do
     record :: String -> (FilePath, [String])
     record line = let (variable, rest) = break (== '|') line in (variable, words (drop 1 rest))
 
--- | Asserts that every recorded run of the scanner passed @--offline@, but the exact query of the version, which scans nothing.
+-- | Asserts that every recorded run of the scanner passed @--offline@, the query of the version included.
 assertOffline :: [(FilePath, [String])] -> Assertion
 assertOffline invocations =
     for_ invocations $ \(_, arguments) ->
-        unless (arguments == ["--version"] || "--offline" `elem` arguments) . assertFailure $
+        unless ("--offline" `elem` arguments) . assertFailure $
             "the scanner ran without --offline: " <> unwords arguments
 
 -- | Asserts that every recorded run of the scanner named the directory @dist-newstyle/advisories@ below the scratch root as its database.

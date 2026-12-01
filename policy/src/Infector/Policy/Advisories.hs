@@ -131,8 +131,9 @@ repositoryFreezeFile = "cabal.project.freeze"
 ignoreConfiguration :: FilePath
 ignoreConfiguration = "osv-scanner.toml"
 
-{- | The query of the scanner's version, exactly @--version@.
-It scans nothing, and the scanner refuses @--offline@ beside it, so it's the one run without that flag.
+{- | The query of the scanner's version, @--version@ and then @--offline@, so every run of the scanner passes @--offline@.
+The scanner refuses @--offline@ before @--version@ and accepts it after.
+If a later version refuses this order as well, the query fails, and so does the pin step, which runs nothing more.
 -}
 versionInvocation :: ScannerInvocation
 versionInvocation = ScannerInvocation PinStep []

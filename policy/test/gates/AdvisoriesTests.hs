@@ -56,16 +56,16 @@ invocationTests :: TestTree
 invocationTests =
     testGroup
         "invocations"
-        [ testCase "asks for the version with exactly --version, and runs every scan offline with JSON, every package, and the freeze file's parser" $
+        [ testCase "asks for the version with --version and then --offline, and runs every scan offline with JSON, every package, and the freeze file's parser" $
             map invocationArguments [versionInvocation, refreshInvocation, controlInvocation, scanInvocation]
-                @?= [ ["--version"]
+                @?= [ ["--version", "--offline"]
                     , scanPrefix <> ["--download-offline-databases", "--format", "json", "--all-packages", "--lockfile", "cabal.project.freeze:policy/fixtures/advisories/rejected/known-advisory/cabal.project.freeze"]
                     , scanPrefix <> ["--format", "json", "--all-packages", "--lockfile", "cabal.project.freeze:policy/fixtures/advisories/rejected/known-advisory/cabal.project.freeze"]
                     , scanPrefix <> ["--format", "json", "--all-packages", "--config", "osv-scanner.toml", "--lockfile", "cabal.project.freeze:cabal.project.freeze"]
                     ]
-        , testCase "passes --offline to every run but the query of the version, which scans nothing" $
-            ["--offline" `elem` invocationArguments invocation | invocation <- [refreshInvocation, controlInvocation, scanInvocation]]
-                @?= [True, True, True]
+        , testCase "passes --offline to every run, the query of the version included" $
+            ["--offline" `elem` invocationArguments invocation | invocation <- [versionInvocation, refreshInvocation, controlInvocation, scanInvocation]]
+                @?= [True, True, True, True]
         ]
 
 -- | The table @tools@ of a @mise.toml@ with these further lines.
