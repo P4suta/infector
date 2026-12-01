@@ -6,6 +6,7 @@ import CabalInvocationTests (cabalInvocationTests)
 import CaptureFileTests (captureFileTests)
 import CaptureProtocolTests (captureProtocolTests)
 import CaptureWrapperTests (captureWrapperTests)
+import CommandLineTests (commandLineTests)
 import EnvironmentCaptureProperties (environmentCaptureProperties)
 import EnvironmentCaptureTests (environmentCaptureTests)
 import ExitStatusTests (exitStatusTests)
@@ -20,4 +21,4 @@ import Test.Tasty (adjustOption, defaultMain, testGroup)
 main :: IO ()
 main =
     defaultMain . adjustOption fixedSeed $
-        testGroup "infector" [manifestFileTests, buildPlanTests, mutableSourcesTests, cabalInvocationTests, resultTests, exitStatusTests, reportTests, reportProperties, captureProtocolTests, environmentCaptureTests, environmentCaptureProperties, captureFileTests, captureWrapperTests]
+        testGroup "infector" [manifestFileTests, buildPlanTests, mutableSourcesTests, cabalInvocationTests, resultTests, exitStatusTests, reportTests, reportProperties, captureProtocolTests, environmentCaptureTests, environmentCaptureProperties, captureFileTests, captureWrapperTests, commandLineTests]

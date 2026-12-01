@@ -1,0 +1,128 @@
+{-# LANGUAGE OverloadedStrings #-}
+
+-- | The command line of @infector run@: its options, its usage errors, their one-line renderings, and the usage text.
+module CommandLineTests (commandLineTests) where
+
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Hedgehog (forAll, property, (===))
+import Hedgehog.Gen qualified as Gen
+import Hedgehog.Range qualified as Range
+import Infector.Core.BuildPlan (UnitId (UnitId))
+import Infector.Core.CommandLine (
+    Command (RunCommand),
+    ReportRequest (JsonReport),
+    RunOptions (RunOptions, optionPluginPackageDb, optionPluginUnitId, optionReports),
+    UsageError (
+        EmptyValue,
+        MissingOption,
+        MissingValue,
+        NoCommand,
+        RepeatedOption,
+        ReportWithoutPath,
+        UnexpectedArgument,
+        UnknownCommand,
+        UnknownOption,
+        UnknownReportFormat
+    ),
+    parseCommandLine,
+    renderUsageError,
+    usageText,
+ )
+import Test.Tasty (TestTree, testGroup)
+import Test.Tasty.HUnit (assertBool, testCase, (@?=))
+import Test.Tasty.Hedgehog (testProperty)
+
+commandLineTests :: TestTree
+commandLineTests =
+    testGroup
+        "command line"
+        [ testGroup
+            "run"
+            [ parses
+                "reads each option with its value as the next argument"
+                ["run", "--plugin-package-db", "/work/db", "--plugin-unit-id", "infector-plugin-0-inplace", "--report", "json=/work/report.json"]
+                (runOptions [JsonReport "/work/report.json"])
+            , parses
+                "reads each option with its value after ="
+                ["run", "--plugin-package-db=/work/db", "--plugin-unit-id=infector-plugin-0-inplace", "--report=json=/work/report.json"]
+                (runOptions [JsonReport "/work/report.json"])
+            , parses
+                "takes the next argument as the value whatever it looks like"
+                ["run", "--plugin-package-db", "--plugin-unit-id", "--plugin-unit-id", "--report"]
+                RunOptions{optionPluginPackageDb = "--plugin-unit-id", optionPluginUnitId = UnitId "--report", optionReports = []}
+            , parses "reads no report when no --report appears" ["run", "--plugin-unit-id", "infector-plugin-0-inplace", "--plugin-package-db", "/work/db"] (runOptions [])
+            , parses
+                "keeps the reports in their order, a repeated path included"
+                ["run", "--report", "json=/work/b.json", "--plugin-package-db", "/work/db", "--report=json=/work/a.json", "--plugin-unit-id", "infector-plugin-0-inplace", "--report", "json=/work/b.json"]
+                (runOptions [JsonReport "/work/b.json", JsonReport "/work/a.json", JsonReport "/work/b.json"])
+            , parses
+                "keeps a = inside a report's path"
+                ["run", "--plugin-package-db", "/work/db", "--plugin-unit-id", "infector-plugin-0-inplace", "--report", "json=/work/a=b.json"]
+                (runOptions [JsonReport "/work/a=b.json"])
+            , testProperty "reads the options in any order as the same options" $ property $ do
+                reports <- forAll (Gen.list (Range.linear 0 3) (Gen.element ["/work/a.json", "/work/b.json", "/work/c d.json"]))
+                groups <- forAll (Gen.shuffle (["--plugin-package-db", "/work/db"] : ["--plugin-unit-id=infector-plugin-0-inplace"] : [["--report", "json=" <> path] | path <- reports]))
+                parseCommandLine ("run" : concat groups) === Right (RunCommand (runOptions [JsonReport path | group <- groups, ["--report", value] <- [group], let path = drop (length ("json=" :: String)) value]))
+            ]
+        , testGroup
+            "usage errors"
+            [ refuses "refuses no argument as no command" [] NoCommand
+            , refuses "refuses another command" ["check"] (UnknownCommand "check")
+            , refuses "refuses an option in the place of the command" ["--plugin-unit-id", "infector-plugin-0-inplace"] (UnknownCommand "--plugin-unit-id")
+            , refuses "refuses an unknown option" (complete <> ["--verbose"]) (UnknownOption "--verbose")
+            , refuses "refuses an unknown option with a value after =" (complete <> ["--verbose=1"]) (UnknownOption "--verbose=1")
+            , refuses "refuses an option without its value at the end" ["run", "--plugin-package-db", "/work/db", "--plugin-unit-id"] (MissingValue "--plugin-unit-id")
+            , refuses "refuses an empty value as the next argument" ["run", "--plugin-package-db", "", "--plugin-unit-id", "infector-plugin-0-inplace"] (EmptyValue "--plugin-package-db")
+            , refuses "refuses an empty value after =" ["run", "--plugin-package-db", "/work/db", "--plugin-unit-id="] (EmptyValue "--plugin-unit-id")
+            , refuses "refuses a report with an empty path" (complete <> ["--report", "json="]) (EmptyValue "--report")
+            , refuses "refuses a report with an empty value" (complete <> ["--report="]) (EmptyValue "--report")
+            , refuses "refuses a missing package database" ["run", "--plugin-unit-id", "infector-plugin-0-inplace"] (MissingOption "--plugin-package-db")
+            , refuses "refuses a missing unit id" ["run", "--plugin-package-db", "/work/db"] (MissingOption "--plugin-unit-id")
+            , refuses "refuses a repeated package database, also with the same value" (complete <> ["--plugin-package-db=/work/db"]) (RepeatedOption "--plugin-package-db")
+            , refuses "refuses a repeated unit id" (complete <> ["--plugin-unit-id", "other"]) (RepeatedOption "--plugin-unit-id")
+            , refuses "refuses a report format other than json" (complete <> ["--report", "html=/work/report.html"]) (UnknownReportFormat "html=/work/report.html")
+            , refuses "refuses a report format in another case" (complete <> ["--report", "JSON=/work/report.json"]) (UnknownReportFormat "JSON=/work/report.json")
+            , refuses "refuses a report without =" (complete <> ["--report", "json"]) (ReportWithoutPath "json")
+            , refuses "refuses an argument that isn't an option" (complete <> ["extra"]) (UnexpectedArgument "extra")
+            , refuses "refuses an argument with one dash" (complete <> ["-v"]) (UnexpectedArgument "-v")
+            ]
+        , testGroup
+            "renderings"
+            [ testCase "renders each usage error as one line that names the error and the offending argument" $
+                [(failure, renderUsageError failure) | (failure, _) <- renderings] @?= renderings
+            , testCase "leaves an argument with a control, separator, format, private-use, or unassigned character out of the line" $
+                [renderUsageError (UnknownCommand argument) | argument <- ["check\nrun", "check\x2028run", "check\x202Erun", "check\xE000run", "check\xDCFFrun", "check\x0378run"]]
+                    @?= replicate 6 "infector: unknown command"
+            , testCase "names the command and each of its options in the usage text" $
+                assertBool ("expected the command and its options in the usage text, but got " <> show usageText) (all (`Text.isInfixOf` usageText) ["infector run", "--plugin-package-db DIR", "--plugin-unit-id ID", "--report json=PATH"])
+            ]
+        ]
+  where
+    renderings :: [(UsageError, Text)]
+    renderings =
+        [ (NoCommand, "infector: no command")
+        , (UnknownCommand "check", "infector: unknown command: check")
+        , (UnknownOption "--verbose", "infector: unknown option: --verbose")
+        , (MissingValue "--plugin-unit-id", "infector: option without its value: --plugin-unit-id")
+        , (EmptyValue "--report", "infector: option with an empty value: --report")
+        , (MissingOption "--plugin-package-db", "infector: missing option: --plugin-package-db")
+        , (RepeatedOption "--plugin-unit-id", "infector: repeated option: --plugin-unit-id")
+        , (UnknownReportFormat "html=/work/report.html", "infector: report format other than json: html=/work/report.html")
+        , (ReportWithoutPath "json", "infector: report without a path: json")
+        , (UnexpectedArgument "extra", "infector: argument that isn't an option: extra")
+        ]
+
+-- | The command @run@ with both required options and nothing else.
+complete :: [String]
+complete = ["run", "--plugin-package-db", "/work/db", "--plugin-unit-id", "infector-plugin-0-inplace"]
+
+-- | The options of the complete command line with these reports.
+runOptions :: [ReportRequest] -> RunOptions
+runOptions reports = RunOptions{optionPluginPackageDb = "/work/db", optionPluginUnitId = UnitId "infector-plugin-0-inplace", optionReports = reports}
+
+parses :: String -> [String] -> RunOptions -> TestTree
+parses description arguments options = testCase description (parseCommandLine arguments @?= Right (RunCommand options))
+
+refuses :: String -> [String] -> UsageError -> TestTree
+refuses description arguments failure = testCase description (parseCommandLine arguments @?= Left failure)

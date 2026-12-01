@@ -19,6 +19,7 @@ library
     Infector.Core.CaptureFile
     Infector.Core.CaptureProtocol
     Infector.Core.CaptureWrapper
+    Infector.Core.CommandLine
     Infector.Core.EnvironmentChange
     Infector.Core.ExitStatus
     Infector.Core.ManifestFile
@@ -82,6 +83,7 @@ test-suite infector-test
     CaptureFileTests
     CaptureProtocolTests
     CaptureWrapperTests
+    CommandLineTests
     CompositionExamples
     EncodingEdits
     EnvironmentCaptureProperties
