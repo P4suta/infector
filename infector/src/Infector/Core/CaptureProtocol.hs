@@ -7,6 +7,7 @@ The search-path separator is an argument of every function that needs it, becaus
 -}
 module Infector.Core.CaptureProtocol (
     Salt,
+    saltLength,
     saltFromBytes,
     renderSalt,
     parseSalt,

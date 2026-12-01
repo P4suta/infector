@@ -26,13 +26,15 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Infector.Core.BuildPlan (BuildPlanDecodeFailure)
 import Infector.Core.CaptureFile (CaptureFileFailure)
+import Infector.Core.CaptureProtocol (saltLength)
 import Infector.Core.EnvironmentChange (ResolutionFailure)
 import Infector.Core.ExitStatus (ExitStatus (BaselineFailed, BuildFailed, InfrastructureError))
 import Infector.Core.InertText (LineFeeds (KeepLineFeeds), inertText)
 import Infector.Core.MutableSources (DescriptionError (DescriptionError), PackageDescriptionFailure (UnreadablePackageDescription))
 import Infector.Core.ProcessEnding (ProcessEnding (ExitedWith, KilledBy))
 import Infector.Protocol.MutantIdentity (MutantId, SourcePath, renderMutantId, renderSourcePath)
-import Infector.Protocol.Session (SessionRejection)
+import Infector.Protocol.Path (AbsolutePath, renderAbsolutePath)
+import Infector.Protocol.Session (SessionRejection (FileWithoutSourcePath, UnrepresentablePath))
 
 -- | Why a campaign stopped before it had results.
 type CampaignFailure :: Type
@@ -172,8 +174,8 @@ renderCampaignFailure :: CampaignFailure -> Text
 renderCampaignFailure failure = case failure of
     MissingPackageDescription -> line "the project root holds no .cabal file"
     AmbiguousPackageDescriptions names -> line ("the project root holds more than one .cabal file: " <> paths names)
-    UnreadablePackage path (UnreadablePackageDescription (DescriptionError row column _ :| _)) ->
-        line ("Cabal-syntax can't read " <> inert path <> " at line " <> number row <> ", column " <> number column)
+    UnreadablePackage path (UnreadablePackageDescription (DescriptionError row column message :| _)) ->
+        line ("Cabal-syntax can't read " <> inert path <> " at line " <> number row <> ", column " <> number column <> ": " <> detail message)
     PackageWithoutTestSuite path -> line (inert path <> " declares no test suite")
     CaptureFailed markerLines -> line ("a capture failed: " <> Text.intercalate ", " (map inertOf markerLines))
     CabalDidNotStart -> line "cabal didn't start"
@@ -189,7 +191,7 @@ renderCampaignFailure failure = case failure of
             line ("no current manifest exists for " <> Text.intercalate ", " [source file | (file, _) <- toList files])
                 : [line ("the manifest " <> inert manifest <> " is stale for " <> source file) | (file, stale) <- toList files, manifest <- stale]
                     <> [line ("the manifest " <> inert manifest <> " doesn't decode") | manifest <- undecodable]
-    ModuleInternalError file detail -> line ("the plugin failed on " <> source file <> ": " <> inertOf detail)
+    ModuleInternalError file pluginDetail -> line ("the plugin failed on " <> source file <> ": " <> detail pluginDetail)
     MixedPluginBuilds manifests -> line ("the current manifests come from different builds of the plugin: " <> paths manifests)
     DisagreeingManifests file manifests -> line ("the current manifests of " <> source file <> " disagree: " <> paths manifests)
     ConflictingMutantId mutant -> line ("two different mutants have the id " <> renderMutantId mutant)
@@ -202,20 +204,28 @@ renderCampaignFailure failure = case failure of
     MutantWithoutStatus mutant -> line ("the mutant phase gave the mutant " <> renderMutantId mutant <> " no status")
     SharedSuiteExecutable executable suites -> line ("more than one suite has the executable " <> inert executable <> ": " <> Text.intercalate ", " (map inertOf suites))
     PlanWithoutLocalTestSuite -> line "the build plan holds no local test suite"
-    UndecodablePlan{} -> "stub"
-    RefusedSession _ -> "stub"
-    EnvironmentWithoutVariables -> "stub"
-    UnreadableFile _ -> "stub"
-    UnwritableFile _ -> "stub"
-    SuiteDidNotStart{} -> "stub"
-    RunDirectoryExists _ -> "stub"
-    CabalKilledBy _ -> "stub"
-    PathNotUnicode _ -> "stub"
-    PathNotAbsolute _ -> "stub"
-    UnusableRandomBytes _ -> "stub"
+    UndecodablePlan path _ -> line ("the build plan " <> inert path <> " doesn't decode")
+    RefusedSession (UnrepresentablePath path) -> line ("the session file can't hold " <> absolute path <> ", since none of its lines can hold a line break")
+    RefusedSession (FileWithoutSourcePath path) -> line ("no source path leads from the project root to " <> absolute path)
+    EnvironmentWithoutVariables -> line "the environment holds no variable apart from those of infector, so a capture has nothing to compare with"
+    UnreadableFile path -> line ("can't read " <> inert path)
+    UnwritableFile path -> line ("can't write " <> inert path)
+    SuiteDidNotStart suite executable -> line ("the suite " <> inertOf suite <> " didn't start from " <> inert executable)
+    RunDirectoryExists path -> line ("the run's directory " <> inert path <> " already exists")
+    CabalKilledBy signal -> line ("cabal died of signal " <> number signal)
+    PathNotUnicode path -> line ("the path " <> inert path <> " isn't valid Unicode")
+    PathNotAbsolute path -> line ("the path " <> inert path <> " isn't absolute")
+    UnusableRandomBytes count -> line ("the system gave " <> number count <> " random bytes where the campaign needs " <> number saltLength)
   where
     line :: Text -> Text
     line = ("infector: " <>)
+
+    -- Detail that may span lines, such as the plugin's detail or a message of Cabal-syntax.
+    detail :: Text -> Text
+    detail = inertOf
+
+    absolute :: AbsolutePath -> Text
+    absolute = inertOf . renderAbsolutePath
 
     -- Embedded text from outside infector, which keeps its line feeds and nothing else that could steer a terminal.
     inert :: String -> Text
