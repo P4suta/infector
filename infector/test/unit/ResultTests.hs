@@ -57,7 +57,7 @@ classificationProperties =
             (classifyMutant observations == Decided Killed) === anyKilling observations
         , testProperty "classifies a mutant as survived exactly when a suite reached it and every suite passed with a witness" $ property $ do
             observations <- forAll genObservations
-            let surviving = not (null observations) && all (== Just (RunObservation Passed Witnessed)) observations
+            let surviving = not (null observations) && all (isRun Passed Witnessed) observations
             cover 3 "every suite passed with a witness" surviving
             (classifyMutant observations == Decided Survived) === surviving
         , testProperty "leaves a mutant undecided exactly when no suite killed it and a suite has no run, with exactly the suites without a run" $ property $ do
@@ -82,7 +82,13 @@ classificationProperties =
         ]
   where
     anyKilling :: Map Text (Maybe RunObservation) -> Bool
-    anyKilling = elem (Just (RunObservation Failed Witnessed))
+    anyKilling = any (isRun Failed Witnessed)
+
+    -- Whether a suite has a run with this ending and this witness.
+    isRun :: RunEnding -> Witness -> Maybe RunObservation -> Bool
+    isRun ending witness run = case run of
+        Just (RunObservation observedEnding observedWitness) -> observedEnding == ending && observedWitness == witness
+        Nothing -> False
 
     undecidedSuites :: Classification Text -> Maybe [Text]
     undecidedSuites classification = case classification of
