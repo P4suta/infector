@@ -3,15 +3,20 @@
 -- | The decisions that the adapter of @infector run@ would otherwise make on its own.
 module PipelineTests (pipelineTests) where
 
+import Data.Map.Strict qualified as Map
+import Data.Set qualified as Set
 import Infector.Core.BuildPlan (UnitId (UnitId))
 import Infector.Core.CabalInvocation (CabalTestRequest (CabalTestRequest, requestBuildDirectory, requestExtraArguments, requestPluginPackageDb, requestPluginUnitId, requestSessionFile, requestTestWrapper))
 import Infector.Core.CampaignFailure (CampaignFailure (UnexpectedCaptureEntry))
 import Infector.Core.CaptureWrapper (unnamedFailureMarker)
 import Infector.Core.CommandLine (ReportRequest (JsonReport), RunOptions (RunOptions))
-import Infector.Core.Pipeline (CaptureEntries (CaptureEntries), cabalRequest, captureEntries)
-import Infector.Protocol.Session (sessionDigest, sessionFileName)
+import Infector.Core.Pipeline (CaptureEntries (CaptureEntries), cabalRequest, captureEntries, currentHashes)
+import Infector.Protocol.Digest (digestOf)
+import Infector.Protocol.MutantIdentity (parseSourcePath)
+import Infector.Protocol.Path (parseAbsolutePath)
+import Infector.Protocol.Session (session, sessionDigest, sessionFileName)
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (testCase, (@?=))
+import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
 
 pipelineTests :: TestTree
 pipelineTests =
@@ -41,7 +46,19 @@ pipelineTests =
                     , requestTestWrapper = "/work/bin/infector"
                     , requestExtraArguments = []
                     }
+        , testCase "keys each mutable file's digest by its source path, without a file that has no digest and without a path that isn't mutable" $ do
+            root <- orFail (parseAbsolutePath "/work/layout")
+            layout <- orFail (parseAbsolutePath "/work/layout/src/Layout.hs")
+            other <- orFail (parseAbsolutePath "/work/layout/src/Other.hs")
+            foreignFile <- orFail (parseAbsolutePath "/work/layout/src/Foreign.hs")
+            campaignSession <- either (assertFailure . show) pure (session root (Set.fromList [layout, other]))
+            layoutSource <- either (assertFailure . show) pure (parseSourcePath "src/Layout.hs")
+            [Map.toList (currentHashes campaignSession digests) | digests <- [Map.fromList [(layout, digestOf "layout"), (foreignFile, digestOf "foreign")], Map.empty]]
+                @?= [[(layoutSource, digestOf "layout")], []]
         ]
   where
+    orFail :: Maybe a -> IO a
+    orFail = maybe (assertFailure "expected an absolute path") pure
+
     strays :: [FilePath]
     strays = ["0123456789ABCDEF.json", "0123456789abcde.json", "0123456789abcdef.JSON", "0123456789abcdef.failure.tmp", "missing-salt.failure", "0123456789abcdef"]

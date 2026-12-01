@@ -8,14 +8,20 @@ module Infector.Core.Pipeline (
     CaptureEntries (..),
     captureEntries,
     cabalRequest,
+    currentHashes,
 ) where
 
 import Data.Kind (Type)
+import Data.Map.Strict (Map)
+import Data.Map.Strict qualified as Map
 import Infector.Core.BuildPlan (UnitId (UnitId))
 import Infector.Core.CabalInvocation (CabalTestRequest (CabalTestRequest))
 import Infector.Core.CampaignFailure (CampaignFailure (CabalDidNotStart))
 import Infector.Core.CommandLine (RunOptions)
-import Infector.Protocol.Session (SessionDigest)
+import Infector.Protocol.Digest (Digest, digestOf)
+import Infector.Protocol.MutantIdentity (SourcePath, parseSourcePath)
+import Infector.Protocol.Path (AbsolutePath)
+import Infector.Protocol.Session (Session, SessionDigest)
 
 -- | The entries of a run's capture directory, each kind in ascending order of the names.
 type CaptureEntries :: Type
@@ -40,3 +46,10 @@ The request passes no extra argument.
 -}
 cabalRequest :: RunOptions -> FilePath -> SessionDigest -> FilePath -> CabalTestRequest
 cabalRequest _ _ _ _ = CabalTestRequest "stub" "stub" (UnitId "stub") "stub" "stub" ["stub"]
+
+{- | The current hash of each mutable file by its source path, which @campaignMutants@ takes.
+It takes the session and the digest of each file's bytes by the file's absolute path.
+A mutable file without a digest has no entry, and a digest of a path that isn't mutable stays out.
+-}
+currentHashes :: Session -> Map AbsolutePath Digest -> Map SourcePath Digest
+currentHashes _ _ = either (const Map.empty) (\path -> Map.singleton path (digestOf "stub")) (parseSourcePath "stub")
