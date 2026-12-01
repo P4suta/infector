@@ -90,7 +90,7 @@ data Step next
     | -- | Make these directories with their parents, where an existing directory is no failure. A failure ends the run.
       MakeDirectories [FilePath] next
     | {- | Make this one directory, whose parent exists, and answer whether the directory is new.
-      A directory that already exists gives the answer 'False', which the program decides on.
+      Any entry that already exists at the path, a directory or not, gives the answer 'False' and stays unchanged, and the program decides on that answer.
       Any other failure ends the run.
       -}
       MakeNewDirectory FilePath (Bool -> next)

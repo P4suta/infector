@@ -54,7 +54,7 @@ interpreterFileTests =
         , testGroup
             "changes"
             [ testCase "makes directories with their parents, and an existing directory is no failure" makeDirectories
-            , testCase "answers whether a directory is new, true for a new one and false for an existing one" makeNewDirectory
+            , testCase "answers whether a directory is new, true for a new one and false for any existing entry, a regular file included" makeNewDirectory
             , testCase "removes exactly the named runs of any kind, a link without its target, and a missing run is no failure" removeRuns
             , testCase "writes the exact bytes, replaces an existing file, and leaves no other entry" writeExactBytes
             , testCase "answers false for a missing parent and a directory, leaves the directory, and leaves no other entry" writeFailures
@@ -168,12 +168,16 @@ makeDirectories = withBase $ \base -> do
     made <- traverse doesDirectoryExist [base </> "x" </> "y" </> "z", base </> "existing"]
     made @?= [True, True]
 
+-- | A new directory, the same directory again, and a path where a regular file already exists, which stays unchanged.
 makeNewDirectory :: Assertion
 makeNewDirectory = withBase $ \base -> do
+    ByteString.writeFile (base </> "file") "file\n"
     first <- answer (MakeNewDirectory (base </> "run") id)
     second <- answer (MakeNewDirectory (base </> "run") id)
+    onFile <- answer (MakeNewDirectory (base </> "file") id)
     exists <- doesDirectoryExist (base </> "run")
-    (first, second, exists) @?= (True, False, True)
+    bytes <- ByteString.readFile (base </> "file")
+    (first, second, onFile, exists, bytes) @?= (True, False, False, True, "file\n")
 
 {- | A runs directory with four runs: a directory with entries below it, a regular file, a link to a directory, and a directory with a link inside.
 The request names those four and a run without an entry, and leaves a run that it doesn't name and an entry that's no run.
