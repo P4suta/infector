@@ -5,11 +5,19 @@
         - readEither
         - readFloat
         - readIO
+        - readList
+        - readListDefault
+        - readListPrec
+        - readListPrecDefault
         - readLn
         - readPrec
+        - readPrec1
+        - readPrec2
         - readSigned
         - reads
         - readsPrec
+        - readsPrec1
+        - readsPrec2
       within: []
       message: Parse numbers with Data.Text.Read instead of a Read-based parser.
     - name: [readMaybe]

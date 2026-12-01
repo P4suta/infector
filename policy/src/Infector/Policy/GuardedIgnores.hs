@@ -50,7 +50,7 @@ guardedAdvisories =
         "HSEC-2023-0007"
         ( map
             RestrictedFunction
-            ["numberToRational", "read", "readEither", "readFloat", "readIO", "readLn", "readMaybe", "readPrec", "readSigned", "reads", "readsPrec"]
+            ["numberToRational", "read", "readEither", "readFloat", "readIO", "readList", "readListDefault", "readListPrec", "readListPrecDefault", "readLn", "readMaybe", "readPrec", "readPrec1", "readPrec2", "readSigned", "reads", "readsPrec", "readsPrec1", "readsPrec2"]
             <> [RestrictedModule "Text.Read.Lex"]
         )
     ]

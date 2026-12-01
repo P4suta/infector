@@ -19,13 +19,13 @@ guardedIgnoresTests :: TestTree
 guardedIgnoresTests =
     testGroup
         "guarded ignores"
-        [ testCase "holds HSEC-2023-0007 alone, guarded by readFloat, every parser of the class Read, and the lexer of Read" $
+        [ testCase "holds HSEC-2023-0007 alone, guarded by readFloat, the parsers of the classes Read, Read1, and Read2, and the lexer of Read" $
             guardedAdvisories
                 @?= [ GuardedIgnore
                         "HSEC-2023-0007"
                         ( map
                             RestrictedFunction
-                            ["numberToRational", "read", "readEither", "readFloat", "readIO", "readLn", "readMaybe", "readPrec", "readSigned", "reads", "readsPrec"]
+                            ["numberToRational", "read", "readEither", "readFloat", "readIO", "readList", "readListDefault", "readListPrec", "readListPrecDefault", "readLn", "readMaybe", "readPrec", "readPrec1", "readPrec2", "readSigned", "reads", "readsPrec", "readsPrec1", "readsPrec2"]
                             <> [RestrictedModule "Text.Read.Lex"]
                         )
                     ]
@@ -40,7 +40,7 @@ guardedIgnoresTests =
                 ignores :: ByteString
                 ignores = "[[IgnoredVulns]]\nid = \"HSEC-2023-0007\"\nreason = \"guarded by the lint gate\"\n"
                 restrictions :: ByteString
-                restrictions = "- functions:\n    - name: [numberToRational, read, readEither, readFloat, readIO, readLn, readMaybe, readPrec, readSigned, reads, readsPrec]\n      within: []\n- modules:\n    - name: [Text.Read.Lex]\n      within: []\n"
+                restrictions = "- functions:\n    - name: [numberToRational, read, readEither, readFloat, readIO, readList, readListDefault, readListPrec, readListPrecDefault, readLn, readMaybe, readPrec, readPrec1, readPrec2, readSigned, reads, readsPrec, readsPrec1, readsPrec2]\n      within: []\n- modules:\n    - name: [Text.Read.Lex]\n      within: []\n"
             (lintConfigurationFindings guardedAdvisories restrictions, ignoreConfigurationFindings guardedAdvisories ignores) @?= ([], [])
             assertBool "expected a finding of the missing entry that names HSEC-2099-0001" (any ("HSEC-2099-0001" `Text.isInfixOf`) (ignoreConfigurationFindings further ignores))
             assertBool

@@ -12,12 +12,20 @@
         - readEither
         - readFloat
         - readIO
+        - readList
+        - readListDefault
+        - readListPrec
+        - readListPrecDefault
         - readLn
         - readMaybe
         - readPrec
+        - readPrec1
+        - readPrec2
         - readSigned
         - reads
         - readsPrec
+        - readsPrec1
+        - readsPrec2
       within: []
       message: HSEC-2023-0007 leaves base without a fix, so parse numbers with Data.Text.Read instead of a Read-based parser.
 - modules:
