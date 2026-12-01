@@ -1384,7 +1384,7 @@ The job's mise task would also need a trusted mise configuration in the scratch 
 
 ### End-to-end acceptance test
 
-The suite `infector-e2e` of the package `infector` holds the acceptance test of one campaign, which fails until the pipeline exists.
+The suite `infector-e2e` of the package `infector` holds the acceptance test of one campaign.
 It copies the fixture `infector/fixtures/e2e/plain/` to a fresh temporary directory and runs the built `infector` executable there once.
 The fixture's library holds three plus signs in three functions.
 Its suite detects the swap to minus in the first, evaluates the second without noticing the swap, and never calls the third.
@@ -1478,7 +1478,7 @@ A working directory and an executable path that skip canonicalization pass the w
 In the verifier's gate, the real cabal changed no search path.
 A search path composed from an added segment and the inherited value thus reaches the real wrapper only through the cabal stand-in of the whole runs.
 
-Further plans give the tests with real processes the run with real cabal under a synthetic environment and the acceptance test.
+The acceptance test runs the real cabal on a fixture, and the verifier's gate ran a campaign with the real cabal and plugin under `env -i`.
 The acceptance test also searches its campaign's outputs for a marker variable and a marker segment of the search path, with a positive control.
 
 ### Planned product verification
@@ -1870,6 +1870,10 @@ The plugin inside GHC still reads paths in GHC's locale, so a project path beyon
 On a platform whose variable names ignore case, such as Windows, a name that cabal spells differently would look added, and the Windows work decides how the capture compares names.
 Publication on Hackage waits for a separate decision after the release gate passes.
 An interruption with the status 130, and resuming the interrupted campaign, stay with the engine's unit beyond the first campaign's program.
+Deadlines, the precedence of inconclusive results, and the exclusive confirmation of a timeout stay with the engine's unit as well.
+The composed and removed channels with the real cabal stay with the zero-configuration unit, since that cabal changed no search path and removed nothing in the verifier's gate.
+Cabal's spelling of a suite in a package below the project root, or in a project of more than one package, stays with that unit too.
+Runs of the contract suite and the acceptance test on Linux stay with the platform unit.
 
 The first campaign's unit leaves three limits of the process to the supervisor's unit, without tests.
 A process that starts with one of its three standard descriptors closed isn't handled yet, so a file that infector opens could receive that number.

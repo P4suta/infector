@@ -13,12 +13,12 @@ The decisive constraint is that nothing outside `dist-infector` changes.
 ## Decision
 
 One `cabal test` invocation passes `-package-db`, `-plugin-package-id`, `-fplugin`, `-fplugin-opt`, and `-fplugin-trustworthy`, each as its own `--ghc-option=`.
-It also passes `--builddir=dist-infector` and `--test-wrapper`, which captures the test environment in the same invocation.
+It also passes `--builddir=dist-infector` and `--test-wrapper`, which captures the test environment.
 Cabal 3.16 applies command-line compiler options to local packages only, so Hackage dependencies keep their store builds.
 
 ## Alternatives
 
-A generated project file passed with `--project-file` states the configuration explicitly and remains the fallback.
+A generated `--project-file` states the configuration explicitly and remains the fallback.
 Editing the user's `cabal.project` breaks the contract.
 
 ## Consequences
@@ -28,8 +28,9 @@ A user's `package` stanza follows command-line options and can turn the plugin o
 
 ## Confirmation
 
-In experiment 3, each flag worked as one `--ghc-option=`, reaching every local component but no store package.
+In experiment 3, each `--ghc-option=` reached every local component but no store package.
 A changed `-fplugin-opt` recompiled every module.
 Experiment 6 needed no other flag for a three-library plugin.
+The acceptance test found the fixture unchanged outside `dist-infector` after one plugin-loading invocation.
 Fixtures must still show the `package` stanza diagnostic.
 Reconsider if Cabal changes option scope or order.

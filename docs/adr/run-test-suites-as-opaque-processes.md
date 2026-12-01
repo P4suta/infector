@@ -7,27 +7,28 @@ date: 2026-11-30
 
 ## Context
 
-Haskell test frameworks differ, and the contract promises any `exitcode-stdio-1.0` suite without test-code changes.
-The decisive constraint is independence from every framework.
+The contract promises any `exitcode-stdio-1.0` suite without test-code changes, whatever its framework.
 
 ## Decision
 
-The engine treats each suite executable as an opaque process whose exit status zero means pass.
+Each suite is an opaque process whose exit status zero means pass.
 Each run gets a fresh process group, input from `/dev/null`, separate output files, and its own `TMPDIR` and `HPCTIXFILE`.
 The `--test-wrapper` capture keeps the working directory, arguments, and cabal's changes: set values, composed search paths, and removals.
-Fingerprints salted per campaign find them, so no inherited value persists under its own variable's name.
+Salted fingerprints find them, so no inherited value persists under its own name.
 
 ## Alternatives
 
-Adapters for tasty and hspec could run single test cases faster, but cover only those frameworks.
-They stay planned as optional layers over suite-level runs.
+Adapters for tasty and hspec could run single test cases faster, but only for those frameworks.
 
 ## Consequences
 
-Each mutant reruns whole suites until one kills it, so campaign time grows with suite duration.
+Mutants rerun whole suites until one kills them, so suite duration drives campaign time.
 
 ## Confirmation
 
-In experiment 4, replaying a captured suite with its directory and environment passed a data-file test that failed without `<pkg>_datadir`.
-Process contract tests must still check arguments, working directory, environment, removal of inherited `INFECTOR_` variables, exit statuses, signals, and grandchild termination.
-Reconsider if suite duration dominates campaigns on real projects.
+Experiment 4's replayed capture passed a data-file test that needs `<pkg>_datadir`.
+The contract suite pins arguments, directory, environment, input, output files, statuses, signals, descriptors, and broken-pipe disposition.
+The verifier's real-cabal gate under `env -i` left no inherited value in infector's files.
+Its cabal set two variables, changed no search path, and removed nothing.
+Real-cabal composed and removed channels, subdirectory and multi-package spellings, Linux, process groups, and grandchild termination stay open under [later work](../architecture.md#later-work).
+Reconsider if suite duration dominates real campaigns.

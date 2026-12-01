@@ -30,5 +30,5 @@ Every mutant run pays one process start.
 
 In experiment 2, a baseline run left one file per evaluated guard, and an active run left only the active guard's file.
 Two threads forcing 200 guards over 100 runs never hit a lock error.
-The first end-to-end test must still show a captured suite failing with a killed mutant's id in `INFECTOR_ACTIVE` and passing without it.
+The acceptance test replays the report's suite, which fails with the killed mutant's id in `INFECTOR_ACTIVE` and passes without it.
 Reconsider if process start-up dominates campaign time.

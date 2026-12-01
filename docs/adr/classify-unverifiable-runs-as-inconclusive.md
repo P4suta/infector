@@ -28,5 +28,7 @@ A complete campaign can end with exit status 2, and users must inspect inconclus
 
 ## Confirmation
 
-Not yet run: pure tests check the precedence order, deadline decisions just before, at, and after the boundary, and the exclusive timeout confirmation.
+The contract's two-suite run gave `not activated` to a mutant with a witness in one passing suite only.
+A model-world scenario of inconclusive results alone ends with exit status 2.
+Pure tests of the precedence order, of deadlines just before, at, and after the boundary, and of the exclusive confirmation stay with the engine's unit.
 Reconsider if inconclusive results routinely exceed a small share of mutants.
