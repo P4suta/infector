@@ -49,7 +49,7 @@ import Infector.Core.CampaignProgram (
  )
 import System.Directory (canonicalizePath, createDirectory, createDirectoryIfMissing, listDirectory, removeFile, renameFile)
 import System.FilePath (takeDirectory, takeFileName, (</>))
-import System.IO (hClose, openBinaryTempFileWithDefaultPermissions)
+import System.IO (IOMode (ReadMode), hClose, openBinaryTempFileWithDefaultPermissions, withBinaryFile)
 import System.IO.Error (isAlreadyExistsError, isDoesNotExistError)
 import System.Posix.Directory (closeDirStream, openDirStream)
 import System.Posix.Files (getFileStatus, isRegularFile)
@@ -65,7 +65,7 @@ perform step = case step of
     ExistingRegularFiles directory candidates continue -> answered (continue <$> existingRegularFiles directory candidates)
     CanonicalPath path continue -> answered (continue <$> existingCanonicalPath path)
     EnvironmentEntries _ -> pure aborted
-    RandomBytes{} -> pure aborted
+    RandomBytes count continue -> answered (continue <$> randomBytes count)
     ExecutablePath _ -> pure aborted
     MakeDirectories directories next -> answered (next <$ traverse_ (createDirectoryIfMissing True) directories)
     MakeNewDirectory directory continue -> answered (continue <$> newDirectory directory)
@@ -104,6 +104,12 @@ A canonical path alone doesn't show that, so the check of the resolved path's st
 -}
 existingCanonicalPath :: FilePath -> IO FilePath
 existingCanonicalPath path = canonicalizePath path >>= \canonical -> canonical <$ getFileStatus canonical
+
+{- | This many bytes from @/dev/urandom@, the operating system's source of randomness.
+A negative count fails as the read of a negative count fails.
+-}
+randomBytes :: Int -> IO ByteString
+randomBytes count = withBinaryFile "/dev/urandom" ReadMode (`ByteString.hGet` count)
 
 -- | Fails unless the path leads to a directory, since opening a directory's stream fails for a missing path and for any other entry.
 requireDirectory :: FilePath -> IO ()
