@@ -132,6 +132,10 @@ Otherwise it passes the arguments to `runCampaign` with the platform's search-pa
 `interpretedExit` and `standardErrorBytes` then give the bytes for standard error and the exit status.
 A synchronous exception that escapes ends the run through `unexpectedFailureExit`.
 Nothing ever goes to standard output.
+Infector's exit status never depends on whether a write to its standard error works.
+`main` drops a failed write of the lines, and the status stands.
+A broken standard error thus never turns a usage error or a failure into the status 1 of undetected mutants.
+A broken pipe on standard error must not end infector by its signal either.
 The requests form the sequential subset of the first campaign, which runs one process at a time without a deadline.
 Parallel runs and deadlines extend `Step` with the engine's later units.
 
@@ -1833,3 +1837,11 @@ The plugin inside GHC still reads paths in GHC's locale, so a project path beyon
 On a platform whose variable names ignore case, such as Windows, a name that cabal spells differently would look added, and the Windows work decides how the capture compares names.
 Publication on Hackage waits for a separate decision after the release gate passes.
 An interruption with the status 130, and resuming the interrupted campaign, stay with the engine's unit beyond the first campaign's program.
+
+The first campaign's unit leaves three limits of the process to the supervisor's unit, without tests.
+A process that starts with one of its three standard descriptors closed isn't handled yet, so a file that infector opens could receive that number.
+The supervisor's unit opens the null device at each closed standard descriptor at the start.
+The termination of a child after an interrupted wait sends only the termination signal.
+A child that ignores it keeps infector waiting, and cabal's own children get no signal.
+The supervisor's unit replaces that with a process group, a grace period, and a final `SIGKILL`.
+The executable's runtime isn't threaded, so an interruption of infector itself stays unspecified until that unit.

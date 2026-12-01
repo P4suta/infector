@@ -56,7 +56,7 @@ import Infector.Protocol.Manifest (
 import Infector.Protocol.MutantIdentity (SourcePath, parseOperatorId, parseSourcePath, renderMutantId, sourceSpan)
 import Infector.Protocol.Path (parseAbsolutePath)
 import Infector.Protocol.Session (encodeSession, session, sessionDigest, sessionFileName)
-import InfectorRun (deepEnough, runInfector)
+import InfectorRun (deepEnough, runInfector, runInfectorWithBrokenError)
 import InterpreterTree (expectedBytes)
 import System.Directory (canonicalizePath, createDirectoryIfMissing, createDirectoryLink, createFileLink, doesDirectoryExist, doesFileExist, doesPathExist, getPermissions, listDirectory, pathIsSymbolicLink, setOwnerExecutable, setPermissions)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
@@ -71,6 +71,7 @@ wholeRunTests infector =
         "whole runs of infector run"
         [ testCase "refuses a working directory less than two levels below the per-test root, as given or after its links" depthCheck
         , testCase "acts as the command-line tool for an empty INFECTOR_CAPTURE_DIR and ends an empty command line with the usage error, the usage text, and the status 64, making nothing" (emptyCommandLine infector)
+        , testCase "ends a usage error with the status 64 also when its standard error can't be written" (brokenStandardError infector)
         , testCase "reports a killed, a survived, and a not-reached mutant with the status 1, the suite's record, and cabal's output on standard error" (oneSuite infector)
         , testCase "decides not-activated across two suites, never starts the second suite after a kill, and never gives a suite a mutant outside its reach" (twoSuites infector)
         , testCase "leaves no inherited value or removed value in any file below dist-infector, in the report, or on either stream, and finds cabal's added value" (noLeak infector)
@@ -452,6 +453,15 @@ emptyCommandLine infector = withProject $ \project -> do
     (runStandardError run, runStandardOutput run) @?= (standardErrorBytes (fst (outcomeExit (UsageFailed NoCommand))), "")
     made <- doesPathExist (projectDirectory project </> "dist-infector")
     assertBool "expected no dist-infector after a usage error" (not made)
+
+{- | An empty command line, whose usage error infector can't write, since its standard error is a pipe without a reader.
+Infector's exit status never depends on whether a write to its standard error works, so the run still ends with 64.
+The run never reaches cabal, so nothing else writes to the broken stream.
+-}
+brokenStandardError :: FilePath -> Assertion
+brokenStandardError infector = withProject $ \project -> do
+    run <- runInfectorWithBrokenError infector (projectRoot project) (projectDirectory project) [] (plainEnvironment project)
+    endsWith (ExitFailure 64) run
 
 {- | One suite, whose baseline traces the killed and the survived mutant, and four mutants of which three are in the manifest.
 The killed mutant fails with its witness, the survived one passes with its witness, and the third never reaches the suite.
