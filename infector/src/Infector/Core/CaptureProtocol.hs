@@ -34,6 +34,7 @@ module Infector.Core.CaptureProtocol (
 ) where
 
 import Data.ByteString (ByteString)
+import Data.ByteString qualified as ByteString
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Map.Strict (Map)
@@ -47,7 +48,13 @@ newtype Salt = Salt ByteString
 
 -- | A salt from exactly 16 bytes, and nothing from any other number of bytes.
 saltFromBytes :: ByteString -> Maybe Salt
-saltFromBytes bytes = Just (Salt bytes)
+saltFromBytes bytes
+    | ByteString.length bytes == saltLength = Just (Salt bytes)
+    | otherwise = Nothing
+
+-- | The number of bytes in a salt.
+saltLength :: Int
+saltLength = 16
 
 -- | The salt as 32 lowercase hexadecimal digits, two for each byte in order.
 renderSalt :: Salt -> String
