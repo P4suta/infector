@@ -24,9 +24,10 @@ import Data.List.NonEmpty (NonEmpty, nonEmpty)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Maybe (mapMaybe)
 import Infector.Policy.CommitMessage (commitMessageDiagnostic)
+import Infector.Policy.CompilerDiagnostics (buildOutputDiagnostic)
 import Infector.Policy.Gate (
     Attribution (CheckedFile, ToolNamesFiles),
-    Check (DecideFile, DecideProject, RunTool),
+    Check (DecideFile, DecideProject, RunTool, RunToolAndDecide),
     Environment (repositoryRoot),
     Executable (Executable),
     Gate (Gate, gateChecks, gateCovers, gateDefaultTargets, gateName, gateRepairInvocations, gateScope),
@@ -182,7 +183,9 @@ listedTestSuites =
         , gateRepairInvocations = Nothing
         }
 
--- | Builds the Cabal project defined directly in each target, adding no warning option, so the project's own configuration decides which diagnostics fail the build.
+{- | Builds the Cabal project defined directly in each target, adding no warning option, so the project's own configuration decides which diagnostics fail the build.
+It also refuses a build that exits with status 0 and prints a diagnostic of the compiler, since GHC 9.14.1 does so for a missed specialisation under @-Werror@.
+-}
 warnings :: Gate
 warnings =
     Gate
@@ -190,12 +193,15 @@ warnings =
         , gateDefaultTargets = [Target "."]
         , gateScope = WholeProject
         , gateCovers = \target path -> equalFilePath path (targetPath target </> "cabal.project")
-        , gateChecks = runningTools $ \environment projectFiles ->
-            [ Invocation
-                (Executable "cabal")
-                ["build", "all"]
-                (repositoryRoot environment </> takeDirectory projectFile)
-                ToolNamesFiles
+        , gateChecks = \environment projectFiles ->
+            [ RunToolAndDecide
+                ( Invocation
+                    (Executable "cabal")
+                    ["build", "all"]
+                    (repositoryRoot environment </> takeDirectory projectFile)
+                    ToolNamesFiles
+                )
+                buildOutputDiagnostic
             | projectFile <- toList projectFiles
             ]
         , gateRepairInvocations = Nothing

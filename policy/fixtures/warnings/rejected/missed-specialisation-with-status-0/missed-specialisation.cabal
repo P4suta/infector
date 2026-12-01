@@ -1,0 +1,16 @@
+cabal-version: 3.12
+name: missed-specialisation
+version: 0
+build-type: Simple
+
+library
+  exposed-modules: Lookup
+  build-depends:
+    base,
+    containers,
+
+  default-language: GHC2021
+  ghc-options:
+    -O1
+    -Wmissed-specialisations
+    -Werror

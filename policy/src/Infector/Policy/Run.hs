@@ -10,7 +10,7 @@ import Data.Text (Text)
 import Data.Text.Encoding (decodeUtf8Lenient)
 import GHC.IO.Handle (hDuplicate)
 import Infector.Policy.Gate (
-    Check (DecideFile, DecideProject, RunTool),
+    Check (DecideFile, DecideProject, RunTool, RunToolAndDecide),
     Discovery (Absent, Present),
     Environment (repositoryRoot, toolSearchPath),
     Executable (executableName),
@@ -24,6 +24,7 @@ import Infector.Policy.Gate (
     Target (targetPath),
     Verdict (Rejected),
     assess,
+    assessOutput,
     conclude,
     decide,
     plan,
@@ -96,6 +97,7 @@ passThrough process =
 -- | Runs one check of a gate and returns its verdict.
 runCheck :: Environment -> Check -> IO Verdict
 runCheck environment (RunTool invocation) = assess invocation <$> execute environment invocation
+runCheck environment (RunToolAndDecide invocation decision) = assessOutput invocation decision <$> execute environment invocation
 runCheck environment (DecideFile path decision) = decide path decision <$> ByteString.readFile (repositoryRoot environment </> path)
 runCheck environment (DecideProject path _ packagesOf decision) = do
     bytes <- ByteString.readFile (repositoryRoot environment </> path)

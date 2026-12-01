@@ -1,0 +1,191 @@
+Configuration is affected by cabal.project and cabal.project.freeze at
+'/work/infector'.
+Resolving dependencies...
+Build profile: -w ghc-9.14.1 -O1
+In order, the following will be built (use -v for more details):
+ - infector-0 (exe:infector) (first run)
+ - infector-0 (lib:protocol) (first run)
+ - infector-plugin-0 (lib:protocol) (first run)
+ - infector-policy-0 (lib) (first run)
+ - infector-0 (lib) (first run)
+ - infector-plugin-0 (test:infector-plugin-test) (first run)
+ - infector-plugin-0 (lib:ghc-api) (first run)
+ - infector-policy-0 (exe:repository-gates) (first run)
+ - infector-policy-0 (test:gates) (first run)
+ - infector-0 (test:infector-test) (first run)
+ - infector-plugin-0 (lib) (first run)
+ - infector-policy-0 (test:gates-e2e) (first run)
+ - infector-plugin-0 (test:infector-plugin-compile-test) (first run)
+ - infector-0 (test:infector-e2e) (first run)
+Configuring library 'protocol' for infector-0...
+Configuring library 'protocol' for infector-plugin-0...
+Configuring library for infector-policy-0...
+Configuring executable 'infector' for infector-0...
+Preprocessing executable 'infector' for infector-0...
+Building executable 'infector' for infector-0...
+Preprocessing library 'protocol' for infector-0...
+Preprocessing library 'protocol' for infector-plugin-0...
+Building library 'protocol' for infector-plugin-0...
+Building library 'protocol' for infector-0...
+Preprocessing library for infector-policy-0...
+Building library for infector-policy-0...
+[1 of 1] Compiling Main             ( app/Main.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/x/infector/build/infector/infector-tmp/Main.o )
+[1 of 9] Compiling Infector.Protocol.Digest ( protocol/Infector/Protocol/Digest.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/l/protocol/build/protocol/Infector/Protocol/Digest.o, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/l/protocol/build/protocol/Infector/Protocol/Digest.dyn_o )
+[1 of 9] Compiling Infector.Protocol.Digest ( plugin/protocol/Infector/Protocol/Digest.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/l/protocol/build/protocol/Infector/Protocol/Digest.o, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/l/protocol/build/protocol/Infector/Protocol/Digest.dyn_o )
+[1 of 8] Compiling Infector.Policy.Command ( src/Infector/Policy/Command.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-policy-0/build/Infector/Policy/Command.o, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-policy-0/build/Infector/Policy/Command.dyn_o )
+[2 of 2] Linking /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/x/infector/build/infector/infector
+[2 of 9] Compiling Infector.Protocol.Json ( protocol/Infector/Protocol/Json.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/l/protocol/build/protocol/Infector/Protocol/Json.o, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/l/protocol/build/protocol/Infector/Protocol/Json.dyn_o )
+[2 of 8] Compiling Infector.Policy.Gate ( src/Infector/Policy/Gate.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-policy-0/build/Infector/Policy/Gate.o, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-policy-0/build/Infector/Policy/Gate.dyn_o )
+[2 of 9] Compiling Infector.Protocol.Json ( plugin/protocol/Infector/Protocol/Json.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/l/protocol/build/protocol/Infector/Protocol/Json.o, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/l/protocol/build/protocol/Infector/Protocol/Json.dyn_o )
+[3 of 9] Compiling Infector.Protocol.Netstring ( protocol/Infector/Protocol/Netstring.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/l/protocol/build/protocol/Infector/Protocol/Netstring.o, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/l/protocol/build/protocol/Infector/Protocol/Netstring.dyn_o )
+[3 of 9] Compiling Infector.Protocol.Netstring ( plugin/protocol/Infector/Protocol/Netstring.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/l/protocol/build/protocol/Infector/Protocol/Netstring.o, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/l/protocol/build/protocol/Infector/Protocol/Netstring.dyn_o )
+[4 of 9] Compiling Infector.Protocol.Path ( protocol/Infector/Protocol/Path.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/l/protocol/build/protocol/Infector/Protocol/Path.o, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/l/protocol/build/protocol/Infector/Protocol/Path.dyn_o )
+[4 of 9] Compiling Infector.Protocol.Path ( plugin/protocol/Infector/Protocol/Path.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/l/protocol/build/protocol/Infector/Protocol/Path.o, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/l/protocol/build/protocol/Infector/Protocol/Path.dyn_o )
+[3 of 8] Compiling Infector.Policy.CommitMessage ( src/Infector/Policy/CommitMessage.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-policy-0/build/Infector/Policy/CommitMessage.o, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-policy-0/build/Infector/Policy/CommitMessage.dyn_o )
+[5 of 9] Compiling Infector.Protocol.MutantIdentity ( plugin/protocol/Infector/Protocol/MutantIdentity.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/l/protocol/build/protocol/Infector/Protocol/MutantIdentity.o, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/l/protocol/build/protocol/Infector/Protocol/MutantIdentity.dyn_o )
+[5 of 9] Compiling Infector.Protocol.MutantIdentity ( protocol/Infector/Protocol/MutantIdentity.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/l/protocol/build/protocol/Infector/Protocol/MutantIdentity.o, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/l/protocol/build/protocol/Infector/Protocol/MutantIdentity.dyn_o )
+[6 of 9] Compiling Infector.Protocol.Session ( protocol/Infector/Protocol/Session.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/l/protocol/build/protocol/Infector/Protocol/Session.o, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/l/protocol/build/protocol/Infector/Protocol/Session.dyn_o )
+[6 of 9] Compiling Infector.Protocol.Session ( plugin/protocol/Infector/Protocol/Session.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/l/protocol/build/protocol/Infector/Protocol/Session.o, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/l/protocol/build/protocol/Infector/Protocol/Session.dyn_o )
+[4 of 8] Compiling Infector.Policy.GhcFreeComponents ( src/Infector/Policy/GhcFreeComponents.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-policy-0/build/Infector/Policy/GhcFreeComponents.o, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-policy-0/build/Infector/Policy/GhcFreeComponents.dyn_o )
+[7 of 9] Compiling Infector.Protocol.Manifest ( plugin/protocol/Infector/Protocol/Manifest.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/l/protocol/build/protocol/Infector/Protocol/Manifest.o, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/l/protocol/build/protocol/Infector/Protocol/Manifest.dyn_o )
+[7 of 9] Compiling Infector.Protocol.Manifest ( protocol/Infector/Protocol/Manifest.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/l/protocol/build/protocol/Infector/Protocol/Manifest.o, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/l/protocol/build/protocol/Infector/Protocol/Manifest.dyn_o )
+[5 of 8] Compiling Infector.Policy.Gates ( src/Infector/Policy/Gates.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-policy-0/build/Infector/Policy/Gates.o, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-policy-0/build/Infector/Policy/Gates.dyn_o )
+[6 of 8] Compiling Infector.Policy.Report ( src/Infector/Policy/Report.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-policy-0/build/Infector/Policy/Report.o, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-policy-0/build/Infector/Policy/Report.dyn_o )
+[7 of 8] Compiling Infector.Policy.Run ( src/Infector/Policy/Run.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-policy-0/build/Infector/Policy/Run.o, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-policy-0/build/Infector/Policy/Run.dyn_o )
+[8 of 8] Compiling Infector.Policy.Staged ( src/Infector/Policy/Staged.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-policy-0/build/Infector/Policy/Staged.o, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-policy-0/build/Infector/Policy/Staged.dyn_o )
+[8 of 9] Compiling Infector.Protocol.SourceText ( plugin/protocol/Infector/Protocol/SourceText.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/l/protocol/build/protocol/Infector/Protocol/SourceText.o, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/l/protocol/build/protocol/Infector/Protocol/SourceText.dyn_o )
+[8 of 9] Compiling Infector.Protocol.SourceText ( protocol/Infector/Protocol/SourceText.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/l/protocol/build/protocol/Infector/Protocol/SourceText.o, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/l/protocol/build/protocol/Infector/Protocol/SourceText.dyn_o )
+Configuring test suite 'gates' for infector-policy-0...
+Configuring executable 'repository-gates' for infector-policy-0...
+[[9 of 9 of 9] 9] CompilingCompiling Infector.Protocol.SourceTree ( plugin/protocol/Infector/Protocol/SourceTree.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/l/protocol/build/protocol/Infector/Protocol/SourceTree.o, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/l/protocol/build/protocol/Infector/Protocol/SourceTree.dyn_o )
+ Infector.Protocol.SourceTree ( protocol/Infector/Protocol/SourceTree.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/l/protocol/build/protocol/Infector/Protocol/SourceTree.o, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/l/protocol/build/protocol/Infector/Protocol/SourceTree.dyn_o )
+Configuring library for infector-0...
+Configuring test suite 'infector-plugin-test' for infector-plugin-0...
+Configuring library 'ghc-api' for infector-plugin-0...
+Preprocessing executable 'repository-gates' for infector-policy-0...
+Building executable 'repository-gates' for infector-policy-0...
+Preprocessing test suite 'gates' for infector-policy-0...
+Building test suite 'gates' for infector-policy-0...
+[1 of 1] Compiling Main             ( app/Main.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-policy-0/x/repository-gates/build/repository-gates/repository-gates-tmp/Main.o )
+[1 of 8] Compiling CommandTests     ( test/gates/CommandTests.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-policy-0/t/gates/build/gates/gates-tmp/CommandTests.o )
+[2 of 8] Compiling Harness          ( test/common/Harness.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-policy-0/t/gates/build/gates/gates-tmp/Harness.o )
+[2 of 2] Linking /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-policy-0/x/repository-gates/build/repository-gates/repository-gates
+[3 of 8] Compiling GhcFreeComponentsTests ( test/gates/GhcFreeComponentsTests.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-policy-0/t/gates/build/gates/gates-tmp/GhcFreeComponentsTests.o )
+Preprocessing library for infector-0...
+Building library for infector-0...
+Preprocessing library 'ghc-api' for infector-plugin-0...
+Building library 'ghc-api' for infector-plugin-0...
+Preprocessing test suite 'infector-plugin-test' for infector-plugin-0...
+Building test suite 'infector-plugin-test' for infector-plugin-0...
+[1 of 6] Compiling Infector.Core.JsonMembers ( src/Infector/Core/JsonMembers.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/build/Infector/Core/JsonMembers.o, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/build/Infector/Core/JsonMembers.dyn_o )
+[1 of 5] Compiling Infector.Ghc.Ast ( ghc-api/ghc-9.14/Infector/Ghc/Ast.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/l/ghc-api/build/ghc-api/Infector/Ghc/Ast.o, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/l/ghc-api/build/ghc-api/Infector/Ghc/Ast.dyn_o )
+[ 1 of 17] Compiling ContractFiles    ( test/protocol/ContractFiles.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-test/build/infector-plugin-test/infector-plugin-test-tmp/ContractFiles.o )
+[ 2 of 17] Compiling DigestTests      ( test/protocol/DigestTests.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-test/build/infector-plugin-test/infector-plugin-test-tmp/DigestTests.o )
+Configuring test suite 'gates-e2e' for infector-policy-0...
+[4 of 8] Compiling FileDecisionTests ( test/gates/FileDecisionTests.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-policy-0/t/gates/build/gates/gates-tmp/FileDecisionTests.o )
+[ 3 of 17] Compiling FingerprintDigestTests ( test/protocol/FingerprintDigestTests.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-test/build/infector-plugin-test/infector-plugin-test-tmp/FingerprintDigestTests.o )
+[2 of 6] Compiling Infector.Core.BuildPlan ( src/Infector/Core/BuildPlan.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/build/Infector/Core/BuildPlan.o, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/build/Infector/Core/BuildPlan.dyn_o )
+[5 of 8] Compiling CommitMessageTests ( test/gates/CommitMessageTests.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-policy-0/t/gates/build/gates/gates-tmp/CommitMessageTests.o )
+[ 4 of 17] Compiling FixedSeed        ( test/common/FixedSeed.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-test/build/infector-plugin-test/infector-plugin-test-tmp/FixedSeed.o )
+[ 5 of 17] Compiling Generators       ( test/protocol/Generators.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-test/build/infector-plugin-test/infector-plugin-test-tmp/Generators.o )
+[2 of 5] Compiling Infector.Ghc.CandidateDecision ( ghc-api/ghc-9.14/Infector/Ghc/CandidateDecision.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/l/ghc-api/build/ghc-api/Infector/Ghc/CandidateDecision.o, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/l/ghc-api/build/ghc-api/Infector/Ghc/CandidateDecision.dyn_o )
+[ 6 of 17] Compiling GoldenKeys       ( test/protocol/GoldenKeys.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-test/build/infector-plugin-test/infector-plugin-test-tmp/GoldenKeys.o )
+[ 7 of 17] Compiling ManifestProperties ( test/protocol/ManifestProperties.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-test/build/infector-plugin-test/infector-plugin-test-tmp/ManifestProperties.o )
+[3 of 5] Compiling Infector.Ghc.ModuleAction ( ghc-api/ghc-9.14/Infector/Ghc/ModuleAction.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/l/ghc-api/build/ghc-api/Infector/Ghc/ModuleAction.o, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/l/ghc-api/build/ghc-api/Infector/Ghc/ModuleAction.dyn_o )
+[6 of 8] Compiling ReportTests      ( test/gates/ReportTests.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-policy-0/t/gates/build/gates/gates-tmp/ReportTests.o )
+[3 of 6] Compiling Infector.Core.CabalInvocation ( src/Infector/Core/CabalInvocation.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/build/Infector/Core/CabalInvocation.o, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/build/Infector/Core/CabalInvocation.dyn_o )
+[4 of 5] Compiling Infector.Ghc.Switch ( ghc-api/ghc-9.14/Infector/Ghc/Switch.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/l/ghc-api/build/ghc-api/Infector/Ghc/Switch.o, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/l/ghc-api/build/ghc-api/Infector/Ghc/Switch.dyn_o )
+[7 of 8] Compiling StagedPlanTests  ( test/gates/StagedPlanTests.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-policy-0/t/gates/build/gates/gates-tmp/StagedPlanTests.o )
+[4 of 6] Compiling Infector.Core.ManifestFile ( src/Infector/Core/ManifestFile.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/build/Infector/Core/ManifestFile.o, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/build/Infector/Core/ManifestFile.dyn_o )
+[ 8 of 17] Compiling MutantIdentityTests ( test/protocol/MutantIdentityTests.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-test/build/infector-plugin-test/infector-plugin-test-tmp/MutantIdentityTests.o )
+Preprocessing test suite 'gates-e2e' for infector-policy-0...
+Building test suite 'gates-e2e' for infector-policy-0...
+[8 of 8] Compiling Main             ( test/gates/Main.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-policy-0/t/gates/build/gates/gates-tmp/Main.o )
+[1 of 2] Compiling Harness          ( test/common/Harness.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-policy-0/t/gates-e2e/build/gates-e2e/gates-e2e-tmp/Harness.o )
+[2 of 2] Compiling Main             ( test/gates-e2e/Main.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-policy-0/t/gates-e2e/build/gates-e2e/gates-e2e-tmp/Main.o )
+[5 of 6] Compiling Infector.Core.MutableSources ( src/Infector/Core/MutableSources.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/build/Infector/Core/MutableSources.o, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/build/Infector/Core/MutableSources.dyn_o )
+[5 of 5] Compiling Infector.Ghc.Plugin ( ghc-api/ghc-9.14/Infector/Ghc/Plugin.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/l/ghc-api/build/ghc-api/Infector/Ghc/Plugin.o, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/l/ghc-api/build/ghc-api/Infector/Ghc/Plugin.dyn_o )
+[ 9 of 17] Compiling ReasonCodeTests  ( test/protocol/ReasonCodeTests.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-test/build/infector-plugin-test/infector-plugin-test-tmp/ReasonCodeTests.o )
+[9 of 9] Linking /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-policy-0/t/gates/build/gates/gates
+[10 of 17] Compiling RelativeSourcePathTests ( test/protocol/RelativeSourcePathTests.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-test/build/infector-plugin-test/infector-plugin-test-tmp/RelativeSourcePathTests.o )
+[11 of 17] Compiling SessionTests     ( test/protocol/SessionTests.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-test/build/infector-plugin-test/infector-plugin-test-tmp/SessionTests.o )
+[3 of 3] Linking /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-policy-0/t/gates-e2e/build/gates-e2e/gates-e2e
+[12 of 17] Compiling ManifestTests    ( test/protocol/ManifestTests.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-test/build/infector-plugin-test/infector-plugin-test-tmp/ManifestTests.o )
+[6 of 6] Compiling Infector.Core.Result ( src/Infector/Core/Result.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/build/Infector/Core/Result.o, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/build/Infector/Core/Result.dyn_o )
+Configuring library for infector-plugin-0...
+[13 of 17] Compiling SourcePositionModel ( test/protocol/SourcePositionModel.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-test/build/infector-plugin-test/infector-plugin-test-tmp/SourcePositionModel.o )
+[14 of 17] Compiling SourceTextTests  ( test/protocol/SourceTextTests.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-test/build/infector-plugin-test/infector-plugin-test-tmp/SourceTextTests.o )
+Configuring test suite 'infector-test' for infector-0...
+[15 of 17] Compiling SourceTreeModel  ( test/common/SourceTreeModel.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-test/build/infector-plugin-test/infector-plugin-test-tmp/SourceTreeModel.o )
+[16 of 17] Compiling SourceTreeDigestTests ( test/protocol/SourceTreeDigestTests.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-test/build/infector-plugin-test/infector-plugin-test-tmp/SourceTreeDigestTests.o )
+Preprocessing library for infector-plugin-0...
+Building library for infector-plugin-0...
+[17 of 17] Compiling Main             ( test/protocol/Main.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-test/build/infector-plugin-test/infector-plugin-test-tmp/Main.o )
+[1 of 3] Compiling Infector.Plugin.BuildFingerprint ( src/Infector/Plugin/BuildFingerprint.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/build/Infector/Plugin/BuildFingerprint.o, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/build/Infector/Plugin/BuildFingerprint.dyn_o )
+[18 of 18] Linking /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-test/build/infector-plugin-test/infector-plugin-test
+[2 of 3] Compiling PackageInfo_infector_plugin ( /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/build/autogen/PackageInfo_infector_plugin.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/build/PackageInfo_infector_plugin.o, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/build/PackageInfo_infector_plugin.dyn_o )
+[3 of 3] Compiling Infector.Plugin  ( src/Infector/Plugin.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/build/Infector/Plugin.o, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/build/Infector/Plugin.dyn_o )
+Preprocessing test suite 'infector-test' for infector-0...
+Building test suite 'infector-test' for infector-0...
+[ 1 of 12] Compiling CabalInvocationTests ( test/unit/CabalInvocationTests.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/t/infector-test/build/infector-test/infector-test-tmp/CabalInvocationTests.o )
+[ 2 of 12] Compiling EncodingEdits    ( test/unit/EncodingEdits.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/t/infector-test/build/infector-test/infector-test-tmp/EncodingEdits.o )
+[ 3 of 12] Compiling FixedSeed        ( plugin/test/common/FixedSeed.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/t/infector-test/build/infector-test/infector-test-tmp/FixedSeed.o )
+[ 4 of 12] Compiling Generators       ( plugin/test/protocol/Generators.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/t/infector-test/build/infector-test/infector-test-tmp/Generators.o )
+Configuring test suite 'infector-e2e' for infector-0...
+Configuring test suite 'infector-plugin-compile-test' for infector-plugin-0...
+[ 5 of 12] Compiling ManifestFileProperties ( test/unit/ManifestFileProperties.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/t/infector-test/build/infector-test/infector-test-tmp/ManifestFileProperties.o )
+[ 6 of 12] Compiling ResultTests      ( test/unit/ResultTests.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/t/infector-test/build/infector-test/infector-test-tmp/ResultTests.o )
+test/unit/ResultTests.hs: error: [-Wmissed-specialisations, Werror=missed-specialisations]
+    Could not specialise imported function ‘ghc-internal:GHC.Internal.Maybe.$fEqMaybe_$c==’
+      when specialising ‘Data.Map.Internal.$fFoldableMap_$celem’
+    Probable fix: add INLINABLE pragma on ‘ghc-internal:GHC.Internal.Maybe.$fEqMaybe_$c==’
+
+[ 7 of 12] Compiling SharedContractFiles ( test/unit/SharedContractFiles.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/t/infector-test/build/infector-test/infector-test-tmp/SharedContractFiles.o )
+[ 8 of 12] Compiling ManifestFileTests ( test/unit/ManifestFileTests.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/t/infector-test/build/infector-test/infector-test-tmp/ManifestFileTests.o )
+Preprocessing test suite 'infector-e2e' for infector-0...
+Preprocessing test suite 'infector-plugin-compile-test' for infector-plugin-0...
+Building test suite 'infector-e2e' for infector-0...
+Building test suite 'infector-plugin-compile-test' for infector-plugin-0...
+[ 9 of 12] Compiling ToolFixtures     ( test/unit/ToolFixtures.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/t/infector-test/build/infector-test/infector-test-tmp/ToolFixtures.o )
+[10 of 12] Compiling MutableSourcesTests ( test/unit/MutableSourcesTests.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/t/infector-test/build/infector-test/infector-test-tmp/MutableSourcesTests.o )
+[1 of 6] Compiling CabalShim        ( test/e2e/CabalShim.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/t/infector-e2e/build/infector-e2e/infector-e2e-tmp/CabalShim.o )
+[ 1 of 30] Compiling FixedSeed        ( test/common/FixedSeed.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-compile-test/build/infector-plugin-compile-test/infector-plugin-compile-test-tmp/FixedSeed.o )
+[ 2 of 30] Compiling Harness.FindLibDir ( test/compile/Harness/FindLibDir.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-compile-test/build/infector-plugin-compile-test/infector-plugin-compile-test-tmp/Harness/FindLibDir.o, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-compile-test/build/infector-plugin-compile-test/infector-plugin-compile-test-tmp/Harness/FindLibDir.dyn_o )
+[ 3 of 30] Compiling Harness.Refusal  ( test/compile/Harness/Refusal.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-compile-test/build/infector-plugin-compile-test/infector-plugin-compile-test-tmp/Harness/Refusal.o, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-compile-test/build/infector-plugin-compile-test/infector-plugin-compile-test-tmp/Harness/Refusal.dyn_o )
+[2 of 6] Compiling CapturedRun      ( test/e2e/CapturedRun.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/t/infector-e2e/build/infector-e2e/infector-e2e-tmp/CapturedRun.o )
+[ 4 of 30] Compiling Harness.LibDir   ( test/compile/Harness/LibDir.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-compile-test/build/infector-plugin-compile-test/infector-plugin-compile-test-tmp/Harness/LibDir.o )
+[3 of 6] Compiling FixtureTree      ( test/e2e/FixtureTree.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/t/infector-e2e/build/infector-e2e/infector-e2e-tmp/FixtureTree.o )
+[4 of 6] Compiling NativeReport     ( test/e2e/NativeReport.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/t/infector-e2e/build/infector-e2e/infector-e2e-tmp/NativeReport.o )
+[11 of 12] Compiling BuildPlanTests   ( test/unit/BuildPlanTests.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/t/infector-test/build/infector-test/infector-test-tmp/BuildPlanTests.o )
+[ 5 of 30] Compiling Harness.Session  ( test/compile/Harness/Session.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-compile-test/build/infector-plugin-compile-test/infector-plugin-compile-test-tmp/Harness/Session.o )
+[5 of 6] Compiling PluginBuild      ( test/e2e/PluginBuild.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/t/infector-e2e/build/infector-e2e/infector-e2e-tmp/PluginBuild.o )
+[12 of 12] Compiling Main             ( test/unit/Main.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/t/infector-test/build/infector-test/infector-test-tmp/Main.o )
+[13 of 13] Linking /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/t/infector-test/build/infector-test/infector-test
+[6 of 6] Compiling Main             ( test/e2e/Main.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/t/infector-e2e/build/infector-e2e/infector-e2e-tmp/Main.o )
+[ 6 of 30] Compiling Harness.SourceChange ( test/compile/Harness/SourceChange.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-compile-test/build/infector-plugin-compile-test/infector-plugin-compile-test-tmp/Harness/SourceChange.o )
+[ 7 of 30] Compiling Harness.Workspace ( test/compile/Harness/Workspace.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-compile-test/build/infector-plugin-compile-test/infector-plugin-compile-test-tmp/Harness/Workspace.o )
+[ 8 of 30] Compiling Outcomes         ( test/compile/Outcomes.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-compile-test/build/infector-plugin-compile-test/infector-plugin-compile-test-tmp/Outcomes.o )
+[ 9 of 30] Compiling PluginSessions   ( test/compile/PluginSessions.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-compile-test/build/infector-plugin-compile-test/infector-plugin-compile-test-tmp/PluginSessions.o )
+[10 of 30] Compiling ModuleIdentityTests ( test/compile/ModuleIdentityTests.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-compile-test/build/infector-plugin-compile-test/infector-plugin-compile-test-tmp/ModuleIdentityTests.o )
+[7 of 7] Linking /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-0/t/infector-e2e/build/infector-e2e/infector-e2e
+[11 of 30] Compiling ManifestTests    ( test/compile/ManifestTests.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-compile-test/build/infector-plugin-compile-test/infector-plugin-compile-test-tmp/ManifestTests.o )
+[12 of 30] Compiling HarnessTests     ( test/compile/HarnessTests.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-compile-test/build/infector-plugin-compile-test/infector-plugin-compile-test-tmp/HarnessTests.o )
+[13 of 30] Compiling FatalFailureTests ( test/compile/FatalFailureTests.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-compile-test/build/infector-plugin-compile-test/infector-plugin-compile-test-tmp/FatalFailureTests.o )
+[14 of 30] Compiling RecompilationTests ( test/compile/RecompilationTests.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-compile-test/build/infector-plugin-compile-test/infector-plugin-compile-test-tmp/RecompilationTests.o )
+[15 of 30] Compiling SourceTreeModel  ( test/common/SourceTreeModel.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-compile-test/build/infector-plugin-compile-test/infector-plugin-compile-test-tmp/SourceTreeModel.o )
+[16 of 30] Compiling PluginIdentityTests ( test/compile/PluginIdentityTests.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-compile-test/build/infector-plugin-compile-test/infector-plugin-compile-test-tmp/PluginIdentityTests.o )
+[17 of 30] Compiling SwitchPrograms   ( test/compile/SwitchPrograms.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-compile-test/build/infector-plugin-compile-test/infector-plugin-compile-test-tmp/SwitchPrograms.o )
+[18 of 30] Compiling SwitchBuilds     ( test/compile/SwitchBuilds.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-compile-test/build/infector-plugin-compile-test/infector-plugin-compile-test-tmp/SwitchBuilds.o )
+[19 of 30] Compiling SeparateFormTests ( test/compile/SeparateFormTests.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-compile-test/build/infector-plugin-compile-test/infector-plugin-compile-test-tmp/SeparateFormTests.o )
+[20 of 30] Compiling RejectionTests   ( test/compile/RejectionTests.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-compile-test/build/infector-plugin-compile-test/infector-plugin-compile-test-tmp/RejectionTests.o )
+[21 of 30] Compiling NonCandidateTests ( test/compile/NonCandidateTests.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-compile-test/build/infector-plugin-compile-test/infector-plugin-compile-test-tmp/NonCandidateTests.o )
+[22 of 30] Compiling NeutralityTests  ( test/compile/NeutralityTests.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-compile-test/build/infector-plugin-compile-test/infector-plugin-compile-test-tmp/NeutralityTests.o )
+[23 of 30] Compiling LazinessTests    ( test/compile/LazinessTests.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-compile-test/build/infector-plugin-compile-test/infector-plugin-compile-test-tmp/LazinessTests.o )
+[24 of 30] Compiling BaselineTests    ( test/compile/BaselineTests.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-compile-test/build/infector-plugin-compile-test/infector-plugin-compile-test-tmp/BaselineTests.o )
+[25 of 30] Compiling ActivationTests  ( test/compile/ActivationTests.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-compile-test/build/infector-plugin-compile-test/infector-plugin-compile-test-tmp/ActivationTests.o )
+[26 of 30] Compiling AbsorbedFailureTests ( test/compile/AbsorbedFailureTests.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-compile-test/build/infector-plugin-compile-test/infector-plugin-compile-test-tmp/AbsorbedFailureTests.o )
+[27 of 30] Compiling TraceTests       ( test/compile/TraceTests.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-compile-test/build/infector-plugin-compile-test/infector-plugin-compile-test-tmp/TraceTests.o )
+[28 of 30] Compiling TraversalTests   ( test/compile/TraversalTests.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-compile-test/build/infector-plugin-compile-test/infector-plugin-compile-test-tmp/TraversalTests.o )
+[29 of 30] Compiling UncoveredTests   ( test/compile/UncoveredTests.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-compile-test/build/infector-plugin-compile-test/infector-plugin-compile-test-tmp/UncoveredTests.o )
+[30 of 30] Compiling Main             ( test/compile/Main.hs, /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-compile-test/build/infector-plugin-compile-test/infector-plugin-compile-test-tmp/Main.o )
+[31 of 31] Linking /work/infector/dist-newstyle/build/aarch64-osx/ghc-9.14.1/infector-plugin-0/t/infector-plugin-compile-test/build/infector-plugin-compile-test/infector-plugin-compile-test

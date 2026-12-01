@@ -61,6 +61,8 @@ main =
                 [ rejects "missing-signature" "Greeting.hs"
                 , rejects "type-error" "Count.hs"
                 , rejects "incomplete-pattern" "Signal.hs"
+                , testCase "rejects missed-specialisation-with-status-0 under its own flags alone, naming its file and its flag" . withScratch $
+                    build CompilerDefaults RejectedFixture "missed-specialisation-with-status-0" >=> assertFindings ["Lookup.hs", "-Wmissed-specialisations", "Werror=missed-specialisations"]
                 , testCase "accepts annotated" . withScratch $ \scratch -> do
                     verdict <- build RepositoryWarnings AcceptedFixture "annotated" scratch
                     verdict @?= Accepted

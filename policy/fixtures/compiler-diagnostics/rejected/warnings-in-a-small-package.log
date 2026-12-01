@@ -1,0 +1,21 @@
+Configuration is affected by cabal.project at
+'/work/scoreboard'.
+Resolving dependencies...
+Build profile: -w ghc-9.14.1 -O1
+In order, the following will be built (use -v for more details):
+ - missed-specialisation-0 (lib) (first run)
+Configuring library for missed-specialisation-0...
+Preprocessing library for missed-specialisation-0...
+Building library for missed-specialisation-0...
+[1 of 1] Compiling Lookup           ( Lookup.hs, /work/scoreboard/dist-newstyle/build/aarch64-osx/ghc-9.14.1/missed-specialisation-0/build/Lookup.o, /work/scoreboard/dist-newstyle/build/aarch64-osx/ghc-9.14.1/missed-specialisation-0/build/Lookup.dyn_o )
+Lookup.hs:11:1: warning: [GHC-40910] [-Wunused-top-binds]
+    Defined but not used: ‘unusedScore’
+   |
+11 | unusedScore = 0
+   | ^^^^^^^^^^^
+
+Lookup.hs: warning: [-Wmissed-specialisations]
+    Could not specialise imported function ‘ghc-internal:GHC.Internal.Maybe.$fEqMaybe_$c==’
+      when specialising ‘Data.Map.Internal.$fFoldableMap_$celem’
+    Probable fix: add INLINABLE pragma on ‘ghc-internal:GHC.Internal.Maybe.$fEqMaybe_$c==’
+

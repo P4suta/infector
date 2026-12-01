@@ -1,0 +1,144 @@
+{-# LANGUAGE OverloadedStrings #-}
+
+{- | The decision over a build's output: the recorded outputs of real builds, the stated rule on single lines, the lines of the findings, and the verdict.
+The recorded outputs below @policy/fixtures/compiler-diagnostics@ come from builds with GHC 9.14.1, with their machine paths replaced by paths below @/work@.
+-}
+module CompilerDiagnosticsTests (compilerDiagnosticsTests) where
+
+import Data.ByteString qualified as ByteString
+import Data.Text (Text)
+import Data.Text.Encoding (decodeUtf8Lenient)
+import Harness (locateEnvironment)
+import Infector.Policy.CompilerDiagnostics (
+    CompilerDiagnostic (CompilerDiagnostic),
+    Severity (CompilerError, CompilerWarning),
+    buildOutputDiagnostic,
+    compilerDiagnostics,
+    renderCompilerDiagnostic,
+ )
+import Infector.Policy.Gate (
+    Attribution (ToolNamesFiles),
+    Diagnostic (Diagnostic),
+    Environment (repositoryRoot),
+    Executable (Executable),
+    Invocation (Invocation),
+    Outcome (Completed, Unavailable),
+    Output (Output),
+    Rejection (Findings, MissingTool),
+    Verdict (Accepted, Rejected),
+    assessOutput,
+ )
+import System.Exit (ExitCode (ExitFailure, ExitSuccess))
+import System.FilePath ((</>))
+import Test.Tasty (TestTree, testGroup)
+import Test.Tasty.HUnit (testCase, (@?=))
+
+compilerDiagnosticsTests :: TestTree
+compilerDiagnosticsTests = testGroup "compiler diagnostics" [recordedTests, ruleTests, renderingTests, verdictTests]
+
+-- | The text of a recorded output, both streams of the build in the order in which it printed them.
+recorded :: FilePath -> IO Text
+recorded name = do
+    environment <- locateEnvironment
+    decodeUtf8Lenient <$> ByteString.readFile (repositoryRoot environment </> "policy" </> "fixtures" </> "compiler-diagnostics" </> name)
+
+missedSpecialisation :: Severity -> [Text] -> Text -> CompilerDiagnostic
+missedSpecialisation severity flags file = CompilerDiagnostic file Nothing severity flags
+
+recordedTests :: TestTree
+recordedTests =
+    testGroup
+        "recorded builds"
+        [ testCase "finds no diagnostic in the clean build of the whole project, whose parallel jobs print into each other's lines" $ do
+            output <- recorded ("accepted" </> "clean-build-of-the-project.log")
+            compilerDiagnostics output @?= []
+        , testCase "finds the error of a missed specialisation that the project's build printed with status 0, which names a file without a line" $ do
+            output <- recorded ("rejected" </> "missed-specialisation-in-the-project.log")
+            compilerDiagnostics output
+                @?= [missedSpecialisation CompilerError ["-Wmissed-specialisations", "Werror=missed-specialisations"] "test/unit/ResultTests.hs"]
+        , testCase "finds the same error in the build of a small package with its own flags, which also ended with status 0" $ do
+            output <- recorded ("rejected" </> "missed-specialisation-in-a-small-package.log")
+            compilerDiagnostics output
+                @?= [missedSpecialisation CompilerError ["-Wmissed-specialisations", "Werror=missed-specialisations"] "Lookup.hs"]
+        , testCase "finds a warning with a line and a warning without one in the build of the small package without -Werror" $ do
+            output <- recorded ("rejected" </> "warnings-in-a-small-package.log")
+            compilerDiagnostics output
+                @?= [ CompilerDiagnostic "Lookup.hs" (Just 11) CompilerWarning ["-Wunused-top-binds"]
+                    , missedSpecialisation CompilerWarning ["-Wmissed-specialisations"] "Lookup.hs"
+                    ]
+        ]
+
+ruleTests :: TestTree
+ruleTests =
+    testGroup
+        "stated rule"
+        [ testCase "takes the first line of each form of span and the flags after a code" $
+            compilerDiagnostics
+                ( "src/A.hs:3:5-9: warning: [GHC-62161] [-Wincomplete-patterns]\n"
+                    <> "src/A.hs:(4,5)-(6,2): error: [GHC-83865]\n"
+                    <> "src/Boot.hs-boot:2:1: warning: [GHC-38417] [-Wmissing-export-lists]\n"
+                    <> "src/Template.lhs:8:1: warning: [-Wunused-matches]\n"
+                )
+                @?= [ CompilerDiagnostic "src/A.hs" (Just 3) CompilerWarning ["-Wincomplete-patterns"]
+                    , CompilerDiagnostic "src/A.hs" (Just 4) CompilerError []
+                    , CompilerDiagnostic "src/Boot.hs-boot" (Just 2) CompilerWarning ["-Wmissing-export-lists"]
+                    , CompilerDiagnostic "src/Template.lhs" (Just 8) CompilerWarning ["-Wunused-matches"]
+                    ]
+        , testCase "finds a header after the text of another job on the same line" $
+            compilerDiagnostics "[2 of 3] Compiling Other ( src/Other.hs, Other.o ) src/B.hs:7:1: warning: [GHC-38856] [-Wunused-imports]\n"
+                @?= [CompilerDiagnostic "src/B.hs" (Just 7) CompilerWarning ["-Wunused-imports"]]
+        , testCase "finds a header at GHC's placeholders for a diagnostic without a file" $
+            compilerDiagnostics "<no location info>: warning: [GHC-94817] [-Wdeprecated-flags]\non the commandline: warning: [GHC-53692] [-Wdeprecated-flags]\n"
+                @?= [ CompilerDiagnostic "<no location info>" Nothing CompilerWarning ["-Wdeprecated-flags"]
+                    , CompilerDiagnostic "on the commandline" Nothing CompilerWarning ["-Wdeprecated-flags"]
+                    ]
+        , testCase "takes no line of the linker, of cabal, of a C compiler, or of a message's body as a header" $
+            compilerDiagnostics
+                ( "ld: warning: ignoring duplicate libraries: '-lm'\n"
+                    <> "Warning: The package list for 'hackage.haskell.org' is 31 days old.\n"
+                    <> "Error: [Cabal-7125]\n"
+                    <> "Failed to build missed-specialisation-0.\n"
+                    <> "cbits/shim.c:3:7: warning: unused variable 'count' [-Wunused-variable]\n"
+                    <> "    Probable fix: add INLINABLE pragma on 'ghc-internal:GHC.Internal.Maybe.$fEqMaybe_$c=='\n"
+                    <> "[1 of 1] Compiling Lookup           ( Lookup.hs, /work/scoreboard/dist-newstyle/build/Lookup.o )\n"
+                )
+                @?= []
+        ]
+
+renderingTests :: TestTree
+renderingTests =
+    testGroup
+        "renderCompilerDiagnostic"
+        [ testCase "names the file, the line when there is one, the word, and the flags, or says that no flag came" $
+            map
+                renderCompilerDiagnostic
+                [ missedSpecialisation CompilerError ["-Wmissed-specialisations", "Werror=missed-specialisations"] "test/unit/ResultTests.hs"
+                , CompilerDiagnostic "Lookup.hs" (Just 11) CompilerWarning ["-Wunused-top-binds"]
+                , CompilerDiagnostic "src/A.hs" (Just 4) CompilerError []
+                ]
+                @?= [ "test/unit/ResultTests.hs: error [-Wmissed-specialisations, Werror=missed-specialisations]"
+                    , "Lookup.hs:11: warning [-Wunused-top-binds]"
+                    , "src/A.hs:4: error without a flag"
+                    ]
+        ]
+
+verdictTests :: TestTree
+verdictTests =
+    testGroup
+        "assessOutput"
+        [ testCase "refuses a build that exited with status 0 and printed a compiler diagnostic, with the diagnostic's line as the findings" $ do
+            output <- recorded ("rejected" </> "missed-specialisation-in-a-small-package.log")
+            assessOutput build buildOutputDiagnostic (Completed ExitSuccess (Output "" output))
+                @?= Rejected (Findings (Diagnostic "Lookup.hs: error [-Wmissed-specialisations, Werror=missed-specialisations]\n"))
+        , testCase "accepts the clean build that exited with status 0" $ do
+            output <- recorded ("accepted" </> "clean-build-of-the-project.log")
+            assessOutput build buildOutputDiagnostic (Completed ExitSuccess (Output output "")) @?= Accepted
+        , testCase "keeps both streams of a failed build as the findings, as for any tool, and names a missing cabal" $
+            ( assessOutput build buildOutputDiagnostic (Completed (ExitFailure 1) (Output "Building library\n" "A.hs:1:1: error: [GHC-58481]\n"))
+            , assessOutput build buildOutputDiagnostic (Unavailable (Executable "cabal"))
+            )
+                @?= (Rejected (Findings (Diagnostic "Building library\nA.hs:1:1: error: [GHC-58481]\n")), Rejected (MissingTool (Executable "cabal")))
+        ]
+  where
+    build :: Invocation
+    build = Invocation (Executable "cabal") ["build", "all"] "/work/scoreboard" ToolNamesFiles

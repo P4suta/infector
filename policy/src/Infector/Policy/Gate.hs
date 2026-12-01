@@ -26,6 +26,7 @@ module Infector.Policy.Gate (
     toolEnvironment,
     judge,
     assess,
+    assessOutput,
     decide,
     conclude,
 ) where
@@ -95,6 +96,10 @@ type Check :: Type
 data Check
     = -- | Runs a tool.
       RunTool Invocation
+    | {- | Runs a tool, and decides about the output of a run that exits with status 0 in the developer command itself.
+      The decision gives the diagnostic of a refused output or nothing, since a tool can print a defect and still exit with status 0.
+      -}
+      RunToolAndDecide Invocation (Output -> Maybe Diagnostic)
     | {- | Reads the file at this path, relative to the repository root unless absolute, and decides about its bytes in the developer command itself.
       The decision gives the diagnostic of a refused file, which the gate's findings name with the file's path, or nothing for an accepted file.
       -}
@@ -247,6 +252,12 @@ judge (Completed (ExitFailure _) (Output output errors)) = Rejected (Findings (D
 -- | Interprets a finished invocation and names the checked file in findings whose report leaves it out.
 assess :: Invocation -> Outcome -> Verdict
 assess invocation outcome = attribute (invocationAttribution invocation) (judge outcome)
+
+{- | Interprets a finished invocation as 'assess' does, and refuses the output of a run that exited with status 0 when the decision gives a diagnostic.
+The findings of such a refusal are the decision's diagnostic, which names the files itself.
+-}
+assessOutput :: Invocation -> (Output -> Maybe Diagnostic) -> Outcome -> Verdict
+assessOutput invocation _ = assess invocation
 
 -- | Interprets the decision about a file's bytes and names the file in the findings of a refused one.
 decide :: FilePath -> (ByteString -> Maybe Diagnostic) -> ByteString -> Verdict

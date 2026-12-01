@@ -1377,6 +1377,12 @@ Two cases stay outside on purpose.
 The gate never reads `cabal.project.local`, which the end-to-end fixtures need, and it can't tell when a benchmark or an executable serves as a test.
 `warnings` builds the Cabal project at the repository root and refuses any build failure.
 The project policy in `cabal/warnings.project` turns on every GHC warning except four and makes each one an error, so a warning fails that build.
+The gate also refuses a build that exits with status 0 and prints a diagnostic of the compiler.
+GHC 9.14.1 prints a missed specialisation as an error under `-Werror` and still exits with status 0.
+Such a diagnostic is a header with `: error:` or `: warning:` after the last word of the text before it, a Haskell source file with no span or a span.
+GHC's placeholders `<no location info>` and `on the commandline` count as locations too, and a header may follow the text of another job on the same line.
+Each finding names the file, the line when the diagnostic has one, and the flags.
+Cabal's progress, its own `Warning:` and `Error:` lines, a line of the linker, and the diagnostics of a C compiler have no such header, so the gate lets them pass.
 `workflow-syntax` refuses any actionlint finding in a workflow file, with actionlint's shellcheck and pyflakes integrations turned off.
 `workflow-security` runs zizmor in offline mode with its default audits and refuses every finding it reports.
 
@@ -1402,6 +1408,9 @@ It also runs a gate of its own that decides about a file's bytes at a relative a
 It runs the rule for commit messages on a table of messages, and the gate for commit messages on message files.
 It applies both decisions that the developer command computes to bytes alone as well, so no fragment of their diagnostics can come from a path.
 The end-to-end policy suite runs the `warnings` fixtures, because each of them needs a real build.
+One of them misses a specialisation under its own flags alone and exits with status 0, so it still does after the project's policy excludes that warning.
+The fast suite runs the decision over the recorded outputs of real builds below `policy/fixtures/compiler-diagnostics`, with their machine paths replaced.
+They hold the clean build of the whole project, the error of a missed specialisation in the project and in a small package, and warnings with and without a line.
 A missing tool, a missing target, and empty coverage are rejections, never passes, and the fast suite tests all three refusals.
 Empty coverage means that no target holds a file that the gate covers.
 The end-to-end policy suite also runs the compiled `repository-gates` on scratch copies of the files that the gates read.
