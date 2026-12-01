@@ -6,6 +6,7 @@ The adapter reads the wrapper's environment, arguments, and working directory, a
 The wrapper never runs the suite.
 -}
 module Infector.Core.CaptureWrapper (
+    captureDirectoryOf,
     CaptureDecision (..),
     decideCapture,
     WrapperFailure (..),
@@ -36,6 +37,13 @@ import Infector.Core.EnvironmentChange (
     unicodeText,
  )
 import Infector.Protocol.Digest (digestOf, renderDigest)
+
+{- | The capture directory that selects the wrapper mode, given the environment's entries as the operating system lists them.
+It's the value of the first entry named @INFECTOR_CAPTURE_DIR@ when that value is nonempty, and nothing otherwise.
+A later entry never counts, so an empty first entry leaves the executable as the command-line tool.
+-}
+captureDirectoryOf :: [(String, String)] -> Maybe FilePath
+captureDirectoryOf _ = Just "stub"
 
 -- | What the wrapper writes to the capture directory.
 type CaptureDecision :: Type

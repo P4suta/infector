@@ -50,6 +50,7 @@ import Infector.Core.CaptureWrapper (
         UnwritableCaptureDirectory,
         WorkingDirectoryNotUnicode
     ),
+    captureDirectoryOf,
     captureName,
     decideCapture,
     failureMarkerContent,
@@ -102,6 +103,17 @@ captureWrapperTests =
                 decided id [layoutExecutable, "--pattern=\xDCFF"] suiteDirectory >>= (@?= layoutMarker ArgumentNotUnicode)
             , testCase "fails with a working directory that isn't valid Unicode" $
                 decided id suiteArguments (suiteDirectory <> "\xDCFF") >>= (@?= layoutMarker WorkingDirectoryNotUnicode)
+            ]
+        , testGroup
+            "mode"
+            [ testCase "selects no capture directory without INFECTOR_CAPTURE_DIR" $
+                captureDirectoryOf [("PATH", "/work/bin"), ("HOME", "/work/home")] @?= Nothing
+            , testCase "counts an empty INFECTOR_CAPTURE_DIR as absent" $
+                captureDirectoryOf [("INFECTOR_CAPTURE_DIR", ""), ("PATH", "/work/bin")] @?= Nothing
+            , testCase "takes the first entry of a repeated INFECTOR_CAPTURE_DIR, so an empty first entry leaves the command-line tool" $
+                captureDirectoryOf [("INFECTOR_CAPTURE_DIR", ""), ("PATH", "/work/bin"), ("INFECTOR_CAPTURE_DIR", "/work/captures")] @?= Nothing
+            , testCase "takes the nonempty first entry of a repeated INFECTOR_CAPTURE_DIR" $
+                captureDirectoryOf [("INFECTOR_CAPTURE_DIR", "/work/captures"), ("INFECTOR_CAPTURE_DIR", "/work/other")] @?= Just "/work/captures"
             ]
         , testGroup
             "arguments and repeated names"
