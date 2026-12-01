@@ -138,7 +138,11 @@ nameRole = 1
 
 -- | The fingerprint of one segment of the value of the variable with this name, under this salt, in the role of a segment.
 segmentFingerprint :: Salt -> String -> String -> SegmentFingerprint
-segmentFingerprint _ _ _ = SegmentFingerprint stubDigest
+segmentFingerprint salt name segment = SegmentFingerprint (saltedDigest segmentRole salt [name, segment])
+
+-- | The role byte of a segment fingerprint.
+segmentRole :: Word8
+segmentRole = 2
 
 {- | The segments of a value at the search-path separator, by plain splitting.
 Empty segments stay, so the empty value has one empty segment, and joining the segments with the separator gives the value back.
@@ -221,7 +225,3 @@ data CabalEnvironmentFailure
     = -- | The snapshot holds no variable, so it has no inherited list.
       SnapshotWithoutVariables
     deriving stock (Eq, Show)
-
--- | The one digest that the stubs give.
-stubDigest :: Digest
-stubDigest = digestOf mempty
