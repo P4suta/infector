@@ -7,8 +7,8 @@ Every property also requires a step that only a campaign makes, so a program tha
 module CampaignProperties (campaignProperties) where
 
 import CampaignWorld (
-    Event (MadeDirectories, MadeNewDirectory, RanCabal, RanSuite, RemovedRuns, Wrote),
-    RunView (viewEnvironment, viewExecutable),
+    Event (AskedExecutable, AskedWorkingDirectory, CheckedExisting, DrewRandom, ListedEntries, ListedRegularFiles, MadeDirectories, MadeNewDirectory, RanCabal, RanSuite, ReadBytes, ReadEnvironment, RemovedRuns, ResolvedPath, Walked, Wrote),
+    RunView (viewArguments, viewDirectory, viewEnvironment, viewExecutable, viewTrace),
     SuiteAct (SuiteAct),
     World (worldEnvironment, worldLog, worldRandom),
     interpret,
@@ -30,7 +30,7 @@ import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Infector.Core.CaptureProtocol (cabalEnvironment, runIdOf, saltFromBytes, snapshotOf)
 import Infector.Core.MutantPhase (MutantPhase (PhaseComplete, RunNext), startMutantPhase)
-import Infector.Core.Pipeline (RunOutcome)
+import Infector.Core.Pipeline (RunOutcome, outcomeExit)
 import Infector.Core.ProcessEnding (ProcessEnding (ExitedWith))
 import Infector.Core.Result (RunEnding (Failed, Passed), RunObservation (RunObservation), Witness (Unwitnessed, Witnessed))
 import Infector.Core.RunCampaign (runCampaign)
@@ -46,7 +46,7 @@ campaignProperties =
         "campaign properties"
         [ testProperty "writes each report target once with the report's bytes and writes, makes, removes, and runs nothing else outside dist-infector" (withTests 100 (property containment))
         , testProperty "makes one cabal request with exactly the capture's environment of the snapshot and the salt" (withTests 100 (property cabalRequest))
-        , testProperty "writes no inherited segment of the snapshot to any file" (withTests 100 (property noInheritedWrite))
+        , testProperty "puts no inherited segment of the snapshot into a write, a path, an argument, or a line of the outcome" (withTests 100 (property noLeak))
         , testProperty "runs the baselines in ascending order of the suites and then exactly the runs that the mutant phase asks for" (withTests 100 (property suiteRuns))
         , testProperty "makes the same requests for the same world and for a world with its environment in another order" (withTests 100 (property determinism))
         ]
@@ -151,16 +151,41 @@ cabalRequest = do
     expected <- evalEither (either (Left . show) Right (cabalEnvironment ':' salt captures (snapshotOf (worldEnvironment (generatedWorld generated)))))
     [environment | RanCabal _ environment _ <- worldLog world] === [Map.toList expected]
 
-noInheritedWrite :: PropertyT IO ()
-noInheritedWrite = do
-    (_, generated, _, world) <- generatedCampaign
+{- | No inherited segment of the snapshot reaches a channel that infector persists or prints.
+The channels are the bytes of every write, every path of every request, cabal's arguments, the suites' arguments, and the lines of the outcome.
+The environments of cabal and of the suites stay out, since they hold inherited values in memory by design.
+-}
+noLeak :: PropertyT IO ()
+noLeak = do
+    (values, generated, outcome, world) <- generatedCampaign
     let inherited :: [ByteString]
         inherited = [encodeUtf8 (Text.pack segment) | (_, value) <- worldEnvironment (generatedWorld generated), segment <- splitOn value, not (null segment)]
-        writes = [(path, bytes) | Wrote path bytes _ <- worldLog world]
-    assert (not (null writes))
-    annotate (show [path | (path, bytes) <- writes, any (`ByteString.isInfixOf` bytes) inherited])
-    assert (not (any (\(_, bytes) -> any (`ByteString.isInfixOf` bytes) inherited) writes))
+        channels :: [ByteString]
+        channels = [bytes | Wrote _ bytes _ <- worldLog world] <> map (encodeUtf8 . Text.pack) (concatMap texts (worldLog world)) <> map encodeUtf8 (fst (outcomeExit outcome))
+    assert (sessionFile values `elem` [path | Wrote path _ True <- worldLog world])
+    annotate (show [channel | channel <- channels, any (`ByteString.isInfixOf` channel) inherited])
+    assert (not (any (\channel -> any (`ByteString.isInfixOf` channel) inherited) channels))
   where
+    -- Every path and argument of a request, and nothing of an environment.
+    texts :: Event -> [String]
+    texts event = case event of
+        AskedWorkingDirectory -> []
+        ListedRegularFiles directory -> [directory]
+        ReadBytes path -> [path]
+        CheckedExisting directory candidates -> directory : candidates
+        ResolvedPath path -> [path]
+        ReadEnvironment -> []
+        DrewRandom _ -> []
+        AskedExecutable -> []
+        MadeDirectories paths -> paths
+        MadeNewDirectory path _ -> [path]
+        RemovedRuns directory names -> directory : names
+        Wrote path _ _ -> [path]
+        RanCabal cabalArguments _ directory -> directory : cabalArguments
+        ListedEntries directory -> [directory]
+        Walked directory -> [directory]
+        RanSuite view standardOutput standardError -> [viewExecutable view, viewDirectory view, viewTrace view, standardOutput, standardError] <> viewArguments view
+
     splitOn :: String -> [String]
     splitOn value = case break (== ':') value of
         (segment, []) -> [segment]
