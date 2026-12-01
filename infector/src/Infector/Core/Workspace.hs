@@ -24,6 +24,7 @@ module Infector.Core.Workspace (
 
 import Data.ByteString (ByteString)
 import Data.Kind (Type)
+import Data.List (isSuffixOf)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Set (Set)
@@ -60,7 +61,7 @@ infixr 5 </>
 
 -- | Whether a file below the manifest directory is a manifest: its name ends in @.infector.json@.
 isManifestFile :: FilePath -> Bool
-isManifestFile _ = False
+isManifestFile = isSuffixOf ".infector.json"
 
 -- | The session file below @dist-infector/infector/sessions@, with the name that @sessionFileName@ gives.
 sessionFilePath :: FilePath -> SessionDigest -> FilePath
