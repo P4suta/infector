@@ -115,7 +115,8 @@ classifyMutant :: forall suite. Map suite (Maybe RunObservation) -> Classificati
 classifyMutant observations
     | not (null missing) = Decided Ignored
     | Just runs <- nonEmpty verdicts = Decided (verdictStatus (maximum runs))
-    | otherwise = Decided Ignored
+    -- Without a missing run and without a verdict, no suite reached the mutant.
+    | otherwise = Decided NotReached
   where
     missing :: [suite]
     missing = [suite | (suite, Nothing) <- Map.toAscList observations]
