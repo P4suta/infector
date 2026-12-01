@@ -89,6 +89,12 @@ modeTests infector =
             exitsWith ExitSuccess run
             capture <- readCapture layout (captureName "--help" <> ".json")
             (captureExecutable capture, captureArguments capture, runStandardOutput run) @?= ("--help", ["--version"], "")
+        , testCase "resolves a relative INFECTOR_CAPTURE_DIR against its working directory" . withLayout $ \layout -> do
+            run <- runWrapper infector layout (Map.insert "INFECTOR_CAPTURE_DIR" (".." </> "captures")) (suiteArguments layout)
+            exitsWith ExitSuccess run
+            _ <- readCapture layout (captureName (layoutSuite layout) <> ".json")
+            work <- entriesOf (layoutWork layout)
+            work @?= []
         , testCase "acts as the command-line tool for an empty INFECTOR_CAPTURE_DIR, which refuses the suite's command as a usage error and creates no file" . withLayout $ \layout -> do
             before <- treeOf (layoutRoot layout)
             run <- runWrapper infector layout (Map.insert "INFECTOR_CAPTURE_DIR" "") (suiteArguments layout)
