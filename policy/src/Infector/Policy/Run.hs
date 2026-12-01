@@ -3,6 +3,7 @@ module Infector.Policy.Run (runGate, discover, runSuites) where
 
 import Control.Exception (bracket)
 import Control.Monad (filterM)
+import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Foldable (traverse_)
 import Data.List (sort)
@@ -33,6 +34,7 @@ import Infector.Policy.Gate (
 import Infector.Policy.SuiteRun (BuildEnding (BuildEnded, BuildWithoutCabal), SuitePlan (planBuild, planTests), SuiteRun (SuiteRun), suitePlan)
 import Infector.Policy.Suites (SuiteTarget)
 import System.Directory (
+    canonicalizePath,
     doesDirectoryExist,
     doesFileExist,
     findExecutablesInDirectories,
@@ -99,10 +101,37 @@ runCheck :: Environment -> Check -> IO Verdict
 runCheck environment (RunTool invocation) = assess invocation <$> execute environment invocation
 runCheck environment (RunToolAndDecide invocation decision) = assessOutput invocation decision <$> execute environment invocation
 runCheck environment (DecideFile path decision) = decide path decision <$> ByteString.readFile (repositoryRoot environment </> path)
-runCheck environment (DecideProject path _ packagesOf decision) = do
+runCheck environment (DecideProject path importsOf packagesOf decision) = do
     bytes <- ByteString.readFile (repositoryRoot environment </> path)
-    diagnostic <- either (pure . Just) (fmap (decision . (\packages -> ProjectPackages (takeDirectory path) packages [])) . traverse (readPackage environment . normalise . (takeDirectory path </>))) (packagesOf (ProjectFiles (path, bytes) []))
+    projectCanonical <- canonicalizePath (repositoryRoot environment </> path)
+    imported <- importedFiles environment importsOf [projectCanonical] (importsOf path bytes)
+    let directory = takeDirectory path
+        projectPackages directories =
+            ProjectPackages directory
+                <$> traverse (readPackage environment . normalise . (directory </>)) directories
+                <*> descriptionsBelow environment directory
+    diagnostic <- either (pure . Just) (fmap decision . projectPackages) (packagesOf (ProjectFiles (path, bytes) imported))
     pure (decide path (const diagnostic) bytes)
+
+{- | Every file that these imports name, directly or through another import, with its bytes or nothing for a file that doesn't exist.
+Each file comes once by its canonical path, in the order in which the imports first name it, and the files of the first list count as read already.
+A cycle of imports thus ends, also one through a parent directory or a link.
+-}
+importedFiles :: Environment -> (FilePath -> ByteString -> [FilePath]) -> [FilePath] -> [FilePath] -> IO [(FilePath, Maybe ByteString)]
+importedFiles _ _ _ [] = pure []
+importedFiles environment importsOf seen (next : rest) = do
+    canonical <- canonicalizePath (repositoryRoot environment </> next)
+    if canonical `elem` seen
+        then importedFiles environment importsOf seen rest
+        else do
+            exists <- doesFileExist canonical
+            contents <- if exists then Just <$> ByteString.readFile canonical else pure Nothing
+            later <- importedFiles environment importsOf (canonical : seen) (rest <> foldMap (importsOf next) contents)
+            pure ((next, contents) : later)
+
+-- | Every file whose extension is @.cabal@ at any depth below a directory, relative to the repository root unless absolute, in ascending order, without following a linked directory.
+descriptionsBelow :: Environment -> FilePath -> IO [FilePath]
+descriptionsBelow environment directory = sort . map (normalise . (directory </>)) . filter ((== ".cabal") . takeExtension) <$> filesBelow (repositoryRoot environment </> directory)
 
 {- | The package descriptions directly in a package directory, relative to the repository root unless absolute, in ascending order of their names.
 They're the files whose extension is @.cabal@, and a directory that doesn't exist holds none.
