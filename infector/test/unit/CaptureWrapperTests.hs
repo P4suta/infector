@@ -124,12 +124,19 @@ captureWrapperTests =
                 [(failure', renderWrapperFailure failure') | (failure', _) <- renderings] @?= renderings
             , testCase "writes the failure's line and one line feed in UTF-8 as the marker's content" $
                 failureMarkerContent (ObservationFailed (ValueNotUnicode "ÉTAT")) @?= encodeUtf8 "value-not-unicode ÉTAT\n"
+            , testCase "renders the code alone for a variable whose name holds a control character, so the line never breaks" $
+                [(name, renderWrapperFailure (ObservationFailed (ValueNotUnicode name)), failureMarkerContent (ObservationFailed (ValueNotUnicode name))) | name <- controlNames]
+                    @?= [(name, "value-not-unicode", "value-not-unicode\n") | name <- controlNames]
             , testCase "names a capture by the digits of the executable's code points in UTF-8, lone surrogates included" $
                 map captureName [layoutExecutable, layoutExecutable <> "\xDCFF"] @?= [layoutDigits, "ad4132ee554e06d3"]
             ]
         , testProperty "writes no inherited segment into a capture, a failure's line, or a marker" (withTests 400 (property noInheritedSegment))
         ]
   where
+    -- Names with a line feed, a tab, a carriage return, a NUL, a delete, and a C1 control character.
+    controlNames :: [Text]
+    controlNames = ["BAD\nNAME", "TAB\tNAME", "RETURN\rNAME", "\NULNAME", "DELETE\DELNAME", "NEXT\x85NAME"]
+
     renderings :: [(WrapperFailure, Text)]
     renderings =
         [ (MissingSalt, "missing-salt")

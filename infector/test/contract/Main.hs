@@ -238,6 +238,7 @@ encodingTests infector =
             (captureArguments capture, captureWorkingDirectory capture) @?= (["--pattern=データ"], Text.pack directory)
         , failsClosed infector "writes a variable's non-ASCII name intact in its failure line" (Map.insert "ÉTAT" "a\xDCFF") "value-not-unicode ÉTAT"
         , failsClosed infector "fails with value-not-unicode for a value with a byte that isn't UTF-8" (Map.insert "LAYOUT_BYTES" "a\xDCFF") "value-not-unicode LAYOUT_BYTES"
+        , failsClosed infector "writes the code alone for a variable whose name holds a line feed" (Map.insert "BAD\nNAME" "a\xDCFF") "value-not-unicode"
         ]
   where
     withoutLocale :: [(String, String)] -> Assertion
