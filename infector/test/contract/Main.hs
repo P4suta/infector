@@ -7,7 +7,7 @@ Temporary directories come from the system at run time, and every other path is 
 -}
 module Main (main) where
 
-import Control.Monad (when)
+import Control.Monad (filterM, when)
 import Data.ByteString qualified as ByteString
 import Data.Foldable (traverse_)
 import Data.Kind (Type)
@@ -24,7 +24,7 @@ import Infector.Core.CaptureFile (
     CaptureFile (CaptureFile, captureArguments, captureExecutable, captureObservation, captureRun, captureWorkingDirectory),
     decodeCaptureFile,
  )
-import Infector.Core.CaptureProtocol (Salt, cabalEnvironment, nameFingerprint, runIdOf, saltFromBytes, snapshotOf)
+import Infector.Core.CaptureProtocol (Salt, cabalEnvironment, inheritedOf, nameFingerprint, renderInherited, runIdOf, saltFromBytes, snapshotOf)
 import Infector.Core.CaptureWrapper (captureName)
 import Infector.Core.EnvironmentChange (
     Observation (Observation),
@@ -72,6 +72,7 @@ main = do
                 [ failsClosed infector "fails without the salt" (Map.delete "INFECTOR_CAPTURE_SALT") "missing-salt"
                 , failsClosed infector "fails with the inherited list 1;" (Map.insert "INFECTOR_CAPTURE_INHERITED" "1;") "malformed-inherited-list"
                 ]
+            , noInheritedValueTests infector
             , unwritableDirectoryTest infector
             , workingDirectoryTest infector
             ]
@@ -124,6 +125,46 @@ failsClosed infector description edit line =
         entries @?= [marker]
         content <- ByteString.readFile (layoutCaptures layout </> marker)
         (content, runStandardError run, runStandardOutput run) @?= (encodeUtf8 (line <> "\n"), encodeUtf8 ("infector: capture failed: " <> line <> "\n"), "")
+
+{- | No output holds a value of the snapshot's secret variable or a segment of its search paths.
+That holds on the success path and on every failure path that a black box can reach.
+The outputs are the names and the contents of the files in the capture directory and both output streams.
+A working directory that isn't valid Unicode stays out, since the test's file system may refuse such a name.
+-}
+noInheritedValueTests :: FilePath -> TestTree
+noInheritedValueTests infector =
+    testGroup
+        "no inherited value anywhere"
+        [ leaves "on the success path" (const id) suiteArguments ExitSuccess (Just . (<> ".json") . captureName . layoutSuite)
+        , leaves "without the salt" (const (Map.delete "INFECTOR_CAPTURE_SALT")) suiteArguments (ExitFailure 5) marker
+        , leaves "with a malformed salt" (const (Map.insert "INFECTOR_CAPTURE_SALT" "0123")) suiteArguments (ExitFailure 5) marker
+        , leaves "without the inherited list" (const (Map.delete "INFECTOR_CAPTURE_INHERITED")) suiteArguments (ExitFailure 5) marker
+        , leaves "with the inherited list 1;" (const (Map.insert "INFECTOR_CAPTURE_INHERITED" "1;")) suiteArguments (ExitFailure 5) marker
+        , leaves "with an inherited list of another salt's run" (const (Map.insert "INFECTOR_CAPTURE_INHERITED" foreignList)) suiteArguments (ExitFailure 5) marker
+        , leaves "without any argument" (const id) (const []) (ExitFailure 5) (const (Just "missing-suite-executable.failure"))
+        , leaves "with an argument that isn't UTF-8" (const id) (\layout -> [layoutSuite layout, "--pattern=\xDCFF"]) (ExitFailure 5) marker
+        , leaves "with a changed name that isn't UTF-8" (const (Map.insert "NEW\xDCFF" "1")) suiteArguments (ExitFailure 5) marker
+        , leaves "with a changed search path that isn't UTF-8 beside its inherited segments" (const (Map.adjust ('\xDCFF' :) "PATH")) suiteArguments (ExitFailure 5) marker
+        , leaves "with a capture directory that doesn't exist" (\layout -> Map.insert "INFECTOR_CAPTURE_DIR" (layoutRoot layout </> "missing")) suiteArguments (ExitFailure 5) (const Nothing)
+        ]
+  where
+    leaves :: String -> (Layout -> Map String String -> Map String String) -> (Layout -> [String]) -> ExitCode -> (Layout -> Maybe FilePath) -> TestTree
+    leaves description edit arguments status expectedFile =
+        testCase description . withLayout $ \layout -> do
+            run <- runWrapper infector layout (edit layout) (arguments layout)
+            exitsWith status run
+            traverse_ (\name -> doesFileExist (layoutCaptures layout </> name) >>= assertBool ("expected the file " <> name <> " in the capture directory")) (expectedFile layout)
+            names <- treeOf (layoutCaptures layout)
+            files <- filterM (doesFileExist . (layoutCaptures layout </>)) names
+            contents <- traverse (ByteString.readFile . (layoutCaptures layout </>)) files
+            let outputs = map (encodeUtf8 . Text.pack) names <> contents <> [runStandardOutput run, runStandardError run]
+            [value | value <- [secretValue, inheritedSegment], output <- outputs, encodeUtf8 (Text.pack value) `ByteString.isInfixOf` output] @?= []
+
+    marker :: Layout -> Maybe FilePath
+    marker = Just . (<> ".failure") . captureName . layoutSuite
+
+    foreignList :: String
+    foreignList = maybe "" renderInherited (saltFromBytes (ByteString.pack [2 .. 17]) >>= \other -> inheritedOf searchPathSeparator other (snapshotOf snapshotEntries))
 
 unwritableDirectoryTest :: FilePath -> TestTree
 unwritableDirectoryTest infector =
