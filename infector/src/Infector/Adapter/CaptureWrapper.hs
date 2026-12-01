@@ -5,13 +5,13 @@ It never runs the suite executable.
 -}
 module Infector.Adapter.CaptureWrapper (captureSuite) where
 
-import Control.Exception (bracketOnError)
+import Control.Exception (IOException, bracketOnError, try)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Text.Encoding (encodeUtf8)
 import Infector.Core.CaptureWrapper (
     CaptureDecision (WriteCapture, WriteFailureMarker),
-    WrapperFailure,
+    WrapperFailure (UnwritableCaptureDirectory),
     decideCapture,
     failureMarkerContent,
     renderWrapperFailure,
@@ -32,11 +32,11 @@ captureSuite directory environment = do
     workingDirectory <- getCurrentDirectory
     case decideCapture searchPathSeparator environment arguments workingDirectory of
         WriteCapture name bytes -> do
-            writeAtomically directory name bytes
-            pure (statusOf GatePassed)
+            written <- writeAtomically directory name bytes
+            if written then pure (statusOf GatePassed) else reportFailure UnwritableCaptureDirectory
         WriteFailureMarker name failure -> do
-            writeAtomically directory name (failureMarkerContent failure)
-            reportFailure failure
+            written <- writeAtomically directory name (failureMarkerContent failure)
+            reportFailure (if written then failure else UnwritableCaptureDirectory)
 
 -- | Writes the failure's line after its prefix to standard error as UTF-8 bytes, and gives the status of an infrastructure error.
 reportFailure :: WrapperFailure -> IO ExitCode
@@ -51,14 +51,18 @@ statusOf status = case exitStatusCode status of
 
 {- | Writes the bytes to a temporary file in the directory and renames it to the name, so the name appears only with every byte.
 The temporary file starts with a full stop and ends with @.tmp@, and the writer removes it when a step fails.
+The result is 'True' when the name holds the bytes, and a directory that refuses any step gives 'False'.
 -}
-writeAtomically :: FilePath -> FilePath -> ByteString -> IO ()
+writeAtomically :: FilePath -> FilePath -> ByteString -> IO Bool
 writeAtomically directory name bytes =
-    bracketOnError
-        (openBinaryTempFile directory ("." <> name <> ".tmp"))
-        (\(temporary, handle) -> hClose handle >> removeFile temporary)
-        ( \(temporary, handle) -> do
-            ByteString.hPut handle bytes
-            hClose handle
-            renameFile temporary (directory </> name)
-        )
+    either (\(_ :: IOException) -> False) (const True)
+        <$> try
+            ( bracketOnError
+                (openBinaryTempFile directory ("." <> name <> ".tmp"))
+                (\(temporary, handle) -> hClose handle >> removeFile temporary)
+                ( \(temporary, handle) -> do
+                    ByteString.hPut handle bytes
+                    hClose handle
+                    renameFile temporary (directory </> name)
+                )
+            )
