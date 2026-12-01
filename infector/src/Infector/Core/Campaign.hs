@@ -61,7 +61,7 @@ import Infector.Core.CaptureProtocol (Salt, Snapshot)
 import Infector.Core.EnvironmentChange (Resolution (resolvedChanges, resolvedEnvironment), resolveObservation)
 import Infector.Core.ManifestFile (ManifestDecodeFailure)
 import Infector.Core.MutableSources (testSuiteNames)
-import Infector.Core.Report (Report (Report), SuiteRecord (SuiteRecord))
+import Infector.Core.Report (Report (Report), ReportedMutant (ReportedMutant), SuiteRecord (SuiteRecord))
 import Infector.Core.Result (MutantStatus)
 import Infector.Core.SuiteRun (
     ProcessEnding (ExitedWith),
@@ -270,4 +270,7 @@ A suite's record takes its executable, its working directory, and its changes, a
 Every file stays in the report, a file without mutants included.
 -}
 campaignReport :: Map Text SuiteSetup -> Map SourcePath [(MutantRecord, MutantStatus)] -> Report
-campaignReport _ _ = Report (Map.singleton "stub" (SuiteRecord "stub" "stub" Map.empty)) Map.empty
+campaignReport setups files = Report (record <$> setups) (map (uncurry ReportedMutant) <$> files)
+  where
+    record :: SuiteSetup -> SuiteRecord
+    record setup = SuiteRecord (setupExecutable setup) (setupWorkingDirectory setup) (setupChanges setup)
