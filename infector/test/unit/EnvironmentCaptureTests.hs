@@ -16,7 +16,7 @@ import Infector.Core.EnvironmentChange (
     ObservationFailure (NameNotUnicode, ValueNotUnicode),
     ObservedChange (ObservedComposed, ObservedSet),
     Resolution (resolvedChanges, resolvedEnvironment),
-    ResolutionFailure (ComposedNotInherited, RemovedNameNotUnicode, SegmentOutOfRange, StaleCapture, UnknownRemovedName),
+    ResolutionFailure (ComposedNotInherited, RemovedNameAlsoChanged, RemovedNameNotUnicode, SegmentOutOfRange, StaleCapture, UnknownRemovedName),
     SearchPathItem (AddedSegment, InheritedSegment, InheritedValue),
     VariableChange (ComposedOf, Removed, SetTo),
     observeEnvironment,
@@ -128,6 +128,14 @@ resolutionTests =
         , resolves "refuses a negative index" ':' [("PATH", "/a:/b")] ([("PATH", ObservedComposed (InheritedSegment (-1) :| []))], []) (Left (SegmentOutOfRange "PATH" (-1)))
         , resolves "refuses an index past the one segment of an inherited empty value" ':' [("EMPTY", "")] ([("EMPTY", ObservedComposed (InheritedSegment 1 :| []))], []) (Left (SegmentOutOfRange "EMPTY" 1))
         , resolves "refuses a composed variable that the snapshot lacks" ':' [("PATH", "/bin")] ([("NEW", ObservedComposed (AddedSegment "/x" :| [InheritedValue]))], []) (Left (ComposedNotInherited "NEW"))
+        , testCase "refuses a removed name that the same observation also sets, which no wrapper writes" $ do
+            salt <- fixedSalt
+            resolved ':' salt [("OLD", "1")] (runIdOf salt) (Observation (Map.singleton "OLD" (ObservedSet "2")) (Set.singleton (nameFingerprint salt "OLD")))
+                @?= Left (RemovedNameAlsoChanged (nameFingerprint salt "OLD"))
+        , testCase "refuses a removed name that the same observation also composes, which no wrapper writes" $ do
+            salt <- fixedSalt
+            resolved ':' salt [("PATH", "/bin")] (runIdOf salt) (Observation (Map.singleton "PATH" (ObservedComposed (AddedSegment "/x" :| [InheritedValue]))) (Set.singleton (nameFingerprint salt "PATH")))
+                @?= Left (RemovedNameAlsoChanged (nameFingerprint salt "PATH"))
         ]
 
 {- | Expects the resolution of an observation of the fixed salt's campaign to give this failure or these changes and this environment, given the snapshot's entries.

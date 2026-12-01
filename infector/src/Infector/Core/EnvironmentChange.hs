@@ -91,6 +91,7 @@ Two limits stay: a segment copied from another variable counts as added text, an
 Text that goes to disk must be valid Unicode.
 A lone surrogate in a name that goes to disk fails with 'NameNotUnicode', and one in a value or an added segment fails with 'ValueNotUnicode' and the variable's name.
 A lone surrogate in text that stays off the disk, such as the value of an unchanged variable or an inherited segment, fails nothing.
+When more than one variable fails, the observation names one of the failures, and which one stays unspecified.
 -}
 observeEnvironment :: Char -> Salt -> InheritedList -> [(String, String)] -> Either ObservationFailure Observation
 observeEnvironment _ _ _ entries = Right (Observation (Map.fromList [(Text.pack name, ObservedComposed (InheritedValue :| [])) | (name, _) <- entries]) Set.empty)
@@ -120,9 +121,11 @@ data Resolution = Resolution
 A run id that isn't the salt's run id makes the capture stale.
 Each removed fingerprint maps back to the name of the snapshot's variable with that name fingerprint, and an unknown fingerprint fails.
 A removed name that isn't valid Unicode fails, since the report keys its changes by text.
+A removed name that the same observation also sets or composes fails too, since no wrapper writes such an observation.
 'InheritedSegment' @k@ takes segment @k@ of the snapshot's value, and 'InheritedValue' takes all its segments in order.
 An index outside the segments, a negative one included, fails, and so does a composed variable that the snapshot lacks.
 The environment is the snapshot with every set value, every joined composition, and every removed name deleted.
+When more than one rule fails, the resolution names one of the failures, and which one stays unspecified.
 -}
 resolveObservation :: Char -> Salt -> Snapshot -> RunId -> Observation -> Either ResolutionFailure Resolution
 resolveObservation _ _ snapshot _ _ = Right (Resolution Map.empty (snapshotVariables snapshot))
@@ -138,6 +141,8 @@ data ResolutionFailure
       RemovedNameNotUnicode NameFingerprint
     | -- | This composed variable refers to this index outside the segments of its inherited value.
       SegmentOutOfRange Text Int
+    | -- | The observation sets or composes the name of the removed variable with this fingerprint.
+      RemovedNameAlsoChanged NameFingerprint
     | -- | The snapshot lacks this composed variable.
       ComposedNotInherited Text
     deriving stock (Eq, Show)
