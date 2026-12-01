@@ -52,8 +52,8 @@ pipelineTests =
             [ testCase "takes an absolute path in Unicode, refuses a path that isn't Unicode before one that isn't absolute, and converts nothing lossily" $ do
                 layout <- orFail (parseAbsolutePath "/work/layout")
                 lineFeed <- orFail (parseAbsolutePath "/work/a\nb")
-                map protocolPath ["/work/layout", "work/layout", "/work/a\xDCFFb", "work/a\xDC80", "/work/a\nb"]
-                    @?= [Right layout, Left (PathNotAbsolute "work/layout"), Left (PathNotUnicode "/work/a\xDCFFb"), Left (PathNotUnicode "work/a\xDC80"), Right lineFeed]
+                map protocolPath ["/work/layout", "work/layout", "/work/a\xDCFF\&b", "work/a\xDC80", "/work/a\nb"]
+                    @?= [Right layout, Left (PathNotAbsolute "work/layout"), Left (PathNotUnicode "/work/a\xDCFF\&b"), Left (PathNotUnicode "work/a\xDC80"), Right lineFeed]
             ]
         , testGroup
             "random bytes"

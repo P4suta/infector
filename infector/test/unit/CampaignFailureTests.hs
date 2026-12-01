@@ -285,7 +285,7 @@ examples = do
         , (CabalDidNotStart, "infector: cabal didn't start")
         , (BuildFailedWithStatus 1, "infector: the build failed with status 1")
         , (CabalKilledBy 9, "infector: cabal died of signal 9")
-        , (PathNotUnicode "/work/a\xDCFFb", "infector: the path /work/a<U+DCFF>b isn't valid Unicode")
+        , (PathNotUnicode "/work/a\xDCFF\&b", "infector: the path /work/a<U+DCFF>b isn't valid Unicode")
         , (PathNotAbsolute "work/a\nb", "infector: the path work/a<U+000A>b isn't absolute")
         , (UnusableRandomBytes 8, "infector: the system gave 8 random bytes where the campaign needs 16")
         , (UndecodableCapture "/work/run/captures/a.json" MalformedCaptureJson, "infector: the capture file /work/run/captures/a.json doesn't decode")
