@@ -63,11 +63,11 @@ import Infector.Protocol.Digest (renderDigest)
 import System.Directory (canonicalizePath, createDirectory, createDirectoryIfMissing, listDirectory, removeDirectoryRecursive, removeFile, renameFile)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath (takeDirectory, takeFileName, (</>))
-import System.IO (IOMode (ReadMode, WriteMode), hClose, openBinaryTempFileWithDefaultPermissions, withBinaryFile)
+import System.IO (Handle, IOMode (ReadMode, WriteMode), hClose, openBinaryTempFileWithDefaultPermissions, withBinaryFile)
 import System.IO.Error (isAlreadyExistsError, isDoesNotExistError)
 import System.Posix.Directory (closeDirStream, openDirStream)
 import System.Posix.Files (FileStatus, getFileStatus, getSymbolicLinkStatus, isDirectory, isRegularFile)
-import System.Process (CreateProcess (cwd, env, std_err, std_in, std_out), ProcessHandle, StdStream (UseHandle), createProcess, proc, waitForProcess)
+import System.Process (CreateProcess (close_fds, cwd, env, std_err, std_in, std_out), ProcessHandle, StdStream (UseHandle), createProcess, proc, waitForProcess)
 
 {- | The answer to one request, or the request's fixed line when the interpreter can't answer it.
 Each request's own handling gives the answers that its documentation names, and one wrapper turns any other @IOException@ into the fixed line.
@@ -171,30 +171,34 @@ regularFilesBelow directory = tryJust (guard . leadsNowhere) (getFileStatus dire
         | otherwise = pure []
 
 {- | Runs the suite with exactly the run's executable, arguments, working directory, and environment, and answers the process's ending.
-Its standard input is @/dev/null@, at its end from the start.
 Its two output streams go to the two files, and the interpreter creates or truncates each of them.
-Every failure before the process exists answers that the suite didn't start.
-That covers an output file or the input that the interpreter can't open, and a start that fails.
+An output file that the interpreter can't open is a failure before the process exists, so the suite didn't start.
+-}
+runSuite :: SuiteRun -> FilePath -> FilePath -> IO (Maybe ProcessEnding)
+runSuite run standardOutput standardError =
+    childEnding $
+        withBinaryFile standardOutput WriteMode $ \output ->
+            withBinaryFile standardError WriteMode (fmap Just . startChild suite output)
+  where
+    suite :: CreateProcess
+    suite = (proc (runExecutable run) (runArguments run)){cwd = Just (runWorkingDirectory run), env = Just (Map.toList (runEnvironment run))}
+
+{- | The ending of the child process that this action starts, or nothing when the action starts none.
+Every failure before the process exists, a start that fails included, answers that the process didn't start.
 A missing executable and a missing working directory both make the start fail.
 A failure while the interpreter waits for the process reaches the caller.
 -}
-runSuite :: SuiteRun -> FilePath -> FilePath -> IO (Maybe ProcessEnding)
-runSuite run standardOutput standardError = try start >>= either (\(_ :: IOException) -> pure Nothing) (fmap (Just . endingOfCode . exitCodeNumber) . waitForProcess)
-  where
-    start :: IO ProcessHandle
-    start =
-        withBinaryFile "/dev/null" ReadMode $ \input ->
-            withBinaryFile standardOutput WriteMode $ \output ->
-                withBinaryFile standardError WriteMode $ \errors ->
-                    (\(_, _, _, process) -> process)
-                        <$> createProcess
-                            (proc (runExecutable run) (runArguments run))
-                                { cwd = Just (runWorkingDirectory run)
-                                , env = Just (Map.toList (runEnvironment run))
-                                , std_in = UseHandle input
-                                , std_out = UseHandle output
-                                , std_err = UseHandle errors
-                                }
+childEnding :: IO (Maybe ProcessHandle) -> IO (Maybe ProcessEnding)
+childEnding start = try start >>= either (\(_ :: IOException) -> pure Nothing) (traverse (fmap (endingOfCode . exitCodeNumber) . waitForProcess))
+
+{- | Starts a child process with these two handles as its standard output and standard error.
+Its standard input is @/dev/null@, at its end from the start, and it gets no descriptor of infector apart from its three standard streams.
+-}
+startChild :: CreateProcess -> Handle -> Handle -> IO ProcessHandle
+startChild child output errors =
+    withBinaryFile "/dev/null" ReadMode $ \input ->
+        (\(_, _, _, process) -> process)
+            <$> createProcess child{std_in = UseHandle input, std_out = UseHandle output, std_err = UseHandle errors, close_fds = True}
 
 -- | The number of an exit code as the operating system gives it, where a signal that ended the process is the signal's number negated.
 exitCodeNumber :: ExitCode -> Int
