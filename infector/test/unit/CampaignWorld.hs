@@ -216,6 +216,7 @@ answer world step = case step of
         let environment = runEnvironment run
             view = RunView (runExecutable run) (runArguments run) (runWorkingDirectory run) (Map.toList environment) (runTraceDirectory run)
         trace <- maybe (Left "a suite run without INFECTOR_TRACE") Right (Map.lookup "INFECTOR_TRACE" environment)
+        if runTraceDirectory run == trace then Right () else Left ("the run's trace directory " <> runTraceDirectory run <> " differs from its INFECTOR_TRACE " <> trace)
         requireDirectory world "run a suite with the trace directory" trace
         if null (children world trace) then Right () else Left ("the trace directory " <> trace <> " isn't empty when its suite starts")
         requireDirectory world "put a suite's standard output in" (parentOf standardOutput)

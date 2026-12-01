@@ -106,6 +106,7 @@ campaignScenarioTests =
             , testCase "refuses a suite run in a trace directory that an earlier run left names in" reusedTraceDirectory
             , testCase "refuses a read of a path that no scenario put there" unknownRead
             , testCase "refuses a list of a directory that doesn't exist or is a regular file" missingListing
+            , testCase "refuses a suite run whose trace directory differs from its INFECTOR_TRACE" mismatchedTrace
             ]
         , testGroup
             "completed campaigns"
@@ -219,6 +220,17 @@ unknownRead :: Assertion
 unknownRead = do
     values <- either assertFailure pure fixture
     assertRefused "which no scenario put there" (interpret (layoutWorld values) (void $ request (ReadFileBytes (root </> "missing.hs") id)))
+
+mismatchedTrace :: Assertion
+mismatchedTrace = do
+    values <- either assertFailure pure fixture
+    let trace = runDirectoryOf values </> "trace"
+        suiteRun = SuiteRun suiteExecutable [] root (Map.fromList [("INFECTOR_TRACE", trace)]) (trace <> "-other")
+        program :: Program ()
+        program = do
+            request (MakeDirectories [trace, trace <> "-other"] ())
+            void $ request (RunSuite suiteRun (trace <> ".stdout") (trace <> ".stderr") id)
+    assertRefused "differs from its INFECTOR_TRACE" (interpret (layoutWorld values) program)
 
 missingListing :: Assertion
 missingListing = do
