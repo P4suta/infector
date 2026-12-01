@@ -763,8 +763,6 @@ infector decodes its environment, its arguments, and its paths as UTF-8 whatever
 A byte that isn't UTF-8 decodes as a lone surrogate, so a changed value or an argument with such a byte fails.
 The inherited list is one environment string, so the operating system's limit for one string bounds its length, and a failure to start cabal is an infrastructure error.
 The pure half of the protocol lives with its tests in `Infector.Core.CaptureProtocol`, `Infector.Core.EnvironmentChange`, `Infector.Core.CaptureFile`, and `Infector.Core.CaptureWrapper`.
-The mode in `captureDirectoryOf`, the rule for a name with a control character, and the code `unexpected-failure` are stubs.
-The executable doesn't call `captureDirectoryOf` yet, and the adapter doesn't end an unnamed failure that way yet.
 
 The campaign key covers only the captured changes.
 infector reads a captured `HPCTIXFILE` only as the sign that the build has coverage turned on.
@@ -1288,8 +1286,6 @@ A property draws inherited segments in letters of their own and one defect of th
 It finds no inherited segment in a capture, a failure's line, or a marker.
 Examples pin the mode for an absent name, an empty value, and a repeated name whose first entry is empty or nonempty.
 Others pin the code alone for six names with a control character, and the line `unexpected-failure`.
-These tests of the mode, of a name with a control character, and of `unexpected-failure` fail until their implementation exists.
-They're 6 of the suite's 372 tests.
 
 The contract suite `infector-contract-test` checks the `infector` executable as cabal's test wrapper from outside the process.
 It names the executable in `build-tool-depends` and starts it from its own search path.
@@ -1318,7 +1314,6 @@ The design expects a real campaign's parent to hold the same value, and no check
 In a check on macOS, a throwaway executable that set no encoding passed every encoding test, and the test of an added value passed also under a Latin-1 locale.
 The encoding tests thus bite only where the locale decides the encoding, and Linux stays unverified.
 A working directory that isn't valid Unicode stays out of the suite, since the file system of macOS refuses such a name.
-The tests of a name with a line feed and of an unexpected failure fail until their implementation exists, 2 of the suite's 37 tests.
 
 The switch tests of the compile suite check how the plugin switches the arithmetic operator.
 Their fixture programs live under `infector/plugin/fixtures/switch`, and each prints one line per site, so a test compares whole outputs.
