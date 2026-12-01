@@ -1408,6 +1408,10 @@ The end-to-end policy suite also runs the compiled `repository-gates` on scratch
 It checks that `check` accepts an unmodified copy, that `staged` names each rejected gate and file, and that `format` repairs a formatting defect without changing any fixture.
 It runs `test` in a fresh copy, where every fast suite must pass, and again after it removes a fixture that the fast policy suite needs.
 The second run must name that suite as failed and every other suite as passed.
+Two more cases put a stand-in `cabal` first on the search path of `test`, in a scratch root with the repository's root files.
+The stand-in records each command line in that root, ends with status 0, and fails the build when a case asks for it.
+The build must come first and name every fast suite, and then each suite must get a test invocation of its own.
+After a failed build no suite may run, and the report must say that the build failed.
 It runs `commit-message` on a message file in a scratch directory that holds the files of the repository root.
 It doesn't drive the Lefthook job, because Lefthook isn't one of the repository's pinned tools.
 The job's mise task would also need a trusted mise configuration in the scratch directory.

@@ -8,7 +8,7 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Foldable (for_, traverse_)
 import Data.Kind (Type)
-import Data.List (sort)
+import Data.List (intercalate, sort)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8Lenient, encodeUtf8)
@@ -36,12 +36,13 @@ import Infector.Policy.Report (GateResult (Ran), Report (reportStandardOutput), 
 import Infector.Policy.Run (runGate)
 import Infector.Policy.SuiteRun (BuildEnding (BuildEnded), SuiteRun (SuiteRun), suiteRunReport)
 import Infector.Policy.Suites (SuiteTarget (SuiteTarget), fastSuites, renderSuiteTarget)
-import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, findExecutable, listDirectory, removeDirectoryRecursive)
+import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, emptyPermissions, findExecutable, listDirectory, removeDirectoryRecursive, setOwnerExecutable, setOwnerReadable, setPermissions)
+import System.Environment (getEnvironment)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath ((</>))
 import System.IO (IOMode (WriteMode), hClose, withBinaryFile)
 import System.Process (
-    CreateProcess (cwd, std_err, std_in, std_out),
+    CreateProcess (cwd, env, std_err, std_in, std_out),
     StdStream (CreatePipe, UseHandle),
     proc,
     waitForProcess,
@@ -171,6 +172,20 @@ main =
                         StandardOutput
                         (reportStandardOutput (suiteRunReport (SuiteRun (BuildEnded ExitSuccess) [(suite, Just (if suite == policySuite then ExitFailure 1 else ExitSuccess)) | suite <- fastSuites])))
                         failing
+                , testCase "test builds every listed target first with a stand-in cabal, and then tests each fast suite in an invocation of its own" . withScratch $ \scratch -> do
+                    (root, tools) <- standInCabal scratch PassingBuild
+                    run <- runRepositoryGatesOn (Just [tools, "/usr/bin", "/bin"]) root ["test"]
+                    assertExit ExitSuccess run
+                    invocations <- recordedInvocations root
+                    invocations @?= ("build" : listedTargets) : [["test", target] | target <- listedTargets]
+                    assertStream StandardOutput (reportStandardOutput (suiteRunReport (SuiteRun (BuildEnded ExitSuccess) [(suite, Just ExitSuccess) | suite <- fastSuites]))) run
+                , testCase "test runs no suite after a build that fails with a stand-in cabal, and says that the build failed" . withScratch $ \scratch -> do
+                    (root, tools) <- standInCabal scratch FailingBuild
+                    run <- runRepositoryGatesOn (Just [tools, "/usr/bin", "/bin"]) root ["test"]
+                    assertExit (ExitFailure 1) run
+                    invocations <- recordedInvocations root
+                    invocations @?= ["build" : listedTargets]
+                    assertContains StandardOutput ("build: failed with status 1" : [renderSuiteTarget suite <> ": not run, because the build failed" | suite <- fastSuites]) run
                 , testCase "an unknown command exits with status 64 and the usage text" . withScratch $ \scratch -> do
                     repository <- scratchRepository scratch
                     run <- runRepositoryGates repository ["verify"]
@@ -257,6 +272,47 @@ lintFixture = "policy" </> "fixtures" </> "lint" </> "accepted" </> "concat-map"
 policySuite :: SuiteTarget
 policySuite = SuiteTarget "infector-policy" "gates"
 
+-- | The fast suites as Cabal names them on a command line.
+listedTargets :: [String]
+listedTargets = [Text.unpack (renderSuiteTarget suite) | suite <- fastSuites]
+
+-- | Whether a stand-in cabal fails the build.
+type StandInBuild :: Type
+data StandInBuild = PassingBuild | FailingBuild
+
+{- | A scratch repository root with the files that identify it, and a directory with a stand-in @cabal@, which the pair returns.
+The stand-in appends each of its command lines to the file @invocations@ in that root and ends with status 0.
+Given a failing build, it ends a command line that starts with @build@ with status 1 instead.
+It runs nothing else and writes nowhere but that file.
+-}
+standInCabal :: FilePath -> StandInBuild -> IO (FilePath, FilePath)
+standInCabal scratch buildEnding = do
+    environment <- locateEnvironment
+    let root = scratch </> "repository"
+        tools = scratch </> "tools"
+        stand = tools </> "cabal"
+    createDirectoryIfMissing True (root </> "policy")
+    createDirectoryIfMissing True tools
+    copyTree (repositoryRoot environment </> "cabal.project") (root </> "cabal.project")
+    copyTree (repositoryRoot environment </> packageDescription) (root </> packageDescription)
+    ByteString.writeFile stand . encodeUtf8 . Text.unlines $
+        [ "#!/bin/sh"
+        , "printf '%s\\n' \"$*\" >> '" <> Text.pack (root </> "invocations") <> "'"
+        , case buildEnding of
+            PassingBuild -> ":"
+            FailingBuild -> "if [ \"$1\" = build ]; then exit 1; fi"
+        , "exit 0"
+        ]
+    setPermissions stand (setOwnerExecutable True (setOwnerReadable True emptyPermissions))
+    pure (root, tools)
+
+-- | The command lines that a stand-in cabal recorded in a scratch root, each as its words, or none when it never ran.
+recordedInvocations :: FilePath -> IO [[String]]
+recordedInvocations root = do
+    let path = root </> "invocations"
+    present <- doesFileExist path
+    if present then map words . lines . Text.unpack . decodeUtf8Lenient <$> ByteString.readFile path else pure []
+
 removedSource :: FilePath
 removedSource = "policy" </> "src" </> "Infector" </> "Policy" </> "Removed.hs"
 
@@ -297,9 +353,17 @@ data CommandRun = CommandRun
 Cabal puts the executable on the search path of the suite because the suite names it in @build-tool-depends@.
 -}
 runRepositoryGates :: FilePath -> [String] -> IO CommandRun
-runRepositoryGates directory arguments = do
+runRepositoryGates = runRepositoryGatesOn Nothing
+
+{- | Runs the developer command as 'runRepositoryGates' does, and with this search path in place of the inherited one, when there is one.
+The command takes its tool search path from its own search path, so a stand-in first on it replaces the real tool.
+-}
+runRepositoryGatesOn :: Maybe [FilePath] -> FilePath -> [String] -> IO CommandRun
+runRepositoryGatesOn searchPath directory arguments = do
     found <- findExecutable "repository-gates"
     executable <- maybe (assertFailure "repository-gates is not on the search path; run this suite through cabal") pure found
+    inherited <- getEnvironment
+    let environment = fmap (\directories -> ("PATH", intercalate ":" directories) : filter ((/= "PATH") . fst) inherited) searchPath
     withScratch $ \capture -> do
         let outputPath = capture </> "stdout"
             errorPath = capture </> "stderr"
@@ -309,6 +373,7 @@ runRepositoryGates directory arguments = do
                     withCreateProcess
                         (proc executable arguments)
                             { cwd = Just directory
+                            , env = environment
                             , std_in = CreatePipe
                             , std_out = UseHandle outputHandle
                             , std_err = UseHandle errorHandle
