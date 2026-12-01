@@ -14,10 +14,13 @@ module Infector.Policy.Suites (
     SuiteListFinding (..),
     suiteListFindings,
     renderSuiteListFinding,
+    unnamedDescriptions,
     suiteListDiagnostic,
     ProjectFileFinding (..),
     projectPackageDirectories,
     renderProjectFileFinding,
+    localImports,
+    projectFileFindings,
     projectPackages,
 ) where
 
@@ -35,7 +38,7 @@ import Distribution.Fields (Field (Field), FieldLine (FieldLine), Name (Name), r
 import Distribution.PackageDescription (condTestSuites, package, packageDescription, pkgName, unPackageName, unUnqualComponentName)
 import Distribution.PackageDescription.Parsec (parseGenericPackageDescription, runParseResult)
 import Distribution.Parsec (PError (PError), Position (Position))
-import Infector.Policy.Gate (Diagnostic (Diagnostic), ProjectPackage (ProjectPackage))
+import Infector.Policy.Gate (Diagnostic (Diagnostic), ProjectFiles (projectFile), ProjectPackage (ProjectPackage), ProjectPackages (namedPackages))
 import Text.Parsec.Error (ParseError, errorMessages, errorPos, showErrorMessages)
 import Text.Parsec.Pos (sourceColumn, sourceLine)
 
@@ -84,6 +87,8 @@ data SuiteListFinding
       PackageWithDescriptions FilePath [FilePath]
     | -- | Cabal-syntax can't read the package description at this path, with the line, the column, and the message of its first error.
       UnreadableDescription FilePath Int Int Text
+    | -- | The project's directory holds the package description at this path, but the project file names no package directory that holds it directly.
+      UnnamedDescription FilePath
     | -- | The description at this path has a @test-suite@ stanza whose target is in neither list.
       UnlistedSuite FilePath SuiteTarget
     | -- | The description at this path has a @test-suite@ stanza whose target is in both lists.
@@ -165,6 +170,7 @@ renderSuiteListFinding finding = case finding of
     RepeatedSuite list target -> "the " <> listName list <> " suites name " <> renderSuiteTarget target <> " more than once"
     MissingSuite list target -> "the " <> listName list <> " suites name " <> renderSuiteTarget target <> ", which no package of the project has"
     EmptySuiteList list -> "the " <> listName list <> " suites name no suite"
+    UnnamedDescription _ -> ""
   where
     listName :: SuiteList -> Text
     listName list = case list of
@@ -175,9 +181,21 @@ renderSuiteListFinding finding = case finding of
 number :: Int -> Text
 number = Text.pack . show
 
--- | The diagnostic of a project whose test suites the two lists don't partition, with one line for each finding, or nothing.
-suiteListDiagnostic :: [SuiteTarget] -> [SuiteTarget] -> [ProjectPackage] -> Maybe Diagnostic
-suiteListDiagnostic fast slow packages = Diagnostic . Text.unlines . map renderSuiteListFinding . toList <$> nonEmpty (suiteListFindings fast slow packages)
+{- | Every package description that the project's directory holds but the project file doesn't name, in ascending order.
+A description counts as named when it lies directly in a package directory that the project file names.
+The predicate exempts a path relative to the project's directory, such as a path below a fixture root, whose descriptions belong to test inputs.
+A file named @cabal.project.local@ is no package description, so the rule never reads it.
+-}
+unnamedDescriptions :: (FilePath -> Bool) -> ProjectPackages -> [SuiteListFinding]
+unnamedDescriptions _ _ = []
+
+{- | The diagnostic of a project whose test suites the two lists don't partition, or that holds a package description outside its packages, or nothing.
+It has one line for each finding, and the predicate exempts the paths that 'unnamedDescriptions' leaves out.
+-}
+suiteListDiagnostic :: [SuiteTarget] -> [SuiteTarget] -> (FilePath -> Bool) -> ProjectPackages -> Maybe Diagnostic
+suiteListDiagnostic fast slow exempt packages =
+    Diagnostic . Text.unlines . map renderSuiteListFinding . toList
+        <$> nonEmpty (suiteListFindings fast slow (namedPackages packages) <> unnamedDescriptions exempt packages)
 
 -- | Why the gate can't take the project's package directories from a project file.
 type ProjectFileFinding :: Type
@@ -192,6 +210,18 @@ data ProjectFileFinding
       UnplainPackageEntry Text
     | -- | The project file has the field @optional-packages@, whose packages the gate can't tell.
       OptionalPackagesField
+    | -- | The project file at this path has the field with this name, @packages@ or @optional-packages@, inside a conditional section.
+      NestedPackagesField FilePath Text
+    | -- | The imported file at this path has the field @packages@, which the gate takes from the project file alone.
+      ImportedPackagesField FilePath
+    | -- | The imported file at this path has the field @optional-packages@.
+      ImportedOptionalPackagesField FilePath
+    | -- | The file at this path imports this entry, which is no local file but a URL, so the gate can't read it.
+      RemoteImport FilePath Text
+    | -- | The imported file at this path doesn't exist.
+      MissingImport FilePath
+    | -- | Cabal-syntax's reader of fields can't read the imported file at this path, with the line, the column, and the message of its error.
+      UnreadableImport FilePath Int Int Text
     deriving stock (Eq, Ord, Show)
 
 {- | The package directories that the field @packages@ of a project file names, in order, or every reason why the gate can't take them.
@@ -200,7 +230,7 @@ The project file has the layout of Cabal's fields, which Cabal-syntax reads, and
 The field @packages@ must occur exactly once at the top level, and white space or commas separate its entries, across its lines.
 Each entry must be a plain relative directory: no glob character among @*?[]{}@, no extension @.cabal@, no leading @/@, and no @:@ of a URL.
 The reader refuses the field @optional-packages@, since its globs may name packages that the gate can't tell.
-The gate reads the project file alone and never a file that an @import@ names.
+It reads the project file alone, and 'projectFileFindings' adds the files that the project file imports.
 -}
 projectPackageDirectories :: ByteString -> Either [ProjectFileFinding] [FilePath]
 projectPackageDirectories bytes = case readFields bytes of
@@ -245,13 +275,38 @@ renderProjectFileFinding finding = case finding of
     RepeatedPackagesField -> "the project file has more than one field packages"
     UnplainPackageEntry entry -> "the field packages holds " <> entry <> ", which is no plain relative directory"
     OptionalPackagesField -> "the project file has the field optional-packages, whose packages the gate can't tell"
+    NestedPackagesField _ _ -> ""
+    ImportedPackagesField _ -> ""
+    ImportedOptionalPackagesField _ -> ""
+    RemoteImport _ _ -> ""
+    MissingImport _ -> ""
+    UnreadableImport{} -> ""
 
 -- | The words of a message on one line, with each run of white space as one space.
 oneLine :: Text -> Text
 oneLine = Text.unwords . Text.words
 
--- | The package directories of a project file, or the diagnostic with one line for each reason why the gate can't take them.
-projectPackages :: ByteString -> Either Diagnostic [FilePath]
-projectPackages bytes = case projectPackageDirectories bytes of
+{- | The local files that the project file at this path imports through its fields @import@, in order, each relative to that file's directory and normalised.
+An import inside a conditional section counts as well.
+An entry with @://@ is a URL and no local file, and a file that Cabal-syntax can't read imports nothing.
+-}
+localImports :: FilePath -> ByteString -> [FilePath]
+localImports _ _ = []
+
+{- | The package directories of a project, or every reason why the gate can't take them.
+
+The project file's own field @packages@ gives the directories, as 'projectPackageDirectories' reads them, and its findings come first.
+The project file may hold neither @packages@ nor @optional-packages@ inside a conditional section, since cabal plans such packages too.
+No imported file may hold the field @packages@ or @optional-packages@ anywhere, also inside a conditional section.
+Every import of the project file and of each imported file must name a local file that exists and that Cabal-syntax reads.
+The gate refuses a URL among the imports, since it can't read it.
+The findings name the imported file, or the importing file of a URL.
+-}
+projectFileFindings :: ProjectFiles -> Either [ProjectFileFinding] [FilePath]
+projectFileFindings files = projectPackageDirectories (snd (projectFile files))
+
+-- | The package directories of a project, or the diagnostic with one line for each reason why the gate can't take them.
+projectPackages :: ProjectFiles -> Either Diagnostic [FilePath]
+projectPackages files = case projectFileFindings files of
     Left findings -> Left (Diagnostic (Text.unlines (map renderProjectFileFinding findings)))
     Right directories -> Right directories

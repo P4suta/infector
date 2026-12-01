@@ -1,0 +1,8 @@
+packages:
+  policy
+  infector
+  infector/plugin
+if os(darwin)
+  packages: tools
+tests: True
+import: cabal/warnings.project

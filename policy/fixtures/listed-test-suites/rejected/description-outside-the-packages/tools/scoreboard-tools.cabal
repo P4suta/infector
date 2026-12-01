@@ -1,0 +1,10 @@
+cabal-version: 3.12
+name: scoreboard-tools
+version: 0
+
+library
+  default-language: GHC2021
+
+benchmark scoreboard-bench
+  type: exitcode-stdio-1.0
+  main-is: Bench.hs

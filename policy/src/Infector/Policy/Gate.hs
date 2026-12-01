@@ -13,6 +13,8 @@ module Infector.Policy.Gate (
     Invocation (..),
     Check (..),
     ProjectPackage (..),
+    ProjectFiles (..),
+    ProjectPackages (..),
     Attribution (..),
     Discovery (..),
     Output (..),
@@ -98,12 +100,41 @@ data Check
       -}
       DecideFile FilePath (ByteString -> Maybe Diagnostic)
     | {- | Reads the project file at this path, relative to the repository root unless absolute, and decides about the project in the developer command itself.
-      The first decision gives the package directories that the project file's bytes name, or the diagnostic of a project file that it can't read.
+      The first function gives the local files that a project file's bytes import, each relative to the repository root unless absolute.
+      The adapter reads every local file that the project file imports, directly or through another import, each once, so a cycle of imports ends.
+      The second decision takes the project file and those imported files, and it gives the package directories or the diagnostic of a project that it can't read.
       Each directory lies relative to the project file's directory.
       The adapter then reads the package descriptions, the files with the extension @.cabal@, directly in each such directory, and a directory that doesn't exist holds none.
-      The second decision gives the diagnostic of a refused project or nothing, and the gate's findings name the project file.
+      The adapter also lists every package description below the project file's directory, without following a linked directory.
+      The third decision gives the diagnostic of a refused project or nothing, and the gate's findings name the project file.
       -}
-      DecideProject FilePath (ByteString -> Either Diagnostic [FilePath]) ([ProjectPackage] -> Maybe Diagnostic)
+      DecideProject FilePath (FilePath -> ByteString -> [FilePath]) (ProjectFiles -> Either Diagnostic [FilePath]) (ProjectPackages -> Maybe Diagnostic)
+
+{- | The packages that a project file names, and every package description that the project's directory holds.
+Every path is relative to the repository root unless absolute.
+-}
+type ProjectPackages :: Type
+data ProjectPackages = ProjectPackages
+    { packagesDirectory :: FilePath
+    -- ^ The directory of the project file.
+    , namedPackages :: [ProjectPackage]
+    -- ^ Each package directory that the project file names, in its order, with the descriptions directly in it.
+    , heldDescriptions :: [FilePath]
+    -- ^ Every file with the extension @.cabal@ at any depth below the directory of the project file, in ascending order.
+    }
+    deriving stock (Eq, Show)
+
+{- | A project file with every local file that it imports directly or through another import.
+Each path is relative to the repository root unless absolute.
+-}
+type ProjectFiles :: Type
+data ProjectFiles = ProjectFiles
+    { projectFile :: (FilePath, ByteString)
+    -- ^ The project file and its bytes.
+    , importedFiles :: [(FilePath, Maybe ByteString)]
+    -- ^ Each imported file once, in the order in which the imports first name it, with its bytes or nothing for a file that doesn't exist.
+    }
+    deriving stock (Eq, Show)
 
 {- | One package directory that a project file names, with each package description directly in it.
 The directory and each description's path are relative to the repository root unless absolute, and the descriptions come in ascending order of their paths.

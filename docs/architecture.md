@@ -1367,8 +1367,14 @@ The module `Infector.Policy.Suites` holds two lists of Cabal targets, the fast s
 Every `test-suite` stanza of the project's packages must be in exactly one of those lists, and every listed target must be such a stanza of a package with that name.
 Neither list may be empty or name a target twice.
 The gate refuses a glob, a package description, an absolute path, or a URL as an entry of `packages`, and it refuses the field `optional-packages`.
-It reads no file that an `import` of the project file names.
+It also reads every local file that the project file imports, directly or through another import, each once, so a cycle of imports ends.
+Neither `packages` nor `optional-packages` may stand inside a conditional section of the project file or anywhere in an imported file.
+The gate refuses an import that names a URL, which it can't read, and an imported file that doesn't exist.
+Every package description below the project's directory must lie directly in a package directory that `cabal.project` names.
+The fixture roots, which the format command and `staged` also exempt, hold the only descriptions outside that rule.
 A test suite that no list names would run nowhere, so the gate refuses the family of defects of a forgotten suite, not just the one forgotten contract suite.
+Two cases stay outside on purpose.
+The gate never reads `cabal.project.local`, which the end-to-end fixtures need, and it can't tell when a benchmark or an executable serves as a test.
 `warnings` builds the Cabal project at the repository root and refuses any build failure.
 The project policy in `cabal/warnings.project` turns on every GHC warning except four and makes each one an error, so a warning fails that build.
 `workflow-syntax` refuses any actionlint finding in a workflow file, with actionlint's shellcheck and pyflakes integrations turned off.

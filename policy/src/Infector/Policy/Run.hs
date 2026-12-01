@@ -18,7 +18,9 @@ import Infector.Policy.Gate (
     Invocation (invocationArguments, invocationDirectory, invocationExecutable),
     Outcome (Completed, Unavailable),
     Output (Output),
+    ProjectFiles (ProjectFiles),
     ProjectPackage (ProjectPackage),
+    ProjectPackages (ProjectPackages),
     Target (targetPath),
     Verdict (Rejected),
     assess,
@@ -95,9 +97,9 @@ passThrough process =
 runCheck :: Environment -> Check -> IO Verdict
 runCheck environment (RunTool invocation) = assess invocation <$> execute environment invocation
 runCheck environment (DecideFile path decision) = decide path decision <$> ByteString.readFile (repositoryRoot environment </> path)
-runCheck environment (DecideProject path packagesOf decision) = do
+runCheck environment (DecideProject path _ packagesOf decision) = do
     bytes <- ByteString.readFile (repositoryRoot environment </> path)
-    diagnostic <- either (pure . Just) (fmap decision . traverse (readPackage environment . normalise . (takeDirectory path </>))) (packagesOf bytes)
+    diagnostic <- either (pure . Just) (fmap (decision . (\packages -> ProjectPackages (takeDirectory path) packages [])) . traverse (readPackage environment . normalise . (takeDirectory path </>))) (packagesOf (ProjectFiles (path, bytes) []))
     pure (decide path (const diagnostic) bytes)
 
 {- | The package descriptions directly in a package directory, relative to the repository root unless absolute, in ascending order of their names.

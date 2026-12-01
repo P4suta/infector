@@ -1,0 +1,7 @@
+packages:
+  policy
+  infector
+  infector/plugin
+tests: True
+import: cabal/warnings.project
+import: cabal/extra.project

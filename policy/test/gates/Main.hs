@@ -244,9 +244,9 @@ ghcFreeComponentsCases =
         }
 
 {- | Each fixture is a project with the repository's three packages, which the gate judges by the repository's two lists.
-The accepted ones hold exactly the listed suites, once with a fourth package that has no test suite.
-Each refused one has one defect, and its diagnostic must name the project file, the description or directory, and the target or entry.
-The fixture without the package infector-policy keeps that package's directory, so the gate must take the packages from the project file.
+The accepted ones hold exactly the listed suites, with a fourth package that has no test suite, a description below a fixture root, or imports.
+Their imports include a nested one and a cycle, and each fixture imports its own @cabal/warnings.project@, which holds no package.
+Each refused one has one defect, and its diagnostic must name the project file, the description, directory, or imported file, and the target or entry.
 -}
 listedTestSuitesCases :: FileGateCases
 listedTestSuitesCases =
@@ -260,8 +260,14 @@ listedTestSuitesCases =
             , RejectedCase "package-directory-without-description" ["cabal.project", "extras"]
             , RejectedCase "glob-in-packages" ["cabal.project", "*/"]
             , RejectedCase "optional-packages" ["cabal.project", "optional-packages"]
+            , RejectedCase "packages-in-a-conditional" ["cabal.project", "conditional"]
+            , RejectedCase "imported-packages-field" ["cabal.project", "cabal/extra.project", "packages"]
+            , RejectedCase "nested-import-optional-packages" ["cabal.project", "cabal/vendor.project", "optional-packages"]
+            , RejectedCase "remote-import" ["cabal.project", "https://example.org/scoreboard/shared.project"]
+            , RejectedCase "missing-import" ["cabal.project", "cabal/gone.project"]
+            , RejectedCase "description-outside-the-packages" ["cabal.project", "tools/scoreboard-tools.cabal"]
             ]
-        , acceptedCases = "every-suite-in-one-list" :| ["package-without-test-suite"]
+        , acceptedCases = "every-suite-in-one-list" :| ["package-without-test-suite", "description-below-a-fixture-root", "nested-imports", "import-cycle"]
         , uncoveredFile = plainNotes
         , requiredTool = Nothing
         }

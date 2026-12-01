@@ -8,23 +8,26 @@ import Data.List (sort)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
-import Infector.Policy.Gate (ProjectPackage (ProjectPackage))
+import Infector.Policy.Gate (ProjectFiles (ProjectFiles), ProjectPackage (ProjectPackage), ProjectPackages (ProjectPackages))
 import Infector.Policy.Suites (
-    ProjectFileFinding (OptionalPackagesField, RepeatedPackagesField, UnplainPackageEntry, UnreadableProjectFile, WithoutPackagesField),
+    ProjectFileFinding (ImportedOptionalPackagesField, ImportedPackagesField, MissingImport, NestedPackagesField, OptionalPackagesField, RemoteImport, RepeatedPackagesField, UnplainPackageEntry, UnreadableImport, UnreadableProjectFile, WithoutPackagesField),
     SuiteList (FastSuites, SlowSuites),
-    SuiteListFinding (DoublyListedSuite, EmptySuiteList, MissingSuite, PackageWithDescriptions, PackageWithoutDescription, RepeatedSuite, UnlistedSuite, UnreadableDescription),
+    SuiteListFinding (DoublyListedSuite, EmptySuiteList, MissingSuite, PackageWithDescriptions, PackageWithoutDescription, RepeatedSuite, UnlistedSuite, UnnamedDescription, UnreadableDescription),
     SuiteTarget (SuiteTarget),
+    localImports,
+    projectFileFindings,
     projectPackageDirectories,
     renderProjectFileFinding,
     renderSuiteListFinding,
     renderSuiteTarget,
     suiteListFindings,
+    unnamedDescriptions,
  )
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
 
 suiteListTests :: TestTree
-suiteListTests = testGroup "suite lists" [findingTests, projectFileTests, renderingTests]
+suiteListTests = testGroup "suite lists" [findingTests, unnamedDescriptionTests, projectFileTests, importTests, renderingTests]
 
 -- | The fast suites of the examples: one suite of each of two packages.
 fast :: [SuiteTarget]
@@ -120,6 +123,79 @@ projectFileTests =
                 @?= [()]
         ]
 
+unnamedDescriptionTests :: TestTree
+unnamedDescriptionTests =
+    testGroup
+        "unnamedDescriptions"
+        [ testCase "names a description outside every named package directory, and one in a subdirectory of a named one" $
+            unnamedDescriptions (const False) (ProjectPackages "." partitioned ["alpha/alpha.cabal", "alpha/sub/sub.cabal", "beta/beta.cabal", "tools/tools.cabal"])
+                @?= [UnnamedDescription "alpha/sub/sub.cabal", UnnamedDescription "tools/tools.cabal"]
+        , testCase "compares the paths of the descriptions after normalising them" $
+            unnamedDescriptions (const False) (ProjectPackages "." partitioned ["./alpha/alpha.cabal", "beta//beta.cabal"])
+                @?= []
+        , testCase "exempts a description by its path relative to the project's directory" $
+            unnamedDescriptions
+                (\path -> take (length ("fixtures/" :: String)) path == "fixtures/")
+                ( ProjectPackages
+                    "/work/project"
+                    [package "/work/project/alpha" "alpha" ["alpha-fast", "alpha-slow"]]
+                    ["/work/project/alpha/alpha.cabal", "/work/project/fixtures/scoreboard/scoreboard.cabal", "/work/project/tools/tools.cabal"]
+                )
+                @?= [UnnamedDescription "/work/project/tools/tools.cabal"]
+        ]
+
+-- | A project file at the repository root with one package and these further lines.
+rootProject :: ByteString -> (FilePath, ByteString)
+rootProject further = ("./cabal.project", "packages: alpha\n" <> further)
+
+importTests :: TestTree
+importTests =
+    testGroup
+        "imports"
+        [ testCase "takes each local import relative to the importing file's directory, in order, also inside a conditional, and never a URL" $
+            ( localImports "./cabal.project" "packages: alpha\nimport: cabal/warnings.project\nimport: https://example.org/shared.project\nif os(linux)\n  import: linux.project\nimport: /work/shared.project\n"
+            , localImports "cabal/warnings.project" "import: more.project\n"
+            , localImports "cabal/broken.project" "import: more.project\n}\n"
+            )
+                @?= (["cabal/warnings.project", "linux.project", "/work/shared.project"], ["cabal/more.project"], [])
+        , testCase "takes the project file's packages beside imports without packages, also through a nested import" $
+            projectFileFindings
+                ( ProjectFiles
+                    (rootProject "import: cabal/warnings.project\n")
+                    [ ("cabal/warnings.project", Just "program-options\n  ghc-options: -Werror\nimport: more.project\n")
+                    , ("cabal/more.project", Just "tests: True\n")
+                    ]
+                )
+                @?= Right ["alpha"]
+        , testCase "refuses the fields packages and optional-packages inside a conditional section of the project file and names that file" $
+            map
+                (\further -> projectFileFindings (ProjectFiles (rootProject further) []))
+                ["if os(darwin)\n  packages: beta\n", "if os(darwin)\n  optional-packages: vendor/*/\n"]
+                @?= [Left [NestedPackagesField "./cabal.project" "packages"], Left [NestedPackagesField "./cabal.project" "optional-packages"]]
+        , testCase "refuses the field packages in an imported file and names that file" $
+            projectFileFindings (ProjectFiles (rootProject "import: cabal/extra.project\n") [("cabal/extra.project", Just "packages: tools\n")])
+                @?= Left [ImportedPackagesField "cabal/extra.project"]
+        , testCase "refuses the field optional-packages inside a conditional of a nested import and names that file" $
+            projectFileFindings
+                ( ProjectFiles
+                    (rootProject "import: cabal/a.project\n")
+                    [("cabal/a.project", Just "import: b.project\n"), ("cabal/b.project", Just "if os(linux)\n  optional-packages: vendor/*/\n")]
+                )
+                @?= Left [ImportedOptionalPackagesField "cabal/b.project"]
+        , testCase "refuses a URL among the imports of the project file and of an imported file, naming the importing file and the URL" $
+            either sort (const []) (projectFileFindings (ProjectFiles (rootProject "import: https://example.org/root.project\nimport: cabal/a.project\n") [("cabal/a.project", Just "import: https://example.org/nested.project\n")]))
+                @?= sort [RemoteImport "./cabal.project" "https://example.org/root.project", RemoteImport "cabal/a.project" "https://example.org/nested.project"]
+        , testCase "refuses an imported file that doesn't exist and names it" $
+            projectFileFindings (ProjectFiles (rootProject "import: cabal/gone.project\n") [("cabal/gone.project", Nothing)])
+                @?= Left [MissingImport "cabal/gone.project"]
+        , testCase "refuses an imported file that Cabal-syntax's reader of fields can't read and names it" $
+            either (\findings -> [path | UnreadableImport path _ _ _ <- findings]) (const []) (projectFileFindings (ProjectFiles (rootProject "import: cabal/broken.project\n") [("cabal/broken.project", Just "tests: True\n}\n")]))
+                @?= ["cabal/broken.project"]
+        , testCase "keeps the findings of the project file beside those of its imports" $
+            either sort (const []) (projectFileFindings (ProjectFiles ("./cabal.project", "import: cabal/extra.project\n") [("cabal/extra.project", Just "packages: tools\n")]))
+                @?= sort [WithoutPackagesField, ImportedPackagesField "cabal/extra.project"]
+        ]
+
 renderingTests :: TestTree
 renderingTests =
     testGroup
@@ -137,6 +213,7 @@ renderingTests =
                 , RepeatedSuite FastSuites (SuiteTarget "alpha" "alpha-fast")
                 , MissingSuite SlowSuites (SuiteTarget "beta" "beta-gone")
                 , EmptySuiteList FastSuites
+                , UnnamedDescription "tools/tools.cabal"
                 ]
                 @?= [ "gamma holds no package description"
                     , "delta holds more than one package description: delta/delta.cabal, delta/epsilon.cabal"
@@ -146,6 +223,7 @@ renderingTests =
                     , "the fast suites name alpha:test:alpha-fast more than once"
                     , "the slow suites name beta:test:beta-gone, which no package of the project has"
                     , "the fast suites name no suite"
+                    , "tools/tools.cabal: the project holds this package description, but its project file names no package directory that holds it"
                     ]
         , testCase "renders each reason for a refused project file as one line that names its entry" $
             map
@@ -156,5 +234,22 @@ renderingTests =
                     , "the project file has more than one field packages"
                     , "the field packages holds */, which is no plain relative directory"
                     , "the project file has the field optional-packages, whose packages the gate can't tell"
+                    ]
+        , testCase "renders each reason for a refused import as one line that names the imported or the importing file" $
+            map
+                renderProjectFileFinding
+                [ ImportedPackagesField "cabal/extra.project"
+                , ImportedOptionalPackagesField "cabal/b.project"
+                , RemoteImport "./cabal.project" "https://example.org/shared.project"
+                , MissingImport "cabal/gone.project"
+                , UnreadableImport "cabal/broken.project" 2 1 "unexpected '}'"
+                , NestedPackagesField "./cabal.project" "packages"
+                ]
+                @?= [ "the imported file cabal/extra.project has the field packages, which the gate takes from the project file alone"
+                    , "the imported file cabal/b.project has the field optional-packages"
+                    , "./cabal.project imports https://example.org/shared.project, which is no local file"
+                    , "the imported file cabal/gone.project doesn't exist"
+                    , "Cabal-syntax can't read the imported file cabal/broken.project at line 2, column 1: unexpected '}'"
+                    , "./cabal.project has the field packages inside a conditional section, which the gate reads only at the top level"
                     ]
         ]

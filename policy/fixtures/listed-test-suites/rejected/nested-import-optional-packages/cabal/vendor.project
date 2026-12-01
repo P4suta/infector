@@ -1,0 +1,2 @@
+if os(linux)
+  optional-packages: vendor/*/
