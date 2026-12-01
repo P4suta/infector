@@ -13,12 +13,14 @@ module Infector.Core.Campaign (
     suiteSetups,
     campaignMutants,
     baselineReach,
+    campaignReport,
 ) where
 
 import Data.ByteString (ByteString)
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty)
 import Data.Map.Strict (Map)
+import Data.Map.Strict qualified as Map
 import Data.Set (Set)
 import Data.Text (Text)
 import Infector.Core.BuildPlan (LocalTestSuite)
@@ -26,6 +28,8 @@ import Infector.Core.CampaignFailure (CampaignFailure (CabalDidNotStart, SuiteWi
 import Infector.Core.CaptureFile (CaptureFile, CaptureFileFailure)
 import Infector.Core.CaptureProtocol (Salt, Snapshot)
 import Infector.Core.ManifestFile (ManifestDecodeFailure)
+import Infector.Core.Report (Report (Report), SuiteRecord (SuiteRecord))
+import Infector.Core.Result (MutantStatus)
 import Infector.Core.SuiteRun (ProcessEnding, SuiteSetup)
 import Infector.Protocol.Digest (Digest)
 import Infector.Protocol.Manifest (Manifest, MutantRecord)
@@ -107,3 +111,10 @@ The result maps every mutant id to the set of suites that reached it, the empty 
 -}
 baselineReach :: Set MutantId -> Map Text (ProcessEnding, [FilePath]) -> Either CampaignFailure (Map MutantId (Set Text))
 baselineReach _ _ = Left CabalDidNotStart
+
+{- | The native report of a campaign, given each suite's setup by its id and each mutable file's mutants with their statuses.
+A suite's record takes its executable, its working directory, and its changes, and never its resolved environment.
+Every file stays in the report, a file without mutants included.
+-}
+campaignReport :: Map Text SuiteSetup -> Map SourcePath [(MutantRecord, MutantStatus)] -> Report
+campaignReport _ _ = Report (Map.singleton "stub" (SuiteRecord "stub" "stub" Map.empty)) Map.empty
