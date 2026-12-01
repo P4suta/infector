@@ -23,6 +23,7 @@ import Harness (
     locateEnvironment,
     withScratch,
  )
+import Infector.Policy.Advisories (ScannerInvocation (invocationArguments), controlInvocation, refreshInvocation, scanInvocation, versionInvocation)
 import Infector.Policy.Command (usageText)
 import Infector.Policy.Gate (
     Environment (repositoryRoot),
@@ -36,7 +37,7 @@ import Infector.Policy.Report (GateResult (Ran), Report (reportStandardOutput), 
 import Infector.Policy.Run (runGate)
 import Infector.Policy.SuiteRun (BuildEnding (BuildEnded), SuiteRun (SuiteRun), suiteRunReport)
 import Infector.Policy.Suites (SuiteTarget (SuiteTarget), fastSuites, renderSuiteTarget)
-import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, emptyPermissions, findExecutable, listDirectory, removeDirectoryRecursive, setOwnerExecutable, setOwnerReadable, setPermissions)
+import System.Directory (canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, emptyPermissions, findExecutable, listDirectory, removeDirectoryRecursive, setOwnerExecutable, setOwnerReadable, setPermissions)
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath ((</>))
@@ -219,6 +220,70 @@ main =
                     assertContains StandardOutput [gateNameText (gateName commitMessage), "COMMIT_EDITMSG"] run
                     assertStream StandardError "" run
                 ]
+            , testGroup
+                "advisories"
+                [ testCase "runs the four runs of the scanner in order, each scan offline with the database below the repository root, and passes" . withScratch $ \scratch -> do
+                    (root, tools) <- standInScanner scratch pinnedScanner acceptedFreeze (StandInScanner "2.7.1" ("control-match.json", 1) ("no-match.json", 0))
+                    run <- runRepositoryGatesOn (Just [tools, "/usr/bin", "/bin"]) root ["advisories"]
+                    assertExit ExitSuccess run
+                    assertStream
+                        StandardOutput
+                        ( "pin: passed, osv-scanner 2.7.1\n"
+                            <> "refresh: passed, the scanner refreshed its database\n"
+                            <> "control: passed, HSEC-2023-0004 in the rejecting fixture\n"
+                            <> "scan: passed, no advisory matches\n"
+                            <> "count: passed, 1 package for 1 pin\n"
+                        )
+                        run
+                    assertStream StandardError "" run
+                    invocations <- scannerInvocations root
+                    map snd invocations @?= map invocationArguments [versionInvocation, refreshInvocation, controlInvocation, scanInvocation]
+                    assertOffline invocations
+                    assertDatabaseBelow root invocations
+                , testCase "fails with each advisory that the scan finds, with its package, its version, and its fixed version, and still counts" . withScratch $ \scratch -> do
+                    (root, tools) <- standInScanner scratch pinnedScanner repositoryFreeze (StandInScanner "2.7.1" ("control-match.json", 1) ("repository-with-ignore.json", 1))
+                    run <- runRepositoryGatesOn (Just [tools, "/usr/bin", "/bin"]) root ["advisories"]
+                    assertExit (ExitFailure 1) run
+                    assertContains StandardOutput ["scan: failed\n  HSEC-2026-0018: unordered-containers 0.2.21, fixed in 0.2.21.1\n", "count: passed, 105 packages for 105 pins\n"] run
+                    invocations <- scannerInvocations root
+                    assertOffline invocations
+                    assertDatabaseBelow root invocations
+                , testCase "runs neither the scan nor the count when the control finds no advisory, and fails" . withScratch $ \scratch -> do
+                    (root, tools) <- standInScanner scratch pinnedScanner acceptedFreeze (StandInScanner "2.7.1" ("no-match.json", 0) ("no-match.json", 0))
+                    run <- runRepositoryGatesOn (Just [tools, "/usr/bin", "/bin"]) root ["advisories"]
+                    assertExit (ExitFailure 1) run
+                    assertContains
+                        StandardOutput
+                        [ "control: failed\n  the control exited with status 0, not 1, so the database can't be trusted\n"
+                        , "scan: not run, because the control failed\n"
+                        , "count: not run, because the control failed\n"
+                        ]
+                        run
+                    invocations <- scannerInvocations root
+                    map snd invocations @?= map invocationArguments [versionInvocation, refreshInvocation, controlInvocation]
+                    assertOffline invocations
+                , testCase "runs no scanner when mise.toml pins no version of it, and names every later step as not run" . withScratch $ \scratch -> do
+                    (root, tools) <- standInScanner scratch "[tools]\nghc = \"ref:9.14.1\"\n" acceptedFreeze (StandInScanner "2.7.1" ("control-match.json", 1) ("no-match.json", 0))
+                    run <- runRepositoryGatesOn (Just [tools, "/usr/bin", "/bin"]) root ["advisories"]
+                    assertExit (ExitFailure 1) run
+                    assertContains StandardOutput ("pin: failed\n  mise.toml pins no version of aqua:google/osv-scanner\n" : [step <> ": not run, because the pin failed\n" | step <- ["refresh", "control", "scan", "count"]]) run
+                    invocations <- scannerInvocations root
+                    invocations @?= []
+                , testCase "runs nothing after the query of the version when the scanner on the search path is another version" . withScratch $ \scratch -> do
+                    (root, tools) <- standInScanner scratch pinnedScanner acceptedFreeze (StandInScanner "2.6.0" ("control-match.json", 1) ("no-match.json", 0))
+                    run <- runRepositoryGatesOn (Just [tools, "/usr/bin", "/bin"]) root ["advisories"]
+                    assertExit (ExitFailure 1) run
+                    assertContains StandardOutput ["pin: failed\n  the scanner's version line names 2.6.0, but mise.toml pins 2.7.1\n", "refresh: not run, because the pin failed\n"] run
+                    invocations <- scannerInvocations root
+                    map snd invocations @?= [["--version"]]
+                , testCase "fails the pin when the tool search path holds no scanner" . withScratch $ \scratch -> do
+                    (root, _) <- standInScanner scratch pinnedScanner acceptedFreeze (StandInScanner "2.7.1" ("control-match.json", 1) ("no-match.json", 0))
+                    run <- runRepositoryGatesOn (Just ["/usr/bin", "/bin"]) root ["advisories"]
+                    assertExit (ExitFailure 1) run
+                    assertContains StandardOutput ["pin: failed\n  osv-scanner isn't on the tool search path\n", "count: not run, because the pin failed\n"] run
+                    invocations <- scannerInvocations root
+                    invocations @?= []
+                ]
             ]
 
 -- | The path, relative to the repository root, at which git passes the message to the hook for commit messages.
@@ -317,6 +382,78 @@ recordedInvocations root = do
     let path = root </> "invocations"
     present <- doesFileExist path
     if present then map words . lines . Text.unpack . decodeUtf8Lenient <$> ByteString.readFile path else pure []
+
+-- | What a stand-in scanner prints to the query of its version, and the JSON fixture and the status with which it answers the control and the scan.
+type StandInScanner :: Type
+data StandInScanner = StandInScanner Text (FilePath, Int) (FilePath, Int)
+
+-- | The table @tools@ of a @mise.toml@ that pins the scanner to 2.7.1.
+pinnedScanner :: Text
+pinnedScanner = "[tools]\nghc = \"ref:9.14.1\"\n\"aqua:google/osv-scanner\" = \"2.7.1\"\n"
+
+-- | The accepting fixture's freeze file, with one pin, relative to the fixtures of the advisory command.
+acceptedFreeze :: FilePath
+acceptedFreeze = "accepted" </> "fixed-version" </> "cabal.project.freeze"
+
+-- | A copy of the repository's freeze file with 105 pins, relative to the fixtures of the advisory command.
+repositoryFreeze :: FilePath
+repositoryFreeze = "scans" </> "repository.freeze"
+
+{- | A scratch repository root with the files that identify it, this @mise.toml@, and this freeze file, and a directory with a stand-in @osv-scanner@, which the pair returns.
+The stand-in appends a line to the file @scanner-invocations@ in that root for each run, with the database's variable, a bar, and its arguments.
+It answers @--version@ with the version line, a run that names the rejecting fixture with the control's answer, and any other run with the scan's answer.
+An answer prints a recorded JSON fixture and ends with its status, and the stand-in writes nowhere but that file.
+-}
+standInScanner :: FilePath -> Text -> FilePath -> StandInScanner -> IO (FilePath, FilePath)
+standInScanner scratch mise freeze (StandInScanner version (controlJson, controlStatus) (scanJson, scanStatus)) = do
+    environment <- locateEnvironment
+    let root = scratch </> "repository"
+        tools = scratch </> "tools"
+        stand = tools </> "osv-scanner"
+        fixtures = repositoryRoot environment </> "policy" </> "fixtures" </> "advisories"
+        quoted path = "'" <> Text.pack path <> "'"
+    createDirectoryIfMissing True (root </> "policy")
+    createDirectoryIfMissing True tools
+    copyTree (repositoryRoot environment </> "cabal.project") (root </> "cabal.project")
+    copyTree (repositoryRoot environment </> packageDescription) (root </> packageDescription)
+    copyTree (fixtures </> freeze) (root </> "cabal.project.freeze")
+    ByteString.writeFile (root </> "mise.toml") (encodeUtf8 mise)
+    ByteString.writeFile stand . encodeUtf8 . Text.unlines $
+        [ "#!/bin/sh"
+        , "printf '%s|%s\\n' \"$OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY\" \"$*\" >> " <> quoted (root </> "scanner-invocations")
+        , "case \"$*\" in"
+        , "  --version) printf 'osv-scanner version: " <> version <> "\\n'; exit 0 ;;"
+        , "  *known-advisory*) /bin/cat " <> quoted (fixtures </> "scans" </> controlJson) <> "; exit " <> Text.pack (show controlStatus) <> " ;;"
+        , "esac"
+        , "/bin/cat " <> quoted (fixtures </> "scans" </> scanJson)
+        , "exit " <> Text.pack (show scanStatus)
+        ]
+    setPermissions stand (setOwnerExecutable True (setOwnerReadable True emptyPermissions))
+    pure (root, tools)
+
+-- | The runs that a stand-in scanner recorded in a scratch root, each with the database's variable and its arguments, or none when it never ran.
+scannerInvocations :: FilePath -> IO [(FilePath, [String])]
+scannerInvocations root = do
+    let path = root </> "scanner-invocations"
+    present <- doesFileExist path
+    if present then map record . lines . Text.unpack . decodeUtf8Lenient <$> ByteString.readFile path else pure []
+  where
+    record :: String -> (FilePath, [String])
+    record line = let (variable, rest) = break (== '|') line in (variable, words (drop 1 rest))
+
+-- | Asserts that every recorded run of the scanner passed @--offline@, but the exact query of the version, which scans nothing.
+assertOffline :: [(FilePath, [String])] -> Assertion
+assertOffline invocations =
+    for_ invocations $ \(_, arguments) ->
+        unless (arguments == ["--version"] || "--offline" `elem` arguments) . assertFailure $
+            "the scanner ran without --offline: " <> unwords arguments
+
+-- | Asserts that every recorded run of the scanner named the directory @dist-newstyle/advisories@ below the scratch root as its database.
+assertDatabaseBelow :: FilePath -> [(FilePath, [String])] -> Assertion
+assertDatabaseBelow root invocations = do
+    expected <- canonicalizePath (root </> "dist-newstyle" </> "advisories")
+    recorded <- traverse (\(variable, _) -> if null variable then pure "" else canonicalizePath variable) invocations
+    recorded @?= map (const expected) invocations
 
 removedSource :: FilePath
 removedSource = "policy" </> "src" </> "Infector" </> "Policy" </> "Removed.hs"
