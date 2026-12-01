@@ -199,7 +199,13 @@ inheritedRecords (InheritedList records) = records
 
 -- | The inherited list of a snapshot, with segments at this separator, and nothing for a snapshot without variables.
 inheritedOf :: Char -> Salt -> Snapshot -> Maybe InheritedList
-inheritedOf _ _ _ = Just (InheritedList Map.empty)
+inheritedOf separator salt (Snapshot variables) =
+    inheritedListOf
+        ( Map.fromList
+            [ (nameFingerprint salt name, segmentFingerprint salt name <$> splitSegments separator value)
+            | (name, value) <- Map.toList variables
+            ]
+        )
 
 {- | The inherited list as one environment string.
 It starts with the version 1 and a semicolon, so it's never empty.
