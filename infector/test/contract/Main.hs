@@ -253,6 +253,8 @@ unwritableDirectoryTest infector =
             refusedBy layout (Map.insert "INFECTOR_CAPTURE_DIR" (layoutRoot layout </> "missing"))
         , testCase "fails with status 5 and its code on standard error for a capture directory that names a regular file, and changes no file" . withLayout $ \layout ->
             refusedBy layout (Map.insert "INFECTOR_CAPTURE_DIR" (layoutRegularFile layout))
+        , testCase "gives unwritable-capture-directory alone when a failing decision can't write its marker" . withLayout $ \layout ->
+            refusedBy layout (Map.insert "INFECTOR_CAPTURE_DIR" (layoutRegularFile layout) . Map.delete "INFECTOR_CAPTURE_SALT")
         ]
   where
     refusedBy :: Layout -> (Map String String -> Map String String) -> Assertion
