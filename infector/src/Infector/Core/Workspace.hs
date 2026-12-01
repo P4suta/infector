@@ -118,7 +118,7 @@ data BaselineOutputPaths = BaselineOutputPaths
 They sit beside the trace directory and never inside it, since every name in a trace directory counts as a traced mutant.
 -}
 baselineOutputPaths :: FilePath -> Int -> BaselineOutputPaths
-baselineOutputPaths run number = BaselineOutputPaths (baselineTraceDirectory run number </> "stdout") (baselineTraceDirectory run number </> "stderr")
+baselineOutputPaths run number = BaselineOutputPaths (baselineTraceDirectory run number <> ".stdout") (baselineTraceDirectory run number <> ".stderr")
 
 -- | The paths of one run of a mutant in a suite.
 type MutantRunPaths :: Type
