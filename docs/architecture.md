@@ -1295,8 +1295,10 @@ They pin the failures without the salt and with the inherited list `1;`, each wi
 A group searches every output for a secret value and an inherited segment of the snapshot.
 It covers the success path and each failure path that a black box can reach.
 Further tests pin UTF-8 without a locale, a capture directory that doesn't exist, and the working directory's physical spelling under a symbolic link that `PWD` names.
-On macOS each process gets `__CF_USER_TEXT_ENCODING` with a value of its own, so the success test leaves that variable out of its comparison.
-In a check on macOS, a throwaway executable that set no encoding passed the encoding tests, also under a Latin-1 locale.
+On macOS, the executable that GHC built got `__CF_USER_TEXT_ENCODING` with a value of its own, also over a synthetic value.
+The success test thus leaves that variable out of its comparison.
+The design expects a real campaign's parent to hold the same value, and no check has confirmed that yet.
+In a check on macOS, a throwaway executable that set no encoding passed every encoding test, and the test of an added value passed also under a Latin-1 locale.
 The encoding tests thus bite only where the locale decides the encoding, and Linux stays unverified.
 A working directory that isn't valid Unicode stays out of the suite, since the file system of macOS refuses such a name.
 The executable still exits with status 64 for everything, so 21 of the suite's 22 tests fail, and only the test of the command-line tool passes.
