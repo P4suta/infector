@@ -20,8 +20,9 @@ module Infector.Core.EnvironmentChange (
     ResolutionFailure (..),
 ) where
 
+import Data.Foldable (toList)
 import Data.Kind (Type)
-import Data.List (findIndex)
+import Data.List (elemIndex, findIndex)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
@@ -30,7 +31,20 @@ import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Infector.Core.CaptureProtocol (InheritedList, NameFingerprint, RunId, Salt, Snapshot, inheritedRecords, nameFingerprint, snapshotOf, snapshotVariables)
+import Infector.Core.CaptureProtocol (
+    InheritedList,
+    NameFingerprint,
+    RunId,
+    Salt,
+    SegmentFingerprint,
+    Snapshot,
+    inheritedRecords,
+    nameFingerprint,
+    segmentFingerprint,
+    snapshotOf,
+    snapshotVariables,
+    splitSegments,
+ )
 
 -- | The one change that cabal made to a variable.
 type VariableChange :: Type
@@ -145,14 +159,30 @@ A lone surrogate in text that stays off the disk, such as the value of an unchan
 When more than one variable fails, the observation names one of the failures, and which one stays unspecified.
 -}
 observeEnvironment :: Char -> Salt -> InheritedList -> [(String, String)] -> Either ObservationFailure Observation
-observeEnvironment _ salt inherited entries = do
+observeEnvironment separator salt inherited entries = do
     changes <- traverse observe (Map.toList (snapshotVariables (snapshotOf entries)))
     Right Observation{observedChanges = Map.fromList (catMaybes changes), observedRemoved = Set.empty}
   where
     observe :: (String, String) -> Either ObservationFailure (Maybe (Text, ObservedChange))
-    observe (name, value)
-        | Map.member (nameFingerprint salt name) (inheritedRecords inherited) = Right Nothing
-        | otherwise = Just <$> setTo name value
+    observe (name, value) = case Map.lookup (nameFingerprint salt name) (inheritedRecords inherited) of
+        Nothing -> Just <$> setTo name value
+        Just record
+            | map snd segments == toList record -> Right Nothing
+            | otherwise -> Just <$> composeFrom (toList record)
+      where
+        segments :: [(String, SegmentFingerprint)]
+        segments = [(segment, segmentFingerprint salt name segment) | segment <- toList (splitSegments separator value)]
+
+        composeFrom :: [SegmentFingerprint] -> Either ObservationFailure (Text, ObservedChange)
+        composeFrom record = do
+            text <- nameText name
+            items <- traverse (itemOf text) segments
+            either (const (setTo name value)) (\composed -> Right (text, ObservedComposed composed)) (composition items)
+          where
+            itemOf :: Text -> (String, SegmentFingerprint) -> Either ObservationFailure SearchPathItem
+            itemOf text (segment, fingerprint) = case elemIndex fingerprint record of
+                Just index -> Right (InheritedSegment index)
+                Nothing -> maybe (Left (ValueNotUnicode text)) (Right . AddedSegment) (unicodeText segment)
 
 -- | The change that sets this variable to its value, for a name and a value that are valid Unicode.
 setTo :: String -> String -> Either ObservationFailure (Text, ObservedChange)
