@@ -1400,7 +1400,8 @@ Cabal's progress, its own `Warning:` and `Error:` lines, a line of the linker, a
 `advisories` matches the pinned dependencies with a local copy of the published advisories.
 `check` never runs it, since its verdict changes whenever a new advisory appears.
 It runs five steps with the scanner `osv-scanner` and names the result of each on standard output.
-The pin step reads the version that `mise.toml` pins for `aqua:google/osv-scanner`, which must be exact, and the scanner's answer to `--version` must name that version.
+The pin step reads the line `osv-scanner = "VERSION"` in the table `tools` of `mise.toml`, whose version must be exact, and any other form of the line counts as no pin.
+The scanner's answer to `--version` must name that version.
 The refresh step scans the rejecting fixture with `--download-offline-databases`.
 The download fetches the whole database of the ecosystem into `dist-newstyle/advisories` below the repository root, never into the home directory.
 The control step scans the same fixture without the download and must find `HSEC-2023-0004` with status 1, or else nobody can trust the database.

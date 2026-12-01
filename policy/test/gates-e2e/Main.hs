@@ -266,7 +266,7 @@ main =
                     (root, tools) <- standInScanner scratch "[tools]\nghc = \"ref:9.14.1\"\n" acceptedFreeze (StandInScanner "2.7.1" ("control-match.json", 1) ("no-match.json", 0))
                     run <- runRepositoryGatesOn (Just [tools, "/usr/bin", "/bin"]) root ["advisories"]
                     assertExit (ExitFailure 1) run
-                    assertContains StandardOutput ("pin: failed\n  mise.toml pins no version of aqua:google/osv-scanner\n" : [step <> ": not run, because the pin failed\n" | step <- ["refresh", "control", "scan", "count"]]) run
+                    assertContains StandardOutput ("pin: failed\n  mise.toml pins no version of osv-scanner\n" : [step <> ": not run, because the pin failed\n" | step <- ["refresh", "control", "scan", "count"]]) run
                     invocations <- scannerInvocations root
                     invocations @?= []
                 , testCase "runs nothing after the query of the version when the scanner on the search path is another version" . withScratch $ \scratch -> do
@@ -389,7 +389,7 @@ data StandInScanner = StandInScanner Text (FilePath, Int) (FilePath, Int)
 
 -- | The table @tools@ of a @mise.toml@ that pins the scanner to 2.7.1.
 pinnedScanner :: Text
-pinnedScanner = "[tools]\nghc = \"ref:9.14.1\"\n\"aqua:google/osv-scanner\" = \"2.7.1\"\n"
+pinnedScanner = "[tools]\nghc = \"ref:9.14.1\"\nosv-scanner = \"2.7.1\"\n"
 
 -- | The accepting fixture's freeze file, with one pin, relative to the fixtures of the advisory command.
 acceptedFreeze :: FilePath

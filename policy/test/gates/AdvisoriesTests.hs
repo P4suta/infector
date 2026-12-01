@@ -77,14 +77,23 @@ pinTests =
     testGroup
         "pin"
         [ testCase "takes the exact version that the table tools pins for the scanner" $
-            pinnedVersion (miseFile "\"aqua:google/osv-scanner\" = \"2.7.1\"\n") @?= Right "2.7.1"
+            pinnedVersion (miseFile "osv-scanner = \"2.7.1\"\n") @?= Right "2.7.1"
         , testCase "says that mise.toml pins no version when no line names the scanner, or one names it outside the table tools" $
-            map pinnedVersion [miseFile "", "[tools]\nghc = \"ref:9.14.1\"\n\n[tasks.advisories]\n\"aqua:google/osv-scanner\" = \"2.7.1\"\n"]
-                @?= replicate 2 (Left "mise.toml pins no version of aqua:google/osv-scanner")
+            map pinnedVersion [miseFile "", "[tools]\nghc = \"ref:9.14.1\"\n\n[tasks.advisories]\nosv-scanner = \"2.7.1\"\n"]
+                @?= replicate 2 (Left "mise.toml pins no version of osv-scanner")
+        , testCase "counts any other form of the line as no pin" $
+            map
+                pinnedVersion
+                [ miseFile "\"osv-scanner\" = \"2.7.1\"\n"
+                , miseFile "\"aqua:google/osv-scanner\" = \"2.7.1\"\n"
+                , miseFile "osv-scanner = { version = \"2.7.1\" }\n"
+                , "[tools]\nghc = \"ref:9.14.1\"\n\n[tools.osv-scanner]\nversion = \"2.7.1\"\n"
+                ]
+                @?= replicate 4 (Left "mise.toml pins no version of osv-scanner")
         , testCase "refuses a version that isn't exact, naming it" $
-            map (pinnedVersion . miseFile) ["\"aqua:google/osv-scanner\" = \"2.7\"\n", "\"aqua:google/osv-scanner\" = \"latest\"\n"]
-                @?= [ Left "mise.toml pins aqua:google/osv-scanner to 2.7, which is no exact version"
-                    , Left "mise.toml pins aqua:google/osv-scanner to latest, which is no exact version"
+            map (pinnedVersion . miseFile) ["osv-scanner = \"2.7\"\n", "osv-scanner = \"latest\"\n"]
+                @?= [ Left "mise.toml pins osv-scanner to 2.7, which is no exact version"
+                    , Left "mise.toml pins osv-scanner to latest, which is no exact version"
                     ]
         , testCase "passes the scanner's version line that names the pinned version" $
             versionStep "2.7.1" (ToolEnded ExitSuccess "osv-scanner version: 2.7.1\nosv-scalibr version: 0.5.3\ncommit: n/a\n")
@@ -204,7 +213,7 @@ runTests =
             (results, received) <- runWith (miseFile "") "" []
             (results, received)
                 @?= (
-                        [ (PinStep, StepFailed ["mise.toml pins no version of aqua:google/osv-scanner"])
+                        [ (PinStep, StepFailed ["mise.toml pins no version of osv-scanner"])
                         , (RefreshStep, StepNotRun "because the pin failed")
                         , (ControlStep, StepNotRun "because the pin failed")
                         , (ScanStep, StepNotRun "because the pin failed")
@@ -257,7 +266,7 @@ runTests =
         ]
   where
     pinned :: ByteString
-    pinned = miseFile "\"aqua:google/osv-scanner\" = \"2.7.1\"\n"
+    pinned = miseFile "osv-scanner = \"2.7.1\"\n"
 
     passing :: ByteString -> ByteString -> [(ScannerInvocation, ToolRun)]
     passing control scanned =
@@ -292,11 +301,11 @@ reportTests =
         , testCase "exits 1 when a step didn't run, and 0 only when every step passed" $
             map
                 (\results -> let Report _ _ status = advisoryReport results in status)
-                [ [(PinStep, StepFailed ["mise.toml pins no version of aqua:google/osv-scanner"]), (RefreshStep, StepNotRun "because the pin failed")]
+                [ [(PinStep, StepFailed ["mise.toml pins no version of osv-scanner"]), (RefreshStep, StepNotRun "because the pin failed")]
                 , [(step, StepPassed "fine") | step <- [PinStep, RefreshStep, ControlStep, ScanStep, CountStep]]
                 ]
                 @?= [ExitFailure 1, ExitSuccess]
         , testCase "says why a step didn't run" $
-            advisoryReport [(PinStep, StepFailed ["mise.toml pins no version of aqua:google/osv-scanner"]), (RefreshStep, StepNotRun "because the pin failed")]
-                @?= Report "pin: failed\n  mise.toml pins no version of aqua:google/osv-scanner\nrefresh: not run, because the pin failed\n" "" (ExitFailure 1)
+            advisoryReport [(PinStep, StepFailed ["mise.toml pins no version of osv-scanner"]), (RefreshStep, StepNotRun "because the pin failed")]
+                @?= Report "pin: failed\n  mise.toml pins no version of osv-scanner\nrefresh: not run, because the pin failed\n" "" (ExitFailure 1)
         ]

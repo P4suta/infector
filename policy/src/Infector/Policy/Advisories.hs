@@ -100,9 +100,12 @@ data Advisory = Advisory
 scannerExecutable :: FilePath
 scannerExecutable = "osv-scanner"
 
--- | The key of the scanner in the table @tools@ of @mise.toml@, the single definition of its version.
+{- | The key of the scanner in the table @tools@ of @mise.toml@, the single definition of its version.
+It's the registry's short name, as for the other tools.
+@mise.lock@ records the full name that it resolves to, so a changed default of the registry can't pass unnoticed.
+-}
 scannerPinKey :: Text
-scannerPinKey = "aqua:google/osv-scanner"
+scannerPinKey = "osv-scanner"
 
 -- | The scanner's local database, relative to the repository root, below the build directory that git ignores and never in the home directory.
 databaseDirectory :: FilePath
@@ -150,8 +153,10 @@ scanInvocation :: ScannerInvocation
 scanInvocation = ScannerInvocation ScanStep []
 
 {- | The version that @mise.toml@ pins for the scanner, or the reason why it pins none.
-The pin is a line @"aqua:google/osv-scanner" = "V"@ in the table @tools@, where @V@ is an exact version of numbers separated by dots.
+The pin is a line @osv-scanner = "V"@ in the table @tools@, where @V@ is an exact version of numbers separated by dots.
 No such line, a line in another table, and a version with any other character, such as a range or a channel name, are no pin.
+Any other form counts as no pin either.
+Such forms are a quoted key, the full name @aqua:google/osv-scanner@ as the key, an inline table, and a table of its own.
 -}
 pinnedVersion :: ByteString -> Either Text Text
 pinnedVersion _ = Right ""
