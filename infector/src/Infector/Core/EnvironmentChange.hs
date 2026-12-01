@@ -40,6 +40,7 @@ import Infector.Core.CaptureProtocol (
     Snapshot,
     inheritedRecords,
     nameFingerprint,
+    runIdOf,
     segmentFingerprint,
     snapshotOf,
     snapshotVariables,
@@ -248,7 +249,9 @@ The environment is the snapshot with every set value, every joined composition, 
 When more than one rule fails, the resolution names one of the failures, and which one stays unspecified.
 -}
 resolveObservation :: Char -> Salt -> Snapshot -> RunId -> Observation -> Either ResolutionFailure Resolution
-resolveObservation _ _ snapshot _ _ = Right (Resolution Map.empty (snapshotVariables snapshot))
+resolveObservation _ salt snapshot run _
+    | run /= runIdOf salt = Left StaleCapture
+    | otherwise = Right (Resolution Map.empty (snapshotVariables snapshot))
 
 -- | Why the parent can't use a capture, which names at most a variable or a fingerprint and never a value.
 type ResolutionFailure :: Type
