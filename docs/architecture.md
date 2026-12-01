@@ -1333,6 +1333,10 @@ It keeps going after a failing suite, and a failed build runs no suite.
 `e2e` does the same with the slow suites.
 Cabal's output goes to standard error, and standard output holds a line for the build and a line for each suite with its result.
 The status is 1 when the build or any suite failed.
+The command takes the first `cabal` on the tool search path and runs every invocation in the repository root with standard input at its end.
+Both of cabal's output streams get a duplicate of the command's own standard error.
+A tool search path without `cabal` runs nothing, and the report names the build and every suite as not run.
+On macOS arm64, `repository-gates test` took 87 seconds in a fresh build directory, after 8 seconds for the command's own build, and 56 seconds warm.
 One test invocation of all the fast suites in a fresh build directory without a build first failed with Cabal-9341.
 Cabal ran the plugin's pure suite before it had registered the plugin's library, which another listed suite needed.
 A build of the listed targets first made that invocation pass, and so did one test invocation per suite without a build.
