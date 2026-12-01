@@ -189,7 +189,9 @@ newtype InheritedList = InheritedList (Map NameFingerprint (NonEmpty SegmentFing
 
 -- | The inherited list of these records, and nothing for no record.
 inheritedListOf :: Map NameFingerprint (NonEmpty SegmentFingerprint) -> Maybe InheritedList
-inheritedListOf records = Just (InheritedList records)
+inheritedListOf records
+    | Map.null records = Nothing
+    | otherwise = Just (InheritedList records)
 
 -- | The records of an inherited list by their name fingerprints.
 inheritedRecords :: InheritedList -> Map NameFingerprint (NonEmpty SegmentFingerprint)
