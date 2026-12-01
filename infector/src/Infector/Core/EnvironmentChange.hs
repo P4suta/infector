@@ -271,7 +271,11 @@ resolveObservation separator salt snapshot run observation
     removedName :: NameFingerprint -> Either ResolutionFailure (String, Text)
     removedName fingerprint = case Map.lookup fingerprint names of
         Nothing -> Left (UnknownRemovedName fingerprint)
-        Just name -> maybe (Left (RemovedNameNotUnicode fingerprint)) (\text -> Right (name, text)) (unicodeText name)
+        Just name -> case unicodeText name of
+            Nothing -> Left (RemovedNameNotUnicode fingerprint)
+            Just text
+                | Map.member text (observedChanges observation) -> Left (RemovedNameAlsoChanged fingerprint)
+                | otherwise -> Right (name, text)
 
     names :: Map NameFingerprint String
     names = Map.fromList [(nameFingerprint salt name, name) | name <- Map.keys variables]
