@@ -233,7 +233,13 @@ captureOf path = (path,) . decodeCaptureFile <$> readBytes path
 canonicalSuiteOf :: LocalTestSuite -> Campaign CanonicalSuite
 canonicalSuiteOf suite = CanonicalSuite (suiteId suite) <$> traverse (\binFile -> ask (CanonicalPath binFile id)) (suiteExecutable suite)
 
--- | A decoded capture with the canonical path of the executable that cabal started, which the program asks for.
+{- | A decoded capture with the canonical path of the executable that cabal started, which the program asks for.
+The program asks for the executable as cabal passed it, so the interpreter resolves a relative path from infector's own working directory, the root.
+It never resolves the path from the capture's working directory.
+A relative path that names no entry from the root thus ends the run with the request's fixed line.
+A relative path names the file that cabal started only when the capture's working directory is the root, and otherwise the match takes another file.
+The real cabal passed an absolute path in experiment 4 and in the verifier's gate.
+-}
 canonicalCaptureOf :: (FilePath, CaptureFile) -> Campaign CanonicalCapture
 canonicalCaptureOf (path, capture) = CanonicalCapture path capture <$> ask (CanonicalPath (Text.unpack (captureExecutable capture)) id)
 

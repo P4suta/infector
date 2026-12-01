@@ -740,6 +740,8 @@ A signal that ended cabal is an infrastructure error of its own, the status 5, s
 `dist-infector/cache/plan.json` gives the local test suites, and each needs the one capture whose executable names the same file as its `bin-file`.
 The program asks for the canonical path of each suite's `bin-file` and of each decoded capture's executable, and the decision compares those canonical paths.
 Lexical normalization isn't the rule, since the real cabal starts a suite as the package's directory, `/./`, and the rest, while `bin-file` holds no `/./`.
+The program asks for a captured executable as cabal passed it, so a relative one resolves from infector's working directory, never from the capture's.
+It names the file that cabal started only when the capture's working directory is the root, and the real cabal passed an absolute path in each measurement.
 A suite's runs and the report keep the capture's spelling, so a suite gets the same first argument as under plain `cabal test`.
 A plan without a local test suite fails the campaign, and so do two suites whose `bin-file` names one file, since one capture can't set up two suites.
 Two captures of one file fail as duplicates, and a capture whose executable names no suite's file fails as one without a suite.
