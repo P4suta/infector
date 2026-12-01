@@ -27,7 +27,7 @@ import Data.Text qualified as Text
 import Infector.Core.BuildPlan (BuildPlanDecodeFailure)
 import Infector.Core.CaptureFile (CaptureFileFailure)
 import Infector.Core.EnvironmentChange (ResolutionFailure)
-import Infector.Core.ExitStatus (ExitStatus (BaselineFailed, BuildFailed, InfrastructureError, UsageError))
+import Infector.Core.ExitStatus (ExitStatus (BaselineFailed, BuildFailed, InfrastructureError))
 import Infector.Core.InertText (LineFeeds (KeepLineFeeds), inertText)
 import Infector.Core.MutableSources (DescriptionError (DescriptionError), PackageDescriptionFailure (UnreadablePackageDescription))
 import Infector.Core.ProcessEnding (ProcessEnding (ExitedWith, KilledBy))
@@ -147,17 +147,17 @@ campaignExitStatus failure = case failure of
     MutantWithoutStatus _ -> InfrastructureError
     SharedSuiteExecutable _ _ -> InfrastructureError
     PlanWithoutLocalTestSuite -> InfrastructureError
-    UndecodablePlan _ _ -> UsageError
-    RefusedSession _ -> UsageError
-    EnvironmentWithoutVariables -> UsageError
-    UnreadableFile _ -> UsageError
-    UnwritableFile _ -> UsageError
-    SuiteDidNotStart _ _ -> UsageError
-    RunDirectoryExists _ -> UsageError
-    CabalKilledBy _ -> UsageError
-    PathNotUnicode _ -> UsageError
-    PathNotAbsolute _ -> UsageError
-    UnusableRandomBytes _ -> UsageError
+    UndecodablePlan _ _ -> InfrastructureError
+    RefusedSession _ -> InfrastructureError
+    EnvironmentWithoutVariables -> InfrastructureError
+    UnreadableFile _ -> InfrastructureError
+    UnwritableFile _ -> InfrastructureError
+    SuiteDidNotStart _ _ -> InfrastructureError
+    RunDirectoryExists _ -> InfrastructureError
+    CabalKilledBy _ -> InfrastructureError
+    PathNotUnicode _ -> InfrastructureError
+    PathNotAbsolute _ -> InfrastructureError
+    UnusableRandomBytes _ -> InfrastructureError
 
 {- | The failure as text that starts with @infector: @ and names what failed and which file, suite, or mutant it concerns.
 Missing manifests give one line for the files and then one line for each stale or undecodable manifest, and every other failure gives one line.
