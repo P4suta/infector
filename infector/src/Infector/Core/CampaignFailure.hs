@@ -5,10 +5,11 @@
 Each failure has an exit status and a rendering.
 No constructor holds a value of the environment.
 Constructors hold paths, suite ids, mutant ids, source paths, statuses, and the failures of other modules.
-Four of them hold text read from a file, which never comes from the environment.
+Five of them hold text read from a file, which never comes from the environment.
 'CaptureFailed' holds the lines of the wrapper's failure markers, which hold a code and at most a variable's name.
 'UnreadablePackage' holds the messages of Cabal-syntax about the package description.
-'ModuleInternalError' holds the plugin's detail from a manifest, and 'UnknownTracedMutant' holds the name of a file in a trace directory.
+'ModuleInternalError' holds the plugin's detail from a manifest.
+'UnknownTracedMutant' and 'ForeignTracedName' hold the name of a file in a trace directory.
 -}
 module Infector.Core.CampaignFailure (
     CampaignFailure (..),
@@ -23,7 +24,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Infector.Core.CaptureFile (CaptureFileFailure)
 import Infector.Core.EnvironmentChange (ResolutionFailure)
-import Infector.Core.ExitStatus (ExitStatus (BaselineFailed, BuildFailed, InfrastructureError))
+import Infector.Core.ExitStatus (ExitStatus (BaselineFailed, BuildFailed, InfrastructureError, UsageError))
 import Infector.Core.MutableSources (DescriptionError (DescriptionError), PackageDescriptionFailure (UnreadablePackageDescription))
 import Infector.Core.ProcessEnding (ProcessEnding (ExitedWith, KilledBy))
 import Infector.Protocol.MutantIdentity (MutantId, SourcePath, renderMutantId, renderSourcePath)
@@ -73,6 +74,10 @@ data CampaignFailure
       BaselineFailedIn Text ProcessEnding
     | -- | The baseline of the suite with this id traced this name, which isn't the id of a mutant of the campaign.
       UnknownTracedMutant Text FilePath
+    | {- | The run of this mutant in the suite with this id left this name in its trace directory, which isn't the mutant's id.
+      Only the active mutant's guard writes during a mutant's run, so any other name means that the run didn't run the campaign's build.
+      -}
+      ForeignTracedName MutantId Text FilePath
     deriving stock (Eq, Show)
 
 {- | The exit status of a failed campaign.
@@ -100,6 +105,7 @@ campaignExitStatus failure = case failure of
     DisagreeingManifests _ _ -> InfrastructureError
     ConflictingMutantId _ -> InfrastructureError
     UnknownTracedMutant _ _ -> InfrastructureError
+    ForeignTracedName{} -> UsageError
 
 {- | The failure as text that starts with @infector: @ and names what failed and which file, suite, or mutant it concerns.
 Missing manifests give one line for the files and then one line for each stale or undecodable manifest, and every other failure gives one line.
@@ -132,6 +138,7 @@ renderCampaignFailure failure = case failure of
     ConflictingMutantId mutant -> line ("two different mutants have the id " <> renderMutantId mutant)
     BaselineFailedIn suite ending -> line ("the baseline of the suite " <> suite <> " " <> endingText ending)
     UnknownTracedMutant suite name -> line ("the baseline of the suite " <> suite <> " traced " <> Text.pack name <> ", which is no mutant of the campaign")
+    ForeignTracedName{} -> "stub"
   where
     line :: Text -> Text
     line = ("infector: " <>)

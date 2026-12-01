@@ -18,6 +18,7 @@ import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Infector.Core.CampaignFailure (CampaignFailure)
 import Infector.Core.CaptureProtocol (isInfectorName)
 import Infector.Core.EnvironmentChange (VariableChange)
 import Infector.Core.ProcessEnding (ProcessEnding (ExitedWith, KilledBy))
@@ -75,12 +76,14 @@ mutantRun setup trace mutant = baseline{runEnvironment = Map.insert "INFECTOR_AC
     baseline :: SuiteRun
     baseline = baselineRun setup trace
 
-{- | What a finished run of a mutant shows, from how its process ended and the names in its trace directory.
+{- | What a finished run of a mutant in the suite with this id shows, from how its process ended and the names in its trace directory.
 The run passed for the status 0 and failed for any other status or a signal.
 It has a witness exactly when the mutant's id, in 16 lowercase hexadecimal digits, is among the names.
+Only the active mutant's guard writes during the run, so the trace directory holds nothing or exactly that id.
+Any other name fails with @ForeignTracedName@, an infrastructure error, which names the first other name in ascending order.
 -}
-observeMutantRun :: MutantId -> ProcessEnding -> [FilePath] -> RunObservation
-observeMutantRun mutant ending names = RunObservation runEnding witness
+observeMutantRun :: MutantId -> Text -> ProcessEnding -> [FilePath] -> Either CampaignFailure RunObservation
+observeMutantRun mutant _ ending names = Right (RunObservation runEnding witness)
   where
     runEnding :: RunEnding
     runEnding = case ending of

@@ -12,6 +12,7 @@ import Data.Text qualified as Text
 import Hedgehog (Gen, PropertyT, cover, evalEither, forAll, property, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
+import Infector.Core.CampaignFailure (CampaignFailure (ForeignTracedName))
 import Infector.Core.EnvironmentChange (VariableChange (SetTo))
 import Infector.Core.Result (RunEnding (Failed, Passed), RunObservation (RunObservation), Witness (Unwitnessed, Witnessed))
 import Infector.Core.SuiteRun (
@@ -60,18 +61,28 @@ suiteRunTests =
             Map.toList (runEnvironment (mutantRun setup trace mutant)) === Map.toList (Map.insert "INFECTOR_ACTIVE" (Text.unpack (renderMutantId mutant)) (Map.insert "INFECTOR_TRACE" trace kept))
         , testCase "observes a run of a mutant by its process's ending and its trace's names" $ do
             mutant <- mutantIdOfDigits "0123456789abcdef"
-            [observeMutantRun mutant ending names | (ending, names, _) <- observations] @?= [expected | (_, _, expected) <- observations]
+            [observeMutantRun mutant "layout:test:layout-test" ending names | (ending, names, _) <- observations] @?= [Right expected | (_, _, expected) <- observations]
+        , testCase "fails a run of a mutant whose trace holds another name, alone or beside the mutant's id" $ do
+            mutant <- mutantIdOfDigits "0123456789abcdef"
+            [observeMutantRun mutant "layout:test:layout-test" ending names | (ending, names, _) <- strangers] @?= [Left (ForeignTracedName mutant "layout:test:layout-test" name) | (_, _, name) <- strangers]
         ]
   where
     observations :: [(ProcessEnding, [FilePath], RunObservation)]
     observations =
         [ (ExitedWith 0, ["0123456789abcdef"], RunObservation Passed Witnessed)
         , (ExitedWith 0, [], RunObservation Passed Unwitnessed)
-        , (ExitedWith 0, ["fedcba9876543210"], RunObservation Passed Unwitnessed)
-        , (ExitedWith 1, ["fedcba9876543210", "0123456789abcdef"], RunObservation Failed Witnessed)
+        , (ExitedWith 1, ["0123456789abcdef"], RunObservation Failed Witnessed)
         , (ExitedWith 1, [], RunObservation Failed Unwitnessed)
         , (KilledBy 9, ["0123456789abcdef"], RunObservation Failed Witnessed)
-        , (KilledBy 15, ["0123456789ABCDEF"], RunObservation Failed Unwitnessed)
+        , (KilledBy 15, [], RunObservation Failed Unwitnessed)
+        ]
+
+    strangers :: [(ProcessEnding, [FilePath], FilePath)]
+    strangers =
+        [ (ExitedWith 0, ["fedcba9876543210"], "fedcba9876543210")
+        , (ExitedWith 1, ["fedcba9876543210", "0123456789abcdef"], "fedcba9876543210")
+        , (KilledBy 15, ["0123456789ABCDEF"], "0123456789ABCDEF")
+        , (ExitedWith 0, ["core"], "core")
         ]
 
 -- | An environment with stale names of infector beside names that only resemble the prefix.

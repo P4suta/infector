@@ -17,6 +17,7 @@ import Infector.Core.CampaignFailure (
         ConflictingMutantId,
         DisagreeingManifests,
         DuplicateCaptures,
+        ForeignTracedName,
         MissingManifests,
         MissingPackageDescription,
         MixedPluginBuilds,
@@ -78,6 +79,7 @@ expectedStatus failure = case failure of
     ConflictingMutantId _ -> InfrastructureError
     BaselineFailedIn _ _ -> BaselineFailed
     UnknownTracedMutant _ _ -> InfrastructureError
+    ForeignTracedName{} -> InfrastructureError
 
 -- | One example of each failure, two of a failed baseline, with its rendering.
 examples :: IO [(CampaignFailure, Text)]
@@ -115,6 +117,7 @@ examples = do
         , (BaselineFailedIn "layout:test:layout-test" (ExitedWith 1), "infector: the baseline of the suite layout:test:layout-test exited with status 1")
         , (BaselineFailedIn "layout:test:layout-test" (KilledBy 9), "infector: the baseline of the suite layout:test:layout-test died of signal 9")
         , (UnknownTracedMutant "layout:test:layout-test" "fedcba9876543210", "infector: the baseline of the suite layout:test:layout-test traced fedcba9876543210, which is no mutant of the campaign")
+        , (ForeignTracedName mutant "layout:test:layout-test" "fedcba9876543210", "infector: the run of the mutant 0123456789abcdef in the suite layout:test:layout-test left fedcba9876543210 in its trace directory, where only the active mutant writes")
         ]
 
 sourcePath :: Text -> IO SourcePath
