@@ -68,7 +68,7 @@ import Infector.Core.SuiteRun (
     ProcessEnding (ExitedWith),
     SuiteSetup (SuiteSetup, setupArguments, setupChanges, setupEnvironment, setupExecutable, setupWorkingDirectory),
  )
-import Infector.Core.Workspace (BaselineOutputPaths)
+import Infector.Core.Workspace (BaselineOutputPaths (baselineOutputStandardError, baselineOutputStandardOutput))
 import Infector.Protocol.Digest (Digest)
 import Infector.Protocol.Manifest (
     Instrumentation (instrumentationMutants),
@@ -270,8 +270,8 @@ The result maps every mutant id to the set of suites that reached it, the empty 
 -}
 baselineReach :: Set MutantId -> Map Text BaselineRun -> Either CampaignFailure (Map MutantId (Set Text))
 baselineReach mutants runs = do
-    case [(suite, baselineEnding run) | (suite, run) <- Map.toAscList runs, baselineEnding run /= ExitedWith 0] of
-        (suite, ending) : _ -> Left (BaselineFailedIn suite ending "stub" "stub")
+    case [(suite, run) | (suite, run) <- Map.toAscList runs, baselineEnding run /= ExitedWith 0] of
+        (suite, run) : _ -> Left (BaselineFailedIn suite (baselineEnding run) (baselineOutputStandardOutput (baselineOutput run)) (baselineOutputStandardError (baselineOutput run)))
         [] -> Right ()
     traced <- Map.traverseWithKey (\suite run -> Set.fromList <$> traverse (tracedMutant suite) (sort (baselineTracedNames run))) runs
     Right (Map.fromSet (\mutant -> Map.keysSet (Map.filter (Set.member mutant) traced)) mutants)
