@@ -65,7 +65,7 @@ environmentCaptureTests =
         , resolutionTests
         ]
 
--- | The changes and the suite's environment that the parent resolves from a capture of its own campaign.
+-- | The changes and the suite's environment that the parent resolves from a capture, and the resolution's refusals.
 resolutionTests :: TestTree
 resolutionTests =
     testGroup

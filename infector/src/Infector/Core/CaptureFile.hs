@@ -52,7 +52,7 @@ Names and fingerprints follow their ascending order, and every collection stays 
 encodeCaptureFile :: CaptureFile -> ByteString
 encodeCaptureFile _ = renderJson (JsonObject [])
 
-{- | Reads a capture file, the inverse of 'encodeCaptureFile' on its output.
+{- | Reads a capture file in any layout of its JSON, and gives back the capture that 'encodeCaptureFile' wrote.
 It validates the format, the format number, every member's JSON type, the digits of the run id and of each fingerprint, and each item's @kind@.
 An index must be nonnegative, a composition must hold an item, and no name may be both set and composed.
 -}

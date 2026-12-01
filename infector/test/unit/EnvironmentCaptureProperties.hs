@@ -3,8 +3,8 @@
 {-# LANGUAGE OverloadedStrings #-}
 
 {- | Properties of the capture over generated environments and generated changes of cabal.
-Each property runs the protocol's whole path, from the parent's snapshot and cabal's environment to the changes.
-It continues with the wrapper's reading of its own environment, the observation, and the resolution.
+Each property starts the protocol's path at the parent's snapshot and cabal's environment and applies the changes.
+The wrapper then reads its own environment and observes it, and a property ends at the observation, the resolution, or the capture file.
 The expectations come from the snapshot and the wrapper's environment alone, with the test's own splitting, and never from the changes that ran.
 Every environment here is synthetic, and no test reads the environment of the process.
 -}
