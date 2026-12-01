@@ -43,7 +43,13 @@ It's the value of the first entry named @INFECTOR_CAPTURE_DIR@ when that value i
 A later entry never counts, so an empty first entry leaves the executable as the command-line tool.
 -}
 captureDirectoryOf :: [(String, String)] -> Maybe FilePath
-captureDirectoryOf _ = Just "stub"
+captureDirectoryOf = protocolEntry "INFECTOR_CAPTURE_DIR"
+
+-- | The value of the first entry with this name when it's nonempty, the rule of every protocol variable.
+protocolEntry :: String -> [(String, String)] -> Maybe String
+protocolEntry name entries = case lookup name entries of
+    Just value | not (null value) -> Just value
+    _ -> Nothing
 
 -- | What the wrapper writes to the capture directory.
 type CaptureDecision :: Type
@@ -101,9 +107,7 @@ decideCapture separator entries arguments directory = case arguments of
   where
     -- The first entry of a protocol variable, read by its parser, where an empty value counts as absent.
     protocolValue :: String -> WrapperFailure -> (String -> Either WrapperFailure a) -> Either WrapperFailure a
-    protocolValue name missing parse = case lookup name entries of
-        Just value | not (null value) -> parse value
-        _ -> Left missing
+    protocolValue name missing parse = maybe (Left missing) parse (protocolEntry name entries)
 
 {- | Why the wrapper writes no capture.
 Its rendering is one line of a kebab-case code and at most a variable's name, and it never holds a value, an argument, or a path.
