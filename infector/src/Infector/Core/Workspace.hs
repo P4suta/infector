@@ -28,11 +28,12 @@ import Data.List (isSuffixOf)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Set (Set)
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Infector.Core.CaptureProtocol (RunId (RunId))
 import Infector.Protocol.Digest (renderDigest)
-import Infector.Protocol.MutantIdentity (MutantId)
+import Infector.Protocol.MutantIdentity (MutantId, renderMutantId)
 import Infector.Protocol.Session (SessionDigest, sessionFileName)
 
 -- | The build directory @dist-infector@ in the project root.
@@ -94,11 +95,11 @@ captureDirectory run = run </> "captures"
 
 -- | The number of each suite by its position in the ascending order of the suites' ids, counted from 1.
 suiteNumbers :: Set Text -> Map Text Int
-suiteNumbers _ = Map.singleton "stub" 0
+suiteNumbers suites = Map.fromList (zip (Set.toAscList suites) [1 ..])
 
 -- | The trace directory of the baseline of the suite with this number, @baseline/\<number\>@ in a run's directory.
 baselineTraceDirectory :: FilePath -> Int -> FilePath
-baselineTraceDirectory _ _ = "stub"
+baselineTraceDirectory run number = run </> "baseline" </> show number
 
 -- | The paths of one run of a mutant in a suite.
 type MutantRunPaths :: Type
@@ -113,4 +114,12 @@ data MutantRunPaths = MutantRunPaths
 They're @trace@, @stdout@, and @stderr@ in @mutants/\<mutant id\>/\<number\>@.
 -}
 mutantRunPaths :: FilePath -> MutantId -> Int -> MutantRunPaths
-mutantRunPaths _ _ _ = MutantRunPaths "stub" "stub" "stub"
+mutantRunPaths run mutant number =
+    MutantRunPaths
+        { mutantRunTrace = directory </> "trace"
+        , mutantRunStandardOutput = directory </> "stdout"
+        , mutantRunStandardError = directory </> "stderr"
+        }
+  where
+    directory :: FilePath
+    directory = run </> "mutants" </> Text.unpack (renderMutantId mutant) </> show number
