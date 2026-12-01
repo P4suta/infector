@@ -21,7 +21,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
 import EnvironmentCaptureProperties (Capture (captureEntries, captureSeparator, captureSnapshot, captureWrapper), disjointAlphabet, genCaptureWith, plainSplit)
-import Hedgehog (Gen, PropertyT, annotate, assert, cover, evalEither, evalMaybe, failure, forAll, property, (/==), (===))
+import Hedgehog (Gen, PropertyT, annotate, assert, cover, evalEither, evalMaybe, failure, forAll, property, withTests, (/==), (===))
 import Hedgehog.Gen qualified as Gen
 import Infector.Core.CaptureFile (CaptureFile (CaptureFile, captureArguments, captureExecutable, captureObservation, captureRun, captureWorkingDirectory), decodeCaptureFile, encodeCaptureFile)
 import Infector.Core.CaptureProtocol (
@@ -127,7 +127,7 @@ captureWrapperTests =
             , testCase "names a capture by the digits of the executable's code points in UTF-8, lone surrogates included" $
                 map captureName [layoutExecutable, layoutExecutable <> "\xDCFF"] @?= [layoutDigits, "ad4132ee554e06d3"]
             ]
-        , testProperty "writes no inherited segment into a capture, a failure's line, or a marker" (property noInheritedSegment)
+        , testProperty "writes no inherited segment into a capture, a failure's line, or a marker" (withTests 400 (property noInheritedSegment))
         ]
   where
     renderings :: [(WrapperFailure, Text)]
