@@ -47,7 +47,14 @@ data MutantStatus
 The summary of a report names each counter by the same text.
 -}
 renderMutantStatus :: MutantStatus -> Text
-renderMutantStatus _ = ""
+renderMutantStatus status = case status of
+    Killed -> "killed"
+    Survived -> "survived"
+    NotReached -> "not-reached"
+    NotActivated -> "not-activated"
+    Timeout -> "timeout"
+    OutputLimit -> "output-limit"
+    Ignored -> "ignored"
 
 -- | How one run of a suite ended.
 type RunEnding :: Type
