@@ -15,7 +15,7 @@ The decisive constraint is independence from every framework.
 The engine treats each suite executable as an opaque process whose exit status zero means pass.
 Each run gets a fresh process group, input from `/dev/null`, separate output files, and its own `TMPDIR` and `HPCTIXFILE`.
 The `--test-wrapper` capture keeps the working directory, arguments, and cabal's changes: set values, composed search paths, and removals.
-Salted fingerprints, bound to the campaign's run and separator, find them, so no inherited value persists.
+Fingerprints salted per campaign find them, so no inherited value persists under its own variable's name.
 
 ## Alternatives
 
