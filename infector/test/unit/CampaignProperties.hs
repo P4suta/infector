@@ -7,17 +7,18 @@ Every property also requires a step that only a campaign makes, so a program tha
 module CampaignProperties (campaignProperties) where
 
 import CampaignWorld (
+    Entry (Directory, RegularFile),
     Event (AskedExecutable, AskedWorkingDirectory, CheckedExisting, DrewRandom, ListedEntries, ListedRegularFiles, MadeDirectories, MadeNewDirectory, RanCabal, RanSuite, ReadBytes, ReadEnvironment, RemovedRuns, ResolvedPath, Walked, Wrote),
     RunView (viewArguments, viewDirectory, viewEnvironment, viewExecutable, viewTrace),
     SuiteAct (SuiteAct),
-    World (worldEnvironment, worldLog, worldRandom),
+    World (worldEntries, worldEnvironment, worldLog, worldRandom),
     interpret,
     (</>),
  )
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Kind (Type)
-import Data.List (isPrefixOf, nub)
+import Data.List (isPrefixOf, nub, sort)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Set (Set)
@@ -34,7 +35,7 @@ import Infector.Core.Pipeline (RunOutcome, outcomeExit)
 import Infector.Core.ProcessEnding (ProcessEnding (ExitedWith))
 import Infector.Core.Result (RunEnding (Failed, Passed), RunObservation (RunObservation), Witness (Unwitnessed, Witnessed))
 import Infector.Core.RunCampaign (runCampaign)
-import Infector.Core.Workspace (captureDirectory, runDirectory)
+import Infector.Core.Workspace (captureDirectory, runDirectory, runsDirectory)
 import Infector.Protocol.MutantIdentity (MutantId, renderMutantId)
 import LayoutProject (Fixture (fixtureIds), doctestsExecutable, doctestsId, fixture, projectWorld, root, sessionFile, suiteExecutable, suiteId)
 import Test.Tasty (TestTree, testGroup)
@@ -49,6 +50,7 @@ campaignProperties =
         , testProperty "puts no inherited segment of the snapshot into a write, a path, an argument, or a line of the outcome" (withTests 100 (property noLeak))
         , testProperty "runs the baselines in ascending order of the suites and then exactly the runs that the mutant phase asks for" (withTests 100 (property suiteRuns))
         , testProperty "makes the same requests for the same world and for a world with its environment in another order" (withTests 100 (property determinism))
+        , testProperty "removes exactly the earlier runs and leaves an entry of the runs directory that's no run" (withTests 100 (property earlierRunsRemoved))
         ]
 
 -- | A generated world: its suites by id with their executables and acts, the command line, its report targets, and the world itself.
@@ -57,7 +59,10 @@ data Generated = Generated
     { generatedSuites :: [(Text, FilePath, [(Maybe String, SuiteAct)])]
     , generatedArguments :: [String]
     , generatedTargets :: [FilePath]
-    -- ^ The absolute path of each report target on the command line.
+    , generatedEarlier :: [String]
+    {- ^ The earlier runs in the runs directory, which also holds one entry that's no run when any earlier run exists.
+    ^ The absolute path of each report target on the command line.
+    -}
     , generatedWorld :: World
     }
 
@@ -75,6 +80,7 @@ genWorld values = do
     others <- Gen.list (Range.linear 0 3) ((,) <$> Gen.element ["ALPHA", "BETA", "GAMMA", "LANG"] <*> Gen.string (Range.linear 4 8) (Gen.element inheritedAlphabet))
     salt <- Gen.bytes (Range.singleton 16)
     targets <- take 2 <$> (Gen.shuffle =<< Gen.subsequence [("report.json", root </> "report.json"), ("/work/report.json", "/work/report.json"), ("/work/other.json", "/work/other.json")])
+    earlier <- nub <$> Gen.frequency [(1, pure []), (2, Gen.list (Range.linear 1 2) (Gen.string (Range.singleton 16) (Gen.element ("0123456789abcdef" :: String))))]
     let base = projectWorld values [(name, executable, acts) | (name, _, executable, acts) <- suites]
         environment = Map.toList (Map.fromList (("PATH", foldr1 (\segment rest -> segment <> ":" <> rest) segments) : ("INFECTOR_ACTIVE", "0000000000000000") : others))
     pure
@@ -82,7 +88,8 @@ genWorld values = do
             { generatedSuites = [(identifier, executable, acts) | (_, identifier, executable, acts) <- suites]
             , generatedArguments = ["run", "--plugin-package-db", "/work/db", "--plugin-unit-id", "infector-plugin-0-inplace"] <> concat [["--report", "json=" <> given] | (given, _) <- targets]
             , generatedTargets = map snd targets
-            , generatedWorld = base{worldEnvironment = environment, worldRandom = [salt]}
+            , generatedEarlier = earlier
+            , generatedWorld = base{worldEnvironment = environment, worldRandom = [salt], worldEntries = Map.union (workspace earlier) (worldEntries base)}
             }
   where
     genActs :: [String] -> Gen [(Maybe String, SuiteAct)]
@@ -219,6 +226,28 @@ suiteRuns = do
         RunNext mutant identifier _ continue
             | budget <= 0 -> Left "the phase asked for more runs than its budget"
             | otherwise -> ((mutant, identifier) :) <$> drive (budget - 1) oracle (continue (oracle mutant identifier))
+
+-- | The workspace of earlier campaigns: each earlier run's directory with a capture directory, and a note that's no run, or nothing without an earlier run.
+workspace :: [String] -> Map FilePath Entry
+workspace earlier
+    | null earlier = Map.empty
+    | otherwise =
+        Map.fromList $
+            [(root </> "dist-infector", Directory), (root </> "dist-infector/infector", Directory), (runs, Directory), (runs </> "notes", RegularFile "notes\n")]
+                <> concat [[(runs </> name, Directory), (runs </> name </> "captures", Directory)] | name <- earlier]
+  where
+    runs :: FilePath
+    runs = runsDirectory root
+
+-- | The program removes exactly the earlier runs, in ascending order, and leaves the entry that's no run.
+earlierRunsRemoved :: PropertyT IO ()
+earlierRunsRemoved = do
+    (values, generated, _, world) <- generatedCampaign
+    let earlier = sort (generatedEarlier generated)
+    cover 30 "earlier runs exist" (not (null earlier))
+    assert (sessionFile values `elem` [path | Wrote path _ True <- worldLog world])
+    [names | RemovedRuns _ names <- worldLog world] === [earlier | not (null earlier)]
+    [Map.lookup (runsDirectory root </> "notes") (worldEntries world) | not (null earlier)] === [Just (RegularFile "notes\n") | not (null earlier)]
 
 determinism :: PropertyT IO ()
 determinism = do
