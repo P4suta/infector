@@ -86,6 +86,8 @@ data CampaignFailure
       One capture names one executable, so it can't tell which of those suites it came from.
       -}
       SharedSuiteExecutable FilePath [Text]
+    | -- | The build plan holds no local test suite, so the campaign has no suite to run.
+      PlanWithoutLocalTestSuite
     deriving stock (Eq, Show)
 
 {- | The exit status of a failed campaign.
@@ -117,6 +119,7 @@ campaignExitStatus failure = case failure of
     UnexpectedCaptureEntry _ -> UsageError
     MutantWithoutStatus _ -> UsageError
     SharedSuiteExecutable _ _ -> UsageError
+    PlanWithoutLocalTestSuite -> UsageError
 
 {- | The failure as text that starts with @infector: @ and names what failed and which file, suite, or mutant it concerns.
 Missing manifests give one line for the files and then one line for each stale or undecodable manifest, and every other failure gives one line.
@@ -154,6 +157,7 @@ renderCampaignFailure failure = case failure of
     UnexpectedCaptureEntry _ -> "stub"
     MutantWithoutStatus _ -> "stub"
     SharedSuiteExecutable _ _ -> "stub"
+    PlanWithoutLocalTestSuite -> "stub"
   where
     line :: Text -> Text
     line = ("infector: " <>)

@@ -22,7 +22,7 @@ import Hedgehog.Range qualified as Range
 import Infector.Core.BuildPlan (LocalTestSuite (LocalTestSuite))
 import Infector.Core.Campaign (suiteSetups)
 import Infector.Core.CampaignFailure (
-    CampaignFailure (CaptureWithoutSuite, DuplicateCaptures, SharedSuiteExecutable, SuiteWithoutCapture, SuiteWithoutExecutable, UndecodableCapture, UnresolvableCapture),
+    CampaignFailure (CaptureWithoutSuite, DuplicateCaptures, PlanWithoutLocalTestSuite, SharedSuiteExecutable, SuiteWithoutCapture, SuiteWithoutExecutable, UndecodableCapture, UnresolvableCapture),
     renderCampaignFailure,
  )
 import Infector.Core.CaptureFile (CaptureFile (CaptureFile, captureArguments, captureExecutable, captureObservation, captureRun, captureWorkingDirectory), CaptureFileFailure (MalformedCaptureJson))
@@ -62,9 +62,9 @@ suiteSetupTests =
                             )
                         )
                     ]
-        , testCase "gives no setup for no suite and no capture" $ do
+        , testCase "refuses a plan without a local test suite before any capture counts" $ do
             salt <- fixedSalt
-            setups salt [] [] @?= Right []
+            [setups salt [] captures | captures <- [[], [("/work/run/captures/a.json", Right (layoutCapture salt))]]] @?= replicate 2 (Left PlanWithoutLocalTestSuite)
         , testCase "refuses a suite without a bin-file" $ do
             salt <- fixedSalt
             setups salt [layoutSuite, LocalTestSuite "layout:test:doctests" Nothing (Just "/work/layout/dist")] [("/work/run/captures/a.json", Right (layoutCapture salt))]

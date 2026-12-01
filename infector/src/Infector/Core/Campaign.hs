@@ -126,6 +126,7 @@ buildOutcome ending markerLines
 {- | Each local test suite with its capture.
 The decision takes the separator, the salt, the snapshot, the plan's local test suites, and each capture file's path with its capture or its decoding failure.
 
+A plan without a local test suite fails with @PlanWithoutLocalTestSuite@ before any capture counts, since a campaign without a suite has nothing to run.
 A capture that doesn't decode fails with @UndecodableCapture@ and its path.
 Each local test suite needs the one capture whose @executable@ equals the suite's @bin-file@ as text.
 A suite without a @bin-file@ fails with @SuiteWithoutExecutable@, and a suite without a capture fails with @SuiteWithoutCapture@.

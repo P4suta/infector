@@ -27,6 +27,7 @@ import Infector.Core.CampaignFailure (
         ModuleInternalError,
         MutantWithoutStatus,
         PackageWithoutTestSuite,
+        PlanWithoutLocalTestSuite,
         SharedSuiteExecutable,
         SuiteWithoutCapture,
         SuiteWithoutExecutable,
@@ -147,6 +148,7 @@ expectedStatus failure = case failure of
     UnexpectedCaptureEntry _ -> InfrastructureError
     MutantWithoutStatus _ -> InfrastructureError
     SharedSuiteExecutable _ _ -> InfrastructureError
+    PlanWithoutLocalTestSuite -> InfrastructureError
 
 -- | One example of each failure, two of a failed baseline, with its rendering.
 examples :: IO [(CampaignFailure, Text)]
@@ -188,6 +190,7 @@ examples = do
         , (UnexpectedCaptureEntry ".0123456789abcdef.json4242.tmp", "infector: the capture directory holds .0123456789abcdef.json4242.tmp, which is neither a capture nor a failure marker")
         , (MutantWithoutStatus mutant, "infector: the mutant phase gave the mutant 0123456789abcdef no status")
         , (SharedSuiteExecutable "/work/layout/layout-test" ["layout:test:a", "layout:test:b"], "infector: more than one suite has the executable /work/layout/layout-test: layout:test:a, layout:test:b")
+        , (PlanWithoutLocalTestSuite, "infector: the build plan holds no local test suite")
         ]
 
 sourcePath :: Text -> IO SourcePath
