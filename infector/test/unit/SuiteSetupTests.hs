@@ -22,7 +22,7 @@ import Hedgehog.Range qualified as Range
 import Infector.Core.BuildPlan (LocalTestSuite (LocalTestSuite))
 import Infector.Core.Campaign (suiteSetups)
 import Infector.Core.CampaignFailure (
-    CampaignFailure (CaptureWithoutSuite, DuplicateCaptures, SuiteWithoutCapture, SuiteWithoutExecutable, UndecodableCapture, UnresolvableCapture),
+    CampaignFailure (CaptureWithoutSuite, DuplicateCaptures, SharedSuiteExecutable, SuiteWithoutCapture, SuiteWithoutExecutable, UndecodableCapture, UnresolvableCapture),
     renderCampaignFailure,
  )
 import Infector.Core.CaptureFile (CaptureFile (CaptureFile, captureArguments, captureExecutable, captureObservation, captureRun, captureWorkingDirectory), CaptureFileFailure (MalformedCaptureJson))
@@ -80,6 +80,10 @@ suiteSetupTests =
             salt <- fixedSalt
             setups salt [layoutSuite] [("/work/run/captures/b.json", Right (layoutCapture salt)), ("/work/run/captures/a.json", Right (layoutCapture salt))]
                 @?= Left (DuplicateCaptures layoutExecutable ["/work/run/captures/a.json", "/work/run/captures/b.json"])
+        , testCase "refuses two suites with one bin-file, naming the executable and the suites in ascending order" $ do
+            salt <- fixedSalt
+            setups salt [LocalTestSuite "layout:test:twin" (Just layoutExecutable) (Just "/work/layout/dist"), layoutSuite] [("/work/run/captures/a.json", Right (layoutCapture salt))]
+                @?= Left (SharedSuiteExecutable layoutExecutable ["layout:test:layout-test", "layout:test:twin"])
         , testCase "refuses a capture that doesn't decode, naming its path" $ do
             salt <- fixedSalt
             setups salt [layoutSuite] [("/work/run/captures/a.json", Right (layoutCapture salt)), ("/work/run/captures/z.json", Left MalformedCaptureJson)]

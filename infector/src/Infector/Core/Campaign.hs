@@ -129,6 +129,7 @@ The decision takes the separator, the salt, the snapshot, the plan's local test 
 A capture that doesn't decode fails with @UndecodableCapture@ and its path.
 Each local test suite needs the one capture whose @executable@ equals the suite's @bin-file@ as text.
 A suite without a @bin-file@ fails with @SuiteWithoutExecutable@, and a suite without a capture fails with @SuiteWithoutCapture@.
+More than one suite with one @bin-file@ fails with @SharedSuiteExecutable@, the executable, and the suites' ids in ascending order, since one capture can't set up two suites.
 A capture of an executable that no suite has fails with @CaptureWithoutSuite@ and its path.
 More than one capture of one executable fails with @DuplicateCaptures@, the executable, and their paths in ascending order.
 A capture that doesn't resolve with the salt and the snapshot fails with @UnresolvableCapture@ and its path.

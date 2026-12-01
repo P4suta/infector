@@ -27,6 +27,7 @@ import Infector.Core.CampaignFailure (
         ModuleInternalError,
         MutantWithoutStatus,
         PackageWithoutTestSuite,
+        SharedSuiteExecutable,
         SuiteWithoutCapture,
         SuiteWithoutExecutable,
         UndecodableCapture,
@@ -101,6 +102,7 @@ pathFailures layout mutant =
     , UnknownTracedMutant "layout:test:layout-test"
     , ForeignTracedName mutant "layout:test:layout-test"
     , UnexpectedCaptureEntry
+    , (`SharedSuiteExecutable` ["layout:test:a"])
     ]
 
 -- | Each failure with a suite id, a marker's line, or a detail of the plugin in one place.
@@ -113,6 +115,7 @@ textFailures layout mutant =
     , \suite -> BaselineFailedIn suite (ExitedWith 1) "/work/run/baseline/1.stdout" "/work/run/baseline/1.stderr"
     , (`UnknownTracedMutant` "fedcba9876543210")
     , \suite -> ForeignTracedName mutant suite "fedcba9876543210"
+    , \suite -> SharedSuiteExecutable "/work/layout/layout-test" [suite, "layout:test:b"]
     ]
 
 {- | The exit status that each failure must have.
@@ -143,6 +146,7 @@ expectedStatus failure = case failure of
     ForeignTracedName{} -> InfrastructureError
     UnexpectedCaptureEntry _ -> InfrastructureError
     MutantWithoutStatus _ -> InfrastructureError
+    SharedSuiteExecutable _ _ -> InfrastructureError
 
 -- | One example of each failure, two of a failed baseline, with its rendering.
 examples :: IO [(CampaignFailure, Text)]
@@ -183,6 +187,7 @@ examples = do
         , (ForeignTracedName mutant "layout:test:layout-test" "fedcba9876543210", "infector: the run of the mutant 0123456789abcdef in the suite layout:test:layout-test left fedcba9876543210 in its trace directory, where only the active mutant writes")
         , (UnexpectedCaptureEntry ".0123456789abcdef.json4242.tmp", "infector: the capture directory holds .0123456789abcdef.json4242.tmp, which is neither a capture nor a failure marker")
         , (MutantWithoutStatus mutant, "infector: the mutant phase gave the mutant 0123456789abcdef no status")
+        , (SharedSuiteExecutable "/work/layout/layout-test" ["layout:test:a", "layout:test:b"], "infector: more than one suite has the executable /work/layout/layout-test: layout:test:a, layout:test:b")
         ]
 
 sourcePath :: Text -> IO SourcePath
