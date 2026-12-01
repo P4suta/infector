@@ -11,6 +11,7 @@ The path of infector comes from a search of the suite's @PATH@ and serves only t
 -}
 module Main (main) where
 
+import Control.Exception (finally)
 import Control.Monad (filterM, when)
 import Data.ByteString qualified as ByteString
 import Data.Foldable (traverse_)
@@ -49,6 +50,7 @@ import System.Directory (
     pathIsSymbolicLink,
     removeFile,
     setOwnerExecutable,
+    setOwnerWritable,
     setPermissions,
  )
 import System.Exit (ExitCode (ExitFailure, ExitSuccess), die)
@@ -242,9 +244,20 @@ encodingTests infector =
 
 unwritableDirectoryTest :: FilePath -> TestTree
 unwritableDirectoryTest infector =
-    testCase "fails with status 5 and its code on standard error for a capture directory that doesn't exist, and creates no file" . withLayout $ \layout -> do
+    testGroup
+        "unwritable capture directory"
+        [ testCase "fails with status 5 and its code on standard error for a capture directory that doesn't exist, and creates no file" . withLayout $ \layout ->
+            refusedBy layout (Map.insert "INFECTOR_CAPTURE_DIR" (layoutRoot layout </> "missing"))
+        , testCase "fails with status 5 and its code on standard error for a capture directory without write permission, and creates no file" . withLayout $ \layout -> do
+            permissions <- getPermissions (layoutCaptures layout)
+            setPermissions (layoutCaptures layout) (setOwnerWritable False permissions)
+            refusedBy layout id `finally` setPermissions (layoutCaptures layout) permissions
+        ]
+  where
+    refusedBy :: Layout -> (Map String String -> Map String String) -> Assertion
+    refusedBy layout edit = do
         before <- treeOf (layoutRoot layout)
-        run <- runWrapper infector layout (Map.insert "INFECTOR_CAPTURE_DIR" (layoutRoot layout </> "missing")) (suiteArguments layout)
+        run <- runWrapper infector layout edit (suiteArguments layout)
         exitsWith (ExitFailure 5) run
         (runStandardError run, runStandardOutput run) @?= ("infector: capture failed: unwritable-capture-directory\n", "")
         after <- treeOf (layoutRoot layout)
