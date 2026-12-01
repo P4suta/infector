@@ -16,15 +16,17 @@ module Infector.Core.CampaignFailure (
     renderCampaignFailure,
 ) where
 
+import Data.Foldable (toList)
 import Data.Kind (Type)
-import Data.List.NonEmpty (NonEmpty)
+import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Text (Text)
+import Data.Text qualified as Text
 import Infector.Core.CaptureFile (CaptureFileFailure)
 import Infector.Core.EnvironmentChange (ResolutionFailure)
 import Infector.Core.ExitStatus (ExitStatus (BaselineFailed, BuildFailed, InfrastructureError))
-import Infector.Core.MutableSources (PackageDescriptionFailure)
-import Infector.Core.SuiteRun (ProcessEnding)
-import Infector.Protocol.MutantIdentity (MutantId, SourcePath)
+import Infector.Core.MutableSources (DescriptionError (DescriptionError), PackageDescriptionFailure (UnreadablePackageDescription))
+import Infector.Core.SuiteRun (ProcessEnding (ExitedWith, KilledBy))
+import Infector.Protocol.MutantIdentity (MutantId, SourcePath, renderMutantId, renderSourcePath)
 
 -- | Why a campaign stopped before it had results.
 type CampaignFailure :: Type
@@ -104,4 +106,43 @@ Missing manifests give one line for the files and then one line for each stale o
 A detail of the plugin may hold line feeds of its own.
 -}
 renderCampaignFailure :: CampaignFailure -> Text
-renderCampaignFailure _ = "stub"
+renderCampaignFailure failure = case failure of
+    MissingPackageDescription -> line "the project root holds no .cabal file"
+    AmbiguousPackageDescriptions names -> line ("the project root holds more than one .cabal file: " <> paths names)
+    UnreadablePackage path (UnreadablePackageDescription (DescriptionError row column _ :| _)) ->
+        line ("Cabal-syntax can't read " <> Text.pack path <> " at line " <> number row <> ", column " <> number column)
+    PackageWithoutTestSuite path -> line (Text.pack path <> " declares no test suite")
+    CaptureFailed markerLines -> line ("a capture failed: " <> Text.intercalate ", " markerLines)
+    CabalDidNotStart -> line "cabal didn't start"
+    BuildFailedWithStatus status -> line ("the build failed with status " <> number status)
+    UndecodableCapture path _ -> line ("the capture file " <> Text.pack path <> " doesn't decode")
+    UnresolvableCapture path _ -> line ("the capture file " <> Text.pack path <> " doesn't fit the campaign's snapshot")
+    SuiteWithoutExecutable suite -> line ("the build plan gives the suite " <> suite <> " no executable")
+    SuiteWithoutCapture suite -> line ("no capture names the executable of the suite " <> suite)
+    CaptureWithoutSuite path -> line ("the capture file " <> Text.pack path <> " names no local test suite")
+    DuplicateCaptures executable captures -> line ("more than one capture names the executable " <> Text.pack executable <> ": " <> paths captures)
+    MissingManifests files undecodable ->
+        Text.intercalate "\n" $
+            line ("no current manifest exists for " <> Text.intercalate ", " [renderSourcePath file | (file, _) <- toList files])
+                : [line ("the manifest " <> Text.pack manifest <> " is stale for " <> renderSourcePath file) | (file, stale) <- toList files, manifest <- stale]
+                    <> [line ("the manifest " <> Text.pack manifest <> " doesn't decode") | manifest <- undecodable]
+    ModuleInternalError file detail -> line ("the plugin failed on " <> renderSourcePath file <> ": " <> detail)
+    MixedPluginBuilds manifests -> line ("the current manifests come from different builds of the plugin: " <> paths manifests)
+    DisagreeingManifests file manifests -> line ("the current manifests of " <> renderSourcePath file <> " disagree: " <> paths manifests)
+    ConflictingMutantId mutant -> line ("two different mutants have the id " <> renderMutantId mutant)
+    BaselineFailedIn suite ending -> line ("the baseline of the suite " <> suite <> " " <> endingText ending)
+    UnknownTracedMutant suite name -> line ("the baseline of the suite " <> suite <> " traced " <> Text.pack name <> ", which is no mutant of the campaign")
+  where
+    line :: Text -> Text
+    line = ("infector: " <>)
+
+    paths :: [FilePath] -> Text
+    paths = Text.intercalate ", " . map Text.pack
+
+    number :: Int -> Text
+    number = Text.pack . show
+
+    endingText :: ProcessEnding -> Text
+    endingText ending = case ending of
+        ExitedWith status -> "exited with status " <> number status
+        KilledBy signal -> "died of signal " <> number signal
