@@ -130,6 +130,7 @@ data Step next
       Every failure before the process exists means that the suite didn't start.
       That covers a missing or non-executable executable, a missing working directory, and an output file that the interpreter can't create.
       After a suite that didn't start, each output file is absent or empty.
+      When an exception interrupts the wait for the process, the interpreter ends the process and passes the exception on.
       -}
       RunSuite SuiteRun FilePath FilePath (Maybe ProcessEnding -> next)
     deriving stock (Functor)

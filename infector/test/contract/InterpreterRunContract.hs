@@ -8,7 +8,8 @@ Each run has a deadline, so a stand-in that never ends fails its test.
 -}
 module InterpreterRunContract (interpreterRunTests) where
 
-import Control.Exception (bracket)
+import Control.Concurrent (threadDelay)
+import Control.Exception (IOException, bracket, finally, try)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Foldable (traverse_)
@@ -17,7 +18,8 @@ import Data.List (intercalate, sort)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Text qualified as Text
-import Data.Text.Encoding (encodeUtf8)
+import Data.Text.Encoding (decodeUtf8Lenient, encodeUtf8)
+import Infector.Adapter.CampaignInterpreter (perform)
 import Infector.Core.CampaignProgram (Step (RunSuite))
 import Infector.Core.ProcessEnding (ProcessEnding (ExitedWith, KilledBy))
 import Infector.Core.SuiteRun (SuiteRun (SuiteRun))
@@ -26,9 +28,12 @@ import ProcessLock (exclusively)
 import System.Directory (createDirectory, doesFileExist, doesPathExist, getPermissions, setOwnerExecutable, setPermissions)
 import System.FilePath ((</>))
 import System.Posix.IO (FdOption (CloseOnExec), closeFd, createPipe, dup, dupTo, setFdOption, stdInput)
+import System.Posix.Signals (nullSignal, sigKILL, signalProcess)
+import System.Posix.Types (ProcessID)
 import System.Timeout (timeout)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, assertBool, assertFailure, testCase, (@?=))
+import Text.Read (readMaybe)
 
 interpreterRunTests :: TestTree
 interpreterRunTests =
@@ -39,6 +44,7 @@ interpreterRunTests =
         , testCase "creates or truncates both output files and keeps a mebibyte of each stream whole" completeOutputs
         , testCase "answers the status of a suite that exited with 0 and with 3, and the signal of a suite that killed itself" endings
         , testCase "answers that a suite didn't start for each failure before the process exists, and no process ran" notStarted
+        , testCase "ends the suite's process when an exception interrupts the wait, and passes the exception on" interruptedWait
         ]
 
 -- | The arguments of the exact run, with a space, an empty argument, and a non-ASCII argument.
@@ -225,3 +231,30 @@ notStarted = withBase $ \base -> do
     absentOrEmpty path = do
         exists <- doesFileExist path
         if exists then ByteString.null <$> ByteString.readFile path else pure True
+
+{- | A stand-in writes its own process id into the per-test tree and then replaces itself with a sleep of ten minutes.
+A deadline of two seconds around the request interrupts the interpreter's wait.
+The deadline's exception must come through, so the result is the timeout and never a fixed line.
+The interpreter must end the process on the way, so the process vanishes within five seconds.
+The process counts as vanished when a signal of number 0 can't reach it, which also means that the interpreter reaped it.
+The case ends a process that the interpreter left behind, so no sleep outlives the case.
+-}
+interruptedWait :: Assertion
+interruptedWait = withBase $ \base -> do
+    let suite = base </> "sleeping-suite"
+        processFile = base </> "suite-process"
+    standIn suite ["echo $$ > " <> quoted processFile, "exec /bin/sleep 600"]
+    result <- exclusively (timeout (2 * 1000000) (perform (RunSuite (plainRun base suite []) (base </> "stdout") (base </> "stderr") id)))
+    written <- expectedBytes processFile
+    process <- maybe (assertFailure "expected the stand-in's process id") (pure . fromIntegral) (readMaybe (takeWhile (/= '\n') (Text.unpack (decodeUtf8Lenient written))) :: Maybe Int)
+    gone <- goneWithin process (50 :: Int) `finally` endProcess process
+    (either (const "a fixed line") (const "an answer") <$> result, gone) @?= (Nothing :: Maybe String, True)
+  where
+    -- Whether the process has vanished, asked every tenth of a second for this many tries.
+    goneWithin :: ProcessID -> Int -> IO Bool
+    goneWithin process tries = do
+        reached <- either (\(_ :: IOException) -> False) (const True) <$> try (signalProcess nullSignal process)
+        if not reached then pure True else if tries <= 0 then pure False else threadDelay 100000 >> goneWithin process (tries - 1)
+
+    endProcess :: ProcessID -> IO ()
+    endProcess process = either (\(_ :: IOException) -> ()) id <$> try (signalProcess sigKILL process)

@@ -5,6 +5,7 @@ It decides nothing, since every choice and the order of every step live in the p
 A request's own handling turns the failures that its documentation names into answers.
 Any other @IOException@ of any request gives exactly the request's @abortLine@ and never the text of the operating system's error.
 An exception that's no @IOException@ escapes to the caller, so an interruption still reaches it.
+A child process whose wait such an exception interrupts ends before the exception goes on.
 
 Four requests stay stubs: @EnvironmentEntries@, @CanonicalWorkingDirectory@, @ExecutablePath@, and @RunCabal@.
 A stub touches nothing: the first three give their fixed line, and @RunCabal@ answers that cabal didn't start.
