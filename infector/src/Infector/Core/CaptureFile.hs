@@ -14,11 +14,18 @@ module Infector.Core.CaptureFile (
     JsonType (..),
 ) where
 
+import Control.Monad (unless, (>=>))
+import Data.Aeson (Object, Value, eitherDecodeStrict)
+import Data.Aeson.Key (Key)
+import Data.Aeson.Key qualified as Key
+import Data.Aeson.KeyMap qualified as KeyMap
+import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import Data.Kind (Type)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
+import Data.Text qualified as Text
 import Infector.Core.CaptureProtocol (NameFingerprint (NameFingerprint), RunId (RunId))
 import Infector.Core.EnvironmentChange (
     CompositionDefect,
@@ -26,8 +33,20 @@ import Infector.Core.EnvironmentChange (
     ObservedChange (ObservedComposed, ObservedSet),
     compositionJson,
  )
-import Infector.Core.JsonMembers (JsonType (ArrayType, IntegerType, ObjectType, StringType), MemberStep (ArrayElement, MemberKey))
-import Infector.Protocol.Digest (digestOf, renderDigest)
+import Infector.Core.JsonMembers (
+    Defect (AbsentMember, FormatDefect, WrongType),
+    Fault (Fault),
+    JsonType (ArrayType, IntegerType, ObjectType, StringType),
+    MemberStep (ArrayElement, MemberKey),
+    arrayOf,
+    below,
+    formatFault,
+    integer,
+    member,
+    objectOf,
+    string,
+ )
+import Infector.Protocol.Digest (Digest, parseDigest, renderDigest)
 import Infector.Protocol.Json (Json (JsonArray, JsonNumber, JsonObject, JsonString), renderJson)
 
 -- | What the wrapper writes about one suite.
@@ -95,7 +114,49 @@ That covers another layout, an extra member, a repeated key, members in another 
 When more than one rule fails, the reader names one of the failures, and which one stays unspecified.
 -}
 decodeCaptureFile :: ByteString -> Either CaptureFileFailure CaptureFile
-decodeCaptureFile _ = Right (CaptureFile (RunId (digestOf mempty)) "" [] "" (Observation Map.empty Set.empty))
+decodeCaptureFile bytes = do
+    value <- first (MalformedCaptureJson . Text.pack) (eitherDecodeStrict bytes)
+    first captureFailure (objectOf captureMembers value)
+
+{- | A value of a capture file at fault at the end of a path from the top-level object.
+Its defect gives the failure for the path at fault.
+-}
+type CaptureFault :: Type
+type CaptureFault = Fault ([MemberStep] -> CaptureFileFailure)
+
+captureFailure :: CaptureFault -> CaptureFileFailure
+captureFailure (Fault path defect) = case defect of
+    AbsentMember -> MissingCaptureMember path
+    WrongType jsonType -> WrongCaptureMemberType path jsonType
+    FormatDefect failure -> failure path
+
+-- | Reads the members of the top-level object, and before every other member it checks the format and its number.
+captureMembers :: Object -> Either CaptureFault CaptureFile
+captureMembers members = do
+    format <- member "format" string members
+    unless (format == captureFormat) (Left (formatFault (const (UnknownCaptureFormat format))))
+    number <- member "format-number" integer members
+    unless (number == captureFormatNumber) (Left (formatFault (const (UnsupportedCaptureFormatNumber number))))
+    CaptureFile
+        <$> member "run" (fmap RunId . digest) members
+        <*> member "executable" string members
+        <*> member "arguments" (arrayOf string) members
+        <*> member "working-directory" string members
+        <*> ( Observation
+                <$> member "set" (objectOf (fmap Map.fromList . entries (fmap ObservedSet . string))) members
+                <*> member "removed" (fmap Set.fromList . arrayOf (fmap NameFingerprint . digest)) members
+            )
+
+-- | Reads every member of an object with this reader, in the ascending order of the keys.
+entries :: forall a. (Value -> Either CaptureFault a) -> Object -> Either CaptureFault [(Text, a)]
+entries readValue members = traverse entry (KeyMap.toAscList members)
+  where
+    entry :: (Key, Value) -> Either CaptureFault (Text, a)
+    entry (key, value) = (Key.toText key,) <$> first (below (MemberKey (Key.toText key))) (readValue value)
+
+-- | Reads 16 lowercase hexadecimal digits.
+digest :: Value -> Either CaptureFault Digest
+digest = string >=> either (const (Left (formatFault InvalidCaptureDigest))) Right . parseDigest
 
 -- | Why bytes aren't a capture file.
 type CaptureFileFailure :: Type
