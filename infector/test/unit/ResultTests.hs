@@ -3,10 +3,14 @@
 -- | The statuses of mutants, the classification of a mutant from its runs, and the summary of a campaign.
 module ResultTests (resultTests) where
 
+import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
+import Data.Maybe (isNothing)
 import Data.Text (Text)
+import Hedgehog (Gen, cover, forAll, property, success, (===))
+import Hedgehog.Gen qualified as Gen
 import Infector.Core.Result (
     Classification (Decided, Undecided),
     MutantStatus (Ignored, Killed, NotActivated, NotReached, OutputLimit, Survived, Timeout),
@@ -18,6 +22,7 @@ import Infector.Core.Result (
  )
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
+import Test.Tasty.Hedgehog (testProperty)
 
 resultTests :: TestTree
 resultTests =
@@ -35,7 +40,73 @@ resultTests =
                     ]
         , verdictTests
         , mutantResultTests
+        , classificationProperties
         ]
+
+{- | Properties of the classification over generated runs of up to four suites.
+The generator gives a third of the maps one run for every suite, and a run passed with a witness in one case of six.
+Maps where every suite survived thus occur often.
+-}
+classificationProperties :: TestTree
+classificationProperties =
+    testGroup
+        "classification properties"
+        [ testProperty "classifies a mutant as killed exactly when a suite failed with a witness" $ property $ do
+            observations <- forAll genObservations
+            cover 5 "a suite failed with a witness" (anyKilling observations)
+            (classifyMutant observations == Decided Killed) === anyKilling observations
+        , testProperty "classifies a mutant as survived exactly when a suite reached it and every suite passed with a witness" $ property $ do
+            observations <- forAll genObservations
+            let surviving = not (null observations) && all (== Just (RunObservation Passed Witnessed)) observations
+            cover 3 "every suite passed with a witness" surviving
+            (classifyMutant observations == Decided Survived) === surviving
+        , testProperty "leaves a mutant undecided exactly when no suite killed it and a suite has no run, with exactly the suites without a run" $ property $ do
+            observations <- forAll genObservations
+            let missing = [suite | (suite, Nothing) <- Map.toList observations]
+            cover 10 "undecided" (not (anyKilling observations) && not (null missing))
+            undecidedSuites (classifyMutant observations) === if anyKilling observations || null missing then Nothing else Just missing
+        , testProperty "never changes a decided result when a suite without a run gets one" $ property $ do
+            observations <- forAll genObservations
+            suite <- forAll genSuite
+            run <- forAll genObservation
+            let withoutRun = Map.insert suite Nothing observations
+            cover 5 "decided while a suite has no run" (isNothing (undecidedSuites (classifyMutant withoutRun)))
+            case classifyMutant withoutRun of
+                Decided status -> classifyMutant (Map.insert suite (Just run) withoutRun) === Decided status
+                Undecided _ -> success
+        , testProperty "classifies a mutant as not-reached exactly when no suite reached it, and never as ignored" $ property $ do
+            observations <- forAll genObservations
+            let result = classifyMutant observations
+            cover 2 "no reaching suite" (null observations)
+            (result == Decided NotReached, result == Decided Ignored) === (null observations, False)
+        ]
+  where
+    anyKilling :: Map Text (Maybe RunObservation) -> Bool
+    anyKilling = elem (Just (RunObservation Failed Witnessed))
+
+    undecidedSuites :: Classification Text -> Maybe [Text]
+    undecidedSuites classification = case classification of
+        Undecided suites -> Just (toList suites)
+        Decided _ -> Nothing
+
+-- | The runs of a subset of four suites, either each suite's own run or one run for every suite.
+genObservations :: Gen (Map Text (Maybe RunObservation))
+genObservations = do
+    suites <- Gen.subsequence ["a", "b", "c", "d"]
+    Gen.frequency
+        [ (2, Map.fromList <$> traverse (\suite -> (,) suite <$> genRun) suites)
+        , (1, (\run -> Map.fromList [(suite, run) | suite <- suites]) <$> genRun)
+        ]
+
+-- | A missing run in one case of six, a run passed with a witness in one case of six, and any of the eight cells otherwise.
+genRun :: Gen (Maybe RunObservation)
+genRun = Gen.frequency [(1, pure Nothing), (1, pure (Just (RunObservation Passed Witnessed))), (4, Just <$> genObservation)]
+
+genObservation :: Gen RunObservation
+genObservation = RunObservation <$> Gen.enumBounded <*> Gen.enumBounded
+
+genSuite :: Gen Text
+genSuite = Gen.element ["a", "b", "c", "d", "e"]
 
 {- | The result of a mutant over the suites that reached it.
 Each pair of the precedence puts the stronger verdict once on the first suite and once on the second, so the place of a suite never decides.
