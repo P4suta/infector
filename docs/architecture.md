@@ -953,7 +953,7 @@ A mutant leaves the phase once `classifyMutant` decides it, so a `killed` verdic
 A mutant without a reaching suite ends `not reached` without a run.
 The phase never asks for a run outside the reach or for one pair of a mutant and a suite twice.
 The adapter only starts the run that a step names and feeds the observation to the continuation.
-The adapter decides no mutant's order either, so the order that it passes in fixes the order of the runs.
+The caller chooses the mutants' order, and no pure function decides that order yet.
 
 The pipeline's other decisions sit around that phase.
 `currentHashes` keys each mutable file's digest by its source path for `campaignMutants`, and a file without a digest has no entry.
@@ -1077,7 +1077,7 @@ No constructor holds a value of the environment.
 Six constructors hold text from the file system.
 That text is the markers' lines, the messages of Cabal-syntax, the plugin's detail, or a name in a trace directory or the capture directory.
 Each failure renders from `infector: ` on and names what failed and which file, suite, or mutant it concerns.
-Every embedded path, suite id, name, marker's line, and detail goes through the one function `inertText` of `Infector.Core.InertText`.
+Every embedded path, source path, suite id, name, marker's line, and detail goes through the one function `inertText` of `Infector.Core.InertText`.
 It replaces each character of Unicode's general categories Cc, Cf, Zl, Zp, Cs, Co, or Cn by an escape that names its code point, such as `<U+0009>` for a tab.
 A rendering of a campaign failure keeps the line feeds of embedded text, such as those of a plugin's detail.
 A usage error's argument goes through the same function with line feeds escaped, so its line stays one line.
@@ -1164,8 +1164,11 @@ The output that `--patch` adds to the default diff remains an open design point.
 The first implementation pins the subset `infector run --plugin-package-db DIR --plugin-unit-id ID [--report json=PATH]...` in `Infector.Core.CommandLine`.
 The first argument names the command, and an option takes its value after `=` or as the next argument, whatever that argument looks like.
 Both plugin options must appear exactly once, and `--report` may appear any number of times with the one format `json`.
+An unknown option fails whether a value follows it or not, and a bare `--` is an unknown option too.
 Each usage error has a constructor of its own and renders as one line that names the error and the offending argument.
-An argument with a control, separator, format, private-use, or unassigned character stays out of that line.
+The argument goes through `inertText` with line feeds escaped, so a steering character in it appears as an escape that names its code point.
+A value of `--plugin-unit-id` that isn't valid Unicode fails on its own, and its line names the option and never the value.
+The package database and a report's path stay as given, since a path needs no valid Unicode.
 Scopes, the other options, and the other report formats are later work.
 
 In-source suppression uses whole-line comments with a mandatory reason.
