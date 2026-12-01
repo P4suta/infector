@@ -2,6 +2,7 @@
 {-# LANGUAGE OverloadedStrings #-}
 
 {- | The paths of a campaign's workspace below the project root, each a pure function of the root, the session digest, and the run id.
+The module also gives the path of a name in a directory and the file of a report target, so the campaign program joins no path itself.
 The paths join their parts with @/@, since this module imports nothing below @System@.
 -}
 module Infector.Core.Workspace (
@@ -11,7 +12,10 @@ module Infector.Core.Workspace (
     planPath,
     manifestDirectory,
     isManifestFile,
+    pathIn,
+    reportPath,
     sessionFilePath,
+    sessionsDirectory,
     runsDirectory,
     runDirectory,
     earlierRuns,
@@ -26,7 +30,7 @@ module Infector.Core.Workspace (
 
 import Data.ByteString (ByteString)
 import Data.Kind (Type)
-import Data.List (isSuffixOf)
+import Data.List (isPrefixOf, isSuffixOf)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
@@ -63,13 +67,29 @@ parent </> child = parent <> "/" <> child
 
 infixr 5 </>
 
+-- | The path of an entry's name, or of a path relative to this directory, in this directory.
+pathIn :: FilePath -> FilePath -> FilePath
+pathIn = (</>)
+
+{- | The file of a report target from the command line, given the project root, which is the working directory.
+An absolute target stays as given, and a relative one names a file below the root.
+-}
+reportPath :: FilePath -> FilePath -> FilePath
+reportPath root target
+    | "/" `isPrefixOf` target = target
+    | otherwise = root </> target
+
 -- | Whether a file below the manifest directory is a manifest: its name ends in @.infector.json@.
 isManifestFile :: FilePath -> Bool
 isManifestFile = isSuffixOf ".infector.json"
 
--- | The session file below @dist-infector/infector/sessions@, with the name that @sessionFileName@ gives.
+-- | The session file in the sessions directory, with the name that @sessionFileName@ gives.
 sessionFilePath :: FilePath -> SessionDigest -> FilePath
-sessionFilePath root digest = infectorDirectory root </> "sessions" </> sessionFileName digest
+sessionFilePath root digest = sessionsDirectory root </> sessionFileName digest
+
+-- | The directory @dist-infector/infector/sessions@, which holds the session files.
+sessionsDirectory :: FilePath -> FilePath
+sessionsDirectory root = infectorDirectory root </> "sessions"
 
 -- | The directory @dist-infector/infector@, which holds infector's own files.
 infectorDirectory :: FilePath -> FilePath
