@@ -94,11 +94,12 @@ The result of `runCampaign` is a `RunOutcome`: a usage error, a campaign failure
 The program builds no line and picks no status, and `outcomeExit` alone turns that ending into the lines for standard error and the exit status.
 Each check that can fail is a named pure function of the core that gives its result or a campaign failure, and the program only threads those results.
 The interpreter in the adapter answers each request and decides nothing, since every choice and the order of every step live in the program.
-A request either answers what it couldn't do, such as a file that the interpreter can't read, and the program decides on that answer.
-Or its failure ends the run with the status 5 and the fixed line that `abortLine` gives for the request.
+A request answers the failures that its documentation names, such as a file that the interpreter can't read, and the program decides on that answer.
+Any other failure of input or output, of any request, ends the run with the status 5 and the fixed line that `abortLine` gives for the request.
+Every request has such a line.
 `Infector.Adapter.CampaignInterpreter` holds that interpreter: `perform` answers one request, and `interpret` performs a program's requests in order.
 `interpret` stops at the first request that it can't answer, so no later request runs.
-A fixed line never holds the text of the operating system's error, and an asynchronous exception passes through.
+A fixed line never holds the text of the operating system's error, and an exception that's no failure of input or output escapes to the caller.
 Four requests stay stubs for now: the environment, the working directory, the executable's path, and cabal.
 Each stub reads and changes nothing, the first three give their fixed line, and the request for cabal answers that cabal didn't start.
 The core also decides the end of a run, so the executable's `main` decides nothing.
@@ -1372,17 +1373,16 @@ Each test works in a fresh root, and every path that a request names sits at lea
 The tests never perform the four stubs, since those read or change the state of the test's own process.
 Suite stand-ins are shell scripts that only check, take synthetic expectations, and give their verdict by their exit status.
 Each run of a stand-in has a deadline, and the test's own standard input is a pipe that stays open while the run checks its standard input.
+One process-wide lock covers every start of a child process and every swap of that standard input, so test threads can't interleave them.
+A hard link to the old file shows that an atomic write replaces the file by a rename.
 
-The world and the real file system differ where the world's literal paths can't follow a link or a `..`.
-The world refuses a directory made through a link to a directory, and the real request makes it.
-The world lists nothing in a directory reached through a link, and a real listing gives the target's entries.
-The world refuses a canonical path with a `..` segment, and the real request resolves it.
-A walk whose own path is a link to a directory gives nothing in the world, and the request's documentation leaves that case open.
-The world refuses a read of a missing path and of a dangling link, and the real request answers nothing.
-The world refuses a write and a suite's output below a missing directory, since the program must make that directory.
+The world is stricter than the interpreter wherever a correct program never goes, and it refuses what the interpreter answers there.
+It refuses a link inside a directory's path, as in a directory made, listed, or checked through a link, and the real requests follow the link.
+It refuses a `..` in a canonical path's argument, and the real request resolves it.
+It refuses a read of a path that no scenario prepared, and the real request answers nothing for a missing path or a dangling link.
+It refuses a write and a suite's output below a missing directory, since the program must make that directory.
 The real requests answer false and that the suite didn't start.
-The world answers false for a new directory where any entry exists, and the request's documentation names only an existing directory.
-The program never makes these requests in these shapes, so no scenario depends on either side.
+A walk of a named link to a directory goes through the target in both, and a new directory where any entry exists answers false in both.
 
 What the stand-ins can't check stays open.
 A umask of 077 gives a temporary file's bits and a plain creation's bits alike.
@@ -1599,12 +1599,12 @@ The pins hold a repeated unit id that isn't valid Unicode and a failed run that 
 
 The interpreter's cycle adds tests in both suites.
 In `infector-test`, examples keep the spaces of a detail line, and scenarios pin relative canonical paths and an answer of 17 random bytes before any change.
-Examples pin `packageShape` beside `componentSources`, the end of a run, and the report targets of one path.
+Examples pin `packageShape` beside `componentSources`, the end of a run, the report targets of one path, and the fixed line of every request.
 Scenarios pin earlier runs of any kind, failures before a suite's process, and every report target after a failed write.
 Others pin an unreadable failure marker and a linked source that the interpreter can't read.
 The generated worlds hold earlier runs that are files and links.
 In `infector-contract-test`, the interpreter's contract covers every file-system request, the suite runs, and whole programs.
-Until the interpreter lands, 11 of the 571 tests of `infector-test` and 18 of the 62 tests of `infector-contract-test` fail.
+Until the interpreter lands, 12 of the 572 tests of `infector-test` and 19 of the 63 tests of `infector-contract-test` fail.
 
 The switch tests of the compile suite check how the plugin switches the arithmetic operator.
 Their fixture programs live under `infector/plugin/fixtures/switch`, and each prints one line per site, so a test compares whole outputs.
