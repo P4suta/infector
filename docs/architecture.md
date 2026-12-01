@@ -1232,7 +1232,7 @@ The capture file has a golden file, `infector/fixtures/capture-files/example.jso
 A round trip, the report's encoding of an item, and the order of its collections complete those tests.
 Each refusal of its reader edits the golden file once, and other layouts of the same value fail at their first differing byte.
 Throwaway correct versions of the three modules passed every one of them, so each property meets its `cover` too.
-Until the protocol, the observation, the resolution, and the file follow these rules, 101 tests of `infector-test` fail.
+Until the protocol, the observation, the resolution, and the file follow these rules, 103 tests of `infector-test` fail.
 
 The switch tests of the compile suite check how the plugin switches the arithmetic operator.
 Their fixture programs live under `infector/plugin/fixtures/switch`, and each prints one line per site, so a test compares whole outputs.
