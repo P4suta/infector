@@ -7,7 +7,6 @@ import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (isNothing)
 import Data.Text (Text)
 import Hedgehog (Gen, cover, forAll, property, success, (===))
 import Hedgehog.Gen qualified as Gen
@@ -86,7 +85,7 @@ classificationProperties =
             suite <- forAll genSuite
             run <- forAll genObservation
             let withoutRun = Map.insert suite Nothing observations
-            cover 5 "decided while a suite has no run" (isNothing (undecidedSuites (classifyMutant withoutRun)))
+            cover 5 "a suite killed the mutant while another suite has no run" (anyKilling withoutRun)
             case classifyMutant withoutRun of
                 Decided status -> classifyMutant (Map.insert suite (Just run) withoutRun) === Decided status
                 Undecided _ -> success
