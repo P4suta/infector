@@ -147,6 +147,7 @@ test-suite infector-contract-test
   other-modules:
     ExactEnvironment
     InterpreterFileContract
+    InterpreterProgramContract
     InterpreterRunContract
     InterpreterTree
 
