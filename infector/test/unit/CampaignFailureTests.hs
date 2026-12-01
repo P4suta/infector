@@ -47,6 +47,7 @@ import Infector.Core.CampaignFailure (
         UnreadableFile,
         UnreadablePackage,
         UnresolvableCapture,
+        UnusableRandomBytes,
         UnwritableFile
     ),
     campaignExitStatus,
@@ -261,6 +262,7 @@ expectedStatus failure = case failure of
     CabalKilledBy _ -> InfrastructureError
     PathNotUnicode _ -> InfrastructureError
     PathNotAbsolute _ -> InfrastructureError
+    UnusableRandomBytes _ -> InfrastructureError
 
 -- | One example of each failure, two of a failed baseline, with its rendering.
 examples :: IO [(CampaignFailure, Text)]
@@ -281,6 +283,7 @@ examples = do
         , (CabalKilledBy 9, "infector: cabal died of signal 9")
         , (PathNotUnicode "/work/a\xDCFFb", "infector: the path /work/a<U+DCFF>b isn't valid Unicode")
         , (PathNotAbsolute "work/a\nb", "infector: the path work/a<U+000A>b isn't absolute")
+        , (UnusableRandomBytes 8, "infector: the system gave 8 random bytes where the campaign needs 16")
         , (UndecodableCapture "/work/run/captures/a.json" MalformedCaptureJson, "infector: the capture file /work/run/captures/a.json doesn't decode")
         , (UnresolvableCapture "/work/run/captures/a.json" StaleCapture, "infector: the capture file /work/run/captures/a.json doesn't fit the campaign's snapshot")
         , (SuiteWithoutExecutable "layout:test:layout-test", "infector: the build plan gives the suite layout:test:layout-test no executable")

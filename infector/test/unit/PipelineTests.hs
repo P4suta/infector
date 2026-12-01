@@ -3,6 +3,7 @@
 -- | The decisions that the adapter of @infector run@ would otherwise make on its own.
 module PipelineTests (pipelineTests) where
 
+import Data.ByteString qualified as ByteString
 import Data.List (sortOn)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Map.Strict (Map)
@@ -17,11 +18,12 @@ import Hedgehog.Range qualified as Range
 import InertTextTests (steers)
 import Infector.Core.BuildPlan (UnitId (UnitId))
 import Infector.Core.CabalInvocation (CabalTestRequest (CabalTestRequest, requestBuildDirectory, requestExtraArguments, requestPluginPackageDb, requestPluginUnitId, requestSessionFile, requestTestWrapper))
-import Infector.Core.CampaignFailure (CampaignFailure (BuildFailedWithStatus, MissingManifests, ModuleInternalError, MutantWithoutStatus, PathNotAbsolute, PathNotUnicode, UnexpectedCaptureEntry, UnreadableFile))
+import Infector.Core.CampaignFailure (CampaignFailure (BuildFailedWithStatus, MissingManifests, ModuleInternalError, MutantWithoutStatus, PathNotAbsolute, PathNotUnicode, UnexpectedCaptureEntry, UnreadableFile, UnusableRandomBytes))
+import Infector.Core.CaptureProtocol (renderSalt, saltFromBytes)
 import Infector.Core.CaptureWrapper (unnamedFailureMarker)
 import Infector.Core.CommandLine (ReportRequest (JsonReport), RunOptions (RunOptions), UsageError (UnknownCommand), usageText)
 import Infector.Core.ExitStatus (ExitStatus (BuildFailed, GatePassed, InconclusiveResults, InfrastructureError, UndetectedMutants, UsageError))
-import Infector.Core.Pipeline (CaptureEntries (CaptureEntries), RunOutcome (CampaignCompleted, CampaignStopped, UsageFailed), cabalRequest, captureEntries, currentHashes, markerLine, outcomeExit, protocolPath, reportedFiles)
+import Infector.Core.Pipeline (CaptureEntries (CaptureEntries), RunOutcome (CampaignCompleted, CampaignStopped, UsageFailed), cabalRequest, captureEntries, currentHashes, markerLine, outcomeExit, protocolPath, reportedFiles, saltOfAnswer)
 import Infector.Core.ProcessEnding (ProcessEnding (ExitedWith, KilledBy), endingOfCode)
 import Infector.Core.Result (MutantStatus (Killed, Survived, Timeout), summarize)
 import Infector.Protocol.Digest (digestOf)
@@ -52,6 +54,14 @@ pipelineTests =
                 lineFeed <- orFail (parseAbsolutePath "/work/a\nb")
                 map protocolPath ["/work/layout", "work/layout", "/work/a\xDCFFb", "work/a\xDC80", "/work/a\nb"]
                     @?= [Right layout, Left (PathNotAbsolute "work/layout"), Left (PathNotUnicode "/work/a\xDCFFb"), Left (PathNotUnicode "work/a\xDC80"), Right lineFeed]
+            ]
+        , testGroup
+            "random bytes"
+            [ testCase "makes the salt of 16 bytes and refuses any other count with that count" $ do
+                let sixteen = ByteString.pack [1 .. 16]
+                salt <- orFail (saltFromBytes sixteen)
+                [fmap renderSalt (saltOfAnswer bytes) | bytes <- [sixteen, ByteString.pack [1 .. 8], ByteString.pack [1 .. 17], ""]]
+                    @?= [Right (renderSalt salt), Left (UnusableRandomBytes 8), Left (UnusableRandomBytes 17), Left (UnusableRandomBytes 0)]
             ]
         , testGroup
             "failure markers"

@@ -20,7 +20,6 @@ module CampaignWorld (
 ) where
 
 import Data.ByteString (ByteString)
-import Data.ByteString qualified as ByteString
 import Data.Kind (Type)
 import Data.List (isPrefixOf)
 import Data.Map.Strict (Map)
@@ -178,9 +177,8 @@ answer world step = case step of
         | otherwise -> Left ("the program resolved " <> path <> ", which doesn't exist")
     EnvironmentEntries continue -> pure (continue (worldEnvironment world), logged ReadEnvironment world)
     RandomBytes count continue -> case worldRandom world of
-        bytes : rest
-            | ByteString.length bytes == count -> pure (continue bytes, logged (DrewRandom count) world{worldRandom = rest})
-            | otherwise -> Left ("the program asked for " <> show count <> " random bytes, but the scenario holds " <> show (ByteString.length bytes))
+        -- The world gives the scenario's bytes unchanged, and the log keeps the count that the program asked for.
+        bytes : rest -> pure (continue bytes, logged (DrewRandom count) world{worldRandom = rest})
         [] -> Left "the program asked for more random bytes than the scenario holds"
     ExecutablePath continue -> pure (continue (worldExecutable world), logged AskedExecutable world)
     MakeDirectories directories next -> do

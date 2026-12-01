@@ -113,6 +113,8 @@ data CampaignFailure
       PathNotUnicode FilePath
     | -- | This path from an answer doesn't start with @/@.
       PathNotAbsolute FilePath
+    | -- | The system gave this many random bytes, where the campaign needs 16 for its salt.
+      UnusableRandomBytes Int
     deriving stock (Eq, Show)
 
 {- | The exit status of a failed campaign.
@@ -155,6 +157,7 @@ campaignExitStatus failure = case failure of
     CabalKilledBy _ -> UsageError
     PathNotUnicode _ -> UsageError
     PathNotAbsolute _ -> UsageError
+    UnusableRandomBytes _ -> UsageError
 
 {- | The failure as text that starts with @infector: @ and names what failed and which file, suite, or mutant it concerns.
 Missing manifests give one line for the files and then one line for each stale or undecodable manifest, and every other failure gives one line.
@@ -207,6 +210,7 @@ renderCampaignFailure failure = case failure of
     CabalKilledBy _ -> "stub"
     PathNotUnicode _ -> "stub"
     PathNotAbsolute _ -> "stub"
+    UnusableRandomBytes _ -> "stub"
   where
     line :: Text -> Text
     line = ("infector: " <>)

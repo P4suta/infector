@@ -14,6 +14,7 @@ module Infector.Core.Pipeline (
     outcomeExit,
     markerLine,
     protocolPath,
+    saltOfAnswer,
 ) where
 
 import Data.ByteString (ByteString)
@@ -36,7 +37,8 @@ import Infector.Core.CabalInvocation (
         requestTestWrapper
     ),
  )
-import Infector.Core.CampaignFailure (CampaignFailure (MutantWithoutStatus, PathNotAbsolute, UnexpectedCaptureEntry), campaignExitStatus, renderCampaignFailure)
+import Infector.Core.CampaignFailure (CampaignFailure (MutantWithoutStatus, PathNotAbsolute, UnexpectedCaptureEntry, UnusableRandomBytes), campaignExitStatus, renderCampaignFailure)
+import Infector.Core.CaptureProtocol (Salt)
 import Infector.Core.CaptureWrapper (unnamedFailureMarker)
 import Infector.Core.CommandLine (RunOptions (optionPluginPackageDb, optionPluginUnitId), UsageError, renderUsageError, usageText)
 import Infector.Core.ExitStatus (ExitStatus (UsageError), completedExitStatus)
@@ -148,3 +150,9 @@ Otherwise a path that doesn't start with @/@ fails with @PathNotAbsolute@.
 -}
 protocolPath :: FilePath -> Either CampaignFailure AbsolutePath
 protocolPath path = Left (PathNotAbsolute path)
+
+{- | The salt of the bytes that the request for 16 random bytes answered.
+Another count than 16 fails with @UnusableRandomBytes@ and the count, so the program never improvises a salt.
+-}
+saltOfAnswer :: ByteString -> Either CampaignFailure Salt
+saltOfAnswer _ = Left (UnusableRandomBytes 0)

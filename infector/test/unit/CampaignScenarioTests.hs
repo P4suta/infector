@@ -7,10 +7,10 @@ module CampaignScenarioTests (campaignScenarioTests) where
 
 import CampaignWorld (
     Entry (Directory, RegularFile, SymbolicLink, Unreadable),
-    Event (RanCabal, RanSuite, RemovedRuns, Wrote),
+    Event (DrewRandom, RanCabal, RanSuite, RemovedRuns, Wrote),
     RunView (viewEnvironment, viewExecutable),
     SuiteAct (SuiteAct),
-    World (worldCabal, worldEntries, worldEnvironment, worldLog, worldRoot, worldSuites, worldUnwritable),
+    World (worldCabal, worldEntries, worldEnvironment, worldLog, worldRandom, worldRoot, worldSuites, worldUnwritable),
     WorldCabal (cabalCaptureExtras, cabalEnding, cabalOutputs, cabalRemoved, cabalSuites),
     interpret,
     (</>),
@@ -50,6 +50,7 @@ import Infector.Core.CampaignFailure (
         UnknownTracedMutant,
         UnreadableFile,
         UnresolvableCapture,
+        UnusableRandomBytes,
         UnwritableFile
     ),
  )
@@ -130,6 +131,7 @@ campaignScenarioTests =
             , testCase "ends a completed campaign whose report can't be written with the status 5" unwritableReport
             , testCase "ends a plan that doesn't decode, a session that the protocol refuses, and an environment without variables with the status 5" protocolFailures
             , testCase "refuses a root and a mutable file whose canonical paths aren't valid Unicode, naming each path" pathsNotUnicode
+            , testCase "asks for 16 random bytes and refuses an answer of another count with that count" randomBytes
             ]
         , testGroup
             "the project root"
@@ -533,3 +535,12 @@ relocated newRoot world = world{worldRoot = newRoot, worldEntries = Map.mapKeys 
     moved path
         | root `isPrefixOf` path = newRoot <> drop (length root) path
         | otherwise = path
+
+-- | The default campaign asks for exactly 16 random bytes, and a system that answers 8 fails the campaign with that count.
+randomBytes :: Assertion
+randomBytes = do
+    values <- either assertFailure pure fixture
+    (_, full) <- campaign (layoutWorld values) arguments
+    [count | DrewRandom count <- worldLog full] @?= [16]
+    (outcome, _) <- campaign ((layoutWorld values){worldRandom = [ByteString.pack [1 .. 8]]}) arguments
+    outcome @?= stopped (UnusableRandomBytes 8)
