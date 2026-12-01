@@ -246,7 +246,9 @@ defectiveFixture :: FilePath
 defectiveFixture = "policy" </> "fixtures" </> "format-haskell" </> "rejected" </> "irregular-spacing" </> "Scoreboard.hs"
 
 {- | An accepted fixture that the fast policy suite needs, so a copy without it fails that suite alone, without a rebuild.
-The scratch copy is fresh, so the first run of @test@ there also pins that its build comes before any suite, which cabal needs.
+The scratch copy is fresh, so its first run of @test@ fails under the shape that raced with Cabal-9341.
+That shape is one test invocation of every fast suite without a build first.
+Only the example of the plan in the fast suite pins that the build comes first, since one invocation per suite passed in a fresh build directory without it.
 -}
 lintFixture :: FilePath
 lintFixture = "policy" </> "fixtures" </> "lint" </> "accepted" </> "concat-map"

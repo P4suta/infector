@@ -1333,8 +1333,10 @@ It keeps going after a failing suite, and a failed build runs no suite.
 `e2e` does the same with the slow suites.
 Cabal's output goes to standard error, and standard output holds a line for the build and a line for each suite with its result.
 The status is 1 when the build or any suite failed.
-A test invocation of the fast suites in a fresh build directory without a build first failed with Cabal-9341.
+One test invocation of all the fast suites in a fresh build directory without a build first failed with Cabal-9341.
 Cabal ran the plugin's pure suite before it had registered the plugin's library, which another listed suite needed.
+A build of the listed targets first made that invocation pass, and so did one test invocation per suite without a build.
+The build first keeps a failed build apart from a failed suite, and it ran faster from a cold build directory.
 `mise run check` runs `repository-gates check` and then the `test` task.
 That task runs the fast policy suite, the fast suites of the plugin and of `infector`, and the plugin's compile suite.
 It runs them in one cabal invocation that keeps going after a failing suite.
