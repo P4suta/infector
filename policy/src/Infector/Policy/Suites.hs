@@ -26,7 +26,7 @@ module Infector.Policy.Suites (
 
 import Data.ByteString (ByteString)
 import Data.Char (isSpace)
-import Data.Either (partitionEithers)
+import Data.Either (fromLeft, partitionEithers)
 import Data.Foldable (toList)
 import Data.Kind (Type)
 import Data.List (group, nub, sort)
@@ -38,7 +38,7 @@ import Distribution.Fields (Field (Field, Section), FieldLine (FieldLine), Name 
 import Distribution.PackageDescription (condTestSuites, package, packageDescription, pkgName, unPackageName, unUnqualComponentName)
 import Distribution.PackageDescription.Parsec (parseGenericPackageDescription, runParseResult)
 import Distribution.Parsec (PError (PError), Position (Position))
-import Infector.Policy.Gate (Diagnostic (Diagnostic), ProjectFiles (projectFile), ProjectPackage (ProjectPackage), ProjectPackages (namedPackages))
+import Infector.Policy.Gate (Diagnostic (Diagnostic), ProjectFiles (ProjectFiles), ProjectPackage (ProjectPackage), ProjectPackages (namedPackages))
 import System.FilePath (normalise, takeDirectory, (</>))
 import Text.Parsec.Error (ParseError, errorMessages, errorPos, showErrorMessages)
 import Text.Parsec.Pos (sourceColumn, sourceLine)
@@ -305,12 +305,13 @@ renderProjectFileFinding finding = case finding of
     RepeatedPackagesField -> "the project file has more than one field packages"
     UnplainPackageEntry entry -> "the field packages holds " <> entry <> ", which is no plain relative directory"
     OptionalPackagesField -> "the project file has the field optional-packages, whose packages the gate can't tell"
-    NestedPackagesField _ _ -> ""
-    ImportedPackagesField _ -> ""
-    ImportedOptionalPackagesField _ -> ""
-    RemoteImport _ _ -> ""
-    MissingImport _ -> ""
-    UnreadableImport{} -> ""
+    NestedPackagesField path name -> Text.pack path <> " has the field " <> name <> " inside a conditional section, which the gate reads only at the top level"
+    ImportedPackagesField path -> "the imported file " <> Text.pack path <> " has the field packages, which the gate takes from the project file alone"
+    ImportedOptionalPackagesField path -> "the imported file " <> Text.pack path <> " has the field optional-packages"
+    RemoteImport path entry -> Text.pack path <> " imports " <> entry <> ", which is no local file"
+    MissingImport path -> "the imported file " <> Text.pack path <> " doesn't exist"
+    UnreadableImport path line column message ->
+        "Cabal-syntax can't read the imported file " <> Text.pack path <> " at line " <> number line <> ", column " <> number column <> ": " <> message
 
 -- | The words of a message on one line, with each run of white space as one space.
 oneLine :: Text -> Text
@@ -335,7 +336,35 @@ The gate refuses a URL among the imports, since it can't read it.
 The findings name the imported file, or the importing file of a URL.
 -}
 projectFileFindings :: ProjectFiles -> Either [ProjectFileFinding] [FilePath]
-projectFileFindings files = projectPackageDirectories (snd (projectFile files))
+projectFileFindings (ProjectFiles (path, bytes) imported) = case (own, further) of
+    (Right directories, []) -> Right directories
+    _ -> Left (fromLeft [] own <> further)
+  where
+    own :: Either [ProjectFileFinding] [FilePath]
+    own = projectPackageDirectories bytes
+
+    further :: [ProjectFileFinding]
+    further = projectFindings <> concatMap importFindings imported
+
+    -- The project file's own reader gives the finding of a file that it can't read.
+    projectFindings :: [ProjectFileFinding]
+    projectFindings = case readFields bytes of
+        Left _ -> []
+        Right fields ->
+            [NestedPackagesField path name | name <- packageFieldNames, any fst (fieldsNamed name fields)]
+                <> [RemoteImport path entry | entry <- importEntries fields, remoteEntry entry]
+
+    importFindings :: (FilePath, Maybe ByteString) -> [ProjectFileFinding]
+    importFindings (importedPath, contents) = case readFields <$> contents of
+        Nothing -> [MissingImport importedPath]
+        Just (Left failure) -> [readFailure (UnreadableImport importedPath) failure]
+        Just (Right fields) ->
+            [ImportedPackagesField importedPath | not (null (fieldsNamed "packages" fields))]
+                <> [ImportedOptionalPackagesField importedPath | not (null (fieldsNamed "optional-packages" fields))]
+                <> [RemoteImport importedPath entry | entry <- importEntries fields, remoteEntry entry]
+
+    packageFieldNames :: [Text]
+    packageFieldNames = ["packages", "optional-packages"]
 
 -- | The package directories of a project, or the diagnostic with one line for each reason why the gate can't take them.
 projectPackages :: ProjectFiles -> Either Diagnostic [FilePath]
