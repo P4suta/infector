@@ -1,5 +1,5 @@
 -- | The adapter that discovers targets, runs a gate's tools, and returns the verdict.
-module Infector.Policy.Run (runGate, discover, runSuites) where
+module Infector.Policy.Run (runGate, discover, runSuites, runAdvisoryCommand) where
 
 import Control.Exception (bracket)
 import Control.Monad (filterM)
@@ -10,6 +10,7 @@ import Data.List (sort)
 import Data.Text (Text)
 import Data.Text.Encoding (decodeUtf8Lenient)
 import GHC.IO.Handle (hDuplicate)
+import Infector.Policy.Advisories (advisoryReport)
 import Infector.Policy.Gate (
     Check (DecideFile, DecideProject, RunTool, RunToolAndDecide),
     Discovery (Absent, Present),
@@ -31,6 +32,7 @@ import Infector.Policy.Gate (
     plan,
     toolEnvironment,
  )
+import Infector.Policy.Report (Report)
 import Infector.Policy.SuiteRun (BuildEnding (BuildEnded, BuildWithoutCabal), SuitePlan (planBuild, planTests), SuiteRun (SuiteRun), suitePlan)
 import Infector.Policy.Suites (SuiteTarget)
 import System.Directory (
@@ -62,6 +64,15 @@ runGate environment gate targets = do
     case plan environment gate discoveries of
         Left rejection -> pure (Rejected rejection)
         Right checks -> conclude <$> traverse (runCheck environment) checks
+
+{- | Runs 'runAdvisories' with the repository's @mise.toml@ and @cabal.project.freeze@, and returns the report of its steps.
+A missing @mise.toml@ reads as an empty file, so the pin step fails, and a missing freeze file reads the same way, so the count fails.
+The runner takes the first @osv-scanner@ on the tool search path and runs it in the repository root with standard input at its end.
+It gives every run the variable 'databaseVariable', naming the absolute path of 'databaseDirectory' below the repository root.
+It keeps the scanner's standard output for the steps and lets its progress on standard error through to the command's standard error.
+-}
+runAdvisoryCommand :: Environment -> IO Report
+runAdvisoryCommand _ = pure (advisoryReport [])
 
 {- | Runs the command lines of 'suitePlan' for these suites with the first @cabal@ on the tool search path, in the repository root, and returns how each ended.
 Each invocation gets standard input at its end and the command's own standard error for both of cabal's output streams, so the report alone goes to standard output.

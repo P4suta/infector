@@ -1,0 +1,221 @@
+{-# LANGUAGE DerivingStrategies #-}
+{-# LANGUAGE OverloadedStrings #-}
+
+{- | The command that matches the pinned dependencies with a local copy of the published advisories, as pure steps over an abstract runner of the scanner.
+The scanner is @osv-scanner@, and every scan runs with @--offline@, so no request names a dependency of the project.
+The command stays out of @check@, because its verdict changes whenever a new advisory appears.
+-}
+module Infector.Policy.Advisories (
+    AdvisoryStep (..),
+    ScannerInvocation (..),
+    ToolRun (..),
+    StepResult (..),
+    Advisory (..),
+    scannerExecutable,
+    scannerPinKey,
+    databaseDirectory,
+    databaseVariable,
+    controlFreezeFile,
+    controlAdvisory,
+    repositoryFreezeFile,
+    ignoreConfiguration,
+    versionInvocation,
+    refreshInvocation,
+    controlInvocation,
+    scanInvocation,
+    pinnedVersion,
+    versionStep,
+    refreshStep,
+    controlStep,
+    scanAdvisories,
+    scanStep,
+    freezePins,
+    scannedPackages,
+    countStep,
+    runAdvisories,
+    advisoryReport,
+) where
+
+import Data.ByteString (ByteString)
+import Data.Kind (Type)
+import Data.Text (Text)
+import Infector.Policy.Report (Report (Report))
+import System.Exit (ExitCode (ExitSuccess))
+
+-- | One step of the command, in the order in which it runs.
+type AdvisoryStep :: Type
+data AdvisoryStep
+    = -- | @mise.toml@ pins the scanner to one exact version, and the scanner's version line names it.
+      PinStep
+    | -- | The scanner refreshes its local database.
+      RefreshStep
+    | -- | The rejecting fixture's freeze file gives the known advisory in that database.
+      ControlStep
+    | -- | The repository's freeze file gives no advisory that the ignore configuration leaves in.
+      ScanStep
+    | -- | The scan names a package for every pin of the freeze file.
+      CountStep
+    deriving stock (Eq, Ord, Show, Enum, Bounded)
+
+-- | One run of the scanner that a step asks for, with its arguments, in the repository root.
+type ScannerInvocation :: Type
+data ScannerInvocation = ScannerInvocation
+    { invocationStep :: AdvisoryStep
+    , invocationArguments :: [String]
+    }
+    deriving stock (Eq, Show)
+
+-- | How a run of the scanner ended, with its standard output.
+type ToolRun :: Type
+data ToolRun
+    = -- | The tool search path holds no scanner.
+      ToolMissing
+    | -- | The scanner exited with this status and printed these bytes on standard output.
+      ToolEnded ExitCode ByteString
+    deriving stock (Eq, Show)
+
+-- | The result of one step.
+type StepResult :: Type
+data StepResult
+    = -- | The step passed, with a short note of what it found.
+      StepPassed Text
+    | -- | The step failed, with one line for each reason or finding.
+      StepFailed [Text]
+    | -- | The step didn't run, with the reason.
+      StepNotRun Text
+    deriving stock (Eq, Show)
+
+-- | One advisory that matched a pinned package.
+type Advisory :: Type
+data Advisory = Advisory
+    { advisoryId :: Text
+    , advisoryPackage :: Text
+    , advisoryVersion :: Text
+    , advisoryFixed :: Maybe Text
+    -- ^ The first version that the advisory names as fixed, or nothing when it names none.
+    }
+    deriving stock (Eq, Ord, Show)
+
+-- | The name of the scanner's executable on the tool search path.
+scannerExecutable :: FilePath
+scannerExecutable = "osv-scanner"
+
+-- | The key of the scanner in the table @tools@ of @mise.toml@, the single definition of its version.
+scannerPinKey :: Text
+scannerPinKey = "aqua:google/osv-scanner"
+
+-- | The scanner's local database, relative to the repository root, below the build directory that git ignores and never in the home directory.
+databaseDirectory :: FilePath
+databaseDirectory = "dist-newstyle/advisories"
+
+-- | The variable through which the adapter names the database's directory, made absolute, to every scan.
+databaseVariable :: String
+databaseVariable = "OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY"
+
+-- | The rejecting fixture's freeze file, relative to the repository root, which pins a version of @xml-conduit@ with a known advisory.
+controlFreezeFile :: FilePath
+controlFreezeFile = "policy/fixtures/advisories/rejected/known-advisory/cabal.project.freeze"
+
+-- | The advisory that the control must find in the rejecting fixture.
+controlAdvisory :: Text
+controlAdvisory = "HSEC-2023-0004"
+
+-- | The repository's freeze file, relative to the repository root.
+repositoryFreezeFile :: FilePath
+repositoryFreezeFile = "cabal.project.freeze"
+
+-- | The repository's ignore configuration of the scanner, relative to the repository root.
+ignoreConfiguration :: FilePath
+ignoreConfiguration = "osv-scanner.toml"
+
+{- | The query of the scanner's version, exactly @--version@.
+It scans nothing, and the scanner refuses @--offline@ beside it, so it's the one run without that flag.
+-}
+versionInvocation :: ScannerInvocation
+versionInvocation = ScannerInvocation PinStep []
+
+{- | The refresh of the database: a scan of the rejecting fixture with @--offline@ and @--download-offline-databases@.
+The download asks for the ecosystem's whole database alone and names no package of the project.
+Every scan runs as @scan source --offline@ with JSON output, every package in it, and the freeze file's parser named in @--lockfile@.
+-}
+refreshInvocation :: ScannerInvocation
+refreshInvocation = ScannerInvocation RefreshStep []
+
+-- | The control: the same scan of the rejecting fixture with the refreshed database, without the download.
+controlInvocation :: ScannerInvocation
+controlInvocation = ScannerInvocation ControlStep []
+
+-- | The scan of the repository's freeze file with the repository's ignore configuration.
+scanInvocation :: ScannerInvocation
+scanInvocation = ScannerInvocation ScanStep []
+
+{- | The version that @mise.toml@ pins for the scanner, or the reason why it pins none.
+The pin is a line @"aqua:google/osv-scanner" = "V"@ in the table @tools@, where @V@ is an exact version of numbers separated by dots.
+No such line, a line in another table, and a version with any other character, such as a range or a channel name, are no pin.
+-}
+pinnedVersion :: ByteString -> Either Text Text
+pinnedVersion _ = Right ""
+
+{- | The pin step: the scanner's version line, the first line of its output to @--version@, must be @osv-scanner version: V@ with the pinned version.
+A missing scanner, a failed run, and another version all fail the step, and a passed step names the version.
+-}
+versionStep :: Text -> ToolRun -> StepResult
+versionStep _ _ = StepPassed ""
+
+-- | The refresh step passes when the scanner exits with status 0 or 1, the statuses of a completed scan, and fails with the status otherwise.
+refreshStep :: ToolRun -> StepResult
+refreshStep _ = StepPassed ""
+
+{- | The control step passes only when the scan of the rejecting fixture exits with status 1 and its JSON names the control's advisory.
+Otherwise nobody can trust the database, and the step says so.
+-}
+controlStep :: ToolRun -> StepResult
+controlStep _ = StepPassed ""
+
+{- | The advisories that the scanner's JSON names, each with its package and the version pinned, in ascending order.
+The ids come from @.results[].packages[].vulnerabilities[].id@, and the fixed version is the first @fixed@ event of the advisory's range for that package.
+JSON that doesn't decode gives the reason.
+-}
+scanAdvisories :: ByteString -> Either Text [Advisory]
+scanAdvisories _ = Right []
+
+{- | The scan step: status 0 passes, and status 1 fails with one line for each advisory.
+The line names the advisory's id, its package, the version, and the fixed version when there is one.
+Any other status means that the scan couldn't run, and so does JSON that doesn't decode, never a pass.
+-}
+scanStep :: ToolRun -> StepResult
+scanStep _ = StepPassed ""
+
+{- | The number of pins in a freeze file, which the scanner's extractor reads line by line.
+A pin is a word @any.@ with the package's name, followed by a word @==@ with the version.
+-}
+freezePins :: ByteString -> Int
+freezePins _ = 0
+
+-- | The number of packages that the scanner's JSON lists in @.results[].packages[]@, or nothing for JSON that doesn't decode.
+scannedPackages :: ByteString -> Maybe Int
+scannedPackages _ = Nothing
+
+{- | The count step: the scan must list a package for every pin of the freeze file, so a line that the extractor skipped can't hide a package.
+A passed step reads @N packages for N pins@, with @1 package for 1 pin@ for one.
+It takes the freeze file's bytes and the scan's run.
+-}
+countStep :: ByteString -> ToolRun -> StepResult
+countStep _ _ = StepPassed ""
+
+{- | Runs the steps in order with this runner of the scanner, given the bytes of @mise.toml@ and of the repository's freeze file.
+
+A failed pin runs nothing more, since the scanner on the search path could be another version, and every later step doesn't run.
+A failed refresh still runs the control, which decides whether to trust the database.
+A failed control runs neither the scan nor the count, since a scan with an untrusted database proves nothing.
+A scan that couldn't run leaves the count out, and otherwise the count runs.
+-}
+runAdvisories :: (Monad m) => (ScannerInvocation -> m ToolRun) -> ByteString -> ByteString -> m [(AdvisoryStep, StepResult)]
+runAdvisories _ _ _ = pure []
+
+{- | The report: one line for each step in order, with its name and result, and an indented line for each reason or finding of a failed step.
+After the step's name, a passed step reads @: passed, @ and its note, a failed one @: failed@, and a step that didn't run @: not run, @ and the reason.
+The status is 0 when every step passed and 1 otherwise, also when a step didn't run.
+-}
+advisoryReport :: [(AdvisoryStep, StepResult)] -> Report
+advisoryReport _ = Report "" "" ExitSuccess

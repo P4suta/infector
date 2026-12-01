@@ -1,0 +1,26 @@
+{
+  "results": [
+    {
+      "source": {
+        "path": "/work/infector/policy/fixtures/advisories/accepted/fixed-version/cabal.project.freeze",
+        "type": "lockfile"
+      },
+      "packages": [
+        {
+          "package": {
+            "name": "xml-conduit",
+            "version": "1.9.1.0",
+            "ecosystem": "Hackage",
+            "purl": "pkg:hackage/xml-conduit@1.9.1.0"
+          }
+        }
+      ]
+    }
+  ],
+  "experimental_config": {
+    "licenses": {
+      "summary": false,
+      "allowlist": null
+    }
+  }
+}

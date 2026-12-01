@@ -32,6 +32,8 @@ data Command
       Test
     | -- | Builds what the slow suites need and runs each slow suite, keeping going after a failing suite.
       EndToEnd
+    | -- | Matches the pinned dependencies with a local copy of the published advisories, outside @check@, since its verdict changes when an advisory appears.
+      Advisories
     deriving stock (Eq, Show)
 
 -- | Why the developer command refuses to run, which it reports with the usage text and exit status 64.
@@ -76,6 +78,7 @@ commandName Format = "format"
 commandName (CommitMessage _) = "commit-message"
 commandName Test = "test"
 commandName EndToEnd = "e2e"
+commandName Advisories = "advisories"
 
 -- | The synopsis of every command, printed to standard error with a usage failure.
 usageText :: Text

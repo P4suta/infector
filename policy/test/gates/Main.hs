@@ -2,6 +2,7 @@
 
 module Main (main) where
 
+import AdvisoriesTests (advisoriesTests)
 import CommandTests (commandTests)
 import CommitMessageTests (commitMessageTests)
 import CompilerDiagnosticsTests (compilerDiagnosticsTests)
@@ -67,6 +68,7 @@ main =
             , suiteRunTests
             , warningsRefusalTests
             , compilerDiagnosticsTests
+            , advisoriesTests
             , fileGateTests workflowSyntax workflowSyntaxCases
             , fileGateTests workflowSecurity workflowSecurityCases
             , fileDecisionTests

@@ -129,7 +129,7 @@ usageFailureTests =
             let explanations = map (reportStandardError . reportUsageFailure) everyKindOfUsageFailure
             assertBool ("two usage failures share an explanation: " <> show explanations) (nub explanations == explanations)
         , testCase "names every command in the usage text" $
-            assertContains "the usage text" ["check", "staged", "format", "commit-message", "test", "e2e"] usageText
+            assertContains "the usage text" ["check", "staged", "format", "commit-message", "test", "e2e", "advisories"] usageText
         ]
 
 everyKindOfUsageFailure :: [UsageFailure]

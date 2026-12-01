@@ -26,6 +26,7 @@ library
   import: language
   hs-source-dirs: src
   exposed-modules:
+    Infector.Policy.Advisories
     Infector.Policy.Command
     Infector.Policy.CommitMessage
     Infector.Policy.CompilerDiagnostics
@@ -65,6 +66,7 @@ test-suite gates
   hs-source-dirs: test/gates
   main-is: Main.hs
   other-modules:
+    AdvisoriesTests
     CommandTests
     CommitMessageTests
     CompilerDiagnosticsTests

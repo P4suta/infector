@@ -1,0 +1,302 @@
+{-# LANGUAGE OverloadedStrings #-}
+
+{- | The pure steps of the command that matches the pinned dependencies with the published advisories.
+The recorded JSON below @policy/fixtures/advisories/scans@ comes from offline scans of @osv-scanner@ 2.7.1, with the paths of the scanned files replaced by paths below @/work@.
+-}
+module AdvisoriesTests (advisoriesTests) where
+
+import Data.ByteString (ByteString)
+import Data.ByteString qualified as ByteString
+import Data.IORef (modifyIORef, newIORef, readIORef)
+import Data.Maybe (fromMaybe)
+import Harness (locateEnvironment)
+import Infector.Policy.Advisories (
+    Advisory (Advisory),
+    AdvisoryStep (ControlStep, CountStep, PinStep, RefreshStep, ScanStep),
+    ScannerInvocation (invocationArguments),
+    StepResult (StepFailed, StepNotRun, StepPassed),
+    ToolRun (ToolEnded, ToolMissing),
+    advisoryReport,
+    controlInvocation,
+    controlStep,
+    countStep,
+    freezePins,
+    pinnedVersion,
+    refreshInvocation,
+    refreshStep,
+    runAdvisories,
+    scanAdvisories,
+    scanInvocation,
+    scanStep,
+    scannedPackages,
+    versionInvocation,
+    versionStep,
+ )
+import Infector.Policy.Gate (Environment (repositoryRoot))
+import Infector.Policy.Report (Report (Report))
+import System.Exit (ExitCode (ExitFailure, ExitSuccess))
+import System.FilePath ((</>))
+import Test.Tasty (TestTree, testGroup)
+import Test.Tasty.HUnit (testCase, (@?=))
+
+advisoriesTests :: TestTree
+advisoriesTests = testGroup "advisories" [invocationTests, pinTests, stepTests, scanTests, countTests, runTests, reportTests]
+
+-- | A fixture of the advisory command by its path below @policy/fixtures/advisories@.
+advisoryFixture :: FilePath -> IO ByteString
+advisoryFixture name = do
+    environment <- locateEnvironment
+    ByteString.readFile (repositoryRoot environment </> "policy" </> "fixtures" </> "advisories" </> name)
+
+-- | The arguments of every scan, before the ones of its step.
+scanPrefix :: [String]
+scanPrefix = ["scan", "source", "--offline"]
+
+invocationTests :: TestTree
+invocationTests =
+    testGroup
+        "invocations"
+        [ testCase "asks for the version with exactly --version, and runs every scan offline with JSON, every package, and the freeze file's parser" $
+            map invocationArguments [versionInvocation, refreshInvocation, controlInvocation, scanInvocation]
+                @?= [ ["--version"]
+                    , scanPrefix <> ["--download-offline-databases", "--format", "json", "--all-packages", "--lockfile", "cabal.project.freeze:policy/fixtures/advisories/rejected/known-advisory/cabal.project.freeze"]
+                    , scanPrefix <> ["--format", "json", "--all-packages", "--lockfile", "cabal.project.freeze:policy/fixtures/advisories/rejected/known-advisory/cabal.project.freeze"]
+                    , scanPrefix <> ["--format", "json", "--all-packages", "--config", "osv-scanner.toml", "--lockfile", "cabal.project.freeze:cabal.project.freeze"]
+                    ]
+        , testCase "passes --offline to every run but the query of the version, which scans nothing" $
+            ["--offline" `elem` invocationArguments invocation | invocation <- [refreshInvocation, controlInvocation, scanInvocation]]
+                @?= [True, True, True]
+        ]
+
+-- | The table @tools@ of a @mise.toml@ with these further lines.
+miseFile :: ByteString -> ByteString
+miseFile further = "[tools]\nghc = \"ref:9.14.1\"\ncabal = \"3.16.1.0\"\n" <> further <> "\n[tasks.check]\nrun = \"cabal run\"\n"
+
+pinTests :: TestTree
+pinTests =
+    testGroup
+        "pin"
+        [ testCase "takes the exact version that the table tools pins for the scanner" $
+            pinnedVersion (miseFile "\"aqua:google/osv-scanner\" = \"2.7.1\"\n") @?= Right "2.7.1"
+        , testCase "says that mise.toml pins no version when no line names the scanner, or one names it outside the table tools" $
+            map pinnedVersion [miseFile "", "[tools]\nghc = \"ref:9.14.1\"\n\n[tasks.advisories]\n\"aqua:google/osv-scanner\" = \"2.7.1\"\n"]
+                @?= replicate 2 (Left "mise.toml pins no version of aqua:google/osv-scanner")
+        , testCase "refuses a version that isn't exact, naming it" $
+            map (pinnedVersion . miseFile) ["\"aqua:google/osv-scanner\" = \"2.7\"\n", "\"aqua:google/osv-scanner\" = \"latest\"\n"]
+                @?= [ Left "mise.toml pins aqua:google/osv-scanner to 2.7, which is no exact version"
+                    , Left "mise.toml pins aqua:google/osv-scanner to latest, which is no exact version"
+                    ]
+        , testCase "passes the scanner's version line that names the pinned version" $
+            versionStep "2.7.1" (ToolEnded ExitSuccess "osv-scanner version: 2.7.1\nosv-scalibr version: 0.5.3\ncommit: n/a\n")
+                @?= StepPassed "osv-scanner 2.7.1"
+        , testCase "fails another version, a missing scanner, and a failed query, naming each" $
+            map
+                (versionStep "2.7.1")
+                [ToolEnded ExitSuccess "osv-scanner version: 2.6.0\nosv-scalibr version: 0.5.2\n", ToolMissing, ToolEnded (ExitFailure 2) "", ToolEnded ExitSuccess "usage\n"]
+                @?= [ StepFailed ["the scanner's version line names 2.6.0, but mise.toml pins 2.7.1"]
+                    , StepFailed ["osv-scanner isn't on the tool search path"]
+                    , StepFailed ["osv-scanner --version exited with status 2"]
+                    , StepFailed ["osv-scanner --version printed no version line"]
+                    ]
+        ]
+
+stepTests :: TestTree
+stepTests =
+    testGroup
+        "refresh and control"
+        [ testCase "passes a refresh that completed a scan with status 0 or 1, and fails any other status and a missing scanner" $
+            map refreshStep [ToolEnded ExitSuccess "", ToolEnded (ExitFailure 1) "", ToolEnded (ExitFailure 127) "", ToolMissing]
+                @?= [ StepPassed "the scanner refreshed its database"
+                    , StepPassed "the scanner refreshed its database"
+                    , StepFailed ["the refresh exited with status 127"]
+                    , StepFailed ["osv-scanner isn't on the tool search path"]
+                    ]
+        , testCase "passes the control that finds HSEC-2023-0004 in the rejecting fixture with status 1" $ do
+            control <- advisoryFixture ("scans" </> "control-match.json")
+            controlStep (ToolEnded (ExitFailure 1) control) @?= StepPassed "HSEC-2023-0004 in the rejecting fixture"
+        , testCase "fails a control with another status or without the advisory, since the database can't be trusted then" $ do
+            noMatch <- advisoryFixture ("scans" </> "no-match.json")
+            repository <- advisoryFixture ("scans" </> "repository-with-ignore.json")
+            map controlStep [ToolEnded ExitSuccess noMatch, ToolEnded (ExitFailure 1) repository, ToolEnded (ExitFailure 127) ""]
+                @?= [ StepFailed ["the control exited with status 0, not 1, so the database can't be trusted"]
+                    , StepFailed ["the control found no HSEC-2023-0004, so the database can't be trusted"]
+                    , StepFailed ["the control exited with status 127, not 1, so the database can't be trusted"]
+                    ]
+        ]
+
+scanTests :: TestTree
+scanTests =
+    testGroup
+        "scan"
+        [ testCase "takes each advisory with its package, the pinned version, and the first fixed version, in ascending order" $ do
+            repository <- advisoryFixture ("scans" </> "repository-without-ignore.json")
+            control <- advisoryFixture ("scans" </> "control-match.json")
+            noMatch <- advisoryFixture ("scans" </> "no-match.json")
+            (scanAdvisories repository, scanAdvisories control, scanAdvisories noMatch)
+                @?= ( Right
+                        [ Advisory "HSEC-2023-0007" "base" "4.22.0.0" Nothing
+                        , Advisory "HSEC-2026-0018" "unordered-containers" "0.2.21" (Just "0.2.21.1")
+                        ]
+                    , Right [Advisory "HSEC-2023-0004" "xml-conduit" "1.9.0.0" (Just "1.9.1.0")]
+                    , Right []
+                    )
+        , testCase "passes status 0 and fails status 1 with a line for each advisory that the ignore configuration leaves in" $ do
+            noMatch <- advisoryFixture ("scans" </> "no-match.json")
+            ignored <- advisoryFixture ("scans" </> "repository-with-ignore.json")
+            everything <- advisoryFixture ("scans" </> "repository-without-ignore.json")
+            map scanStep [ToolEnded ExitSuccess noMatch, ToolEnded (ExitFailure 1) ignored, ToolEnded (ExitFailure 1) everything]
+                @?= [ StepPassed "no advisory matches"
+                    , StepFailed ["HSEC-2026-0018: unordered-containers 0.2.21, fixed in 0.2.21.1"]
+                    , StepFailed ["HSEC-2023-0007: base 4.22.0.0, no fixed version", "HSEC-2026-0018: unordered-containers 0.2.21, fixed in 0.2.21.1"]
+                    ]
+        , testCase "says that the scan couldn't run for any other status, for JSON that doesn't decode, and for a missing scanner, never passing" $
+            map scanStep [ToolEnded (ExitFailure 127) "", ToolEnded (ExitFailure 128) "", ToolEnded (ExitFailure 1) "{\"results\": [", ToolMissing]
+                @?= [ StepFailed ["the scan couldn't run, status 127"]
+                    , StepFailed ["the scan couldn't run, status 128"]
+                    , StepFailed ["the scan couldn't run, since its JSON doesn't decode"]
+                    , StepFailed ["osv-scanner isn't on the tool search path"]
+                    ]
+        ]
+
+countTests :: TestTree
+countTests =
+    testGroup
+        "count"
+        [ testCase "counts the pins of a freeze file, and no flag of a package" $ do
+            repository <- advisoryFixture ("scans" </> "repository.freeze")
+            control <- advisoryFixture ("rejected" </> "known-advisory" </> "cabal.project.freeze")
+            (freezePins repository, freezePins control, freezePins "constraints: any.alpha ==1.0,\n             any.alpha +fast,\n             any.beta ==2.0.1,\n             beta -slow\n")
+                @?= (105, 1, 2)
+        , testCase "counts the packages of the scanner's JSON, or nothing for JSON that doesn't decode" $ do
+            repository <- advisoryFixture ("scans" </> "repository-with-ignore.json")
+            (scannedPackages repository, scannedPackages "{\"results\": [") @?= (Just 105, Nothing)
+        , testCase "passes a scan that lists a package for every pin, and fails one that lists fewer or doesn't decode" $ do
+            freeze <- advisoryFixture ("scans" </> "repository.freeze")
+            repository <- advisoryFixture ("scans" </> "repository-with-ignore.json")
+            noMatch <- advisoryFixture ("scans" </> "no-match.json")
+            [ countStep freeze (ToolEnded (ExitFailure 1) repository)
+                , countStep "constraints: any.xml-conduit ==1.9.1.0,\n             any.text ==2.1.3\n" (ToolEnded ExitSuccess noMatch)
+                , countStep freeze (ToolEnded (ExitFailure 1) "{\"results\": [")
+                ]
+                @?= [ StepPassed "105 packages for 105 pins"
+                    , StepFailed ["the scan lists 1 package, but the freeze file pins 2"]
+                    , StepFailed ["the scan's JSON doesn't decode"]
+                    ]
+        ]
+
+{- | The steps that a run gives with a runner that answers each step's invocation from a table, and the invocations that it received.
+A step that the table leaves out would find no scanner.
+-}
+runWith :: ByteString -> ByteString -> [(ScannerInvocation, ToolRun)] -> IO ([(AdvisoryStep, StepResult)], [ScannerInvocation])
+runWith mise freeze answers = do
+    received <- newIORef []
+    let runner invocation = do
+            modifyIORef received (<> [invocation])
+            pure (fromMaybe ToolMissing (lookup invocation answers))
+    results <- runAdvisories runner mise freeze
+    (,) results <$> readIORef received
+
+runTests :: TestTree
+runTests =
+    testGroup
+        "runAdvisories"
+        [ testCase "runs no scanner without a pin and names every later step as not run" $ do
+            (results, received) <- runWith (miseFile "") "" []
+            (results, received)
+                @?= (
+                        [ (PinStep, StepFailed ["mise.toml pins no version of aqua:google/osv-scanner"])
+                        , (RefreshStep, StepNotRun "because the pin failed")
+                        , (ControlStep, StepNotRun "because the pin failed")
+                        , (ScanStep, StepNotRun "because the pin failed")
+                        , (CountStep, StepNotRun "because the pin failed")
+                        ]
+                    , []
+                    )
+        , testCase "runs nothing after the query of the version when the scanner is another version" $ do
+            (results, received) <- runWith pinned "" [(versionInvocation, ToolEnded ExitSuccess "osv-scanner version: 2.6.0\n")]
+            (take 2 results, received)
+                @?= ([(PinStep, StepFailed ["the scanner's version line names 2.6.0, but mise.toml pins 2.7.1"]), (RefreshStep, StepNotRun "because the pin failed")], [versionInvocation])
+        , testCase "runs the steps in order and passes each when the scanner answers as for the accepting fixture" $ do
+            control <- advisoryFixture ("scans" </> "control-match.json")
+            noMatch <- advisoryFixture ("scans" </> "no-match.json")
+            freeze <- advisoryFixture ("accepted" </> "fixed-version" </> "cabal.project.freeze")
+            (results, received) <- runWith pinned freeze (passing control noMatch)
+            (map snd results, received)
+                @?= (
+                        [ StepPassed "osv-scanner 2.7.1"
+                        , StepPassed "the scanner refreshed its database"
+                        , StepPassed "HSEC-2023-0004 in the rejecting fixture"
+                        , StepPassed "no advisory matches"
+                        , StepPassed "1 package for 1 pin"
+                        ]
+                    , [versionInvocation, refreshInvocation, controlInvocation, scanInvocation]
+                    )
+        , testCase "runs the control after a failed refresh, and neither the scan nor the count after a failed control" $ do
+            noMatch <- advisoryFixture ("scans" </> "no-match.json")
+            (results, received) <-
+                runWith
+                    pinned
+                    ""
+                    [ (versionInvocation, ToolEnded ExitSuccess "osv-scanner version: 2.7.1\n")
+                    , (refreshInvocation, ToolEnded (ExitFailure 127) "")
+                    , (controlInvocation, ToolEnded ExitSuccess noMatch)
+                    ]
+            (drop 1 results, received)
+                @?= (
+                        [ (RefreshStep, StepFailed ["the refresh exited with status 127"])
+                        , (ControlStep, StepFailed ["the control exited with status 0, not 1, so the database can't be trusted"])
+                        , (ScanStep, StepNotRun "because the control failed")
+                        , (CountStep, StepNotRun "because the control failed")
+                        ]
+                    , [versionInvocation, refreshInvocation, controlInvocation]
+                    )
+        , testCase "leaves the count out after a scan that couldn't run" $ do
+            control <- advisoryFixture ("scans" </> "control-match.json")
+            (results, _) <- runWith pinned "" (take 3 (passing control "") <> [(scanInvocation, ToolEnded (ExitFailure 127) "")])
+            drop 3 results @?= [(ScanStep, StepFailed ["the scan couldn't run, status 127"]), (CountStep, StepNotRun "because the scan couldn't run")]
+        ]
+  where
+    pinned :: ByteString
+    pinned = miseFile "\"aqua:google/osv-scanner\" = \"2.7.1\"\n"
+
+    passing :: ByteString -> ByteString -> [(ScannerInvocation, ToolRun)]
+    passing control scanned =
+        [ (versionInvocation, ToolEnded ExitSuccess "osv-scanner version: 2.7.1\n")
+        , (refreshInvocation, ToolEnded (ExitFailure 1) control)
+        , (controlInvocation, ToolEnded (ExitFailure 1) control)
+        , (scanInvocation, ToolEnded ExitSuccess scanned)
+        ]
+
+reportTests :: TestTree
+reportTests =
+    testGroup
+        "advisoryReport"
+        [ testCase "names each step with its result, indents each finding, and exits 1 when a step failed" $
+            advisoryReport
+                [ (PinStep, StepPassed "osv-scanner 2.7.1")
+                , (RefreshStep, StepPassed "the scanner refreshed its database")
+                , (ControlStep, StepPassed "HSEC-2023-0004 in the rejecting fixture")
+                , (ScanStep, StepFailed ["HSEC-2026-0018: unordered-containers 0.2.21, fixed in 0.2.21.1"])
+                , (CountStep, StepPassed "105 packages for 105 pins")
+                ]
+                @?= Report
+                    ( "pin: passed, osv-scanner 2.7.1\n"
+                        <> "refresh: passed, the scanner refreshed its database\n"
+                        <> "control: passed, HSEC-2023-0004 in the rejecting fixture\n"
+                        <> "scan: failed\n"
+                        <> "  HSEC-2026-0018: unordered-containers 0.2.21, fixed in 0.2.21.1\n"
+                        <> "count: passed, 105 packages for 105 pins\n"
+                    )
+                    ""
+                    (ExitFailure 1)
+        , testCase "exits 1 when a step didn't run, and 0 only when every step passed" $
+            map
+                (\results -> let Report _ _ status = advisoryReport results in status)
+                [ [(PinStep, StepFailed ["mise.toml pins no version of aqua:google/osv-scanner"]), (RefreshStep, StepNotRun "because the pin failed")]
+                , [(step, StepPassed "fine") | step <- [PinStep, RefreshStep, ControlStep, ScanStep, CountStep]]
+                ]
+                @?= [ExitFailure 1, ExitSuccess]
+        , testCase "says why a step didn't run" $
+            advisoryReport [(PinStep, StepFailed ["mise.toml pins no version of aqua:google/osv-scanner"]), (RefreshStep, StepNotRun "because the pin failed")]
+                @?= Report "pin: failed\n  mise.toml pins no version of aqua:google/osv-scanner\nrefresh: not run, because the pin failed\n" "" (ExitFailure 1)
+        ]

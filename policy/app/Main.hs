@@ -6,11 +6,11 @@ import Data.ByteString qualified as ByteString
 import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty)
 import Data.Text.Encoding (encodeUtf8)
-import Infector.Policy.Command (Command (Check, CommitMessage, EndToEnd, Format, Staged, Test), parseCommand, repositoryRootFiles, requireRepositoryRoot)
+import Infector.Policy.Command (Command (Advisories, Check, CommitMessage, EndToEnd, Format, Staged, Test), parseCommand, repositoryRootFiles, requireRepositoryRoot)
 import Infector.Policy.Gate (Environment (Environment), Gate (gateDefaultTargets, gateName), Target (Target))
 import Infector.Policy.Gates (commitMessage, gates, repairs)
 import Infector.Policy.Report (GateResult (Ran, Skipped), Report (Report), nothingToCheck, reportResults, reportUsageFailure)
-import Infector.Policy.Run (discover, runGate, runSuites)
+import Infector.Policy.Run (discover, runAdvisoryCommand, runGate, runSuites)
 import Infector.Policy.Staged (StagedCheck (CheckCovered, SkipUncovered), StagedPlan (NothingToCheck, StagedChecks), planStaged)
 import Infector.Policy.SuiteRun (suiteRunReport)
 import Infector.Policy.Suites (fastSuites, slowSuites)
@@ -34,6 +34,7 @@ main = do
         Right (CommitMessage path) -> emit . reportResults . pure . Ran (gateName commitMessage) =<< runGate environment commitMessage [Target path]
         Right Test -> emit . suiteRunReport =<< runSuites environment fastSuites
         Right EndToEnd -> emit . suiteRunReport =<< runSuites environment slowSuites
+        Right Advisories -> emit =<< runAdvisoryCommand environment
 
 runOverDefaultTargets :: Environment -> Gate -> IO GateResult
 runOverDefaultTargets environment gate = Ran (gateName gate) <$> runGate environment gate (gateDefaultTargets gate)
