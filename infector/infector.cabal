@@ -27,6 +27,7 @@ library
     Infector.Core.ManifestFile
     Infector.Core.MutableSources
     Infector.Core.MutantPhase
+    Infector.Core.Pipeline
     Infector.Core.ProcessEnding
     Infector.Core.Report
     Infector.Core.Result
@@ -106,6 +107,7 @@ test-suite infector-test
     ManifestFileTests
     MutableSourcesTests
     MutantPhaseTests
+    PipelineTests
     ReportProperties
     ReportTests
     ResultTests

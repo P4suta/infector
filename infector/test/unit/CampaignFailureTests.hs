@@ -26,6 +26,7 @@ import Infector.Core.CampaignFailure (
         SuiteWithoutCapture,
         SuiteWithoutExecutable,
         UndecodableCapture,
+        UnexpectedCaptureEntry,
         UnknownTracedMutant,
         UnreadablePackage,
         UnresolvableCapture
@@ -80,6 +81,7 @@ expectedStatus failure = case failure of
     BaselineFailedIn _ _ -> BaselineFailed
     UnknownTracedMutant _ _ -> InfrastructureError
     ForeignTracedName{} -> InfrastructureError
+    UnexpectedCaptureEntry _ -> InfrastructureError
 
 -- | One example of each failure, two of a failed baseline, with its rendering.
 examples :: IO [(CampaignFailure, Text)]
@@ -118,6 +120,7 @@ examples = do
         , (BaselineFailedIn "layout:test:layout-test" (KilledBy 9), "infector: the baseline of the suite layout:test:layout-test died of signal 9")
         , (UnknownTracedMutant "layout:test:layout-test" "fedcba9876543210", "infector: the baseline of the suite layout:test:layout-test traced fedcba9876543210, which is no mutant of the campaign")
         , (ForeignTracedName mutant "layout:test:layout-test" "fedcba9876543210", "infector: the run of the mutant 0123456789abcdef in the suite layout:test:layout-test left fedcba9876543210 in its trace directory, where only the active mutant writes")
+        , (UnexpectedCaptureEntry ".0123456789abcdef.json4242.tmp", "infector: the capture directory holds .0123456789abcdef.json4242.tmp, which is neither a capture nor a failure marker")
         ]
 
 sourcePath :: Text -> IO SourcePath

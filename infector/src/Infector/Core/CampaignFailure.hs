@@ -78,6 +78,8 @@ data CampaignFailure
       Only the active mutant's guard writes during a mutant's run, so any other name means that the run didn't run the campaign's build.
       -}
       ForeignTracedName MutantId Text FilePath
+    | -- | The capture directory holds this name, which is neither a capture file nor a failure marker.
+      UnexpectedCaptureEntry FilePath
     deriving stock (Eq, Show)
 
 {- | The exit status of a failed campaign.
@@ -106,6 +108,7 @@ campaignExitStatus failure = case failure of
     ConflictingMutantId _ -> InfrastructureError
     UnknownTracedMutant _ _ -> InfrastructureError
     ForeignTracedName{} -> UsageError
+    UnexpectedCaptureEntry _ -> UsageError
 
 {- | The failure as text that starts with @infector: @ and names what failed and which file, suite, or mutant it concerns.
 Missing manifests give one line for the files and then one line for each stale or undecodable manifest, and every other failure gives one line.
@@ -139,6 +142,7 @@ renderCampaignFailure failure = case failure of
     BaselineFailedIn suite ending -> line ("the baseline of the suite " <> suite <> " " <> endingText ending)
     UnknownTracedMutant suite name -> line ("the baseline of the suite " <> suite <> " traced " <> Text.pack name <> ", which is no mutant of the campaign")
     ForeignTracedName{} -> "stub"
+    UnexpectedCaptureEntry _ -> "stub"
   where
     line :: Text -> Text
     line = ("infector: " <>)
