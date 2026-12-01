@@ -36,13 +36,13 @@ import Infector.Policy.Gate (
     Verdict (Accepted, Rejected),
     judge,
  )
-import Infector.Policy.Gates (corePurity, formatCabal, formatHaskell, gates, ghcFreeComponents, lint, listedTestSuites, warnings, workflowSecurity, workflowSyntax)
+import Infector.Policy.Gates (corePurity, formatCabal, formatHaskell, gates, ghcFreeComponents, lint, listedTestSuites, outsidePackageRule, warnings, workflowSecurity, workflowSyntax)
 import Infector.Policy.Run (runGate)
 import ReportTests (reportTests)
 import StagedPlanTests (stagedPlanTests)
 import SuiteListTests (suiteListTests)
 import SuiteRunTests (suiteRunTests)
-import System.Directory (createDirectory)
+import System.Directory (createDirectory, createDirectoryIfMissing)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath ((</>))
 import Test.Tasty (TestTree, defaultMain, localOption, mkTimeout, testGroup)
@@ -61,6 +61,7 @@ main =
             , fileGateTests ghcFreeComponents ghcFreeComponentsCases
             , ghcFreeComponentsTests
             , localOption (mkTimeout 30000000) (fileGateTests listedTestSuites listedTestSuitesCases)
+            , buildOutputTests
             , suiteListTests
             , suiteRunTests
             , warningsRefusalTests
@@ -251,6 +252,40 @@ Their imports include a nested one and two cycles, one of them through the paren
 A deadline of 30 seconds turns an adapter that follows a cycle forever into a failure instead of a hang.
 Each refused one has one defect, and its diagnostic must name the project file, the description, directory, or imported file, and the target or entry.
 -}
+
+{- | The rule about the project's package descriptions leaves build output out, at any depth, beside the fixture roots.
+Git ignores every directory named @dist-newstyle@ or @dist-infector@, so this case writes such directories into a copy of an accepted fixture.
+-}
+buildOutputTests :: TestTree
+buildOutputTests =
+    testGroup
+        "build output"
+        [ testCase "exempts a path below a fixture root or inside build output at any depth, and nothing else" $
+            map
+                outsidePackageRule
+                [ "policy/fixtures/scoreboard/scoreboard.cabal"
+                , "dist-newstyle/src/vendor/vendor.cabal"
+                , "infector/dist-infector/build/stray/stray.cabal"
+                , "./dist-newstyle/stray.cabal"
+                , "tools/scoreboard-tools.cabal"
+                , "dist-newstyle-notes/stray.cabal"
+                ]
+                @?= [True, True, True, True, False, False]
+        , testCase "accepts a project whose build output holds package descriptions with test suites" . withScratch $ \scratch -> do
+            environment <- locateEnvironment
+            accepted <- fixture environment listedTestSuites AcceptedFixture "every-suite-in-one-list"
+            let project = scratch </> "project"
+                stray :: Text -> Text
+                stray name = Text.unlines ["cabal-version: 3.12", "name: " <> name, "version: 0", "", "test-suite " <> name <> "-test", "  type: exitcode-stdio-1.0", "  main-is: Main.hs"]
+            copyTree accepted project
+            createDirectoryIfMissing True (project </> "dist-newstyle" </> "src" </> "vendor")
+            createDirectoryIfMissing True (project </> "infector" </> "dist-infector" </> "build" </> "stray")
+            Text.writeFile (project </> "dist-newstyle" </> "src" </> "vendor" </> "vendor.cabal") (stray "vendor")
+            Text.writeFile (project </> "infector" </> "dist-infector" </> "build" </> "stray" </> "stray.cabal") (stray "stray")
+            verdict <- runGate environment listedTestSuites [Target project]
+            verdict @?= Accepted
+        ]
+
 listedTestSuitesCases :: FileGateCases
 listedTestSuitesCases =
     FileGateCases

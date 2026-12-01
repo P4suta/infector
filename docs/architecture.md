@@ -1371,7 +1371,8 @@ It also reads every local file that the project file imports, directly or throug
 Neither `packages` nor `optional-packages` may stand inside a conditional section of the project file or anywhere in an imported file.
 The gate refuses an import that names a URL, which it can't read, and an imported file that doesn't exist.
 Every package description below the project's directory must lie directly in a package directory that `cabal.project` names.
-The fixture roots, which the format command and `staged` also exempt, hold the only descriptions outside that rule.
+The rule never looks below the fixture roots, which the format command and `staged` also exempt.
+Nor does it look into a directory named `dist-newstyle` or `dist-infector` at any depth, since such a directory holds build output.
 A test suite that no list names would run nowhere, so the gate refuses the family of defects of a forgotten suite, not just the one forgotten contract suite.
 Two cases stay outside on purpose.
 The gate never reads `cabal.project.local`, which the end-to-end fixtures need, and it can't tell when a benchmark or an executable serves as a test.

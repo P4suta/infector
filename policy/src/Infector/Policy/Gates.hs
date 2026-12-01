@@ -16,6 +16,8 @@ module Infector.Policy.Gates (
     commitMessage,
     fixtureRoots,
     belowFixtureRoot,
+    buildOutputDirectories,
+    outsidePackageRule,
 ) where
 
 import Data.Foldable (toList)
@@ -39,7 +41,7 @@ import Infector.Policy.Gate (
  )
 import Infector.Policy.GhcFreeComponents (ghcFreeDiagnostic)
 import Infector.Policy.Suites (fastSuites, localImports, projectPackages, slowSuites, suiteListDiagnostic)
-import System.FilePath (equalFilePath, splitDirectories, takeDirectory, takeExtension, (</>))
+import System.FilePath (equalFilePath, normalise, splitDirectories, takeDirectory, takeExtension, (</>))
 
 -- | Every gate, in the order the developer command runs them.
 gates :: [Gate]
@@ -168,7 +170,7 @@ ghcFreeComponents =
 It reads the project file directly in each target, the package directories that its field @packages@ names, and the package description in each of them.
 Every @test-suite@ stanza of those packages must be in exactly one of the two lists, and every target of a list must be such a stanza.
 It also reads every file that the project file imports, which may name no package, and every package description below the project's directory.
-Each such description must belong to a named package, unless it lies below a fixture root, the same roots that 'belowFixtureRoot' exempts elsewhere.
+Each such description must belong to a named package, unless 'outsidePackageRule' exempts it: below a fixture root, or inside build output.
 The commands that run the suites run the two lists, so the gate keeps a suite from running nowhere.
 -}
 listedTestSuites :: Gate
@@ -179,7 +181,7 @@ listedTestSuites =
         , gateScope = WholeProject
         , gateCovers = \target path -> equalFilePath path (targetPath target </> "cabal.project")
         , gateChecks = \_ projectFiles ->
-            [DecideProject projectFile localImports projectPackages (suiteListDiagnostic fastSuites slowSuites belowFixtureRoot) | projectFile <- toList projectFiles]
+            [DecideProject projectFile localImports projectPackages (suiteListDiagnostic fastSuites slowSuites outsidePackageRule) | projectFile <- toList projectFiles]
         , gateRepairInvocations = Nothing
         }
 
@@ -278,6 +280,16 @@ fixtureRoots = ["policy/fixtures", "infector/fixtures", "infector/plugin/fixture
 -- | Whether a path relative to the repository root lies at or below a fixture root.
 belowFixtureRoot :: FilePath -> Bool
 belowFixtureRoot path = any (\root -> holds (Target root) path) fixtureRoots
+
+-- | The names of the directories of build output, which a rule about the repository's own package descriptions never looks into, at any depth.
+buildOutputDirectories :: [FilePath]
+buildOutputDirectories = ["dist-newstyle", "dist-infector"]
+
+{- | Whether a path relative to the repository root lies outside the rule about the repository's own package descriptions.
+That holds at or below a fixture root, and inside a directory of build output at any depth.
+-}
+outsidePackageRule :: FilePath -> Bool
+outsidePackageRule path = belowFixtureRoot path || any (`elem` buildOutputDirectories) (splitDirectories (normalise path))
 
 workflowDirectories :: [Target]
 workflowDirectories = [Target ".github/workflows"]
