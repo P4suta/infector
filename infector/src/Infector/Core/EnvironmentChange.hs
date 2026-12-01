@@ -25,11 +25,12 @@ import Data.List (findIndex)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
+import Data.Maybe (catMaybes)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Infector.Core.CaptureProtocol (InheritedList, NameFingerprint, RunId, Salt, Snapshot, snapshotVariables)
+import Infector.Core.CaptureProtocol (InheritedList, NameFingerprint, RunId, Salt, Snapshot, inheritedRecords, nameFingerprint, snapshotOf, snapshotVariables)
 
 -- | The one change that cabal made to a variable.
 type VariableChange :: Type
@@ -144,7 +145,34 @@ A lone surrogate in text that stays off the disk, such as the value of an unchan
 When more than one variable fails, the observation names one of the failures, and which one stays unspecified.
 -}
 observeEnvironment :: Char -> Salt -> InheritedList -> [(String, String)] -> Either ObservationFailure Observation
-observeEnvironment _ _ _ entries = Right (Observation (Map.fromList [(Text.pack name, ObservedComposed (Composition (InheritedValue :| []))) | (name, _) <- entries]) Set.empty)
+observeEnvironment _ salt inherited entries = do
+    changes <- traverse observe (Map.toList (snapshotVariables (snapshotOf entries)))
+    Right Observation{observedChanges = Map.fromList (catMaybes changes), observedRemoved = Set.empty}
+  where
+    observe :: (String, String) -> Either ObservationFailure (Maybe (Text, ObservedChange))
+    observe (name, value)
+        | Map.member (nameFingerprint salt name) (inheritedRecords inherited) = Right Nothing
+        | otherwise = Just <$> setTo name value
+
+-- | The change that sets this variable to its value, for a name and a value that are valid Unicode.
+setTo :: String -> String -> Either ObservationFailure (Text, ObservedChange)
+setTo name value = do
+    text <- nameText name
+    content <- maybe (Left (ValueNotUnicode text)) Right (unicodeText value)
+    Right (text, ObservedSet content)
+
+-- | A name as text, for a name without a lone surrogate.
+nameText :: String -> Either ObservationFailure Text
+nameText name = maybe (Left NameNotUnicode) Right (unicodeText name)
+
+-- | The text of a string without a lone surrogate, and nothing for a string with one, since the text would replace it.
+unicodeText :: String -> Maybe Text
+unicodeText string
+    | any isSurrogate string = Nothing
+    | otherwise = Just (Text.pack string)
+  where
+    isSurrogate :: Char -> Bool
+    isSurrogate character = '\xD800' <= character && character <= '\xDFFF'
 
 -- | Why the wrapper writes nothing about its environment, which names at most a variable and never a value.
 type ObservationFailure :: Type
