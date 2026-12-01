@@ -8,11 +8,12 @@ import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
-import Infector.Core.Campaign (CabalEnding (CabalExited, CabalNotStarted), buildOutcome, packageDescriptionFile, requireTestSuites)
+import Infector.Core.Campaign (buildOutcome, packageDescriptionFile, requireTestSuites)
 import Infector.Core.CampaignFailure (
-    CampaignFailure (AmbiguousPackageDescriptions, BuildFailedWithStatus, CabalDidNotStart, CaptureFailed, MissingPackageDescription, PackageWithoutTestSuite, UnreadablePackage),
+    CampaignFailure (AmbiguousPackageDescriptions, BuildFailedWithStatus, CabalDidNotStart, CabalKilledBy, CaptureFailed, MissingPackageDescription, PackageWithoutTestSuite, UnreadablePackage),
  )
 import Infector.Core.MutableSources (testSuiteNames)
+import Infector.Core.ProcessEnding (ProcessEnding (ExitedWith, KilledBy))
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
 
@@ -47,17 +48,19 @@ campaignTests =
         , testGroup
             "build outcome"
             [ testCase "goes on after cabal exited with status 0 and no marker" $
-                buildOutcome (CabalExited 0) [] @?= Right ()
+                buildOutcome (Just (ExitedWith 0)) [] @?= Right ()
             , testCase "fails with the markers' lines beside cabal's status 0" $
-                buildOutcome (CabalExited 0) ["missing-salt"] @?= Left (CaptureFailed ["missing-salt"])
+                buildOutcome (Just (ExitedWith 0)) ["missing-salt"] @?= Left (CaptureFailed ["missing-salt"])
             , testCase "fails with the markers' lines in ascending order beside another status, a repeated line included" $
-                buildOutcome (CabalExited 1) ["value-not-unicode PATH", "missing-salt", "missing-salt"] @?= Left (CaptureFailed ["missing-salt", "missing-salt", "value-not-unicode PATH"])
+                buildOutcome (Just (ExitedWith 1)) ["value-not-unicode PATH", "missing-salt", "missing-salt"] @?= Left (CaptureFailed ["missing-salt", "missing-salt", "value-not-unicode PATH"])
             , testCase "fails with the markers' lines also beside cabal that didn't start" $
-                buildOutcome CabalNotStarted ["missing-salt"] @?= Left (CaptureFailed ["missing-salt"])
+                buildOutcome Nothing ["missing-salt"] @?= Left (CaptureFailed ["missing-salt"])
             , testCase "fails for cabal that didn't start" $
-                buildOutcome CabalNotStarted [] @?= Left CabalDidNotStart
+                buildOutcome Nothing [] @?= Left CabalDidNotStart
             , testCase "fails as a failed build with cabal's status other than 0" $
-                [buildOutcome (CabalExited status) [] | status <- [1, 130]] @?= [Left (BuildFailedWithStatus 1), Left (BuildFailedWithStatus 130)]
+                [buildOutcome (Just (ExitedWith status)) [] | status <- [1, 130]] @?= [Left (BuildFailedWithStatus 1), Left (BuildFailedWithStatus 130)]
+            , testCase "fails as cabal killed by a signal, an infrastructure error, unless a marker wins" $
+                [buildOutcome (Just (KilledBy 9)) markers | markers <- [[], ["missing-salt"]]] @?= [Left (CabalKilledBy 9), Left (CaptureFailed ["missing-salt"])]
             ]
         ]
 

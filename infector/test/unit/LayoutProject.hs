@@ -41,7 +41,6 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
-import Infector.Core.Campaign (CabalEnding (CabalExited))
 import Infector.Core.CaptureProtocol (RunId, runIdOf, saltFromBytes)
 import Infector.Core.EnvironmentChange (SearchPathItem (AddedSegment, InheritedValue), VariableChange (Removed, SetTo))
 import Infector.Core.ProcessEnding (ProcessEnding (ExitedWith))
@@ -170,10 +169,10 @@ The killed mutant fails with a witness, the survived mutant passes with one, and
 actsOf :: Fixture -> [(Maybe String, SuiteAct)]
 actsOf values = case map (Text.unpack . renderMutantId) (fixtureIds values) of
     [killed, survived, _, notActivated] ->
-        [ (Nothing, SuiteAct [killed, survived, notActivated] (ExitedWith 0))
-        , (Just killed, SuiteAct [killed] (ExitedWith 1))
-        , (Just survived, SuiteAct [survived] (ExitedWith 0))
-        , (Just notActivated, SuiteAct [] (ExitedWith 0))
+        [ (Nothing, SuiteAct [killed, survived, notActivated] (Just (ExitedWith 0)))
+        , (Just killed, SuiteAct [killed] (Just (ExitedWith 1)))
+        , (Just survived, SuiteAct [survived] (Just (ExitedWith 0)))
+        , (Just notActivated, SuiteAct [] (Just (ExitedWith 0)))
         ]
     _ -> []
 
@@ -211,7 +210,7 @@ projectWorld values suites =
         , worldSeparator = ':'
         , worldCabal =
             WorldCabal
-                { cabalEnding = CabalExited 0
+                { cabalEnding = Just (ExitedWith 0)
                 , cabalAdded = ("HASKELL_DIST_DIR", root </> "dist-infector/build/layout-0")
                 , cabalPrepended = root </> "dist-infector/bin"
                 , cabalRemoved = Just "LANG"

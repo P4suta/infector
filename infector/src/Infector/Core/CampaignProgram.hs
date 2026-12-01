@@ -20,7 +20,6 @@ import Data.Kind (Type)
 import Data.Map.Strict (Map)
 import Data.Set (Set)
 import Data.Text (Text)
-import Infector.Core.Campaign (CabalEnding)
 import Infector.Core.CaptureProtocol (RunId)
 import Infector.Core.ExitStatus (ExitStatus)
 import Infector.Core.ProcessEnding (ProcessEnding)
@@ -94,10 +93,11 @@ data Step next
       RemoveRuns FilePath [RunId] next
     | -- | Write these bytes to the file at this path atomically, and answer whether that worked, which the program decides on.
       WriteFileAtomically FilePath ByteString (Bool -> next)
-    | {- | Run cabal with exactly these arguments, exactly this environment, and this working directory, with no standard input.
-      The answer is cabal's status, or that cabal didn't start, which the program decides on.
+    | {- | Run cabal with exactly these arguments, exactly this environment, and this working directory.
+      The interpreter gives cabal no standard input and sends both of cabal's output streams to infector's standard error.
+      The answer is cabal's ending, or nothing when cabal didn't start, which the program decides on.
       -}
-      RunCabal [String] (Map String String) FilePath (CabalEnding -> next)
+      RunCabal [String] (Map String String) FilePath (Maybe ProcessEnding -> next)
     | -- | The names of the entries directly in this directory, in any order, and the empty list for a directory that doesn't exist. A failure ends the run.
       DirectoryEntries FilePath ([FilePath] -> next)
     | {- | The paths of the regular files below this directory at any depth, each as this directory, a @/@, and the path below it, in any order.
@@ -106,10 +106,11 @@ data Step next
       A failure ends the run.
       -}
       RegularFilesBelow FilePath ([FilePath] -> next)
-    | {- | Run a suite as the run says, with its standard output to the first file and its standard error to the second.
-      The answer is the process's ending, or that it didn't start, which the program decides on.
+    | {- | Run a suite with exactly the run's executable, arguments, working directory, and environment, and with no standard input.
+      The interpreter creates or truncates the two files, and the suite's standard output goes to the first and its standard error to the second.
+      The answer is the process's ending, or nothing when the suite didn't start, which the program decides on.
       -}
-      RunSuite SuiteRun FilePath FilePath (ProcessEnding -> next)
+      RunSuite SuiteRun FilePath FilePath (Maybe ProcessEnding -> next)
     deriving stock (Functor)
 
 -- | The program that performs one request and finishes with its answer.

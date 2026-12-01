@@ -25,13 +25,14 @@ import Data.Set qualified as Set
 import Data.Text qualified as Text
 import Infector.Core.BuildPlan (UnitId (UnitId), decodeBuildPlan)
 import Infector.Core.CabalInvocation (CabalTestRequest (CabalTestRequest), cabalTestArguments)
-import Infector.Core.Campaign (CabalEnding (CabalExited, CabalNotStarted), requireTestSuites)
+import Infector.Core.Campaign (requireTestSuites)
 import Infector.Core.CampaignFailure (
     CampaignFailure (
         AmbiguousPackageDescriptions,
         BaselineFailedIn,
         BuildFailedWithStatus,
         CabalDidNotStart,
+        CabalKilledBy,
         CaptureFailed,
         EnvironmentWithoutVariables,
         ForeignTracedName,
@@ -58,7 +59,7 @@ import Infector.Core.CommandLine (UsageError (EmptyValue, MissingOption, Missing
 import Infector.Core.EnvironmentChange (ResolutionFailure (StaleCapture))
 import Infector.Core.ExitStatus (ExitStatus (GatePassed, InconclusiveResults, UndetectedMutants))
 import Infector.Core.Pipeline (RunOutcome (CampaignStopped, UsageFailed), outcomeExit)
-import Infector.Core.ProcessEnding (ProcessEnding (DidNotStart, ExitedWith))
+import Infector.Core.ProcessEnding (ProcessEnding (ExitedWith, KilledBy))
 import Infector.Core.RunCampaign (runCampaign)
 import Infector.Core.SuiteRun (SuiteRun (SuiteRun))
 import Infector.Core.Workspace (BaselineOutputPaths (BaselineOutputPaths), baselineOutputPaths, gitignoreContent, runsDirectory)
@@ -221,21 +222,21 @@ allKilled :: Assertion
 allKilled = do
     values <- either assertFailure pure fixture
     let names = map digits (fixtureIds values)
-    (outcome, _) <- campaign (withActs suiteExecutable ((Nothing, SuiteAct names (ExitedWith 0)) : [(Just name, SuiteAct [name] (ExitedWith 1)) | name <- names]) (layoutWorld values)) arguments
+    (outcome, _) <- campaign (withActs suiteExecutable ((Nothing, SuiteAct names (Just (ExitedWith 0))) : [(Just name, SuiteAct [name] (Just (ExitedWith 1))) | name <- names]) (layoutWorld values)) arguments
     outcome @?= Outcome [] GatePassed
 
 onlyInconclusive :: Assertion
 onlyInconclusive = do
     values <- either assertFailure pure fixture
     let names = map digits (fixtureIds values)
-    (outcome, _) <- campaign (withActs suiteExecutable ((Nothing, SuiteAct names (ExitedWith 0)) : [(Just name, SuiteAct [] (ExitedWith 0)) | name <- names]) (layoutWorld values)) arguments
+    (outcome, _) <- campaign (withActs suiteExecutable ((Nothing, SuiteAct names (Just (ExitedWith 0))) : [(Just name, SuiteAct [] (Just (ExitedWith 0))) | name <- names]) (layoutWorld values)) arguments
     outcome @?= Outcome [] InconclusiveResults
 
 noMutant :: Assertion
 noMutant = do
     values <- either assertFailure pure fixture
     let world =
-            withActs suiteExecutable [(Nothing, SuiteAct [] (ExitedWith 0))] $
+            withActs suiteExecutable [(Nothing, SuiteAct [] (Just (ExitedWith 0)))] $
                 withOutput "build/layout-0/Layout.infector.json" (Just (RegularFile (encodeManifest (manifestOf values (fixtureLayout values) "Layout" layoutSource [])))) (layoutWorld values)
     (outcome, after) <- campaign world arguments
     outcome @?= Outcome [] GatePassed
@@ -276,15 +277,15 @@ twoSuites = do
     values <- either assertFailure pure fixture
     (killed, survived, _, notActivated) <- mutantIds values
     let doctestsActs =
-            [ (Nothing, SuiteAct [digits killed, digits notActivated] (ExitedWith 0))
-            , (Just (digits killed), SuiteAct [digits killed] (ExitedWith 1))
-            , (Just (digits notActivated), SuiteAct [digits notActivated] (ExitedWith 0))
+            [ (Nothing, SuiteAct [digits killed, digits notActivated] (Just (ExitedWith 0)))
+            , (Just (digits killed), SuiteAct [digits killed] (Just (ExitedWith 1)))
+            , (Just (digits notActivated), SuiteAct [digits notActivated] (Just (ExitedWith 0)))
             ]
         layoutActs =
-            [ (Nothing, SuiteAct [digits killed, digits survived, digits notActivated] (ExitedWith 0))
-            , (Just (digits killed), SuiteAct [digits killed] (ExitedWith 1))
-            , (Just (digits survived), SuiteAct [digits survived] (ExitedWith 0))
-            , (Just (digits notActivated), SuiteAct [] (ExitedWith 0))
+            [ (Nothing, SuiteAct [digits killed, digits survived, digits notActivated] (Just (ExitedWith 0)))
+            , (Just (digits killed), SuiteAct [digits killed] (Just (ExitedWith 1)))
+            , (Just (digits survived), SuiteAct [digits survived] (Just (ExitedWith 0)))
+            , (Just (digits notActivated), SuiteAct [] (Just (ExitedWith 0)))
             ]
         suiteOf executable = if executable == doctestsExecutable then doctestsId else suiteId
     (outcome, world) <- campaign (twoSuiteWorld values doctestsActs layoutActs) arguments
@@ -339,8 +340,9 @@ cabalFailures :: Assertion
 cabalFailures = do
     values <- either assertFailure pure fixture
     let cases =
-            [ (withCabal (\cabal -> cabal{cabalEnding = CabalExited 1}), BuildFailedWithStatus 1)
-            , (withCabal (\cabal -> cabal{cabalEnding = CabalNotStarted}), CabalDidNotStart)
+            [ (withCabal (\cabal -> cabal{cabalEnding = Just (ExitedWith 1)}), BuildFailedWithStatus 1)
+            , (withCabal (\cabal -> cabal{cabalEnding = Just (KilledBy 9)}), CabalKilledBy 9)
+            , (withCabal (\cabal -> cabal{cabalEnding = Nothing}), CabalDidNotStart)
             , (withCabal (\cabal -> cabal{cabalRemoved = Just "INFECTOR_CAPTURE_SALT"}), CaptureFailed ["missing-salt"])
             ]
     results <- traverse (\(change, _) -> campaign (change (layoutWorld values)) arguments) cases
@@ -384,12 +386,12 @@ runFailures = do
     values <- either assertFailure pure fixture
     (killed, _, _, _) <- mutantIds values
     let BaselineOutputPaths standardOutput standardError = baselineOutputPaths (runDirectoryOf values) 1
-        baselineActs = [(Nothing, SuiteAct (map digits (fixtureIds values)) (ExitedWith 0))] :: [(Maybe String, SuiteAct)]
+        baselineActs = [(Nothing, SuiteAct (map digits (fixtureIds values)) (Just (ExitedWith 0)))] :: [(Maybe String, SuiteAct)]
         cases =
-            [ (withActs suiteExecutable [(Nothing, SuiteAct [] (ExitedWith 1))], BaselineFailedIn suiteId (ExitedWith 1) standardOutput standardError)
-            , (withActs suiteExecutable [(Nothing, SuiteAct ["fedcba9876543210"] (ExitedWith 0))], UnknownTracedMutant suiteId "fedcba9876543210")
+            [ (withActs suiteExecutable [(Nothing, SuiteAct [] (Just (ExitedWith 1)))], BaselineFailedIn suiteId (ExitedWith 1) standardOutput standardError)
+            , (withActs suiteExecutable [(Nothing, SuiteAct ["fedcba9876543210"] (Just (ExitedWith 0)))], UnknownTracedMutant suiteId "fedcba9876543210")
             ,
-                ( withActs suiteExecutable (baselineActs <> [(Just (digits mutant), SuiteAct (if mutant == killed then [digits mutant, "zz"] else []) (ExitedWith 1)) | mutant <- fixtureIds values])
+                ( withActs suiteExecutable (baselineActs <> [(Just (digits mutant), SuiteAct (if mutant == killed then [digits mutant, "zz"] else []) (Just (ExitedWith 1))) | mutant <- fixtureIds values])
                 , ForeignTracedName killed suiteId "zz"
                 )
             ]
@@ -471,8 +473,8 @@ suitesThatDidNotStart :: Assertion
 suitesThatDidNotStart = do
     values <- either assertFailure pure fixture
     (_, survived, _, _) <- mutantIds values
-    let notStarted = [(active, if active == Just (digits survived) then SuiteAct [] DidNotStart else act) | (active, act) <- actsOf values]
-        cases = [withActs suiteExecutable [(Nothing, SuiteAct [] DidNotStart)], withActs suiteExecutable notStarted]
+    let notStarted = [(active, if active == Just (digits survived) then SuiteAct [] Nothing else act) | (active, act) <- actsOf values]
+        cases = [withActs suiteExecutable [(Nothing, SuiteAct [] Nothing)], withActs suiteExecutable notStarted]
     results <- traverse (\change -> campaign (change (layoutWorld values)) arguments) cases
     map fst results @?= replicate 2 (stopped (SuiteDidNotStart suiteId suiteExecutable))
 

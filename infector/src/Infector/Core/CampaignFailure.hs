@@ -30,7 +30,7 @@ import Infector.Core.EnvironmentChange (ResolutionFailure)
 import Infector.Core.ExitStatus (ExitStatus (BaselineFailed, BuildFailed, InfrastructureError, UsageError))
 import Infector.Core.InertText (LineFeeds (KeepLineFeeds), inertText)
 import Infector.Core.MutableSources (DescriptionError (DescriptionError), PackageDescriptionFailure (UnreadablePackageDescription))
-import Infector.Core.ProcessEnding (ProcessEnding (DidNotStart, ExitedWith, KilledBy))
+import Infector.Core.ProcessEnding (ProcessEnding (ExitedWith, KilledBy))
 import Infector.Protocol.MutantIdentity (MutantId, SourcePath, renderMutantId, renderSourcePath)
 import Infector.Protocol.Session (SessionRejection)
 
@@ -107,6 +107,8 @@ data CampaignFailure
       SuiteDidNotStart Text FilePath
     | -- | The run's directory at this path already exists, so the run's files wouldn't all be new.
       RunDirectoryExists FilePath
+    | -- | The signal with this number ended cabal before cabal reported a result of the build.
+      CabalKilledBy Int
     deriving stock (Eq, Show)
 
 {- | The exit status of a failed campaign.
@@ -146,6 +148,7 @@ campaignExitStatus failure = case failure of
     UnwritableFile _ -> UsageError
     SuiteDidNotStart _ _ -> UsageError
     RunDirectoryExists _ -> UsageError
+    CabalKilledBy _ -> UsageError
 
 {- | The failure as text that starts with @infector: @ and names what failed and which file, suite, or mutant it concerns.
 Missing manifests give one line for the files and then one line for each stale or undecodable manifest, and every other failure gives one line.
@@ -195,6 +198,7 @@ renderCampaignFailure failure = case failure of
     UnwritableFile _ -> "stub"
     SuiteDidNotStart{} -> "stub"
     RunDirectoryExists _ -> "stub"
+    CabalKilledBy _ -> "stub"
   where
     line :: Text -> Text
     line = ("infector: " <>)
@@ -219,4 +223,3 @@ renderCampaignFailure failure = case failure of
     endingText ending = case ending of
         ExitedWith status -> "exited with status " <> number status
         KilledBy signal -> "died of signal " <> number signal
-        DidNotStart -> "didn't start"

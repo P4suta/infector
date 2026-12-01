@@ -30,7 +30,6 @@ import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Infector.Core.Campaign (CabalEnding (CabalNotStarted))
 import Infector.Core.CampaignProgram (
     Program (Finish, Perform),
     Step (
@@ -54,7 +53,8 @@ import Infector.Core.CampaignProgram (
  )
 import Infector.Core.CaptureProtocol (RunId (RunId))
 import Infector.Core.CaptureWrapper (CaptureDecision (WriteCapture, WriteFailureMarker), decideCapture, failureMarkerContent)
-import Infector.Core.ProcessEnding (ProcessEnding (DidNotStart))
+import Infector.Core.ProcessEnding (ProcessEnding)
+
 import Infector.Core.SuiteRun (SuiteRun (runArguments, runEnvironment, runExecutable, runTraceDirectory, runWorkingDirectory))
 import Infector.Protocol.Digest (renderDigest)
 
@@ -72,7 +72,7 @@ data Entry
 -- | What the world's cabal does with the environment it gets.
 type WorldCabal :: Type
 data WorldCabal = WorldCabal
-    { cabalEnding :: CabalEnding
+    { cabalEnding :: Maybe ProcessEnding
     -- ^ How cabal ends, which a cabal that didn't start makes without any effect.
     , cabalAdded :: (String, String)
     -- ^ The variable that cabal adds for every suite.
@@ -90,9 +90,9 @@ data WorldCabal = WorldCabal
     -- ^ What else appears in the capture directory during the build, by name, such as a stray file or another campaign's capture.
     }
 
--- | What a suite does in one run: the names it leaves in its trace directory and its ending.
+-- | What a suite does in one run: the names it leaves in its trace directory and its ending, or nothing when it doesn't start.
 type SuiteAct :: Type
-data SuiteAct = SuiteAct [FilePath] ProcessEnding
+data SuiteAct = SuiteAct [FilePath] (Maybe ProcessEnding)
     deriving stock (Eq, Show)
 
 -- | The state of the world.
@@ -225,7 +225,7 @@ answer world step = case step of
                 Right
                 (Map.lookup (runExecutable run) (worldSuites world) >>= lookup (Map.lookup "INFECTOR_ACTIVE" environment))
         let ran =
-                if ending == DidNotStart
+                if null ending
                     then world
                     else foldl (\state name -> insert (trace </> name) (RegularFile "") state) (insert standardError (RegularFile "") (insert standardOutput (RegularFile "") world)) traced
         pure (continue ending, logged (RanSuite view standardOutput standardError) ran)
@@ -247,7 +247,7 @@ runCabal world arguments environment directory = do
     requireDirectory world "capture into" captures
     if null (children world captures) then Right () else Left "the capture directory isn't empty when cabal starts"
     case cabalEnding cabal of
-        CabalNotStarted -> pure world
+        Nothing -> pure world
         _ -> do
             let (addedName, addedValue) = cabalAdded cabal
                 prepended = Map.adjust (\path -> cabalPrepended cabal <> [worldSeparator world] <> path) "PATH" environment

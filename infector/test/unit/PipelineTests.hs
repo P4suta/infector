@@ -41,7 +41,7 @@ pipelineTests =
             "process endings"
             [ testCase "reads 0 and a positive code as the status and a negative code as the signal of its absolute value" $
                 map endingOfCode [0, 1, 3, 255, -9, -15] @?= [ExitedWith 0, ExitedWith 1, ExitedWith 3, ExitedWith 255, KilledBy 9, KilledBy 15]
-            , testProperty "never reads a code as a process that didn't start" $ property $ do
+            , testProperty "reads every code as the status or the signal" $ property $ do
                 code <- forAll (Gen.int (Range.linearFrom 0 (-64) 255))
                 endingOfCode code === (if code < 0 then KilledBy (negate code) else ExitedWith code)
             ]

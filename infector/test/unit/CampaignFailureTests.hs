@@ -17,6 +17,7 @@ import Infector.Core.CampaignFailure (
         BaselineFailedIn,
         BuildFailedWithStatus,
         CabalDidNotStart,
+        CabalKilledBy,
         CaptureFailed,
         CaptureWithoutSuite,
         ConflictingMutantId,
@@ -253,6 +254,7 @@ expectedStatus failure = case failure of
     UnwritableFile _ -> InfrastructureError
     SuiteDidNotStart _ _ -> InfrastructureError
     RunDirectoryExists _ -> InfrastructureError
+    CabalKilledBy _ -> InfrastructureError
 
 -- | One example of each failure, two of a failed baseline, with its rendering.
 examples :: IO [(CampaignFailure, Text)]
@@ -270,6 +272,7 @@ examples = do
         , (CaptureFailed ["missing-salt", "value-not-unicode PATH"], "infector: a capture failed: missing-salt, value-not-unicode PATH")
         , (CabalDidNotStart, "infector: cabal didn't start")
         , (BuildFailedWithStatus 1, "infector: the build failed with status 1")
+        , (CabalKilledBy 9, "infector: cabal died of signal 9")
         , (UndecodableCapture "/work/run/captures/a.json" MalformedCaptureJson, "infector: the capture file /work/run/captures/a.json doesn't decode")
         , (UnresolvableCapture "/work/run/captures/a.json" StaleCapture, "infector: the capture file /work/run/captures/a.json doesn't fit the campaign's snapshot")
         , (SuiteWithoutExecutable "layout:test:layout-test", "infector: the build plan gives the suite layout:test:layout-test no executable")

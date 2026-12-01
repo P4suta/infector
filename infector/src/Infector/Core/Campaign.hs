@@ -8,7 +8,6 @@ When more than one failure applies to one decision, the decision names one of th
 module Infector.Core.Campaign (
     packageDescriptionFile,
     requireTestSuites,
-    CabalEnding (..),
     buildOutcome,
     suiteSetups,
     campaignMutants,
@@ -67,7 +66,7 @@ import Infector.Core.MutableSources (testSuiteNames)
 import Infector.Core.Report (Report (Report), ReportedMutant (ReportedMutant), SuiteRecord (SuiteRecord))
 import Infector.Core.Result (MutantStatus)
 import Infector.Core.SuiteRun (
-    ProcessEnding (ExitedWith),
+    ProcessEnding (ExitedWith, KilledBy),
     SuiteSetup (SuiteSetup, setupArguments, setupChanges, setupEnvironment, setupExecutable, setupWorkingDirectory),
  )
 import Infector.Core.Workspace (BaselineOutputPaths (baselineOutputStandardError, baselineOutputStandardOutput))
@@ -103,27 +102,20 @@ requireTestSuites path bytes = case testSuiteNames bytes of
     Left failure -> Left (UnreadablePackage path failure)
     Right names -> maybe (Left (PackageWithoutTestSuite path)) Right (nonEmpty names)
 
--- | How the process of cabal ended.
-type CabalEnding :: Type
-data CabalEnding
-    = -- | Cabal exited with this status.
-      CabalExited Int
-    | -- | The process of cabal didn't start.
-      CabalNotStarted
-    deriving stock (Eq, Show)
-
-{- | Whether the campaign goes on after the build, given how cabal ended and the lines of the failure markers in the capture directory.
+{- | Whether the campaign goes on after the build, given how cabal ended, or nothing when cabal didn't start, and the lines of the failure markers in the capture directory.
 A marker fails with @CaptureFailed@ and the markers' lines in ascending order, whatever cabal's ending was.
-Otherwise cabal that didn't start fails with @CabalDidNotStart@, and a status other than 0 fails with @BuildFailedWithStatus@.
+Otherwise cabal that didn't start fails with @CabalDidNotStart@, and a status other than 0 fails with @BuildFailedWithStatus@, the status 4.
+A signal fails with @CabalKilledBy@, the status 5, since the signal ended cabal before cabal reported a result of the build.
 Otherwise the campaign goes on.
 -}
-buildOutcome :: CabalEnding -> [Text] -> Either CampaignFailure ()
+buildOutcome :: Maybe ProcessEnding -> [Text] -> Either CampaignFailure ()
 buildOutcome ending markerLines
     | not (null markerLines) = Left (CaptureFailed (sort markerLines))
     | otherwise = case ending of
-        CabalNotStarted -> Left CabalDidNotStart
-        CabalExited 0 -> Right ()
-        CabalExited status -> Left (BuildFailedWithStatus status)
+        Nothing -> Left CabalDidNotStart
+        Just (ExitedWith 0) -> Right ()
+        Just (ExitedWith status) -> Left (BuildFailedWithStatus status)
+        Just (KilledBy signal) -> Left (BuildFailedWithStatus signal)
 
 {- | Each local test suite with its capture.
 The decision takes the separator, the salt, the snapshot, the plan's local test suites, and each capture file's path with its capture or its decoding failure.

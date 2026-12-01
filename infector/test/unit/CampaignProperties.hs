@@ -82,8 +82,8 @@ genWorld values = do
     genActs :: [String] -> Gen [(Maybe String, SuiteAct)]
     genActs mutants = do
         traced <- Gen.subsequence mutants
-        runs <- traverse (\mutant -> (,) (Just mutant) <$> Gen.element [SuiteAct [mutant] (ExitedWith 1), SuiteAct [mutant] (ExitedWith 0), SuiteAct [] (ExitedWith 0), SuiteAct [] (ExitedWith 1)]) mutants
-        pure ((Nothing, SuiteAct traced (ExitedWith 0)) : runs)
+        runs <- traverse (\mutant -> (,) (Just mutant) <$> Gen.element [SuiteAct [mutant] (Just (ExitedWith 1)), SuiteAct [mutant] (Just (ExitedWith 0)), SuiteAct [] (Just (ExitedWith 0)), SuiteAct [] (Just (ExitedWith 1))]) mutants
+        pure ((Nothing, SuiteAct traced (Just (ExitedWith 0))) : runs)
 
 -- | A generated world and the program's outcome and world at its end.
 generatedCampaign :: PropertyT IO (Fixture, Generated, Outcome, World)
@@ -156,7 +156,7 @@ suiteRuns = do
         reach = Map.fromList [(mutant, Set.fromList [identifier | (identifier, _, _) <- suites, Just (SuiteAct traced _) <- [actOf identifier Nothing], Text.unpack (renderMutantId mutant) `elem` traced]) | mutant <- fixtureIds values]
         oracle :: MutantId -> Text -> RunObservation
         oracle mutant identifier = case actOf identifier (Just (Text.unpack (renderMutantId mutant))) of
-            Just (SuiteAct traced ending) -> RunObservation (if ending == ExitedWith 0 then Passed else Failed) (if Text.unpack (renderMutantId mutant) `elem` traced then Witnessed else Unwitnessed)
+            Just (SuiteAct traced ending) -> RunObservation (if ending == Just (ExitedWith 0) then Passed else Failed) (if Text.unpack (renderMutantId mutant) `elem` traced then Witnessed else Unwitnessed)
             Nothing -> RunObservation Failed Unwitnessed
     cover 10 "a mutant runs in two suites" (any ((> 1) . Set.size) (Map.elems reach) && length suites > 1)
     expectedRuns <- evalEither (drive 100 oracle (startMutantPhase reach))
