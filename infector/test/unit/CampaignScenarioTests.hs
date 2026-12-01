@@ -54,7 +54,7 @@ import Infector.Core.CampaignFailure (
         UnwritableFile
     ),
  )
-import Infector.Core.CampaignProgram (Program, Step (MakeDirectories, ReadFileBytes, RunCabal, RunSuite), request)
+import Infector.Core.CampaignProgram (Program, Step (DirectoryEntries, MakeDirectories, ReadFileBytes, RunCabal, RunSuite), request)
 import Infector.Core.CaptureProtocol (RunId (RunId), cabalEnvironment, saltFromBytes, snapshotOf)
 import Infector.Core.CaptureWrapper (CaptureDecision (WriteCapture), captureName, decideCapture)
 import Infector.Core.CommandLine (UsageError (EmptyValue, MissingOption, MissingValue, NoCommand, RepeatedOption, ReportWithoutPath, UnexpectedArgument, UnitIdNotUnicode, UnknownCommand, UnknownOption, UnknownReportFormat))
@@ -105,6 +105,7 @@ campaignScenarioTests =
             [ testCase "refuses cabal before the session file exists" cabalBeforeSession
             , testCase "refuses a suite run in a trace directory that an earlier run left names in" reusedTraceDirectory
             , testCase "refuses a read of a path that no scenario put there" unknownRead
+            , testCase "refuses a list of a directory that doesn't exist or is a regular file" missingListing
             ]
         , testGroup
             "completed campaigns"
@@ -218,6 +219,11 @@ unknownRead :: Assertion
 unknownRead = do
     values <- either assertFailure pure fixture
     assertRefused "which no scenario put there" (interpret (layoutWorld values) (void $ request (ReadFileBytes (root </> "missing.hs") id)))
+
+missingListing :: Assertion
+missingListing = do
+    values <- either assertFailure pure fixture
+    mapM_ (\path -> assertRefused "list the entries of" (interpret (layoutWorld values) (void $ request (DirectoryEntries path id)))) [root </> "dist-infector/infector/runs", root </> "README.md"]
 
 assertRefused :: String -> Either String a -> Assertion
 assertRefused expected result = case result of

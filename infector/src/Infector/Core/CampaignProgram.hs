@@ -100,7 +100,10 @@ data Step next
       The answer is cabal's ending, or nothing when cabal didn't start, which the program decides on.
       -}
       RunCabal [String] (Map String String) FilePath (Maybe ProcessEnding -> next)
-    | -- | The names of the entries directly in this directory, in any order, and the empty list for a directory that doesn't exist. A failure ends the run.
+    | {- | The names of the entries directly in this directory, in any order.
+      The directory must exist: a path that doesn't exist or isn't a directory is a failure that ends the run.
+      A trace directory or the capture directory that vanished after the program made it thus ends the run, and never reads as a directory without entries.
+      -}
       DirectoryEntries FilePath ([FilePath] -> next)
     | {- | The paths of the regular files below this directory at any depth, each as this directory, a @/@, and the path below it, in any order.
       The walk doesn't follow symbolic links.

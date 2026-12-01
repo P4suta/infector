@@ -203,7 +203,10 @@ answer world step = case step of
         let event = RanCabal arguments (Map.toList environment) directory
         later <- runCabal world arguments environment directory
         pure (continue (cabalEnding (worldCabal world)), logged event later)
-    DirectoryEntries directory continue -> pure (continue (map snd (children world directory)), logged (ListedEntries directory) world)
+    DirectoryEntries directory continue -> do
+        -- A missing path or a regular file ends the run, so the world refuses the request.
+        requireDirectory world "list the entries of" directory
+        pure (continue (map snd (children world directory)), logged (ListedEntries directory) world)
     RegularFilesBelow directory continue ->
         pure
             ( continue [path | (path, entry) <- Map.toList (worldEntries world), (directory <> "/") `isPrefixOf` path, entry == Unreadable || isFile entry]

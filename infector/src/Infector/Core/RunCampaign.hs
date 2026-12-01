@@ -17,7 +17,8 @@ The program decides everything that it can decide from reads before its first wr
 That covers the package description and its test suites, a path that isn't Unicode, the session, the environment, and the random bytes.
 Otherwise the program reads the project root, its one package description, its test suites, and its mutable sources, and it makes the session.
 It takes the environment's snapshot, 16 random bytes for the salt, and the path of the running executable.
-It removes the earlier runs, makes the run's new directory and the workspace's directories, and writes the @.gitignore@ and the session file.
+It then makes the workspace's directories, lists the runs directory, removes the earlier runs if there are any, and makes the run's new directory.
+It writes the @.gitignore@ and the session file.
 It runs cabal once with the capture's environment and reads the capture directory, the markers' lines, and the build's outcome.
 It reads the plan, the captures, and the suites' setups, then the manifests below the build directory, the mutable files' hashes, and the campaign's mutants.
 It runs each suite's baseline in ascending order of the suites' ids, each in a trace directory that it makes just before the run, and takes the reach.
