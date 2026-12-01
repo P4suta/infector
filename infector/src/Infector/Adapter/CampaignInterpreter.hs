@@ -20,6 +20,7 @@ import Control.Monad (filterM, guard)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Foldable (traverse_)
+import Data.Map.Strict qualified as Map
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -49,13 +50,17 @@ import Infector.Core.CampaignProgram (
     abortLine,
  )
 import Infector.Core.CaptureProtocol (RunId (RunId))
+import Infector.Core.ProcessEnding (ProcessEnding, endingOfCode)
+import Infector.Core.SuiteRun (SuiteRun (runArguments, runEnvironment, runExecutable, runWorkingDirectory))
 import Infector.Protocol.Digest (renderDigest)
 import System.Directory (canonicalizePath, createDirectory, createDirectoryIfMissing, listDirectory, removeDirectoryRecursive, removeFile, renameFile)
+import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath (takeDirectory, takeFileName, (</>))
-import System.IO (IOMode (ReadMode), hClose, openBinaryTempFileWithDefaultPermissions, withBinaryFile)
+import System.IO (IOMode (ReadMode, WriteMode), hClose, openBinaryTempFileWithDefaultPermissions, withBinaryFile)
 import System.IO.Error (isAlreadyExistsError, isDoesNotExistError)
 import System.Posix.Directory (closeDirStream, openDirStream)
 import System.Posix.Files (FileStatus, getFileStatus, getSymbolicLinkStatus, isDirectory, isRegularFile)
+import System.Process (CreateProcess (cwd, env, std_err, std_in, std_out), ProcessHandle, StdStream (UseHandle), createProcess, proc, waitForProcess)
 
 {- | The answer to one request, or the request's fixed line when the interpreter can't answer it.
 Each request's own handling gives the answers that its documentation names, and one wrapper turns any other @IOException@ into the fixed line.
@@ -77,7 +82,7 @@ perform step = case step of
     RunCabal _ _ _ continue -> pure (Right (continue Nothing))
     DirectoryEntries directory continue -> answered (continue <$> listDirectory directory)
     RegularFilesBelow directory continue -> answered (continue <$> regularFilesBelow directory)
-    RunSuite _ _ _ continue -> pure (Right (continue Nothing))
+    RunSuite run standardOutput standardError continue -> answered (continue <$> runSuite run standardOutput standardError)
   where
     aborted :: Either Text next
     aborted = Left (abortLine step)
@@ -157,6 +162,38 @@ regularFilesBelow directory = tryJust (guard . leadsNowhere) (getFileStatus dire
         | isRegularFile entry = pure [path]
         | isDirectory entry = walk path
         | otherwise = pure []
+
+{- | Runs the suite with exactly the run's executable, arguments, working directory, and environment, and answers the process's ending.
+Its standard input is @/dev/null@, at its end from the start.
+Its two output streams go to the two files, and the interpreter creates or truncates each of them.
+Every failure before the process exists answers that the suite didn't start.
+That covers an output file or the input that the interpreter can't open, and a start that fails.
+A missing executable and a missing working directory both make the start fail.
+A failure while the interpreter waits for the process reaches the caller.
+-}
+runSuite :: SuiteRun -> FilePath -> FilePath -> IO (Maybe ProcessEnding)
+runSuite run standardOutput standardError = try start >>= either (\(_ :: IOException) -> pure Nothing) (fmap (Just . endingOfCode . exitCodeNumber) . waitForProcess)
+  where
+    start :: IO ProcessHandle
+    start =
+        withBinaryFile "/dev/null" ReadMode $ \input ->
+            withBinaryFile standardOutput WriteMode $ \output ->
+                withBinaryFile standardError WriteMode $ \errors ->
+                    (\(_, _, _, process) -> process)
+                        <$> createProcess
+                            (proc (runExecutable run) (runArguments run))
+                                { cwd = Just (runWorkingDirectory run)
+                                , env = Just (Map.toList (runEnvironment run))
+                                , std_in = UseHandle input
+                                , std_out = UseHandle output
+                                , std_err = UseHandle errors
+                                }
+
+-- | The number of an exit code as the operating system gives it, where a signal that ended the process is the signal's number negated.
+exitCodeNumber :: ExitCode -> Int
+exitCodeNumber code = case code of
+    ExitSuccess -> 0
+    ExitFailure number -> number
 
 -- | Fails unless the path leads to a directory, since opening a directory's stream fails for a missing path and for any other entry.
 requireDirectory :: FilePath -> IO ()
