@@ -18,6 +18,7 @@ Expectation files, which may hold markers, sit outside the project.
 -}
 module WholeRunContract (wholeRunTests) where
 
+import Control.Exception (IOException, try)
 import Control.Monad (filterM, unless, when)
 import Data.Aeson (Value, encode, object, (.=))
 import Data.ByteString (ByteString)
@@ -254,6 +255,7 @@ prepare infector project scenario = do
     writeExpectation project "environment" (intercalate "\n" (sort [name <> "=" <> value | (name, value) <- snapshot, name `notElem` ["PWD", "SHLVL", "_"]]))
     traverse_ (writeExpectation project "pwd") (lookup "PWD" snapshot)
     writeExpectation project "root" directory
+    writeExpectation project "per-test-root" (projectRoot project)
     writeExpectation project "runs" (directory </> "dist-infector/infector/runs")
     writeExpectation project "added-value" addedValue
     writeExpectation project "added-segment" addedSegment
@@ -307,6 +309,8 @@ prepareSuite project (SuiteActs name acts) = do
 {- | A suite stand-in.
 It checks the replayed environment: the added segment comes first on the search path, the removed variable is absent, and the added variable holds its value.
 Its statuses are 121, 122, and 123 for those checks, and 124 for a run without a log argument.
+Before it writes anything, it checks that the trace directory and the log lie inside the per-test root, without a @..@ segment.
+A trace directory elsewhere gives 125, and a log elsewhere gives 126, so a defect of the core stays inside the root.
 It then appends the value of @INFECTOR_ACTIVE@ that it got, or @baseline@, to the log that its @--log@ argument names.
 Last, it traces the names of its act and ends with the act's status, or by a signal of its own.
 -}
@@ -322,6 +326,9 @@ suiteStandIn project actsFile =
     , "log="
     , "for argument in \"$@\"; do case \"$argument\" in --log=*) log=${argument#--log=} ;; esac; done"
     , "[ -n \"$log\" ] || exit 124"
+    , "root=$(cat \"$e/per-test-root\")"
+    , "case \"${INFECTOR_TRACE-}\" in *'/..'*) exit 125 ;; \"$root\"/*) ;; *) exit 125 ;; esac"
+    , "case \"$log\" in *'/..'*) exit 126 ;; \"$root\"/*) ;; *) exit 126 ;; esac"
     , "printf '%s\\n' \"$active\" >> \"$log\""
     , "while read -r key status names; do"
     , "  if [ \"$key\" = \"$active\" ]; then"
@@ -336,10 +343,11 @@ suiteStandIn project actsFile =
     ]
 
 {- | The cabal stand-in.
-It checks, in order, the environment that it got, its working directory, its arguments, and the session file, with the statuses 201 to 204.
-It then checks the capture directory's place and emptiness, the salt, and the inherited list, with the statuses 205 to 208.
-Last, it reads one byte of its standard input, which must be at its end: a byte gives 209, and a read that fails gives 210.
+It first checks the environment that it got, with the status 201.
+Second, it reads one byte of its standard input, which must be at its end: a byte gives 209, and a read that fails gives 210.
 Infector's own standard input holds a line, so a cabal that inherited it fails there.
+It then checks its working directory, its arguments, and the session file, with the statuses 202 to 204.
+Last, it checks the capture directory's place and emptiness, the salt, and the inherited list, with the statuses 205 to 208.
 The check of the environment leaves out the three variables of the capture and the names that the shell or the platform adds on its own.
 The shell replaces a working-directory variable that names another directory, so the stand-in can't check that value and takes it from an expectation file.
 It then changes the environment as cabal does and calls the wrapper for each suite in the package's directory, without the names that its own shell added.
@@ -507,9 +515,9 @@ failureBytes failure = standardErrorBytes (fst (outcomeExit (CampaignStopped fai
 logOf :: Project -> Text -> IO [String]
 logOf project name = lines . Text.unpack . decodeUtf8Lenient <$> expectedBytes (projectLogs project </> Text.unpack name <> ".log")
 
--- | The entries of the runs directory in ascending order.
+-- | The entries of the runs directory in ascending order, where a missing runs directory fails the case as an assertion.
 runsEntries :: Project -> IO [FilePath]
-runsEntries project = sort <$> listDirectory (projectDirectory project </> "dist-infector/infector/runs")
+runsEntries project = try (listDirectory (projectDirectory project </> "dist-infector/infector/runs")) >>= either (\(_ :: IOException) -> assertFailure "expected a runs directory below dist-infector") (pure . sort)
 
 {- | Two suites in the order of their ids: @layout-doctests@ and then @layout-test@, with four mutants.
 The killed mutant fails in the first suite, so the second never gets it.
@@ -537,7 +545,8 @@ twoSuites infector = withProject $ \project -> do
 {- | Markers on three channels of the environment, none of which may leave the parent.
 They're the value of a variable that cabal leaves alone, a segment of the search path that cabal prepends to, and the value of the variable that cabal removes.
 No marker appears in the name or the bytes of any file below @dist-infector@, in the report, or on either stream.
-The positive control: the run has its statuses, and the same search finds the value that cabal added.
+The positive control: the run has its statuses, and the same search finds the value that cabal added, also in the files below @dist-infector@.
+A search that saw no file would thus fail the case.
 -}
 noLeak :: FilePath -> Assertion
 noLeak infector = withProject $ \project -> do
@@ -556,6 +565,7 @@ noLeak infector = withProject $ \project -> do
         found value = [() | channel <- channels, encodeUtf8 (Text.pack value) `ByteString.isInfixOf` channel]
     [marker | marker <- ["contract-leak-alpha", "contract-leak-beta", "contract-leak-gamma"], not (null (found marker))] @?= []
     assertBool "expected the search to find the value that cabal added" (not (null (found addedValue)))
+    assertBool "expected the files below dist-infector to hold the value that cabal added" (any (encodeUtf8 (Text.pack addedValue) `ByteString.isInfixOf`) contents)
 
 -- | The paths of every entry below a directory at any depth, without following a symbolic link.
 filesBelow :: FilePath -> IO [FilePath]

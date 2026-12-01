@@ -290,10 +290,11 @@ writePermissions = withBase $ \base -> do
     (written, writtenBits) @?= (True, plainBits)
 
 {- | One case for each request with a fixed line that reads or changes the file system, in which the interpreter can't answer it.
-Three cases need a missing permission, which only a user other than the superuser can see.
+Five cases need a missing permission, which only a user other than the superuser can see.
 A walk meets a directory below it that the process may not list.
 A check of the source files meets a candidate below a directory that the process may not search, and a missing permission never means that nothing is there.
 A removal meets a run with a read-only directory that holds a file, and the directory's permission bits stay as they were.
+A check of the source files and a removal meet a directory that the process may search but not read.
 -}
 abortLines :: IO String
 abortLines = withBase $ \base -> do
@@ -313,7 +314,7 @@ abortLines = withBase $ \base -> do
     abortsWithItsLine (DirectoryEntries (base </> "regular") id)
     root <- superuser
     if root
-        then pure "the superuser reads, searches, and changes any directory, so the three cases of a missing permission didn't run"
+        then pure "the superuser reads, searches, and changes any directory, so the five cases of a missing permission didn't run"
         else do
             let walked = base </> "walked"
                 runs = base </> "runs"
@@ -329,4 +330,10 @@ abortLines = withBase $ \base -> do
             ByteString.writeFile (locked </> "file") "file\n"
             bits <- withMode locked 0o555 (abortsWithItsLine (RemoveRuns runs [lockedRun] ()) >> expectedMode locked)
             bits @?= 0o555
-            pure "the three cases of a missing permission ran"
+            let unreadable = base </> "unreadable"
+            createDirectoryIfMissing True unreadable
+            ByteString.writeFile (unreadable </> "A.hs") "module A where\n"
+            withMode unreadable 0o300 $ do
+                abortsWithItsLine (ExistingRegularFiles unreadable ["A.hs"] id)
+                abortsWithItsLine (RemoveRuns unreadable [lockedRun] ())
+            pure "the five cases of a missing permission ran"

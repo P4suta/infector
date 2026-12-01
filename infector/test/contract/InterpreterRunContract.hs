@@ -10,7 +10,8 @@ module InterpreterRunContract (interpreterRunTests) where
 
 import Control.Concurrent (forkIO, threadDelay)
 import Control.Concurrent.MVar (newEmptyMVar, putMVar, takeMVar)
-import Control.Exception (IOException, bracket, finally, try)
+import Control.Exception (IOException, bracket, try)
+import Control.Monad (mfilter, unless, when)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Foldable (traverse_)
@@ -241,6 +242,7 @@ The deadline's exception must come through, so the result is the timeout and nev
 The interpreter must end the process on the way, so the process vanishes within five seconds.
 The process counts as vanished when a signal of number 0 can't reach it, which also means that the interpreter reaped it.
 The case ends a process that the interpreter left behind, so no sleep outlives the case.
+It signals the process only while the process is still there, and never a process id of 1 or below, so a reused id stays safe.
 -}
 interruptedWait :: Assertion
 interruptedWait = withBase $ \base -> do
@@ -249,8 +251,9 @@ interruptedWait = withBase $ \base -> do
     standIn suite ["echo $$ > " <> quoted processFile, "exec /bin/sleep 600"]
     result <- exclusively (timeout (2 * 1000000) (perform (RunSuite (plainRun base suite []) (base </> "stdout") (base </> "stderr") id)))
     written <- expectedBytes processFile
-    process <- maybe (assertFailure "expected the stand-in's process id") (pure . fromIntegral) (readMaybe (takeWhile (/= '\n') (Text.unpack (decodeUtf8Lenient written))) :: Maybe Int)
-    gone <- goneWithin process (50 :: Int) `finally` endProcess process
+    process <- maybe (assertFailure "expected the stand-in's process id above 1") (pure . fromIntegral) (mfilter (> 1) (readMaybe (takeWhile (/= '\n') (Text.unpack (decodeUtf8Lenient written))) :: Maybe Int))
+    gone <- goneWithin process (50 :: Int)
+    unless gone (endProcess process)
     (either (const "a fixed line") (const "an answer") <$> result, gone) @?= (Nothing :: Maybe String, True)
   where
     -- Whether the process has vanished, asked every tenth of a second for this many tries.
@@ -259,8 +262,11 @@ interruptedWait = withBase $ \base -> do
         reached <- either (\(_ :: IOException) -> False) (const True) <$> try (signalProcess nullSignal process)
         if not reached then pure True else if tries <= 0 then pure False else threadDelay 100000 >> goneWithin process (tries - 1)
 
+    -- Ends a process whose id exceeds 1 and that a signal of number 0 still reaches, and nothing else.
     endProcess :: ProcessID -> IO ()
-    endProcess process = either (\(_ :: IOException) -> ()) id <$> try (signalProcess sigKILL process)
+    endProcess process = do
+        stillThere <- not <$> goneWithin process 0
+        when (process > 1 && stillThere) (either (\(_ :: IOException) -> ()) id <$> try (signalProcess sigKILL process))
 
 {- | The test holds a pipe whose writing end a child could inherit, and it starts a stand-in that marks its start and sleeps for three seconds.
 While the stand-in still runs, the test closes its own writing end and reads the pipe.

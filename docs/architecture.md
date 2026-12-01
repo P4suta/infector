@@ -1424,6 +1424,9 @@ One helper is the only way that the contract suite starts `infector run`.
 It refuses a working directory less than two levels below the per-test root.
 It checks the directory as given and again after its links.
 It gives the process exactly the stated environment, the process lock, and a deadline.
+Its standard input is a regular file with a known line, and the cabal stand-in fails when it can read a byte of its own standard input.
+A cabal that inherits infector's standard input thus fails every whole run.
+The suite stand-ins write only into a trace directory and a log inside the per-test root, and they fail with their own status otherwise.
 The test computes what cabal would leave, and a cabal stand-in on a search path of per-test directories copies that tree below `--builddir`.
 Before that, the stand-in replays every precondition that the model world checks for cabal and calls the real wrapper for each suite.
 It changes the environment as cabal does, and it removes the names that its own shell adds, `OLDPWD` included after its `cd`, before it calls the wrapper.
@@ -1433,7 +1436,6 @@ Others pin seven failures, a start through links with a repeated name, a second 
 The exact report of the first whole run checks the expectation that parent and wrapper hold the same `__CF_USER_TEXT_ENCODING`, since the name would otherwise appear among cabal's changes.
 
 What the whole runs can't check stays open.
-The helper gives infector a standard input at its end, so a cabal that inherits it looks like one that got its own.
 No whole run pins the descriptors or the interrupted wait of cabal, only those of a suite inside the interpreter's contract.
 A working directory and an executable path that skip canonicalization pass the whole runs on macOS, since the system calls there already give the physical path.
 
