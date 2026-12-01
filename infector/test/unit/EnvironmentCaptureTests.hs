@@ -19,7 +19,7 @@ import Infector.Core.EnvironmentChange (
     ObservationFailure (NameNotUnicode, ValueNotUnicode),
     ObservedChange (ObservedSet),
     Resolution (resolvedChanges, resolvedEnvironment),
-    ResolutionFailure (ComposedNotInherited, RemovedNameAlsoChanged, RemovedNameNotUnicode, SegmentOutOfRange, StaleCapture, UnknownRemovedName),
+    ResolutionFailure (ComposedNotInherited, InfectorNameChanged, RemovedNameAlsoChanged, RemovedNameNotUnicode, SegmentOutOfRange, StaleCapture, UnknownRemovedName),
     SearchPathItem (AddedSegment, InheritedSegment, InheritedValue),
     VariableChange (Removed, SetTo),
     composition,
@@ -156,6 +156,19 @@ resolutionTests =
             (Left (SegmentOutOfRange "PATH" 2))
         , resolves "refuses an index past the one segment of an inherited empty value" ':' [("EMPTY", "")] ([("EMPTY", observedComposed (InheritedSegment 1 :| []))], []) (Left (SegmentOutOfRange "EMPTY" 1))
         , resolves "refuses a composed variable that the snapshot lacks" ':' [("PATH", "/bin")] ([("NEW", observedComposed (AddedSegment "/x" :| [InheritedValue]))], []) (Left (ComposedNotInherited "NEW"))
+        , resolves
+            "refuses a set name that starts with INFECTOR_, which no wrapper writes"
+            ':'
+            [("PATH", "/bin")]
+            ([("INFECTOR_ACTIVE", ObservedSet "1"), ("NEW", ObservedSet "2")], [])
+            (Left (InfectorNameChanged "INFECTOR_ACTIVE"))
+        , testCase "refuses a composed name that starts with INFECTOR_ with either failure, since the snapshot lacks every such name too" $ do
+            salt <- fixedSalt
+            let result = resolved ':' salt [("PATH", "/bin")] (runIdOf salt) (Observation (Map.singleton "INFECTOR_PATH" (observedComposed (AddedSegment "/x" :| [InheritedValue]))) Set.empty)
+            case result of
+                Left (InfectorNameChanged "INFECTOR_PATH") -> pure ()
+                Left (ComposedNotInherited "INFECTOR_PATH") -> pure ()
+                _ -> assertFailure ("expected a failure for the changed name INFECTOR_PATH, but got " <> show result)
         , testCase "refuses a removed name that the same observation also sets, which no wrapper writes" $ do
             salt <- fixedSalt
             resolved ':' salt [("OLD", "1")] (runIdOf salt) (Observation (Map.singleton "OLD" (ObservedSet "2")) (Set.singleton (nameFingerprint salt "OLD")))

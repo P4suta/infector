@@ -262,6 +262,7 @@ A removed name that isn't valid Unicode fails, since the report keys its changes
 A removed name that the same observation also sets or composes fails too, since no wrapper writes such an observation.
 'InheritedSegment' @k@ takes segment @k@ of the snapshot's value, and 'InheritedValue' takes all its segments in order.
 An index past the segments fails, and so does a composed variable that the snapshot lacks.
+A set or composed name that starts with @INFECTOR_@ fails, since no wrapper writes one.
 The environment is the snapshot with every set value, every joined composition, and every removed name deleted.
 When more than one rule fails, the resolution names one of the failures, and which one stays unspecified.
 -}
@@ -327,4 +328,6 @@ data ResolutionFailure
       RemovedNameAlsoChanged NameFingerprint
     | -- | The snapshot lacks this composed variable.
       ComposedNotInherited Text
+    | -- | The observation sets or composes this name, which starts with @INFECTOR_@, though the wrapper skips every such name.
+      InfectorNameChanged Text
     deriving stock (Eq, Show)
