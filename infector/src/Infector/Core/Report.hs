@@ -26,7 +26,7 @@ import Infector.Core.ExitStatus (completedExitStatus, exitStatusCode)
 import Infector.Core.Result (MutantStatus, Summary, renderMutantStatus, summarize, summaryCount)
 import Infector.Protocol.Json (Json (JsonArray, JsonNumber, JsonObject, JsonString), renderJson)
 import Infector.Protocol.Manifest (MutantRecord)
-import Infector.Protocol.MutantIdentity (SourcePath)
+import Infector.Protocol.MutantIdentity (SourcePath, renderSourcePath)
 
 -- | The suites of a campaign and the mutants of each mutable file.
 type Report :: Type
@@ -92,7 +92,7 @@ encodeReport report =
             , ("format-number", JsonNumber 1)
             , ("suites", JsonArray [suiteJson suiteId suite | (suiteId, suite) <- Map.toAscList (reportSuites report)])
             , ("summary", summaryJson (foldMap (map reportedStatus) (reportFiles report)))
-            , ("files", JsonArray [])
+            , ("files", JsonArray [fileJson path mutants | (path, mutants) <- Map.toAscList (reportFiles report)])
             ]
 
 -- | A suite with its id, how to run it outside cabal, and its changed variables split by their change.
@@ -109,6 +109,9 @@ suiteJson suiteId suite =
   where
     changes :: [(Text, VariableChange)]
     changes = Map.toAscList (suiteEnvironment suite)
+
+fileJson :: SourcePath -> [ReportedMutant] -> Json
+fileJson path _ = JsonObject [("path", JsonString (renderSourcePath path)), ("mutants", JsonArray [])]
 
 itemJson :: SearchPathItem -> Json
 itemJson item = case item of
