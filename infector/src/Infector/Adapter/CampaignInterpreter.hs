@@ -17,6 +17,8 @@ module Infector.Adapter.CampaignInterpreter (
 
 import Control.Exception (IOException, try, tryJust)
 import Control.Monad (guard)
+import Data.ByteString (ByteString)
+import Data.ByteString qualified as ByteString
 import Data.Foldable (traverse_)
 import Data.Text (Text)
 import Infector.Core.CampaignProgram (
@@ -51,7 +53,7 @@ perform :: forall next. Step next -> IO (Either Text next)
 perform step = case step of
     CanonicalWorkingDirectory _ -> pure aborted
     RegularFilesIn{} -> pure aborted
-    ReadFileBytes _ continue -> pure (Right (continue Nothing))
+    ReadFileBytes path continue -> answered (continue <$> fileBytes path)
     ExistingRegularFiles{} -> pure aborted
     CanonicalPath{} -> pure aborted
     EnvironmentEntries _ -> pure aborted
@@ -80,6 +82,10 @@ interpret :: Program a -> IO (Either Text a)
 interpret program = case program of
     Finish value -> pure (Right value)
     Perform step -> perform step >>= either (pure . Left) interpret
+
+-- | The bytes of the file at this path, or nothing for every failure to read them, a missing path, a dangling link, and a directory included.
+fileBytes :: FilePath -> IO (Maybe ByteString)
+fileBytes path = either (\(_ :: IOException) -> Nothing) Just <$> try (ByteString.readFile path)
 
 -- | Makes this one directory and answers 'True', or answers 'False' and changes nothing when any entry already exists at the path.
 newDirectory :: FilePath -> IO Bool
