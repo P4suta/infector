@@ -32,6 +32,7 @@ import Infector.Core.BuildPlan (LocalTestSuite (LocalTestSuite, suiteId))
 import Infector.Core.CampaignFailure (
     CampaignFailure (
         AmbiguousPackageDescriptions,
+        BaselineFailedIn,
         BuildFailedWithStatus,
         CabalDidNotStart,
         CaptureFailed,
@@ -47,6 +48,7 @@ import Infector.Core.CampaignFailure (
         SuiteWithoutCapture,
         SuiteWithoutExecutable,
         UndecodableCapture,
+        UnknownTracedMutant,
         UnreadablePackage,
         UnresolvableCapture
     ),
@@ -62,7 +64,7 @@ import Infector.Core.MutableSources (testSuiteNames)
 import Infector.Core.Report (Report (Report), SuiteRecord (SuiteRecord))
 import Infector.Core.Result (MutantStatus)
 import Infector.Core.SuiteRun (
-    ProcessEnding,
+    ProcessEnding (ExitedWith),
     SuiteSetup (SuiteSetup, setupArguments, setupChanges, setupEnvironment, setupExecutable, setupWorkingDirectory),
  )
 import Infector.Protocol.Digest (Digest)
@@ -74,7 +76,7 @@ import Infector.Protocol.Manifest (
     SourceFile (sourceFileHash, sourceFilePath),
     mutantRecordId,
  )
-import Infector.Protocol.MutantIdentity (MutantId, SourcePath)
+import Infector.Protocol.MutantIdentity (MutantId, SourcePath, parseMutantId)
 import Infector.Protocol.Session (Session, SessionDigest, encodeSession, mutableSourcePath, sessionDigest, sessionMutableFiles)
 
 {- | The one package description of the project root, given the names of the root's regular files.
@@ -247,10 +249,21 @@ campaignMutants campaignSession hashes files = do
 A run comes as how its process ended and the names in its trace directory.
 A baseline that didn't exit with status 0 fails with @BaselineFailedIn@, the suite, and its ending.
 A traced name that isn't the id of a mutant of the campaign, in 16 lowercase hexadecimal digits, fails with @UnknownTracedMutant@.
+Every suite's ending counts before any traced name, so a failed baseline wins over an unknown name in another suite.
 The result maps every mutant id to the set of suites that reached it, the empty set included.
 -}
 baselineReach :: Set MutantId -> Map Text (ProcessEnding, [FilePath]) -> Either CampaignFailure (Map MutantId (Set Text))
-baselineReach _ _ = Left CabalDidNotStart
+baselineReach mutants runs = do
+    case [(suite, ending) | (suite, (ending, _)) <- Map.toAscList runs, ending /= ExitedWith 0] of
+        (suite, ending) : _ -> Left (BaselineFailedIn suite ending)
+        [] -> Right ()
+    traced <- Map.traverseWithKey (\suite (_, names) -> Set.fromList <$> traverse (tracedMutant suite) names) runs
+    Right (Map.fromSet (\mutant -> Map.keysSet (Map.filter (Set.member mutant) traced)) mutants)
+  where
+    tracedMutant :: Text -> FilePath -> Either CampaignFailure MutantId
+    tracedMutant suite name = case parseMutantId (Text.pack name) of
+        Right mutant | mutant `Set.member` mutants -> Right mutant
+        _ -> Left (UnknownTracedMutant suite name)
 
 {- | The native report of a campaign, given each suite's setup by its id and each mutable file's mutants with their statuses.
 A suite's record takes its executable, its working directory, and its changes, and never its resolved environment.
