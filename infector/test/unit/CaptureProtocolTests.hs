@@ -8,6 +8,7 @@ module CaptureProtocolTests (captureProtocolTests) where
 import Data.ByteString qualified as ByteString
 import Data.Foldable (toList)
 import Data.List (nub)
+import Data.Map.Strict qualified as Map
 import Data.Maybe (isJust)
 import Hedgehog (Gen, evalMaybe, forAll, property, (===))
 import Hedgehog.Gen qualified as Gen
@@ -25,6 +26,8 @@ import Infector.Core.CaptureProtocol (
     runIdOf,
     saltFromBytes,
     segmentFingerprint,
+    snapshotOf,
+    snapshotVariables,
     splitSegments,
  )
 import Infector.Protocol.Digest (Digest)
@@ -64,6 +67,16 @@ captureProtocolTests =
                 segments <- forAll (Gen.nonEmpty (Range.linear 1 5) (Gen.string (Range.linear 0 3) (Gen.element ['a', 'b'])))
                 (joinSegments separator (splitSegments separator value), toList (splitSegments separator (joinSegments separator segments)))
                     === (value, toList segments)
+            ]
+        , testGroup
+            "snapshot"
+            [ snapshots "drops every name that starts with INFECTOR_" [("PATH", "/bin"), ("INFECTOR_CAPTURE_DIR", "/work/captures"), ("INFECTOR_", "1")] [("PATH", "/bin")]
+            , snapshots
+                "keeps names that only resemble the prefix, beside a name with the prefix"
+                [("INFECTOR", "1"), ("infector_run", "2"), ("XINFECTOR_RUN", "3"), ("INFECTOR_RUN", "4")]
+                [("INFECTOR", "1"), ("XINFECTOR_RUN", "3"), ("infector_run", "2")]
+            , snapshots "keeps the first entry of a repeated name" [("HOME", "/home/first"), ("PATH", "/bin"), ("HOME", "/home/second")] [("HOME", "/home/first"), ("PATH", "/bin")]
+            , snapshots "keeps a variable with the empty value, beside a dropped name" [("EMPTY", ""), ("INFECTOR_ACTIVE", "")] [("EMPTY", "")]
             ]
         ]
   where
@@ -159,6 +172,10 @@ saltTests =
         , replicate 32 '0' <> "\n"
         , replicate 30 '0' <> "0x"
         ]
+
+-- | Expects the snapshot of these entries to hold exactly these variables.
+snapshots :: String -> [(String, String)] -> [(String, String)] -> TestTree
+snapshots description entries variables = testCase description (Map.toList (snapshotVariables (snapshotOf entries)) @?= variables)
 
 -- | Expects the digests to differ from each other.
 distinct :: [Digest] -> Assertion
