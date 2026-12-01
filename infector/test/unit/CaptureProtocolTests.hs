@@ -8,7 +8,7 @@ module CaptureProtocolTests (captureProtocolTests) where
 import Data.ByteString qualified as ByteString
 import Data.List (nub)
 import Data.Maybe (isJust)
-import Hedgehog (evalMaybe, forAll, property, (===))
+import Hedgehog (Gen, evalMaybe, forAll, property, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Infector.Core.CaptureProtocol (
@@ -48,7 +48,59 @@ captureProtocolTests =
                     SegmentFingerprint segment = segmentFingerprint salt "" ""
                 distinct [run, name, segment]
             ]
+        , fingerprintTests
         ]
+
+{- | The fingerprints of names and segments, which depend on the salt, the role, and every character of their strings.
+A conversion to `Text` would turn every lone surrogate into the replacement character `U+FFFD`, so the tests compare lone surrogates with each other and with that character.
+-}
+fingerprintTests :: TestTree
+fingerprintTests =
+    testGroup
+        "fingerprints"
+        [ testCase "depend on the salt" $ do
+            first <- saltOf [1 .. 16]
+            other <- saltOf [2 .. 17]
+            distinct [nameDigest first "PATH", nameDigest other "PATH"]
+            distinct [segmentDigest first "PATH" "/bin", segmentDigest other "PATH" "/bin"]
+        , testCase "depend on the role, so a name and a segment of the same text differ" $ do
+            salt <- saltOf [1 .. 16]
+            distinct [nameDigest salt "PATH", segmentDigest salt "PATH" "", segmentDigest salt "" "PATH"]
+        , testCase "depend on the name of a segment's variable" $ do
+            salt <- saltOf [1 .. 16]
+            distinct [segmentDigest salt "PATH" "/bin", segmentDigest salt "MANPATH" "/bin"]
+        , testCase "depend on the segment" $ do
+            salt <- saltOf [1 .. 16]
+            distinct [segmentDigest salt "PATH" "/bin", segmentDigest salt "PATH" "/usr/bin", segmentDigest salt "PATH" ""]
+        , testCase "keep the boundary between a name and its segment" $ do
+            salt <- saltOf [1 .. 16]
+            distinct [segmentDigest salt "ab" "c", segmentDigest salt "a" "bc"]
+        , testCase "tell two lone surrogates apart, and a lone surrogate from U+FFFD" $ do
+            salt <- saltOf [1 .. 16]
+            distinct [nameDigest salt "a\xD800", nameDigest salt "a\xDC00", nameDigest salt "a\xFFFD"]
+            distinct [segmentDigest salt "PATH" "a\xD800", segmentDigest salt "PATH" "a\xDC00", segmentDigest salt "PATH" "a\xFFFD"]
+        , testProperty "give equal name fingerprints exactly to equal names, lone surrogates included" $ property $ do
+            salt <- evalMaybe . saltFromBytes =<< forAll (Gen.bytes (Range.singleton 16))
+            first <- forAll genRawString
+            other <- forAll genRawString
+            (nameFingerprint salt first == nameFingerprint salt other) === (first == other)
+        , testProperty "give equal segment fingerprints under one name exactly to equal segments, lone surrogates included" $ property $ do
+            salt <- evalMaybe . saltFromBytes =<< forAll (Gen.bytes (Range.singleton 16))
+            name <- forAll genRawString
+            first <- forAll genRawString
+            other <- forAll genRawString
+            (segmentFingerprint salt name first == segmentFingerprint salt name other) === (first == other)
+        ]
+  where
+    nameDigest :: Salt -> String -> Digest
+    nameDigest salt name = let NameFingerprint digest = nameFingerprint salt name in digest
+
+    segmentDigest :: Salt -> String -> String -> Digest
+    segmentDigest salt name segment = let SegmentFingerprint digest = segmentFingerprint salt name segment in digest
+
+-- | Short strings of any characters, often lone surrogates and the replacement character, so two strings often differ in one of them alone.
+genRawString :: Gen String
+genRawString = Gen.string (Range.linear 0 4) (Gen.frequency [(3, Gen.element ("ab" :: String)), (2, Gen.element ("\xD800\xDBFF\xDC00\xDFFF\xFFFD" :: String)), (1, Gen.unicodeAll)])
 
 -- | The salt from its 16 bytes, its rendering, and its strict parser.
 saltTests :: TestTree
