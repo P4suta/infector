@@ -24,6 +24,7 @@ import Infector.Core.CaptureProtocol (
     Salt,
     SaltRejection (MalformedSalt),
     SegmentFingerprint (SegmentFingerprint),
+    cabalEnvironment,
     inheritedOf,
     joinSegments,
     nameFingerprint,
@@ -87,6 +88,26 @@ captureProtocolTests =
             , snapshots "keeps a variable with the empty value, beside a dropped name" [("EMPTY", ""), ("INFECTOR_ACTIVE", "")] [("EMPTY", "")]
             ]
         , inheritedListTests
+        , testGroup
+            "cabal's environment"
+            [ testCase "adds the capture directory, the salt, and the inherited list to the snapshot" $ do
+                salt <- saltOf [1 .. 16]
+                let snapshot = snapshotOf [("PATH", "/bin:/usr/bin"), ("HOME", "/home/user")]
+                Map.toList (cabalEnvironment ':' salt "/work/captures" snapshot)
+                    @?= [ ("HOME", "/home/user")
+                        , ("INFECTOR_CAPTURE_DIR", "/work/captures")
+                        , ("INFECTOR_CAPTURE_INHERITED", renderInherited (inheritedOf ':' salt snapshot))
+                        , ("INFECTOR_CAPTURE_SALT", renderSalt salt)
+                        , ("PATH", "/bin:/usr/bin")
+                        ]
+            , testCase "adds the three variables to a snapshot without variables, with the inherited list at the separator that it gets" $ do
+                salt <- saltOf [1 .. 16]
+                Map.toList (cabalEnvironment ';' salt "/work/captures" (snapshotOf []))
+                    @?= [ ("INFECTOR_CAPTURE_DIR", "/work/captures")
+                        , ("INFECTOR_CAPTURE_INHERITED", renderInherited (inheritedOf ';' salt (snapshotOf [])))
+                        , ("INFECTOR_CAPTURE_SALT", renderSalt salt)
+                        ]
+            ]
         ]
   where
     splits :: [(String, [String])]
