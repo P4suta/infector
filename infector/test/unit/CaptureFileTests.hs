@@ -28,7 +28,7 @@ import Hedgehog.Range qualified as Range
 import Infector.Core.CaptureFile (
     CaptureFile (CaptureFile, captureArguments, captureExecutable, captureObservation, captureRun, captureWorkingDirectory),
     CaptureFileFailure (InvalidCaptureDigest, InvalidComposition, MalformedCaptureJson, MissingCaptureMember, NonCanonicalCapture, SetAndComposed, UnknownCaptureFormat, UnknownItemKind, UnsupportedCaptureFormatNumber, WrongCaptureMemberType),
-    JsonType (IntegerType, ObjectType, StringType),
+    JsonType (ArrayType, IntegerType, ObjectType, StringType),
     MemberStep (ArrayElement, MemberKey),
     decodeCaptureFile,
     encodeCaptureFile,
@@ -211,6 +211,26 @@ readerTests =
             "        \"kind\": \"inherited-segment\",\n        \"index\": 0"
             "        \"kind\": \"copied\",\n        \"index\": 0"
             (const (UnknownItemKind [MemberKey "composed", MemberKey "XDG_DATA_DIRS", ArrayElement 1, MemberKey "kind"] "copied"))
+        , refusesEdit
+            "an added item without its segment"
+            "        \"kind\": \"added\",\n        \"segment\": \"/work/layout/share\""
+            "        \"kind\": \"added\""
+            (const (MissingCaptureMember [MemberKey "composed", MemberKey "XDG_DATA_DIRS", ArrayElement 0, MemberKey "segment"]))
+        , refusesEdit
+            "an inherited segment without its index"
+            "        \"kind\": \"inherited-segment\",\n        \"index\": 2"
+            "        \"kind\": \"inherited-segment\""
+            (const (MissingCaptureMember [MemberKey "composed", MemberKey "XDG_DATA_DIRS", ArrayElement 2, MemberKey "index"]))
+        , refusesEdit
+            "an item that isn't an object"
+            "      {\n        \"kind\": \"inherited-value\"\n      }"
+            "      \"inherited-value\""
+            (const (WrongCaptureMemberType [MemberKey "composed", MemberKey "PATH", ArrayElement 1] ObjectType))
+        , refusesEdit
+            "removed fingerprints in an object"
+            "  \"removed\": [\n    \"1f2e3d4c5b6a7980\",\n    \"a1b2c3d4e5f60718\"\n  ]"
+            "  \"removed\": {}"
+            (const (WrongCaptureMemberType [MemberKey "removed"] ArrayType))
         , refusesEdit "a composition without an item" pathMember "    \"PATH\": []," (const (InvalidComposition [MemberKey "composed", MemberKey "PATH"] NoItem))
         , refusesEdit
             "a composition of added items alone, which the wrapper never writes"
