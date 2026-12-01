@@ -247,6 +247,12 @@ fingerprintTests =
             salt <- saltOf [1 .. 16]
             distinct [nameDigest salt "a\xD800", nameDigest salt "a\xDC00", nameDigest salt "a\xFFFD"]
             distinct [segmentDigest salt "PATH" "a\xD800", segmentDigest salt "PATH" "a\xDC00", segmentDigest salt "PATH" "a\xFFFD"]
+        , testCase "encode a code point past 16 bits in full, so U+10041 and A differ" $ do
+            salt <- saltOf [1 .. 16]
+            distinct [nameDigest salt "\x10041", nameDigest salt "A"]
+        , testCase "encode a length past 8 bits in full, so 256 NUL characters in the name or in the segment differ" $ do
+            salt <- saltOf [1 .. 16]
+            distinct [segmentDigest salt (replicate 256 '\NUL') "", segmentDigest salt "" (replicate 256 '\NUL')]
         , testProperty "give equal name fingerprints exactly to equal names, lone surrogates included" $ property $ do
             salt <- evalMaybe . saltFromBytes =<< forAll (Gen.bytes (Range.singleton 16))
             first <- forAll genRawString
