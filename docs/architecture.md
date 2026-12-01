@@ -138,11 +138,12 @@ In the command-line mode, infector's exit status never depends on whether a writ
 `main` drops a failed write of the lines, and the status stands.
 A broken standard error thus never turns a usage error or a failure into the status 1 of undetected mutants.
 A broken pipe on standard error must not end infector by its signal either.
-Infector never changes the disposition of the broken-pipe signal while a child process can still start.
-It may ignore the signal only for its own final write to standard error.
-That write comes after the program finished and every child ended.
-`main` ignores the signal right before that write and keeps it ignored until infector exits, since no child starts any more.
-A suite and cabal thus start with the disposition that infector itself started with, as under plain `cabal test`.
+Infector never changes the disposition of the broken-pipe signal.
+GHC's runtime catches that signal with a handler of its own, so a write into a pipe without a reader fails with an error instead of ending the process.
+The start of a child resets a caught signal to its default, so the runtime's handler never reaches a child.
+The whole runs show both halves.
+A usage error into a pipe without a reader drops the failed final write and still ends with the status 64.
+The stand-ins of cabal and of a suite find the disposition that infector itself started with, as under plain `cabal test`.
 These rules of standard error hold for the command-line mode alone.
 In wrapper mode, a broken standard error stays one of the three known cases that end with another status.
 The requests form the sequential subset of the first campaign, which runs one process at a time without a deadline.
