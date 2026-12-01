@@ -152,7 +152,7 @@ data UsageError
     deriving stock (Eq, Show)
 
 {- | The usage error as one line that starts with @infector: @, names the error, and then names the offending argument after a colon.
-An argument that holds a character of Unicode's general categories Cc, Cf, Zl, Zp, Cs, Co, or Cn stays out, so the line never breaks or reorders.
+The argument goes through @inertText@ with line feeds escaped, so the line never breaks or reorders and no character of the argument can steer a terminal.
 -}
 renderUsageError :: UsageError -> Text
 renderUsageError failure = case failure of

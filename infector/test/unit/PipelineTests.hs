@@ -80,6 +80,8 @@ pipelineTests =
             "end of a run"
             [ testCase "writes a usage error's line and then the usage text, and exits with the usage status" $
                 outcomeExit (UsageFailed (UnknownCommand "build")) @?= ("infector: unknown command: build" : Text.lines usageText, UsageError)
+            , testCase "writes a usage error whose argument holds a line feed as one line" $
+                outcomeExit (UsageFailed (UnknownCommand "build\nrun")) @?= ("infector: unknown command: build<U+000A>run" : Text.lines usageText, UsageError)
             , testCase "writes each line of a campaign failure and exits with the failure's status" $ do
                 layout <- either (assertFailure . show) pure (parseSourcePath "src/Layout.hs")
                 [outcomeExit (CampaignStopped failure) | failure <- [BuildFailedWithStatus 1, MissingManifests ((layout, ["/work/build/a.infector.json"]) :| []) []]]

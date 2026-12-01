@@ -3,11 +3,13 @@
 -- | The command line of @infector run@: its options, its usage errors, their one-line renderings, and the usage text.
 module CommandLineTests (commandLineTests) where
 
+import Data.Foldable (for_)
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Hedgehog (forAll, property, (===))
+import Hedgehog (annotateShow, assert, forAll, property, withTests, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
+import InertTextTests (steeringText, steers)
 import Infector.Core.BuildPlan (UnitId (UnitId))
 import Infector.Core.CommandLine (
     Command (RunCommand),
@@ -29,6 +31,7 @@ import Infector.Core.CommandLine (
     renderUsageError,
     usageText,
  )
+import Infector.Core.InertText (LineFeeds (EscapeLineFeeds), inertText)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
@@ -91,9 +94,21 @@ commandLineTests =
             "renderings"
             [ testCase "renders each usage error as one line that names the error and the offending argument" $
                 [(failure, renderUsageError failure) | (failure, _) <- renderings] @?= renderings
-            , testCase "leaves an argument with a control, separator, format, private-use, or unassigned character out of the line" $
-                [renderUsageError (UnknownCommand argument) | argument <- ["check\nrun", "check\x2028run", "check\x202Erun", "check\xE000run", "check\xDCFFrun", "check\x0378run"]]
-                    @?= replicate 6 "infector: unknown command"
+            , testCase "names an argument with a control, separator, format, surrogate, private-use, or unassigned character by those characters' escapes" $
+                [renderUsageError (UnknownCommand argument) | argument <- ["check\nrun", "check\x2028run", "check\x202Erun", "check\xDCFFrun", "check\xE000run", "check\xFFFFrun"]]
+                    @?= [ "infector: unknown command: check<U+000A>run"
+                        , "infector: unknown command: check<U+2028>run"
+                        , "infector: unknown command: check<U+202E>run"
+                        , "infector: unknown command: check<U+DCFF>run"
+                        , "infector: unknown command: check<U+E000>run"
+                        , "infector: unknown command: check<U+FFFF>run"
+                        ]
+            , testProperty "renders every argument inert on one line, as the inert text function does with line feeds escaped" $ withTests 200 $ property $ do
+                argument <- forAll steeringText
+                for_ [UnknownCommand, UnknownOption, MissingValue, EmptyValue, MissingOption, RepeatedOption, UnknownReportFormat, ReportWithoutPath, UnexpectedArgument] $ \failure -> do
+                    annotateShow (failure argument)
+                    assert (Text.all (not . steers) (renderUsageError (failure argument)))
+                    renderUsageError (failure argument) === renderUsageError (failure (Text.unpack (inertText EscapeLineFeeds argument)))
             , testCase "names the command and each of its options in the usage text" $
                 assertBool ("expected the command and its options in the usage text, but got " <> show usageText) (all (`Text.isInfixOf` usageText) ["infector run", "--plugin-package-db DIR", "--plugin-unit-id ID", "--report json=PATH"])
             ]
