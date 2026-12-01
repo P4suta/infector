@@ -11,6 +11,7 @@ module InterpreterRunContract (interpreterRunTests) where
 import Control.Exception (bracket)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
+import Data.Foldable (traverse_)
 import Data.Kind (Type)
 import Data.List (intercalate, sort)
 import Data.Map.Strict (Map)
@@ -20,11 +21,11 @@ import Data.Text.Encoding (encodeUtf8)
 import Infector.Core.CampaignProgram (Step (RunSuite))
 import Infector.Core.ProcessEnding (ProcessEnding (ExitedWith, KilledBy))
 import Infector.Core.SuiteRun (SuiteRun (SuiteRun))
-import InterpreterTree (answer, namesIn, withBase)
+import InterpreterTree (answer, expectedBytes, namesIn, withBase)
 import ProcessLock (exclusively)
 import System.Directory (createDirectory, doesFileExist, doesPathExist, getPermissions, setOwnerExecutable, setPermissions)
 import System.FilePath ((</>))
-import System.Posix.IO (closeFd, createPipe, dup, dupTo, stdInput)
+import System.Posix.IO (FdOption (CloseOnExec), closeFd, createPipe, dup, dupTo, setFdOption, stdInput)
 import System.Timeout (timeout)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, assertBool, assertFailure, testCase, (@?=))
@@ -129,24 +130,29 @@ exactRun = withBase $ \base -> do
 The end of the input must come at once and without an error.
 A closed standard input fails the read with a status other than 0, and a byte on it reaches the output file.
 During the run, the test's own standard input is a pipe that stays open, so a suite that inherits it never reaches its end.
-Such an input makes the run pass its deadline, which then ends the process itself and leaves no other process behind.
+Such an input makes the run pass its deadline.
+Both of the pipe's own descriptors close on exec, so no child holds the writing end.
+Once the test closes that end, a @cat@ that inherited the reading end reaches its end and exits, even when the interpreter left it running.
 -}
 standardInputAtEnd :: Assertion
 standardInputAtEnd = withBase $ \base -> do
     let suite = base </> "stdin-suite"
     standIn suite ["exec /bin/cat"]
     ending <- runWithin OpenPipe (plainRun base suite []) (base </> "stdout") (base </> "stderr")
-    output <- ByteString.readFile (base </> "stdout")
+    output <- expectedBytes (base </> "stdout")
     (ending, output) @?= (Just (ExitedWith 0), "")
 
 {- | Runs an action while the test's own standard input is a pipe whose writing end stays open, and restores the standard input afterward.
+The pipe's own two descriptors close on exec, so a child inherits only descriptor 0, the copy of the reading end.
 Only 'runWithin' calls it, inside the process-wide lock, so no other test's child can inherit the pipe.
 -}
 withOpenStandardInput :: IO a -> IO a
 withOpenStandardInput action =
     bracket (dup stdInput) (\saved -> dupTo saved stdInput >> closeFd saved) $ \_ ->
-        bracket createPipe (\(readEnd, writeEnd) -> closeFd readEnd >> closeFd writeEnd) $ \(readEnd, _) ->
-            dupTo readEnd stdInput >> action
+        bracket createPipe (\(readEnd, writeEnd) -> closeFd readEnd >> closeFd writeEnd) $ \(readEnd, writeEnd) -> do
+            traverse_ (\descriptor -> setFdOption descriptor CloseOnExec True) [readEnd, writeEnd]
+            _ <- dupTo readEnd stdInput
+            action
 
 -- | The bytes of a mebibyte of this line, repeated.
 mebibyteOf :: ByteString -> ByteString
@@ -172,7 +178,7 @@ completeOutputs = withBase $ \base -> do
         ]
     ending <- runWithin SharedInput (plainRun base suite []) standardOutput standardError
     ending @?= Just (ExitedWith 0)
-    outputs <- traverse ByteString.readFile [standardOutput, standardError]
+    outputs <- traverse expectedBytes [standardOutput, standardError]
     assertBool
         ("expected a mebibyte of each line in each file, but got " <> show (map ByteString.length outputs) <> " bytes")
         (outputs == [mebibyteOf "standard-output-line\n", mebibyteOf "standard-error-line\n"])

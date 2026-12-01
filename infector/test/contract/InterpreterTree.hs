@@ -16,9 +16,11 @@ module InterpreterTree (
     namesIn,
     runNamed,
     exactBytes,
+    expectedBytes,
+    expectedMode,
 ) where
 
-import Control.Exception (finally)
+import Control.Exception (IOException, finally, try)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.List (sort)
@@ -29,7 +31,7 @@ import Infector.Core.CampaignProgram (Step, abortLine)
 import Infector.Core.CaptureProtocol (RunId (RunId))
 import Infector.Protocol.Digest (parseDigest, renderDigest)
 import System.Directory (canonicalizePath, createDirectoryIfMissing, listDirectory)
-import System.FilePath ((</>))
+import System.FilePath (takeFileName, (</>))
 import System.IO.Temp (withSystemTempDirectory)
 import System.Posix.Files (fileMode, getFileStatus, setFileMode)
 import System.Posix.Types (FileMode)
@@ -75,6 +77,16 @@ namesIn directory = sort <$> listDirectory directory
 -- | The run id of these 16 lowercase hexadecimal digits, and its name.
 runNamed :: Text -> IO (RunId, FilePath)
 runNamed digits = either (\rejection -> assertFailure ("expected a digest, but got " <> show rejection)) (\digest -> pure (RunId digest, Text.unpack (renderDigest digest))) (parseDigest digits)
+
+{- | The bytes of a file that the case expects after the request.
+A file that the case can't read fails the case as an assertion that names the file, never as an exception of the test's own read.
+-}
+expectedBytes :: FilePath -> IO ByteString
+expectedBytes path = try (ByteString.readFile path) >>= either (\(_ :: IOException) -> assertFailure ("expected a readable file " <> takeFileName path)) pure
+
+-- | The permission bits of a file that the case expects after the request, where a missing file fails the case as an assertion that names it.
+expectedMode :: FilePath -> IO FileMode
+expectedMode path = try (getFileStatus path) >>= either (\(_ :: IOException) -> assertFailure ("expected a file " <> takeFileName path)) (pure . (`mod` 0o1000) . fileMode)
 
 -- | Every byte value, a carriage return before a line feed, and no final line feed.
 exactBytes :: ByteString

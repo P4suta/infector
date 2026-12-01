@@ -21,7 +21,7 @@ import Infector.Core.CampaignProgram (
         WriteFileAtomically
     ),
  )
-import InterpreterTree (abortsWithItsLine, answer, exactBytes, namesIn, runNamed, superuser, withBase, withMode)
+import InterpreterTree (abortsWithItsLine, answer, exactBytes, expectedBytes, expectedMode, namesIn, runNamed, superuser, withBase, withMode)
 import System.Directory (
     createDirectory,
     createDirectoryIfMissing,
@@ -31,8 +31,7 @@ import System.Directory (
     doesFileExist,
  )
 import System.FilePath ((</>))
-import System.Posix.Files (createLink, fileMode, getFileStatus)
-import System.Posix.Types (FileMode)
+import System.Posix.Files (createLink)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, assertBool, testCase, testCaseInfo, (@?=))
 
@@ -180,7 +179,7 @@ makeNewDirectory = withBase $ \base -> do
     second <- answer (MakeNewDirectory (base </> "run") id)
     onFile <- answer (MakeNewDirectory (base </> "file") id)
     exists <- doesDirectoryExist (base </> "run")
-    bytes <- ByteString.readFile (base </> "file")
+    bytes <- expectedBytes (base </> "file")
     (first, second, onFile, exists, bytes) @?= (True, False, False, True, "file\n")
 
 {- | A runs directory with four runs: a directory with entries below it, a regular file, a link to a directory, and a directory with a link inside.
@@ -219,9 +218,9 @@ writeExactBytes = withBase $ \base -> do
         path = directory </> "report.json"
     createDirectory directory
     new <- answer (WriteFileAtomically path exactBytes id)
-    first <- ByteString.readFile path
+    first <- expectedBytes path
     replaced <- answer (WriteFileAtomically path "short\n" id)
-    second <- ByteString.readFile path
+    second <- expectedBytes path
     names <- namesIn directory
     (new, first, replaced, second, names) @?= (True, exactBytes, True, "short\n", ["report.json"])
 
@@ -237,8 +236,8 @@ writeByRename = withBase $ \base -> do
     ByteString.writeFile path "old\n"
     createLink path link
     written <- answer (WriteFileAtomically path "new\n" id)
-    current <- ByteString.readFile path
-    old <- ByteString.readFile link
+    current <- expectedBytes path
+    old <- expectedBytes link
     (written, current, old) @?= (True, "new\n", "old\n")
 
 {- | A path below a missing parent, and a path that names a directory with a file in it.
@@ -252,7 +251,7 @@ writeFailures = withBase $ \base -> do
     results <- traverse (\path -> answer (WriteFileAtomically path "bytes\n" id)) [base </> "missing" </> "report.json", base </> "target"]
     after <- namesIn base
     inside <- namesIn (base </> "target")
-    bytes <- ByteString.readFile (base </> "target" </> "inside")
+    bytes <- expectedBytes (base </> "target" </> "inside")
     (results, after, inside, bytes) @?= ([False, False], before, ["inside"], "inside\n")
 
 {- | A written file has the permission bits of a file that a plain creation gives under the process's umask.
@@ -263,12 +262,9 @@ writePermissions :: Assertion
 writePermissions = withBase $ \base -> do
     ByteString.writeFile (base </> "plain") "plain\n"
     written <- answer (WriteFileAtomically (base </> "written") "written\n" id)
-    plainBits <- permissionBits (base </> "plain")
-    writtenBits <- permissionBits (base </> "written")
+    plainBits <- expectedMode (base </> "plain")
+    writtenBits <- expectedMode (base </> "written")
     (written, writtenBits) @?= (True, plainBits)
-  where
-    permissionBits :: FilePath -> IO FileMode
-    permissionBits path = (`mod` 0o1000) . fileMode <$> getFileStatus path
 
 {- | One case for each request with a fixed line that reads or changes the file system, in which the interpreter can't answer it.
 A directory below a walk that the interpreter can't list needs a missing read permission, which only a user other than the superuser can see.
