@@ -11,6 +11,7 @@ The path of infector comes from a search of the suite's @PATH@ and serves only t
 -}
 module Main (main) where
 
+import Control.Exception (IOException, try)
 import Control.Monad (filterM, when)
 import Data.ByteString qualified as ByteString
 import Data.Foldable (traverse_)
@@ -141,6 +142,7 @@ failClosedTests infector =
         , failsClosed infector "fails with a changed search path that isn't UTF-8, naming the variable" (Map.adjust ('\xDCFF' :) "PATH") "value-not-unicode PATH"
         , failsClosedWith infector "fails without any argument under the fixed marker" id (const []) (const "missing-suite-executable.failure") "missing-suite-executable"
         , failsClosedWith infector "fails with an argument that isn't UTF-8" id (\layout -> [layoutSuite layout, "--pattern=\xDCFF"]) suiteMarker "argument-not-unicode"
+        , workingDirectoryNotUnicodeTest infector
         ]
 
 -- | Expects the wrapper's environment after this edit to fail with the suite's command, under the marker of the suite's executable, with this failure line.
@@ -155,12 +157,32 @@ failsClosedWith :: FilePath -> String -> (Map String String -> Map String String
 failsClosedWith infector description edit arguments markerName line =
     testCase description . withLayout $ \layout -> do
         run <- runWrapper infector layout edit (arguments layout)
-        exitsWith (ExitFailure 5) run
-        let marker = markerName layout
-        entries <- entriesOf (layoutCaptures layout)
-        entries @?= [marker]
-        content <- ByteString.readFile (layoutCaptures layout </> marker)
-        (content, runStandardError run, runStandardOutput run) @?= (encodeUtf8 (line <> "\n"), encodeUtf8 ("infector: capture failed: " <> line <> "\n"), "")
+        closedWith layout run (markerName layout) line
+
+-- | Expects the run to have failed with status 5 under the marker of this name with this failure line, and to have written nothing else.
+closedWith :: Layout -> Run -> FilePath -> Text -> Assertion
+closedWith layout run marker line = do
+    exitsWith (ExitFailure 5) run
+    entries <- entriesOf (layoutCaptures layout)
+    entries @?= [marker]
+    content <- ByteString.readFile (layoutCaptures layout </> marker)
+    (content, runStandardError run, runStandardOutput run) @?= (encodeUtf8 (line <> "\n"), encodeUtf8 ("infector: capture failed: " <> line <> "\n"), "")
+
+{- | A working directory whose name isn't UTF-8 fails with @working-directory-not-unicode@ and the whole shape of a failure.
+The test first tries to create such a directory in the temporary root.
+A file system that refuses the name, such as the one of macOS, leaves nothing to check, and the test passes without a run there.
+-}
+workingDirectoryNotUnicodeTest :: FilePath -> TestTree
+workingDirectoryNotUnicodeTest infector =
+    testCase "fails with working-directory-not-unicode inside a directory whose name isn't UTF-8, where the file system allows such a name" . withLayout $ \layout -> do
+        let directory = layoutRoot layout </> "work\xDCFF"
+        created <- try (createDirectory directory)
+        case created of
+            Left (_ :: IOException) -> pure ()
+            Right () -> do
+                environment <- wrapperEnvironment [] (layoutCaptures layout) id
+                run <- runExactly infector directory (suiteArguments layout) environment
+                closedWith layout run (suiteMarker layout) "working-directory-not-unicode"
 
 -- | The failure marker of the stand-in suite's executable.
 suiteMarker :: Layout -> FilePath
