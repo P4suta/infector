@@ -34,11 +34,12 @@ import Data.List.NonEmpty (NonEmpty ((:|)), nonEmpty)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8Lenient)
-import Distribution.Fields (Field (Field), FieldLine (FieldLine), Name (Name), readFields)
+import Distribution.Fields (Field (Field, Section), FieldLine (FieldLine), Name (Name), readFields)
 import Distribution.PackageDescription (condTestSuites, package, packageDescription, pkgName, unPackageName, unUnqualComponentName)
 import Distribution.PackageDescription.Parsec (parseGenericPackageDescription, runParseResult)
 import Distribution.Parsec (PError (PError), Position (Position))
 import Infector.Policy.Gate (Diagnostic (Diagnostic), ProjectFiles (projectFile), ProjectPackage (ProjectPackage), ProjectPackages (namedPackages))
+import System.FilePath (normalise, takeDirectory, (</>))
 import Text.Parsec.Error (ParseError, errorMessages, errorPos, showErrorMessages)
 import Text.Parsec.Pos (sourceColumn, sourceLine)
 
@@ -234,8 +235,7 @@ It reads the project file alone, and 'projectFileFindings' adds the files that t
 -}
 projectPackageDirectories :: ByteString -> Either [ProjectFileFinding] [FilePath]
 projectPackageDirectories bytes = case readFields bytes of
-    Left failure ->
-        Left [UnreadableProjectFile (sourceLine (errorPos failure)) (sourceColumn (errorPos failure)) (oneLine (errorMessageText failure))]
+    Left failure -> Left [readFailure UnreadableProjectFile failure]
     Right fields -> case (optional, packageFields) of
         ([], [entries]) -> case [UnplainPackageEntry entry | entry <- entries, not (plainDirectory entry)] of
             [] -> Right (map Text.unpack entries)
@@ -264,8 +264,38 @@ projectPackageDirectories bytes = case readFields bytes of
     plainDirectory :: Text -> Bool
     plainDirectory entry = not (Text.any (`elem` ("*?[]{}" :: String)) entry || ".cabal" `Text.isSuffixOf` entry || "/" `Text.isPrefixOf` entry || ":" `Text.isInfixOf` entry)
 
-    errorMessageText :: ParseError -> Text
-    errorMessageText failure = Text.pack (showErrorMessages "or" "unknown parse error" "expecting" "unexpected" "end of input" (errorMessages failure))
+-- | The finding of a file that Cabal-syntax's reader of fields can't read, with the line, the column, and the message of its error.
+readFailure :: (Int -> Int -> Text -> finding) -> ParseError -> finding
+readFailure finding failure =
+    finding
+        (sourceLine (errorPos failure))
+        (sourceColumn (errorPos failure))
+        (oneLine (Text.pack (showErrorMessages "or" "unknown parse error" "expecting" "unexpected" "end of input" (errorMessages failure))))
+
+{- | The lines of every field with this name at any depth, each with whether a conditional section encloses it, in the order of the file.
+The names compare without regard to case, and the conditional sections are @if@, @elif@, and @else@.
+-}
+fieldsNamed :: Text -> [Field Position] -> [(Bool, [FieldLine Position])]
+fieldsNamed wanted = inside False
+  where
+    inside :: Bool -> [Field Position] -> [(Bool, [FieldLine Position])]
+    inside conditional = concatMap (entry conditional)
+
+    entry :: Bool -> Field Position -> [(Bool, [FieldLine Position])]
+    entry conditional field = case field of
+        Field (Name _ name) fieldLines -> [(conditional, fieldLines) | lowered name == wanted]
+        Section (Name _ name) _ nested -> inside (conditional || lowered name `elem` ["if", "elif", "else"]) nested
+
+    lowered :: ByteString -> Text
+    lowered = Text.toLower . decodeUtf8Lenient
+
+-- | The entry of every field @import@ at any depth, in the order of the file, where an entry with @://@ is a URL.
+importEntries :: [Field Position] -> [Text]
+importEntries fields = filter (not . Text.null) [Text.strip (Text.unwords [decodeUtf8Lenient line | FieldLine _ line <- fieldLines]) | (_, fieldLines) <- fieldsNamed "import" fields]
+
+-- | Whether an entry of an import is a URL and no local file.
+remoteEntry :: Text -> Bool
+remoteEntry = Text.isInfixOf "://"
 
 -- | One line that names the reason and the entry that it concerns.
 renderProjectFileFinding :: ProjectFileFinding -> Text
@@ -291,7 +321,9 @@ An import inside a conditional section counts as well.
 An entry with @://@ is a URL and no local file, and a file that Cabal-syntax can't read imports nothing.
 -}
 localImports :: FilePath -> ByteString -> [FilePath]
-localImports _ _ = []
+localImports path bytes = case readFields bytes of
+    Left _ -> []
+    Right fields -> [normalise (takeDirectory path </> Text.unpack entry) | entry <- importEntries fields, not (remoteEntry entry)]
 
 {- | The package directories of a project, or every reason why the gate can't take them.
 
