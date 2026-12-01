@@ -68,6 +68,9 @@ recordedTests =
                     ]
         ]
 
+{- | Examples of the stated rule on single lines, each of them synthetic, since no recorded build of the project printed such a line.
+The line of the linker stands for one that GHC printed during a fixture's build under @infector run@, whose output never reaches the @warnings@ gate.
+-}
 ruleTests :: TestTree
 ruleTests =
     testGroup

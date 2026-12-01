@@ -1919,6 +1919,8 @@ Deadlines, the precedence of inconclusive results, and the exclusive confirmatio
 The composed and removed channels with the real cabal stay with the zero-configuration unit, since that cabal changed no search path and removed nothing in the verifier's gate.
 Cabal's spelling of a suite in a package below the project root, or in a project of more than one package, stays with that unit too.
 Runs of the contract suite and the acceptance test on Linux stay with the platform unit.
+The `warnings` gate refuses no diagnostic of a C compiler yet, and that waits until the project holds C sources.
+It also misses a diagnostic header that the output of another job splits across lines, which a later change of the decision may close.
 
 The first campaign's unit leaves three limits of the process to the supervisor's unit, without tests.
 A process that starts with one of its three standard descriptors closed isn't handled yet, so a file that infector opens could receive that number.
