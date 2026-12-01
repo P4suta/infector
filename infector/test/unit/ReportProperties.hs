@@ -7,11 +7,12 @@ aeson's objects ignore the order of members, so the order of members has tests o
 -}
 module ReportProperties (reportProperties) where
 
-import Data.Aeson (Value (Array, Object), eitherDecodeStrict, object, (.=))
+import Data.Aeson (Value (Array, Object, String), eitherDecodeStrict, object, (.=))
 import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Foldable (toList)
 import Data.List (sortOn)
+import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Set (Set)
 import Data.Set qualified as Set
@@ -19,7 +20,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Traversable (for)
 import Generators (buildSourcePath, genSourcePath, genText)
-import Hedgehog (Gen, PropertyT, evalEither, evalMaybe, failure, forAll, property, (===))
+import Hedgehog (Gen, PropertyT, cover, evalEither, evalMaybe, failure, forAll, property, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Infector.Core.EnvironmentChange (SearchPathItem (AddedSegment, InheritedSegment, InheritedValue), VariableChange (ComposedOf, Removed, SetTo))
@@ -82,8 +83,57 @@ reportProperties =
             decoded <- evalEither (eitherDecodeStrict (encodeReport report))
             names <- evalMaybe (summaryNames decoded)
             names === Set.fromList ("exit-code" : map renderMutantStatus [minBound .. maxBound])
+        , testProperty "lists in each member of a suite's environment exactly the names whose change that member holds" $ property $ do
+            report <- genReport
+            cover 20 "a suite changes variables in all three ways" (any (changesInAllWays . suiteEnvironment) (reportSuites report))
+            decoded <- evalEither (eitherDecodeStrict (encodeReport report))
+            listed <- evalMaybe (environmentNames decoded)
+            listed === [(suiteId, namesBy isSet suite, namesBy isComposed suite, Map.keys (Map.filter isRemoved (suiteEnvironment suite))) | (suiteId, suite) <- Map.toAscList (reportSuites report)]
         ]
   where
+    -- For each suite, its id, the names in cabal-environment and in cabal-search-paths, and the names in cabal-removed in their order.
+    environmentNames :: Value -> Maybe [(Text, Set Text, Set Text, [Text])]
+    environmentNames value = do
+        Object members <- Just value
+        Array suites <- KeyMap.lookup "suites" members
+        for (toList suites) $ \suite -> do
+            Object fields <- Just suite
+            String suiteId <- KeyMap.lookup "id" fields
+            Object set <- KeyMap.lookup "cabal-environment" fields
+            Object composed <- KeyMap.lookup "cabal-search-paths" fields
+            Array removed <- KeyMap.lookup "cabal-removed" fields
+            removedNames <- traverse textOf (toList removed)
+            pure (suiteId, keyNames set, keyNames composed, removedNames)
+
+    keyNames :: KeyMap.KeyMap Value -> Set Text
+    keyNames members = Set.fromList (map Key.toText (KeyMap.keys members))
+
+    textOf :: Value -> Maybe Text
+    textOf value = case value of
+        String text -> Just text
+        _ -> Nothing
+
+    namesBy :: (VariableChange -> Bool) -> SuiteRecord -> Set Text
+    namesBy holds suite = Map.keysSet (Map.filter holds (suiteEnvironment suite))
+
+    changesInAllWays :: Map Text VariableChange -> Bool
+    changesInAllWays environment = all (`any` environment) [isSet, isComposed, isRemoved]
+
+    isSet :: VariableChange -> Bool
+    isSet change = case change of
+        SetTo _ -> True
+        _ -> False
+
+    isComposed :: VariableChange -> Bool
+    isComposed change = case change of
+        ComposedOf _ -> True
+        _ -> False
+
+    isRemoved :: VariableChange -> Bool
+    isRemoved change = case change of
+        Removed -> True
+        _ -> False
+
     summaryNames :: Value -> Maybe (Set Text)
     summaryNames value = do
         Object members <- Just value
