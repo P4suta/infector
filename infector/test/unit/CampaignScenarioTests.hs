@@ -217,6 +217,8 @@ mixedCampaign = do
     [Map.lookup path (worldEntries world) | path <- [root </> "dist-infector/.gitignore", sessionFile values]]
         @?= [Just (RegularFile gitignoreContent), Just (RegularFile (fixtureSession values))]
     length [() | RanSuite{} <- worldLog world] @?= 4
+    -- The first run in a project without a workspace has no earlier run, so it asks for no removal at all.
+    [() | RemovedRuns{} <- worldLog world] @?= []
 
 allKilled :: Assertion
 allKilled = do

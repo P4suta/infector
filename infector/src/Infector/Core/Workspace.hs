@@ -83,15 +83,13 @@ runsDirectory root = infectorDirectory root </> "runs"
 runDirectory :: FilePath -> RunId -> FilePath
 runDirectory root (RunId run) = runsDirectory root </> Text.unpack (renderDigest run)
 
-{- | The entries of the runs directory that belong to earlier runs, given the current run's id and the entries' names, in ascending order.
+{- | The earlier runs among the entries of the runs directory, given the current run's id and the entries' names, in ascending order without repeats.
 An entry belongs to an earlier run when its name is 16 lowercase hexadecimal digits other than the current run id's.
-The adapter removes them when a run starts, so the current run never belongs to them, and neither does an entry with another name.
+The program removes them when a run starts, so the current run never belongs to them, and neither does an entry with another name.
+The result holds run ids, so the program parses no name and can't name a path of its own choosing for a removal.
 -}
-earlierRuns :: RunId -> [FilePath] -> [FilePath]
-earlierRuns current entries = Set.toAscList (Set.fromList [entry | entry <- entries, isEarlierRun entry])
-  where
-    isEarlierRun :: FilePath -> Bool
-    isEarlierRun entry = either (const False) ((/= current) . RunId) (parseDigest (Text.pack entry))
+earlierRuns :: RunId -> [FilePath] -> [RunId]
+earlierRuns current entries = Set.toAscList (Set.fromList [run | entry <- entries, Right digest <- [parseDigest (Text.pack entry)], let run = RunId digest, run /= current])
 
 -- | The capture directory @captures@ in a run's directory.
 captureDirectory :: FilePath -> FilePath

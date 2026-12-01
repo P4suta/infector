@@ -31,7 +31,7 @@ import Infector.Core.Workspace (
     runsDirectory,
     sessionFilePath,
  )
-import Infector.Protocol.Digest (parseDigest)
+import Infector.Protocol.Digest (parseDigest, renderDigest)
 import Infector.Protocol.MutantIdentity (parseMutantId)
 import Infector.Protocol.Session (sessionDigest, sessionFileName)
 import Test.Tasty (TestTree, testGroup)
@@ -66,7 +66,7 @@ workspaceTests =
             baselineOutputPaths "/work/run" 2 @?= BaselineOutputPaths "/work/run/baseline/2.stdout" "/work/run/baseline/2.stderr"
         , testCase "takes the other run ids among the entries of runs as earlier runs, in ascending order" $ do
             run <- runId "0123456789abcdef"
-            earlierRuns run ["fedcba9876543210", "0123456789abcdef", "notes", "FEDCBA9876543210", ".DS_Store", "0000000000000001", "0123456789abcde"]
+            digitsOf (earlierRuns run ["fedcba9876543210", "0123456789abcdef", "notes", "FEDCBA9876543210", ".DS_Store", "0000000000000001", "0123456789abcde", "fedcba9876543210"])
                 @?= ["0000000000000001", "fedcba9876543210"]
         , testProperty "never takes the current run or another name as an earlier run, and takes every other run id" (property earlier)
         ]
@@ -83,6 +83,10 @@ workspaceTests =
         , ("infector.json", False)
         ]
 
+-- | The digits of run ids, in their order.
+digitsOf :: [RunId] -> [String]
+digitsOf runs = [Text.unpack (renderDigest digest) | RunId digest <- runs]
+
 runId :: Text -> IO RunId
 runId digits = either (\rejection -> assertFailure ("expected a run id, but got " <> show rejection)) (pure . RunId) (parseDigest digits)
 
@@ -94,7 +98,7 @@ earlier = do
     run <- evalEither (RunId <$> parseDigest (Text.pack current))
     cover 10 "the current run is among the entries" (current `elem` entries)
     cover 10 "another run is among the entries" (any (\entry -> entry /= current && isRunId entry) entries)
-    earlierRuns run entries === sort [entry | entry <- Set.toList (Set.fromList entries), entry /= current, isRunId entry]
+    digitsOf (earlierRuns run entries) === sort [entry | entry <- Set.toList (Set.fromList entries), entry /= current, isRunId entry]
   where
     genRunDigits :: Gen String
     genRunDigits = Gen.string (Range.singleton 16) (Gen.element ("0123456789abcdef" :: String))
