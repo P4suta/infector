@@ -15,7 +15,8 @@ module Infector.Adapter.CampaignInterpreter (
     interpret,
 ) where
 
-import Control.Exception (IOException, try)
+import Control.Exception (IOException, try, tryJust)
+import Control.Monad (guard)
 import Data.Foldable (traverse_)
 import Data.Text (Text)
 import Infector.Core.CampaignProgram (
@@ -40,7 +41,8 @@ import Infector.Core.CampaignProgram (
     ),
     abortLine,
  )
-import System.Directory (createDirectoryIfMissing, listDirectory)
+import System.Directory (createDirectory, createDirectoryIfMissing, listDirectory)
+import System.IO.Error (isAlreadyExistsError)
 
 {- | The answer to one request, or the request's fixed line when the interpreter can't answer it.
 Each request's own handling gives the answers that its documentation names, and one wrapper turns any other @IOException@ into the fixed line.
@@ -56,7 +58,7 @@ perform step = case step of
     RandomBytes{} -> pure aborted
     ExecutablePath _ -> pure aborted
     MakeDirectories directories next -> answered (next <$ traverse_ (createDirectoryIfMissing True) directories)
-    MakeNewDirectory{} -> pure aborted
+    MakeNewDirectory directory continue -> answered (continue <$> newDirectory directory)
     RemoveRuns{} -> pure aborted
     WriteFileAtomically _ _ continue -> pure (Right (continue False))
     RunCabal _ _ _ continue -> pure (Right (continue Nothing))
@@ -78,3 +80,7 @@ interpret :: Program a -> IO (Either Text a)
 interpret program = case program of
     Finish value -> pure (Right value)
     Perform step -> perform step >>= either (pure . Left) interpret
+
+-- | Makes this one directory and answers 'True', or answers 'False' and changes nothing when any entry already exists at the path.
+newDirectory :: FilePath -> IO Bool
+newDirectory directory = either (const False) (const True) <$> tryJust (guard . isAlreadyExistsError) (createDirectory directory)
