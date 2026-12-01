@@ -16,7 +16,7 @@ module Infector.Core.Workspace (
     runDirectory,
     earlierRuns,
     captureDirectory,
-    suiteNumbers,
+    numberedSuites,
     baselineTraceDirectory,
     BaselineOutputPaths (..),
     baselineOutputPaths,
@@ -29,7 +29,6 @@ import Data.Kind (Type)
 import Data.List (isSuffixOf)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -98,9 +97,9 @@ earlierRuns current entries = Set.toAscList (Set.fromList [entry | entry <- entr
 captureDirectory :: FilePath -> FilePath
 captureDirectory run = run </> "captures"
 
--- | The number of each suite by its position in the ascending order of the suites' ids, counted from 1.
-suiteNumbers :: Set Text -> Map Text Int
-suiteNumbers suites = Map.fromList (zip (Set.toAscList suites) [1 ..])
+-- | Each suite's value with the suite's number, its position in the ascending order of the suites' ids counted from 1, so no suite lacks a number.
+numberedSuites :: Map Text a -> Map Text (Int, a)
+numberedSuites = Map.map (0,)
 
 -- | The trace directory of the baseline of the suite with this number, @baseline/\<number\>@ in a run's directory.
 baselineTraceDirectory :: FilePath -> Int -> FilePath

@@ -25,11 +25,11 @@ import Infector.Core.Workspace (
     isManifestFile,
     manifestDirectory,
     mutantRunPaths,
+    numberedSuites,
     planPath,
     runDirectory,
     runsDirectory,
     sessionFilePath,
-    suiteNumbers,
  )
 import Infector.Protocol.Digest (parseDigest)
 import Infector.Protocol.MutantIdentity (parseMutantId)
@@ -57,7 +57,7 @@ workspaceTests =
             (runsDirectory root, runDirectory root run, captureDirectory (runDirectory root run))
                 @?= ("/work/layout/dist-infector/infector/runs", "/work/layout/dist-infector/infector/runs/0123456789abcdef", "/work/layout/dist-infector/infector/runs/0123456789abcdef/captures")
         , testCase "numbers the suites from 1 in the ascending order of their ids" $
-            Map.toList (suiteNumbers (Set.fromList ["layout:test:b", "layout:test:a", "other:test:a"])) @?= [("layout:test:a", 1), ("layout:test:b", 2), ("other:test:a", 3)]
+            Map.toList (numberedSuites (Map.fromList [("layout:test:b", 'b'), ("layout:test:a", 'a'), ("other:test:a", 'o')])) @?= [("layout:test:a", (1, 'a')), ("layout:test:b", (2, 'b')), ("other:test:a", (3, 'o'))]
         , testCase "places a baseline's trace directory and a mutant run's files in a run's directory" $ do
             mutant <- either (assertFailure . show) pure (parseMutantId "fedcba9876543210")
             (baselineTraceDirectory "/work/run" 2, mutantRunPaths "/work/run" mutant 3)
