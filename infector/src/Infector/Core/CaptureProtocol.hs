@@ -191,26 +191,26 @@ Only 'inheritedListOf' builds one, and 'inheritedRecords', 'inheritedRun', and '
 It derives no 'Eq', since a derived 'Eq' over a map of nonempty lists makes GHC 9.14.1 warn of a missed specialisation.
 -}
 type InheritedList :: Type
-newtype InheritedList = InheritedList (Map NameFingerprint (NonEmpty SegmentFingerprint))
+data InheritedList = InheritedList RunId Char (Map NameFingerprint (NonEmpty SegmentFingerprint))
     deriving stock (Show)
 
 -- | The inherited list of these records under the salt of this run id and at this separator, and nothing for no record.
 inheritedListOf :: RunId -> Char -> Map NameFingerprint (NonEmpty SegmentFingerprint) -> Maybe InheritedList
-inheritedListOf _ _ records
+inheritedListOf run separator records
     | Map.null records = Nothing
-    | otherwise = Just (InheritedList records)
+    | otherwise = Just (InheritedList run separator records)
 
 -- | The records of an inherited list by their name fingerprints.
 inheritedRecords :: InheritedList -> Map NameFingerprint (NonEmpty SegmentFingerprint)
-inheritedRecords (InheritedList records) = records
+inheritedRecords (InheritedList _ _ records) = records
 
 -- | The run id of the salt that made the fingerprints of an inherited list.
 inheritedRun :: InheritedList -> RunId
-inheritedRun _ = RunId (digestOf ByteString.empty)
+inheritedRun (InheritedList run _ _) = run
 
 -- | The separator at which an inherited list split the values of its variables.
 inheritedSeparator :: InheritedList -> Char
-inheritedSeparator _ = '\NUL'
+inheritedSeparator (InheritedList _ separator _) = separator
 
 -- | The inherited list of a snapshot under the run id of this salt, with segments at this separator, and nothing for a snapshot without variables.
 inheritedOf :: Char -> Salt -> Snapshot -> Maybe InheritedList
@@ -233,7 +233,7 @@ A record is the name fingerprint, an equals sign, and the segment fingerprints i
 The operating system's limit for one environment string bounds the string's length.
 -}
 renderInherited :: InheritedList -> String
-renderInherited (InheritedList records) =
+renderInherited (InheritedList _ _ records) =
     inheritedVersion
         <> intercalate
             ","
