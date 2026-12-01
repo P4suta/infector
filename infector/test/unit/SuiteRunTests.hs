@@ -83,6 +83,7 @@ suiteRunTests =
         , (ExitedWith 1, ["fedcba9876543210", "0123456789abcdef"], "fedcba9876543210")
         , (KilledBy 15, ["0123456789ABCDEF"], "0123456789ABCDEF")
         , (ExitedWith 0, ["core"], "core")
+        , (ExitedWith 0, ["zz", "0123456789abcdef", "aa"], "aa")
         ]
 
 -- | An environment with stale names of infector beside names that only resemble the prefix.
