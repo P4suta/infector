@@ -38,8 +38,9 @@ import Infector.Core.EnvironmentChange (
     Observation (observedChanges, observedRemoved),
     ObservedChange (ObservedComposed, ObservedSet),
     Resolution (resolvedChanges, resolvedEnvironment),
-    SearchPathItem (AddedSegment),
+    SearchPathItem (AddedSegment, InheritedSegment, InheritedValue),
     VariableChange (Removed),
+    composition,
     compositionItems,
     observeEnvironment,
     resolveObservation,
@@ -51,7 +52,15 @@ environmentCaptureProperties :: TestTree
 environmentCaptureProperties =
     testGroup
         "environment capture properties"
-        [ testProperty "resolves the observation of every change into the wrapper's environment without its names of infector" $ property $ do
+        [ testProperty "accepts exactly the item lists with an inherited item and no negative index, and gives their items back" $ property $ do
+            items <- forAll (Gen.list (Range.constant 0 5) genAnyItem)
+            let inherited = not (all isAdded items)
+                negative = any hasNegativeIndex items
+            cover 10 "the list has no inherited item" (not inherited)
+            cover 10 "the list has a negative index" negative
+            cover 10 "the list is a composition" (inherited && not negative)
+            either (const Nothing) (Just . toList . compositionItems) (composition items) === if inherited && not negative then Just items else Nothing
+        , testProperty "resolves the observation of every change into the wrapper's environment without its names of infector" $ property $ do
             capture <- genCapture
             resolution <- evalEither (resolve capture)
             Map.toList (resolvedEnvironment resolution) === Map.toList (withoutInfector (captureWrapper capture))
@@ -98,6 +107,15 @@ environmentCaptureProperties =
     isAdded item = case item of
         AddedSegment _ -> True
         _ -> False
+
+    hasNegativeIndex :: SearchPathItem -> Bool
+    hasNegativeIndex item = case item of
+        InheritedSegment index -> index < 0
+        _ -> False
+
+    -- Any item, often with a negative index.
+    genAnyItem :: Gen SearchPathItem
+    genAnyItem = Gen.frequency [(2, AddedSegment <$> Gen.element ["/x", "/y", ""]), (2, InheritedSegment <$> Gen.int (Range.constant (-2) 3)), (1, pure InheritedValue)]
 
 -- | One run of the protocol's path: the salt, the separator, the snapshot, and the wrapper's environment after cabal's changes.
 type Capture :: Type
