@@ -16,7 +16,7 @@ import Infector.Core.EnvironmentChange (
     ObservationFailure (NameNotUnicode, ValueNotUnicode),
     ObservedChange (ObservedComposed, ObservedSet),
     Resolution (resolvedChanges, resolvedEnvironment),
-    ResolutionFailure,
+    ResolutionFailure (ComposedNotInherited, RemovedNameNotUnicode, SegmentOutOfRange, StaleCapture, UnknownRemovedName),
     SearchPathItem (AddedSegment, InheritedSegment, InheritedValue),
     VariableChange (ComposedOf, Removed, SetTo),
     observeEnvironment,
@@ -107,6 +107,27 @@ resolutionTests =
             [("PATH", "/a:/b;/c")]
             ([("PATH", ObservedComposed (AddedSegment "/x" :| [InheritedValue]))], [])
             (Right ([("PATH", ComposedOf (AddedSegment "/x" :| [InheritedValue]))], [("PATH", "/x;/a:/b;/c")]))
+        , testCase "refuses a capture whose run id belongs to another salt as stale" $ do
+            salt <- fixedSalt
+            other <- maybe (assertFailure "expected 16 bytes to make a salt") pure (saltFromBytes (ByteString.pack [2 .. 17]))
+            resolved ':' salt [("PATH", "/bin")] (runIdOf other) (Observation (Map.fromList [("NEW", ObservedSet "1")]) Set.empty) @?= Left StaleCapture
+        , testCase "refuses a removed fingerprint that no variable of the snapshot has" $ do
+            salt <- fixedSalt
+            resolved ':' salt [("PATH", "/bin")] (runIdOf salt) (Observation Map.empty (Set.singleton (nameFingerprint salt "MISSING")))
+                @?= Left (UnknownRemovedName (nameFingerprint salt "MISSING"))
+        , testCase "refuses a removed name that isn't valid Unicode, since the report keys its changes by text" $ do
+            salt <- fixedSalt
+            resolved ':' salt [("OLD\xD800", "1")] (runIdOf salt) (Observation Map.empty (Set.singleton (nameFingerprint salt "OLD\xD800")))
+                @?= Left (RemovedNameNotUnicode (nameFingerprint salt "OLD\xD800"))
+        , resolves
+            "refuses an index past the inherited segments"
+            ':'
+            [("PATH", "/a:/b")]
+            ([("PATH", ObservedComposed (AddedSegment "/x" :| [InheritedSegment 2]))], [])
+            (Left (SegmentOutOfRange "PATH" 2))
+        , resolves "refuses a negative index" ':' [("PATH", "/a:/b")] ([("PATH", ObservedComposed (InheritedSegment (-1) :| []))], []) (Left (SegmentOutOfRange "PATH" (-1)))
+        , resolves "refuses an index past the one segment of an inherited empty value" ':' [("EMPTY", "")] ([("EMPTY", ObservedComposed (InheritedSegment 1 :| []))], []) (Left (SegmentOutOfRange "EMPTY" 1))
+        , resolves "refuses a composed variable that the snapshot lacks" ':' [("PATH", "/bin")] ([("NEW", ObservedComposed (AddedSegment "/x" :| [InheritedValue]))], []) (Left (ComposedNotInherited "NEW"))
         ]
 
 {- | Expects the resolution of an observation of the fixed salt's campaign to give this failure or these changes and this environment, given the snapshot's entries.
