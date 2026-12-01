@@ -45,6 +45,19 @@ environmentCaptureTests =
                 (Right ([("PATH", ObservedComposed (AddedSegment "/x" :| [InheritedValue]))], []))
             , observesResult "accepts a removed name with a lone surrogate, which the capture writes as its fingerprint" [("OLD\xD800", "1")] [] (Right ([], ["OLD\xD800"]))
             ]
+        , testGroup
+            "limits"
+            [ observesResult
+                "writes a segment copied from another variable as added text"
+                [("FIRST", "/copied"), ("SECOND", "/own")]
+                [("FIRST", "/copied"), ("SECOND", "/copied:/own")]
+                (Right ([("SECOND", ObservedComposed (AddedSegment "/copied" :| [InheritedValue]))], []))
+            , observesResult
+                "writes inherited text inside a longer new segment as added text"
+                [("PATH", "/inherited:/kept")]
+                [("PATH", "/inherited/longer:/kept")]
+                (Right ([("PATH", ObservedComposed (AddedSegment "/inherited/longer" :| [InheritedSegment 1]))], []))
+            ]
         ]
 
 {- | The observation of a snapshot's variables after cabal changed them.
