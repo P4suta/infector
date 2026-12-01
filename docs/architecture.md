@@ -9,6 +9,7 @@ It also holds the two steps that find mutable source files and the arguments of 
 Beside them it holds the result of a mutant from its runs, the exit status of a completed campaign, and the encoder of the native report.
 It also holds the pure half of capturing a suite's environment.
 That half covers the protocol, the observation and the resolution of cabal's changes, the capture file, and the wrapper's decision.
+The decisions of the first `infector run` exist as typed stubs with failing tests, which the sections on build integration and the execution engine describe.
 Every other product behavior here is a design commitment and not implemented behavior.
 The repository's own gates and the product's end-to-end acceptance test do exist, and the section on verification strategy describes them as implemented.
 The design work read the GHC 9.14.1 and cabal-install 3.16 sources and their official documentation.
@@ -645,6 +646,27 @@ Experiments 3 and 4 ran cabal-install 3.16.1.0 on a project of three local packa
 One package used the Custom build type, and another had C sources, data files, and a dependency from the store.
 The record [drive the user build with compiler flags alone](adr/drive-the-user-build-with-compiler-flags-alone.md) summarizes the choice.
 
+### The first campaign
+
+The first implementation of `infector run` covers one package in the project root, runs each baseline once, has no deadline, and starts one run at a time.
+`Infector.Core.Campaign` and `Infector.Core.Workspace` hold its decisions as pure functions, which are stubs with failing tests.
+The root is the working directory, and exactly one of its regular files has a name that ends in `.cabal`.
+That package must declare a test suite, which the campaign checks before cabal starts.
+`dist-infector` gets a `.gitignore` that holds `*` and a line feed.
+The session file goes below `dist-infector/infector/sessions`, and each run gets a fresh directory below `dist-infector/infector/runs`, named by its run id.
+The adapter removes the directories of earlier runs, which are the other entries of `runs` named by 16 lowercase hexadecimal digits.
+A run's directory holds the capture directory, a trace directory for each suite's baseline, and the trace and output files of each mutant run.
+The suites there have numbers from 1 in the ascending order of their ids.
+
+After the one `cabal test` invocation, a failure marker fails the capture with the markers' lines, whatever cabal's status was.
+Otherwise cabal that didn't start fails on its own, and a status other than 0 fails the build.
+`dist-infector/cache/plan.json` gives the local test suites, and each needs the one capture whose executable equals its `bin-file`.
+The files below `dist-infector/build` whose names end in `.infector.json` are the manifests.
+A manifest is current when it decodes and its session digest, source path, and source hash fit the campaign, and the campaign ignores every other manifest.
+Every mutable file needs a current manifest, and current manifests must agree on the plugin's build and, for one file, on their outcome.
+That completeness rule is too strict for a component that the plan doesn't build and for a module of a conditional branch that the build doesn't take.
+Such a mutable file never gets a manifest, so its campaign fails.
+
 ### Compiler flags as the only footprint
 
 The only footprint in the user's build is a set of compiler flags, each passed as its own `--ghc-option=`.
@@ -897,6 +919,14 @@ Pure functions under `Infector.Core` make every decision: what to run, deadlines
 Thin adapters under `Infector.Adapter` perform the effects on files, the clock, the environment, and processes.
 The ports cover the build, the project, manifests, traces, processes, timers, the journal, version control, sources, and the report sink.
 
+The first campaign runs each suite's baseline once with `INFECTOR_TRACE`, and the names in each trace directory give every mutant's reaching suites.
+A baseline that doesn't exit with status 0 fails the campaign, and so does a traced name that isn't the id of a mutant of the campaign.
+Each mutant then runs in its reaching suites one at a time until `classifyMutant` decides.
+A run gets the suite's resolved environment without any name that starts with `INFECTOR_`, plus `INFECTOR_TRACE` and, for a mutant, `INFECTOR_ACTIVE`.
+It passes with status 0 and fails with any other status or a signal, and it has a witness exactly when its trace directory holds the mutant's id.
+The first campaign has no deadline, so a mutant that never terminates keeps the whole run waiting forever.
+`Infector.Core.SuiteRun` holds a run as a value, and its functions are stubs with failing tests.
+
 ### Baseline
 
 The baseline runs each suite twice, alone, on the instrumented binary with tracing on and no active mutant.
@@ -1004,6 +1034,13 @@ Status 2 means that the campaign completed and the definitive results pass, but 
 Status 3 means that the baseline failed or proved unstable, and status 4 means that the instrumented build failed.
 Status 5 means an infrastructure error, status 64 a usage error, and status 130 an interruption that a later run can resume.
 
+Every way the first campaign can fail before it has results is one constructor of `Infector.Core.CampaignFailure`.
+A failed build exits with status 4, a failed baseline with status 3, and every other such failure with status 5.
+No constructor holds a value of the environment.
+Each failure renders from `infector: ` on and names what failed and which file, suite, or mutant it concerns.
+The first campaign's report takes each suite's executable, working directory, and changes from its capture, and never its resolved environment.
+These functions are stubs with failing tests.
+
 ## Reports
 
 The terminal output shows, for each surviving mutant, the source line, the original and replacement text, the reaching suites, and a command that reproduces the run.
@@ -1075,6 +1112,13 @@ The check that all manifests of a campaign agree on the plugin's build fingerpri
 `infector list` builds the instrumented tree and lists the mutants without running any test.
 `infector show` prints a mutant's diff, status, reaching suites, captured output, and reproduce command.
 The output that `--patch` adds to the default diff remains an open design point.
+
+The first implementation pins the subset `infector run --plugin-package-db DIR --plugin-unit-id ID [--report json=PATH]...` in `Infector.Core.CommandLine`.
+The first argument names the command, and an option takes its value after `=` or as the next argument, whatever that argument looks like.
+Both plugin options must appear exactly once, and `--report` may appear any number of times with the one format `json`.
+Each usage error has a constructor of its own and renders as one line that names the error and the offending argument.
+An argument with a control, separator, format, private-use, or unassigned character stays out of that line.
+Scopes, the other options, and the other report formats are later work, and the parser is a stub with failing tests.
 
 In-source suppression uses whole-line comments with a mandatory reason.
 
@@ -1320,6 +1364,19 @@ In a check on macOS, a throwaway executable that set no encoding passed every en
 The encoding tests thus bite only where the locale decides the encoding, and Linux stays unverified.
 The test of a working directory that isn't valid Unicode runs only where the file system accepts such a name, so Linux covers it and macOS doesn't.
 No test can see a write outside the temporary root.
+
+The tests of the first campaign's decisions live in `infector-test`, and every environment in them is synthetic.
+Examples pin each option form and each usage error of the command line, and a property reads the options in any order.
+A test pins the exit status of every campaign failure through a match that names each constructor, and another pins each rendering literally.
+Examples pin the project's `.cabal` file and its test suites, and the build's outcome with a marker beside each ending of cabal.
+The matching of suites and captures has an example for each rule and a property over shuffled captures and one defect.
+That property also finds no value of the snapshot in any failure.
+Each reason that a manifest isn't current has an example beside a current manifest and an example alone.
+A property merges repeated current manifests beside manifests that aren't current.
+The baseline's reach has examples and a property over generated traces, and a run's environment has a property that keeps no other name of infector.
+Examples pin the report and every path of the workspace, and a property keeps the current run and every other name out of the earlier runs.
+These 93 tests fail until their implementation exists, and so does the test of the widened rule for a name in a failure line.
+They're 94 of the suite's 466 tests.
 
 The switch tests of the compile suite check how the plugin switches the arithmetic operator.
 Their fixture programs live under `infector/plugin/fixtures/switch`, and each prints one line per site, so a test compares whole outputs.
