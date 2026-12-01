@@ -751,12 +751,15 @@ A failure writes no capture file and exits with status 5.
 It writes the marker `<digits>.failure`, which holds the failure's line and a line feed, and standard error holds `infector: capture failed: ` followed by that line.
 Without any argument, the marker takes the fixed name `missing-suite-executable.failure`.
 The line is a kebab-case code and at most a variable's name, and it never holds a value, an argument, or a path.
-A name that holds a control character, any character of Unicode's general category Cc, leaves the code alone, so the line never breaks.
+The line holds the name only when no character of the name is in Unicode's general categories Cc, Cf, Zl, Zp, Cs, Co, or Cn.
+Otherwise the line is the code alone, so a control character, a line or paragraph separator, or a bidirectional control never breaks or reorders it.
 The decision's codes are `missing-salt`, `malformed-salt`, `missing-inherited-list`, `malformed-inherited-list`, `missing-suite-executable`, `argument-not-unicode`, and `working-directory-not-unicode`.
 The observation adds `name-not-unicode`, `value-not-unicode` with the variable's name, `inherited-list-of-another-run`, and `inherited-list-of-another-separator`.
 A capture directory that refuses the file gives `unwritable-capture-directory` on standard error, and no file appears.
-Any other failure in wrapper mode, such as a working directory that the operating system can't give, ends with status 5 and `unexpected-failure` on standard error.
+Any other synchronous failure in wrapper mode, such as a working directory that the operating system can't give, ends with status 5.
+Standard error then holds `unexpected-failure` after the prefix, as long as it accepts the line.
 The wrapper then writes nothing else, so no message of GHC's with a path escapes.
+Three known cases end with another status: a broken standard error, an asynchronous exception, and a runtime that stops the process itself.
 When more than one failure applies, which one the wrapper names stays unspecified.
 Text that goes to the disk must be valid Unicode.
 infector decodes its environment, its arguments, and its paths as UTF-8 whatever the locale, and it writes UTF-8.
@@ -1302,7 +1305,9 @@ A group searches for a secret value and an inherited segment of the snapshot.
 It reads the names and the contents of every file under the test's temporary root, and both output streams.
 It covers the success path and each failure path that the wrapper's environment and arguments reach.
 Further tests pin UTF-8 without a locale and the working directory's physical spelling under a symbolic link that `PWD` names.
-A capture directory that doesn't exist and one without write permission both give `unwritable-capture-directory`.
+A capture directory that doesn't exist and a capture directory path that names a regular file both give `unwritable-capture-directory`.
+A failing decision whose marker the directory refuses gives the same line alone.
+A relative capture directory resolves from the wrapper's working directory.
 Two tests pin a `+RTS -N -RTS` section among the suite's arguments and a `GHCRTS` that cabal added as the suite's own.
 A fresh build without `-rtsopts=ignoreAll` failed both with status 1.
 In an incremental build on macOS without the flag, the executable kept its old behavior.
@@ -1313,7 +1318,8 @@ The success test thus leaves that variable out of its comparison.
 The design expects a real campaign's parent to hold the same value, and no check has confirmed that yet.
 In a check on macOS, a throwaway executable that set no encoding passed every encoding test, and the test of an added value passed also under a Latin-1 locale.
 The encoding tests thus bite only where the locale decides the encoding, and Linux stays unverified.
-A working directory that isn't valid Unicode stays out of the suite, since the file system of macOS refuses such a name.
+The test of a working directory that isn't valid Unicode runs only where the file system accepts such a name, so Linux covers it and macOS doesn't.
+No test can see a write outside the temporary root.
 
 The switch tests of the compile suite check how the plugin switches the arithmetic operator.
 Their fixture programs live under `infector/plugin/fixtures/switch`, and each prints one line per site, so a test compares whole outputs.
