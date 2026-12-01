@@ -1442,7 +1442,9 @@ The suite stand-ins write only into a trace directory and a log inside the per-t
 The test computes what cabal would leave, and a cabal stand-in on a search path of per-test directories copies that tree below `--builddir`.
 Before that, the stand-in replays every precondition that the model world checks for cabal and calls the real wrapper for each suite.
 It changes the environment as cabal does, and it removes the names that its own shell adds, `OLDPWD` included after its `cd`, before it calls the wrapper.
+It spells each suite's executable as the real cabal does, with `/./` after the package's directory, while the plan keeps the plain `bin-file`.
 The suite stand-ins act by `INFECTOR_ACTIVE`, record each value that they get, and check the replayed environment.
+Each suite stand-in first checks that its own name is exactly cabal's spelling, and it fails with its own status otherwise.
 The runs pin the report of three statuses, two suites with a not-activated mutant, and no leak of a marker with a positive control.
 Others pin seven failures, a start through links with a repeated name, a second run, and cabal's output on infector's standard error.
 The exact report of the first whole run checks the expectation that parent and wrapper hold the same `__CF_USER_TEXT_ENCODING`, since the name would otherwise appear among cabal's changes.

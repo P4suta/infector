@@ -179,6 +179,10 @@ plainEnvironment project =
 suiteExecutable :: Project -> Text -> FilePath
 suiteExecutable project name = projectDirectory project </> "dist-infector/build" </> Text.unpack name </> Text.unpack name
 
+-- | The suite's executable as the real cabal spells it when it starts the suite: the package's directory, @/./@, and the rest.
+spelledExecutable :: Project -> Text -> FilePath
+spelledExecutable project name = projectDirectory project </> "./dist-infector/build" </> Text.unpack name </> Text.unpack name
+
 -- | The source of the one mutable module.
 layoutSource :: ByteString
 layoutSource = "module Layout where\n\nadd :: Int -> Int\nadd x = x + 1\n\nsub :: Int -> Int\nsub x = x + 2\n\nmul :: Int -> Int\nmul x = x + 3\n\nneg :: Int -> Int\nneg x = x + 4\n"
@@ -305,10 +309,11 @@ prepareSuite :: Project -> SuiteActs -> IO ()
 prepareSuite project (SuiteActs name acts) = do
     let actsFile = projectExpect project </> "acts-" <> Text.unpack name
     writeExpectation project ("acts-" <> Text.unpack name) (unlines [unwords (key : status : traced) | (key, status, traced) <- acts])
-    writeScript (projectPrepared project </> "build" </> Text.unpack name </> Text.unpack name) (suiteStandIn project actsFile)
+    writeScript (projectPrepared project </> "build" </> Text.unpack name </> Text.unpack name) (suiteStandIn project (spelledExecutable project name) actsFile)
 
 {- | A suite stand-in.
-It checks the replayed environment: the added segment comes first on the search path, the removed variable is absent, and the added variable holds its value.
+It first checks that its own name is exactly the spelling that cabal started it with, the package's directory, @/./@, and the rest, and gives 119 otherwise.
+It then checks the replayed environment: the added segment comes first on the search path, the removed variable is absent, and the added variable holds its value.
 Its statuses are 121, 122, and 123 for those checks, and 124 for a run without a log argument.
 Before it writes anything, it checks that the trace directory and the log lie inside the per-test root, without a @..@ segment.
 A trace directory elsewhere gives 125, and a log elsewhere gives 126, so a defect of the core stays inside the root.
@@ -318,9 +323,10 @@ The writer stops once its reader does, so the check can't hang, and it records t
 It then appends the value of @INFECTOR_ACTIVE@ that it got, or @baseline@, to the log that its @--log@ argument names.
 Last, it traces the names of its act and ends with the act's status, or by a signal of its own.
 -}
-suiteStandIn :: Project -> FilePath -> [String]
-suiteStandIn project actsFile =
-    [ "e=" <> quoted (projectExpect project)
+suiteStandIn :: Project -> FilePath -> FilePath -> [String]
+suiteStandIn project spelled actsFile =
+    [ "[ \"$0\" = " <> quoted spelled <> " ] || exit 119"
+    , "e=" <> quoted (projectExpect project)
     , "first=${PATH%%:*}"
     , "PATH=/usr/bin:/bin"
     , "[ \"$first\" = \"$(cat \"$e/added-segment\")\" ] || exit 121"
@@ -359,6 +365,7 @@ Last, it checks the capture directory's place and emptiness, the salt, and the i
 The check of the environment leaves out the three variables of the capture and the names that the shell or the platform adds on its own.
 The shell replaces a working-directory variable that names another directory, so the stand-in can't check that value and takes it from an expectation file.
 It then changes the environment as cabal does and calls the wrapper for each suite in the package's directory, without the names that its own shell added.
+It spells each suite's executable as the real cabal does, the package's directory, @/./@, and the rest, while the plan keeps the plain @bin-file@.
 The wrapper gets that variable of infector's environment back, as cabal would pass it on.
 Last, it copies the prepared tree below @--builddir@, writes its output if the scenario asks for it, and ends as the scenario says.
 -}
@@ -398,10 +405,11 @@ cabalStandIn project =
     , "without_salt="
     , "[ -f \"$e/marker\" ] && without_salt='-u INFECTOR_CAPTURE_SALT'"
     , "while read -r executable options; do"
+    , "  case \"$executable\" in \"$package\"/*) spelled=\"$package/./${executable#\"$package\"/}\" ;; *) spelled=$executable ;; esac"
     , "  if [ -f \"$e/pwd\" ]; then"
-    , "    (cd \"$package\" && PATH=$suite_path PWD=\"$(/bin/cat \"$e/pwd\")\" /usr/bin/env -u _ -u OLDPWD -u SHLVL $without_salt \"$wrapper\" \"$executable\" $options)"
+    , "    (cd \"$package\" && PATH=$suite_path PWD=\"$(/bin/cat \"$e/pwd\")\" /usr/bin/env -u _ -u OLDPWD -u SHLVL $without_salt \"$wrapper\" \"$spelled\" $options)"
     , "  else"
-    , "    (cd \"$package\" && PATH=$suite_path /usr/bin/env -u _ -u PWD -u OLDPWD -u SHLVL $without_salt \"$wrapper\" \"$executable\" $options)"
+    , "    (cd \"$package\" && PATH=$suite_path /usr/bin/env -u _ -u PWD -u OLDPWD -u SHLVL $without_salt \"$wrapper\" \"$spelled\" $options)"
     , "  fi"
     , "done < \"$e/suites\""
     , "mkdir -p \"$builddir\""
@@ -419,13 +427,13 @@ cabalStandIn project =
 mebibyteOf :: ByteString -> ByteString
 mebibyteOf line = ByteString.take 1048576 (ByteString.concat (replicate (1048576 `div` ByteString.length line + 1) line))
 
--- | The suite record that the report gives a suite of the project, with cabal's three changes.
+-- | The suite record that the report gives a suite of the project, with cabal's spelling of its executable and cabal's three changes.
 suiteRecord :: Project -> Text -> IO SuiteRecord
 suiteRecord project name = do
     composed <- either (assertFailure . show) pure (composition [AddedSegment (Text.pack addedSegment), InheritedValue])
     pure
         ( SuiteRecord
-            (suiteExecutable project name)
+            (spelledExecutable project name)
             (projectDirectory project)
             ( Map.fromList
                 [ (Text.pack addedName, SetTo (Text.pack addedValue))
