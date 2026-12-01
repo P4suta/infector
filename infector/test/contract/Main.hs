@@ -67,11 +67,7 @@ main = do
             "infector as cabal's test wrapper"
             [ modeTests infector
             , successTest infector
-            , testGroup
-                "fail closed"
-                [ failsClosed infector "fails without the salt" (Map.delete "INFECTOR_CAPTURE_SALT") "missing-salt"
-                , failsClosed infector "fails with the inherited list 1;" (Map.insert "INFECTOR_CAPTURE_INHERITED" "1;") "malformed-inherited-list"
-                ]
+            , failClosedTests infector
             , noInheritedValueTests infector
             , encodingTests infector
             , unwritableDirectoryTest infector
@@ -113,19 +109,51 @@ successTest infector =
         ran <- doesFileExist (layoutSentinel layout)
         assertBool "expected the wrapper not to run the suite, but the suite's sentinel exists" (not ran)
 
-{- | Expects the wrapper's environment after this edit to fail with status 5 and this failure line.
-The capture directory then holds exactly the marker with the line and a line feed, standard error holds the line after its prefix, and standard output stays empty.
+{- | The whole shape of a failure for each code that a black box can reach through the wrapper's environment and arguments.
+A working directory that isn't valid Unicode stays out, since the test's file system may refuse such a name.
+A capture directory that refuses the file has a shape of its own, without a marker.
 -}
+failClosedTests :: FilePath -> TestTree
+failClosedTests infector =
+    testGroup
+        "fail closed"
+        [ failsClosed infector "fails without the salt" (Map.delete "INFECTOR_CAPTURE_SALT") "missing-salt"
+        , failsClosed infector "fails with a malformed salt" (Map.insert "INFECTOR_CAPTURE_SALT" "0123") "malformed-salt"
+        , failsClosed infector "fails without the inherited list" (Map.delete "INFECTOR_CAPTURE_INHERITED") "missing-inherited-list"
+        , failsClosed infector "fails with the inherited list 1;" (Map.insert "INFECTOR_CAPTURE_INHERITED" "1;") "malformed-inherited-list"
+        , failsClosed infector "fails with an inherited list of another salt's run" (Map.insert "INFECTOR_CAPTURE_INHERITED" listOfAnotherRun) "inherited-list-of-another-run"
+        , failsClosed infector "fails with a changed name that isn't UTF-8" (Map.insert "NEW\xDCFF" "1") "name-not-unicode"
+        , failsClosed infector "fails with a changed search path that isn't UTF-8, naming the variable" (Map.adjust ('\xDCFF' :) "PATH") "value-not-unicode PATH"
+        , failsClosedWith infector "fails without any argument under the fixed marker" id (const []) (const "missing-suite-executable.failure") "missing-suite-executable"
+        , failsClosedWith infector "fails with an argument that isn't UTF-8" id (\layout -> [layoutSuite layout, "--pattern=\xDCFF"]) suiteMarker "argument-not-unicode"
+        ]
+
+-- | Expects the wrapper's environment after this edit to fail with the suite's command, under the marker of the suite's executable, with this failure line.
 failsClosed :: FilePath -> String -> (Map String String -> Map String String) -> Text -> TestTree
-failsClosed infector description edit line =
+failsClosed infector description edit = failsClosedWith infector description edit suiteArguments suiteMarker
+
+{- | Expects the wrapper's environment after this edit and these arguments to fail with status 5 and this failure line.
+The capture directory then holds exactly the marker of this name with the line and a line feed, and so no capture file.
+Standard error holds the line after its prefix, and standard output stays empty.
+-}
+failsClosedWith :: FilePath -> String -> (Map String String -> Map String String) -> (Layout -> [String]) -> (Layout -> FilePath) -> Text -> TestTree
+failsClosedWith infector description edit arguments markerName line =
     testCase description . withLayout $ \layout -> do
-        run <- runWrapper infector layout edit (suiteArguments layout)
+        run <- runWrapper infector layout edit (arguments layout)
         exitsWith (ExitFailure 5) run
-        let marker = captureName (layoutSuite layout) <> ".failure"
+        let marker = markerName layout
         entries <- entriesOf (layoutCaptures layout)
         entries @?= [marker]
         content <- ByteString.readFile (layoutCaptures layout </> marker)
         (content, runStandardError run, runStandardOutput run) @?= (encodeUtf8 (line <> "\n"), encodeUtf8 ("infector: capture failed: " <> line <> "\n"), "")
+
+-- | The failure marker of the stand-in suite's executable.
+suiteMarker :: Layout -> FilePath
+suiteMarker = (<> ".failure") . captureName . layoutSuite
+
+-- | The rendered inherited list of the snapshot under another salt, whose run id isn't the campaign's.
+listOfAnotherRun :: String
+listOfAnotherRun = maybe "" renderInherited (saltFromBytes (ByteString.pack [2 .. 17]) >>= \other -> inheritedOf searchPathSeparator other (snapshotOf snapshotEntries))
 
 {- | No output holds a value of the snapshot's secret variable or a segment of its search paths.
 That holds on the success path and on every failure path that a black box can reach.
@@ -141,7 +169,7 @@ noInheritedValueTests infector =
         , leaves "with a malformed salt" (const (Map.insert "INFECTOR_CAPTURE_SALT" "0123")) suiteArguments (ExitFailure 5) marker
         , leaves "without the inherited list" (const (Map.delete "INFECTOR_CAPTURE_INHERITED")) suiteArguments (ExitFailure 5) marker
         , leaves "with the inherited list 1;" (const (Map.insert "INFECTOR_CAPTURE_INHERITED" "1;")) suiteArguments (ExitFailure 5) marker
-        , leaves "with an inherited list of another salt's run" (const (Map.insert "INFECTOR_CAPTURE_INHERITED" foreignList)) suiteArguments (ExitFailure 5) marker
+        , leaves "with an inherited list of another salt's run" (const (Map.insert "INFECTOR_CAPTURE_INHERITED" listOfAnotherRun)) suiteArguments (ExitFailure 5) marker
         , leaves "without any argument" (const id) (const []) (ExitFailure 5) (const (Just "missing-suite-executable.failure"))
         , leaves "with an argument that isn't UTF-8" (const id) (\layout -> [layoutSuite layout, "--pattern=\xDCFF"]) (ExitFailure 5) marker
         , leaves "with a changed name that isn't UTF-8" (const (Map.insert "NEW\xDCFF" "1")) suiteArguments (ExitFailure 5) marker
@@ -162,10 +190,7 @@ noInheritedValueTests infector =
             [value | value <- [secretValue, inheritedSegment], output <- outputs, encodeUtf8 (Text.pack value) `ByteString.isInfixOf` output] @?= []
 
     marker :: Layout -> Maybe FilePath
-    marker = Just . (<> ".failure") . captureName . layoutSuite
-
-    foreignList :: String
-    foreignList = maybe "" renderInherited (saltFromBytes (ByteString.pack [2 .. 17]) >>= \other -> inheritedOf searchPathSeparator other (snapshotOf snapshotEntries))
+    marker = Just . suiteMarker
 
 {- | Infector decodes its environment, its arguments, and its paths as UTF-8 whatever the locale, and it writes UTF-8.
 The environment of each run lacks the locale variables, which the test names.
