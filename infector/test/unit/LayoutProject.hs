@@ -28,14 +28,14 @@ module LayoutProject (
     otherSource,
 ) where
 
-import CampaignWorld (Entry (Directory, RegularFile), SuiteAct (SuiteAct), World (World, worldCabal, worldEntries, worldEnvironment, worldExecutable, worldLog, worldRandom, worldRoot, worldSeparator, worldSuites, worldUnwritable), WorldCabal (WorldCabal, cabalAdded, cabalCaptureExtras, cabalEnding, cabalOutputs, cabalPrepended, cabalRemoved, cabalSession, cabalSuites), (</>))
+import CampaignWorld (Entry (Directory, RegularFile), SuiteAct (SuiteAct), World (World, worldCabal, worldEntries, worldEnvironment, worldExecutable, worldLog, worldRandom, worldRoot, worldSeparator, worldSuites, worldUnwritable), WorldCabal (WorldCabal, cabalAdded, cabalCaptureExtras, cabalEnding, cabalOutputs, cabalPrepended, cabalRemoved, cabalSession, cabalSuites), cabalSpelling, (</>))
 import CompositionExamples (composedOf)
 import Data.Aeson (Value, encode, object, (.=))
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.ByteString.Lazy qualified as Lazy
 import Data.Kind (Type)
-import Data.List (sortOn)
+import Data.List (sortOn, stripPrefix)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
@@ -225,6 +225,7 @@ projectWorld values suites =
                     , ("build/layout-0/Layout.infector.json", RegularFile (encodeManifest (manifestOf values (fixtureLayout values) "Layout" layoutSource (map fst (fixtureRecords values)))))
                     , ("build/layout-0/Other.infector.json", RegularFile (encodeManifest (manifestOf values (fixtureOther values) "Other" otherSource [])))
                     ]
+                        <> [(below, RegularFile "suite executable\n") | (_, executable, _) <- suites, Just below <- [stripPrefix (root </> "dist-infector/") executable]]
                 , cabalSession = fixtureSession values
                 , cabalCaptureExtras = []
                 }
@@ -266,7 +267,9 @@ planWith suites =
             ]
                 <> ["bin-file" .= path | Just path <- [binFile]]
 
--- | The report's bytes of a campaign with these suites by id and executable, each with cabal's three changes, and each mutant with its default status.
+{- | The report's bytes of a campaign with these suites by id and plan executable, each with cabal's three changes, and each mutant with its default status.
+The report names each executable as cabal spelled it when it started the suite.
+-}
 expectedReport :: Fixture -> [(Text, FilePath)] -> ByteString
 expectedReport values suites =
     encodeReport
@@ -274,7 +277,7 @@ expectedReport values suites =
             ( Map.fromList
                 [ ( identifier
                   , SuiteRecord
-                        executable
+                        (cabalSpelling root executable)
                         root
                         ( Map.fromList
                             [ ("HASKELL_DIST_DIR", SetTo (Text.pack (root </> "dist-infector/build/layout-0")))

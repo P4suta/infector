@@ -12,6 +12,7 @@ import CampaignWorld (
     SuiteAct (SuiteAct),
     World (worldCabal, worldEntries, worldEnvironment, worldLog, worldRandom, worldRoot, worldSuites, worldUnwritable),
     WorldCabal (cabalCaptureExtras, cabalEnding, cabalOutputs, cabalRemoved, cabalSession, cabalSuites),
+    cabalSpelling,
     interpret,
     (</>),
  )
@@ -35,6 +36,8 @@ import Infector.Core.CampaignFailure (
         CabalDidNotStart,
         CabalKilledBy,
         CaptureFailed,
+        CaptureWithoutSuite,
+        DuplicateCaptures,
         EnvironmentWithoutVariables,
         ForeignTracedName,
         MissingManifests,
@@ -128,6 +131,7 @@ campaignScenarioTests =
             , testCase "removes an earlier run that is a regular file or a symbolic link, and leaves the link's target" earlierRunsOfAnyKind
             , testCase "writes a report with a relative path below the project root, the working directory" relativeReport
             , testCase "takes the sources of the directories ., ./src, and ../shared by their canonical paths" sourceDirectorySpellings
+            , testCase "starts every suite and writes the report with the spelling that cabal started the suite with" spelledRuns
             , testCase "writes once to two targets of one path after the join with the root, and twice to two paths of one file" samePathTargets
             ]
         , testGroup
@@ -140,6 +144,7 @@ campaignScenarioTests =
             , testCase "ends each failure of the project's shape with the status 5 without a cabal request" projectShape
             , testCase "ends a failed build with 4, cabal that didn't start with 5, and a failure marker with 5 beside cabal's status 0" cabalFailures
             , testCase "ends a missing capture, a capture of another campaign, and a stray name in the capture directory with the status 5" captureFailures
+            , testCase "ends two captures that spell one file differently as duplicates, and a capture of no suite's file as one without a suite" spelledCaptureFailures
             , testCase "ends a missing, a stale, and an internal-error manifest with the status 5" manifestFailures
             , testCase "ends a failed baseline with 3 and its output files, and a foreign traced name with 5" runFailures
             , testCase "ends a completed campaign whose report can't be written with the status 5" unwritableReport
@@ -447,11 +452,29 @@ sourceDirectorySpellings = do
     let entries = [(root </> "layout.cabal", RegularFile description), (shared, Directory)] <> [(canonical, RegularFile bytes) | (_, canonical, _, bytes) <- sources]
         world =
             withActs suiteExecutable [(Nothing, SuiteAct [] (Just (ExitedWith 0)))]
-                . withCabal (\cabal -> cabal{cabalSession = encoded, cabalOutputs = ("cache/plan.json", RegularFile (planWith [("layout-test", suiteExecutable)])) : manifests})
+                . withCabal (\cabal -> cabal{cabalSession = encoded, cabalOutputs = ("cache/plan.json", RegularFile (planWith [("layout-test", suiteExecutable)])) : ("build/layout-test/layout-test", RegularFile "suite executable\n") : manifests})
                 $ foldr (\(path, entry) -> withEntry path (Just entry)) (layoutWorld values) entries
     (outcome, after) <- campaign world arguments
     outcomeExit outcome @?= ([], GatePassed)
-    [path | ResolvedPath path <- reverse (worldLog after)] @?= [root </> "../shared/Shared.hs", root </> "./src/Layout.hs", root </> "Top.hs"]
+    [path | ResolvedPath path <- takeWhile (not . isCabal) (reverse (worldLog after))] @?= [root </> "../shared/Shared.hs", root </> "./src/Layout.hs", root </> "Top.hs"]
+
+{- | The world's cabal starts each suite spelled with @/./@ after the package's directory, as the real cabal does, while the plan keeps the plain @bin-file@.
+The campaign completes, and every run of the suite and the report hold cabal's spelling.
+-}
+spelledRuns :: Assertion
+spelledRuns = do
+    values <- either assertFailure pure fixture
+    (outcome, world) <- campaign (layoutWorld values) arguments
+    outcomeExit outcome @?= ([], UndetectedMutants)
+    let executables = [viewExecutable view | RanSuite view _ _ <- worldLog world]
+    (null executables, filter (/= cabalSpelling root suiteExecutable) executables) @?= (False, [])
+    Map.lookup "/work/report.json" (worldEntries world) @?= Just (RegularFile (expectedReport values [(suiteId, suiteExecutable)]))
+
+-- | Whether an event is the request that runs cabal.
+isCabal :: Event -> Bool
+isCabal event = case event of
+    RanCabal{} -> True
+    _ -> False
 
 -- | A report whose path on the command line is relative, which names a file below the project root.
 relativeReport :: Assertion
@@ -476,7 +499,7 @@ twoSuites = do
             , (Just (digits survived), SuiteAct [digits survived] (Just (ExitedWith 0)))
             , (Just (digits notActivated), SuiteAct [] (Just (ExitedWith 0)))
             ]
-        suiteOf executable = if executable == doctestsExecutable then doctestsId else suiteId
+        suiteOf executable = if executable == cabalSpelling root doctestsExecutable then doctestsId else suiteId
     (outcome, world) <- campaign (twoSuiteWorld values doctestsActs layoutActs) arguments
     outcomeExit outcome @?= ([], UndetectedMutants)
     [ (suiteOf (viewExecutable view), active)
@@ -552,6 +575,23 @@ captureFailures = do
             [ (withCabal (\cabal -> cabal{cabalSuites = []}), SuiteWithoutCapture suiteId)
             , (withCabal (\cabal -> cabal{cabalSuites = [], cabalCaptureExtras = [(name, RegularFile staleBytes)]}), UnresolvableCapture (captures </> name) StaleCapture)
             , (withCabal (\cabal -> cabal{cabalCaptureExtras = [("notes.txt", RegularFile "")]}), UnexpectedCaptureEntry "notes.txt")
+            ]
+    results <- traverse (\(change, _) -> campaign (change (layoutWorld values)) arguments) cases
+    map fst results @?= [stopped failure | (_, failure) <- cases]
+
+{- | Two captures of the suite's one file, the second spelled from @/work@ through another @/./@, end as duplicates under the canonical path.
+A capture of another executable that no suite's @bin-file@ names ends as a capture without a suite.
+-}
+spelledCaptureFailures :: Assertion
+spelledCaptureFailures = do
+    values <- either assertFailure pure fixture
+    let captures = runDirectoryOf values </> "captures"
+        other = root </> "dist-infector/build/other/other"
+        nameOf :: FilePath -> FilePath -> FilePath
+        nameOf package executable = captures </> captureName (cabalSpelling package executable) <> ".json"
+        cases =
+            [ (withCabal (\cabal -> cabal{cabalSuites = cabalSuites cabal <> [(suiteExecutable, suiteArguments, "/work")]}), DuplicateCaptures suiteExecutable (sort [nameOf root suiteExecutable, nameOf "/work" suiteExecutable]))
+            , (withOutput "build/other/other" (Just (RegularFile "other executable\n")) . withCabal (\cabal -> cabal{cabalSuites = cabalSuites cabal <> [(other, [], root)]}), CaptureWithoutSuite (nameOf root other))
             ]
     results <- traverse (\(change, _) -> campaign (change (layoutWorld values)) arguments) cases
     map fst results @?= [stopped failure | (_, failure) <- cases]
@@ -726,7 +766,8 @@ failuresBeforeTheProcess = do
             , \world -> world{worldUnwritable = Set.singleton baselineOutput}
             ]
     results <- traverse (\change -> campaign (change (layoutWorld values)) arguments) cases
-    map fst results @?= replicate 2 (stopped (SuiteDidNotStart suiteId suiteExecutable))
+    -- Cabal spells the executable from the package's directory, so the missing package directory leaves the plain spelling.
+    map fst results @?= [stopped (SuiteDidNotStart suiteId executable) | executable <- [cabalSpelling (root </> "gone") suiteExecutable, cabalSpelling root suiteExecutable]]
 
 -- | A baseline that didn't start, and a run of the survived mutant that didn't start.
 suitesThatDidNotStart :: Assertion
@@ -736,7 +777,7 @@ suitesThatDidNotStart = do
     let notStarted = [(active, if active == Just (digits survived) then SuiteAct [] Nothing else act) | (active, act) <- actsOf values]
         cases = [withActs suiteExecutable [(Nothing, SuiteAct [] Nothing)], withActs suiteExecutable notStarted]
     results <- traverse (\change -> campaign (change (layoutWorld values)) arguments) cases
-    map fst results @?= replicate 2 (stopped (SuiteDidNotStart suiteId suiteExecutable))
+    map fst results @?= replicate 2 (stopped (SuiteDidNotStart suiteId (cabalSpelling root suiteExecutable)))
 
 -- | A @.gitignore@ and a session file that the interpreter can't write, each named in its failure before cabal starts.
 unwritableWorkspace :: Assertion

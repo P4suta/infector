@@ -13,6 +13,7 @@ import CampaignWorld (
     RunView (viewArguments, viewDirectory, viewEnvironment, viewExecutable, viewTrace),
     SuiteAct (SuiteAct),
     World (worldEntries, worldEnvironment, worldLog, worldRandom),
+    cabalSpelling,
     interpret,
     (</>),
  )
@@ -215,7 +216,7 @@ suiteRuns = do
     (values, generated, _, world) <- generatedCampaign
     let suites = generatedSuites generated
         suiteOf :: FilePath -> Text
-        suiteOf executable = case [identifier | (identifier, other, _) <- suites, other == executable] of
+        suiteOf executable = case [identifier | (identifier, other, _) <- suites, cabalSpelling root other == executable] of
             identifier : _ -> identifier
             [] -> "unknown"
         runs = [(suiteOf (viewExecutable view), lookup "INFECTOR_ACTIVE" (viewEnvironment view)) | RanSuite view _ _ <- reverse (worldLog world)]

@@ -26,12 +26,13 @@ module CampaignWorld (
     interpret,
     entriesBelow,
     parentOf,
+    cabalSpelling,
     (</>),
 ) where
 
 import Data.ByteString (ByteString)
 import Data.Kind (Type)
-import Data.List (intercalate, isPrefixOf)
+import Data.List (intercalate, isPrefixOf, stripPrefix)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (mapMaybe)
@@ -230,7 +231,7 @@ answer world step = case step of
         trace <- maybe (Left "a suite run without INFECTOR_TRACE") Right (Map.lookup "INFECTOR_TRACE" environment)
         if runTraceDirectory run == trace then Right () else Left ("the run's trace directory " <> runTraceDirectory run <> " differs from its INFECTOR_TRACE " <> trace)
         -- The capture recorded each suite's arguments and working directory, so a run must repeat them.
-        case [(options, package) | (executable, options, package) <- cabalSuites (worldCabal world), executable == runExecutable run] of
+        case [(options, package) | (executable, options, package) <- cabalSuites (worldCabal world), executable == lexical (runExecutable run)] of
             [(options, package)]
                 | (options, package) == (runArguments run, runWorkingDirectory run) -> Right ()
                 | otherwise -> Left ("the run of " <> runExecutable run <> " has other arguments or another working directory than its capture")
@@ -244,7 +245,7 @@ answer world step = case step of
             maybe
                 (Left ("no scenario expects a run of " <> runExecutable run <> " with INFECTOR_ACTIVE " <> show (Map.lookup "INFECTOR_ACTIVE" environment)))
                 Right
-                (Map.lookup (runExecutable run) (worldSuites world) >>= lookup (Map.lookup "INFECTOR_ACTIVE" environment))
+                (Map.lookup (lexical (runExecutable run)) (worldSuites world) >>= lookup (Map.lookup "INFECTOR_ACTIVE" environment))
         -- A failure before the process exists means that the suite didn't start: a missing working directory, or an output file that the interpreter can't create.
         let started :: Maybe ProcessEnding
             started
@@ -262,6 +263,8 @@ answer world step = case step of
 {- | The world after its cabal ran with these arguments, this environment, and this working directory.
 At the start, the session file named in @-fplugin-opt@ must hold the scenario's session bytes, and the capture directory of @INFECTOR_CAPTURE_DIR@ must exist and be empty.
 Cabal changes the environment, calls the real wrapper's decision for each suite, and puts its outputs below the build directory of @--builddir@.
+It starts each suite spelled as the real cabal spells it: the package's directory, @/./@, and the rest of the executable's path.
+The plan keeps the plain @bin-file@, and a suite's run and its acts count by the lexical path, whatever the spelling.
 -}
 runCabal :: World -> [String] -> Map String String -> FilePath -> Either String World
 runCabal world arguments environment directory = do
@@ -281,7 +284,7 @@ runCabal world arguments environment directory = do
             let (addedName, addedValue) = cabalAdded cabal
                 prepended = Map.adjust (\path -> cabalPrepended cabal <> [worldSeparator world] <> path) "PATH" environment
                 suiteEnvironment = maybe id Map.delete (cabalRemoved cabal) (Map.insert addedName addedValue prepended)
-                decisions = [decideCapture (worldSeparator world) (Map.toList suiteEnvironment) (executable : options) package | (executable, options, package) <- cabalSuites cabal]
+                decisions = [decideCapture (worldSeparator world) (Map.toList suiteEnvironment) (cabalSpelling package executable : options) package | (executable, options, package) <- cabalSuites cabal]
                 captured = foldl (\state (name, entry) -> insert (captures </> name) entry state) world ([(nameOf decision, RegularFile (bytesOf decision)) | decision <- decisions] <> cabalCaptureExtras cabal)
             foldl (\state (path, entry) -> state >>= \current -> insertWithParents (buildDirectory </> path) entry current) (Right captured) (cabalOutputs cabal)
   where
@@ -381,6 +384,12 @@ isFile :: Entry -> Bool
 isFile entry = case entry of
     RegularFile _ -> True
     _ -> False
+
+{- | A suite's executable as the real cabal spells it when it starts the suite in this package's directory.
+A path below the package becomes the package's directory, @/./@, and the rest, and any other path keeps its spelling.
+-}
+cabalSpelling :: FilePath -> FilePath -> FilePath
+cabalSpelling package executable = maybe executable (\rest -> package <> "/./" <> rest) (stripPrefix (package <> "/") executable)
 
 -- | The directory that holds a path.
 parentOf :: FilePath -> FilePath
