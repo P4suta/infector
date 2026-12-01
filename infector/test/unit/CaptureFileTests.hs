@@ -145,7 +145,16 @@ genCapture = do
             }
   where
     genChange :: Gen ObservedChange
-    genChange = Gen.choice [ObservedSet <$> genText, ObservedComposed <$> Gen.nonEmpty (Range.linear 1 4) genItem]
+    genChange = Gen.choice [ObservedSet <$> genText, ObservedComposed . withInherited <$> Gen.nonEmpty (Range.linear 1 4) genItem]
+
+    -- A composition that the wrapper writes holds an inherited item, so one of added items alone gets the inherited value.
+    withInherited :: NonEmpty SearchPathItem -> NonEmpty SearchPathItem
+    withInherited items = if all isAdded items then items <> (InheritedValue :| []) else items
+
+    isAdded :: SearchPathItem -> Bool
+    isAdded item = case item of
+        AddedSegment _ -> True
+        _ -> False
 
 -- | An item of a composition, with a nonnegative index.
 genItem :: Gen SearchPathItem
