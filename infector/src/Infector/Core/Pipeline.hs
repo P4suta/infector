@@ -19,6 +19,7 @@ import Data.Kind (Type)
 import Data.List (sort)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Infector.Core.CabalInvocation (
@@ -32,7 +33,7 @@ import Infector.Core.CabalInvocation (
         requestTestWrapper
     ),
  )
-import Infector.Core.CampaignFailure (CampaignFailure (CabalDidNotStart, UnexpectedCaptureEntry))
+import Infector.Core.CampaignFailure (CampaignFailure (MutantWithoutStatus, UnexpectedCaptureEntry))
 import Infector.Core.CaptureWrapper (unnamedFailureMarker)
 import Infector.Core.CommandLine (RunOptions (optionPluginPackageDb, optionPluginUnitId), UsageError)
 import Infector.Core.ExitStatus (ExitStatus (Interrupted))
@@ -101,7 +102,12 @@ A mutant without a status fails with @MutantWithoutStatus@, which names the firs
 A status of an id that isn't a mutant of the campaign stays out.
 -}
 reportedFiles :: Map SourcePath (Map MutantId MutantRecord) -> Map MutantId MutantStatus -> Either CampaignFailure (Map SourcePath [(MutantRecord, MutantStatus)])
-reportedFiles _ _ = Left CabalDidNotStart
+reportedFiles mutants statuses = case Set.lookupMin (Set.unions (map Map.keysSet (Map.elems mutants)) `Set.difference` Map.keysSet statuses) of
+    Just mutant -> Left (MutantWithoutStatus mutant)
+    Nothing -> Right (Map.map withStatuses mutants)
+  where
+    withStatuses :: Map MutantId MutantRecord -> [(MutantRecord, MutantStatus)]
+    withStatuses file = Map.elems (Map.intersectionWith (,) file statuses)
 
 -- | How a run of @infector@ ended.
 type RunOutcome :: Type
