@@ -37,21 +37,21 @@ mutantPhaseTests =
     testGroup
         "mutant phase"
         [ testCase "ends at once with no status for no mutant" $
-            drive 5 (const passedWithWitness) (startMutantPhase []) @?= Right ([], [])
+            drive 5 (const passedWithWitness) (startMutantPhase Map.empty) @?= Right ([], [])
         , testCase "runs one mutant in its one suite and ends it survived" $ do
             mutant <- mutantId 1
-            drive 5 (const passedWithWitness) (startMutantPhase [(mutant, Set.singleton "pkg:test:a")]) @?= Right ([(mutant, "pkg:test:a")], [(mutant, Survived)])
+            drive 5 (const passedWithWitness) (startMutantPhase (Map.singleton mutant (Set.singleton "pkg:test:a"))) @?= Right ([(mutant, "pkg:test:a")], [(mutant, Survived)])
         , testCase "stops a mutant after a kill in the first of its three suites" $ do
             mutant <- mutantId 1
-            drive 5 (const failedWithWitness) (startMutantPhase [(mutant, Set.fromList ["pkg:test:c", "pkg:test:a", "pkg:test:b"])]) @?= Right ([(mutant, "pkg:test:a")], [(mutant, Killed)])
+            drive 5 (const failedWithWitness) (startMutantPhase (Map.singleton mutant (Set.fromList ["pkg:test:c", "pkg:test:a", "pkg:test:b"]))) @?= Right ([(mutant, "pkg:test:a")], [(mutant, Killed)])
         , testCase "ends a mutant without a reaching suite not-reached without a run" $ do
             mutant <- mutantId 1
-            drive 5 (const passedWithWitness) (startMutantPhase [(mutant, Set.empty)]) @?= Right ([], [(mutant, NotReached)])
-        , testCase "runs the mutants in the given order and each in its suites in ascending order" $ do
+            drive 5 (const passedWithWitness) (startMutantPhase (Map.singleton mutant Set.empty)) @?= Right ([], [(mutant, NotReached)])
+        , testCase "runs the mutants in ascending order of their ids and each in its suites in ascending order" $ do
             later <- mutantId 2
             earlier <- mutantId 1
-            drive 9 (const passedWithWitness) (startMutantPhase [(later, Set.fromList ["pkg:test:b", "pkg:test:a"]), (earlier, Set.singleton "pkg:test:c")])
-                @?= Right ([(later, "pkg:test:a"), (later, "pkg:test:b"), (earlier, "pkg:test:c")], [(earlier, Survived), (later, Survived)])
+            drive 9 (const passedWithWitness) (startMutantPhase (Map.fromList [(later, Set.fromList ["pkg:test:b", "pkg:test:a"]), (earlier, Set.singleton "pkg:test:c")]))
+                @?= Right ([(earlier, "pkg:test:c"), (later, "pkg:test:a"), (later, "pkg:test:b")], [(earlier, Survived), (later, Survived)])
         , testProperty "asks only for runs of the reach, decides every mutant as the classification does, and follows the model's order" (withTests 300 (property phase))
         ]
 
@@ -78,11 +78,9 @@ mutantId number = either (\rejection -> assertFailure ("expected a mutant id, bu
 digitsOf :: Int -> Text
 digitsOf number = Text.justifyRight 16 '0' (Text.pack (show number))
 
-{- | The runs of the model: each mutant in the given order, each in its reaching suites in ascending order, until the classification decides it.
-A mutant id that appears again counts only at its first place.
--}
-model :: [(MutantId, Set Text)] -> ((MutantId, Text) -> RunObservation) -> [(MutantId, Text)]
-model reach oracle = concat [runsOf mutant suites [] | (mutant, suites) <- firstPlaces reach]
+-- | The runs of the model: each mutant in ascending order of the ids, each in its reaching suites in ascending order, until the classification decides it.
+model :: Map MutantId (Set Text) -> ((MutantId, Text) -> RunObservation) -> [(MutantId, Text)]
+model reach oracle = concat [runsOf mutant suites [] | (mutant, suites) <- Map.toAscList reach]
   where
     runsOf :: MutantId -> Set Text -> [(Text, RunObservation)] -> [(MutantId, Text)]
     runsOf mutant suites made = case classifyMutant (observed suites made) of
@@ -93,22 +91,14 @@ model reach oracle = concat [runsOf mutant suites [] | (mutant, suites) <- first
 observed :: Set Text -> [(Text, RunObservation)] -> Map Text (Maybe RunObservation)
 observed suites made = Map.union (Map.fromList [(suite, Just observation) | (suite, observation) <- made]) (Map.fromSet (const Nothing) suites)
 
-firstPlaces :: [(MutantId, Set Text)] -> [(MutantId, Set Text)]
-firstPlaces = go Set.empty
-  where
-    go :: Set MutantId -> [(MutantId, Set Text)] -> [(MutantId, Set Text)]
-    go seen entries = case entries of
-        [] -> []
-        (mutant, suites) : rest
-            | Set.member mutant seen -> go seen rest
-            | otherwise -> (mutant, suites) : go (Set.insert mutant seen) rest
-
--- | A generated reach in a generated order and an observation for each of its pairs.
+-- | A generated reach and an observation for each of its pairs.
 phase :: PropertyT IO ()
 phase = do
     count <- forAll (Gen.int (Range.linear 0 5))
     mutants <- traverse (evalEither . parseMutantId . digitsOf) [1 .. count]
-    reach <- forAll (Gen.shuffle =<< traverse (\mutant -> (mutant,) . Set.fromList <$> Gen.frequency [(1, pure []), (5, Gen.subsequence ["pkg:test:a", "pkg:test:b", "pkg:test:c", "pkg:test:d"])]) mutants)
+    reachMap <- forAll (Map.fromList <$> traverse (\mutant -> (mutant,) . Set.fromList <$> Gen.frequency [(1, pure []), (5, Gen.subsequence ["pkg:test:a", "pkg:test:b", "pkg:test:c", "pkg:test:d"])]) mutants)
+    let reach :: [(MutantId, Set Text)]
+        reach = Map.toList reachMap
     observations <- forAll (Map.fromList <$> traverse (\(mutant, suites) -> (mutant,) <$> traverse (const genObservation) (Map.fromSet id suites)) reach)
     let oracle :: (MutantId, Text) -> RunObservation
         oracle (mutant, suite) = fromMaybe passedWithWitness (Map.lookup mutant observations >>= Map.lookup suite)
@@ -119,13 +109,13 @@ phase = do
     cover 10 "a mutant is killed before its last suite" killedEarly
     cover 10 "a mutant has no reaching suite" (any (Set.null . snd) reach)
     cover 5 "a mutant survives in more than one suite" (any (\(mutant, suites) -> Set.size suites > 1 && all (\suite -> oracle (mutant, suite) == passedWithWitness) suites) reach)
-    (runs, ended) <- either (\problem -> annotate problem >> failure) pure (drive pairs oracle (startMutantPhase reach))
+    (runs, ended) <- either (\problem -> annotate problem >> failure) pure (drive pairs oracle (startMutantPhase reachMap))
     let statuses = Map.fromList ended
         runsOfMutant mutant = [suite | (other, suite) <- runs, other == mutant]
     Map.keysSet statuses === Set.fromList mutants
     assert (all (\(mutant, suite) -> maybe False (Set.member suite) (lookup mutant reach)) runs)
     runs === nub runs
-    runs === model reach oracle
+    runs === model reachMap oracle
     sequence_
         [ do
             let made = [(suite, oracle (mutant, suite)) | suite <- runsOfMutant mutant]

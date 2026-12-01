@@ -28,18 +28,17 @@ data MutantPhase
     | -- | The phase ended with every mutant's status.
       PhaseComplete (Map MutantId MutantStatus)
 
-{- | The first step of the mutant phase, given the campaign's mutants in the order in which they run, each with its reaching suites from the baseline.
+{- | The first step of the mutant phase, given each of the campaign's mutants with its reaching suites from the baseline.
 
-The phase runs the mutants in the given order, and each mutant in its reaching suites in the ascending order of their ids.
+The phase runs the mutants in the ascending order of their ids, and each mutant in its reaching suites in the ascending order of their ids.
 After each run, @classifyMutant@ of the mutant's reach with the observations made so far decides whether the mutant leaves the phase.
 A mutant leaves the phase once that classification decides it, so a killing run ends the mutant's remaining runs.
 A mutant without a reaching suite leaves the phase as @not-reached@ without a run.
 The phase asks for no pair of a mutant and a suite twice and for no run of a suite outside a mutant's reach.
-A mutant id that appears again later in the input counts only at its first place.
 The end holds every mutant of the input with its status.
 -}
-startMutantPhase :: [(MutantId, Set Text)] -> MutantPhase
-startMutantPhase reach = nextMutant reach Map.empty
+startMutantPhase :: Map MutantId (Set Text) -> MutantPhase
+startMutantPhase reach = nextMutant (Map.toAscList reach) Map.empty
   where
     -- The step for the remaining mutants, given the statuses decided so far, which skips a mutant that already has one.
     nextMutant :: [(MutantId, Set Text)] -> Map MutantId MutantStatus -> MutantPhase
