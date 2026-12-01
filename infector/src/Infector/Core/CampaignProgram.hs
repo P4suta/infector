@@ -24,7 +24,7 @@ import Data.Text qualified as Text
 import Infector.Core.CaptureProtocol (RunId)
 import Infector.Core.InertText (LineFeeds (EscapeLineFeeds), inertText)
 import Infector.Core.ProcessEnding (ProcessEnding)
-import Infector.Core.SuiteRun (SuiteRun)
+import Infector.Core.SuiteRun (SuiteRun (runExecutable))
 
 {- | A program that finishes with a value of this type.
 It has no 'Show' instance, since a program that performs a request holds the continuation.
@@ -141,13 +141,12 @@ request step = Perform (fmap Finish step)
 {- | The line that the interpreter prints when this request fails in a way that its answer doesn't carry, and then ends the run with the status 5.
 Every request has one, also a request whose answer carries the failures that its documentation names.
 Each line starts with @infector: @, names the request's directory, path, or executable through @inertText@, and holds no value of the environment.
-The stub gives a placeholder for the requests whose answer carries their failures.
 -}
 abortLine :: Step next -> Text
 abortLine step = case step of
     CanonicalWorkingDirectory _ -> line "can't resolve the working directory"
     RegularFilesIn directory _ -> line ("can't list the regular files in " <> inert directory)
-    ReadFileBytes{} -> line "unanswered request"
+    ReadFileBytes path _ -> line ("can't read the file " <> inert path)
     ExistingRegularFiles directory _ _ -> line ("can't check which source files exist below " <> inert directory)
     CanonicalPath path _ -> line ("can't resolve the canonical path of " <> inert path)
     EnvironmentEntries _ -> line "can't read the environment"
@@ -156,11 +155,11 @@ abortLine step = case step of
     MakeDirectories directories _ -> line ("can't make the directories " <> Text.intercalate ", " (map inert directories))
     MakeNewDirectory directory _ -> line ("can't make the directory " <> inert directory)
     RemoveRuns directory _ _ -> line ("can't remove the earlier runs in " <> inert directory)
-    WriteFileAtomically{} -> line "unanswered request"
-    RunCabal{} -> line "unanswered request"
+    WriteFileAtomically path _ _ -> line ("can't write the file " <> inert path)
+    RunCabal{} -> line "can't run cabal"
     DirectoryEntries directory _ -> line ("can't list " <> inert directory)
     RegularFilesBelow directory _ -> line ("can't walk " <> inert directory)
-    RunSuite{} -> line "unanswered request"
+    RunSuite run _ _ _ -> line ("can't run the suite " <> inert (runExecutable run))
   where
     line :: Text -> Text
     line = ("infector: " <>)
