@@ -9,7 +9,6 @@ module Infector.Core.Campaign (
     packageDescriptionFile,
     packageShape,
     buildOutcome,
-    suiteSetups,
     decodedCaptures,
     CanonicalSuite (..),
     CanonicalCapture (..),
@@ -33,7 +32,7 @@ import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Infector.Core.BuildPlan (LocalTestSuite (LocalTestSuite, suiteId))
+import Infector.Core.BuildPlan (LocalTestSuite)
 import Infector.Core.CampaignFailure (
     CampaignFailure (
         AmbiguousPackageDescriptions,
@@ -122,68 +121,6 @@ buildOutcome ending markerLines
         Just (ExitedWith 0) -> Right ()
         Just (ExitedWith status) -> Left (BuildFailedWithStatus status)
         Just (KilledBy signal) -> Left (CabalKilledBy signal)
-
-{- | Each local test suite with its capture.
-The decision takes the separator, the salt, the snapshot, the plan's local test suites, and each capture file's path with its capture or its decoding failure.
-
-A plan without a local test suite fails with @PlanWithoutLocalTestSuite@ before any capture counts, since a campaign without a suite has nothing to run.
-A capture that doesn't decode fails with @UndecodableCapture@ and its path.
-Each local test suite needs the one capture whose @executable@ equals the suite's @bin-file@ as text.
-A suite without a @bin-file@ fails with @SuiteWithoutExecutable@, and a suite without a capture fails with @SuiteWithoutCapture@.
-More than one suite with one @bin-file@ fails with @SharedSuiteExecutable@, the executable, and the suites' ids in ascending order, since one capture can't set up two suites.
-A capture of an executable that no suite has fails with @CaptureWithoutSuite@ and its path.
-More than one capture of one executable fails with @DuplicateCaptures@, the executable, and their paths in ascending order.
-A capture that doesn't resolve with the salt and the snapshot fails with @UnresolvableCapture@ and its path.
-
-The result maps each suite's id to its setup: its @bin-file@ as the executable, the captured arguments and working directory, the resolved environment, and the changes.
-No failure holds a value of the environment.
--}
-suiteSetups :: Char -> Salt -> Snapshot -> [LocalTestSuite] -> [(FilePath, Either CaptureFileFailure CaptureFile)] -> Either CampaignFailure (Map Text SuiteSetup)
-suiteSetups separator salt snapshot suites files = do
-    when (null suites) (Left PlanWithoutLocalTestSuite)
-    captures <- traverse decoded (sortOn fst files)
-    let byExecutable :: Map FilePath [(FilePath, CaptureFile)]
-        byExecutable = Map.fromListWith (flip (<>)) [(Text.unpack (captureExecutable capture), [entry]) | entry@(_, capture) <- captures]
-    case [(executable, map fst entries) | (executable, entries@(_ : _ : _)) <- Map.toAscList byExecutable] of
-        (executable, paths) : _ -> Left (DuplicateCaptures executable paths)
-        [] -> Right ()
-    let suitesByExecutable :: Map FilePath [Text]
-        suitesByExecutable = Map.fromListWith (flip (<>)) [(binFile, [suite]) | LocalTestSuite suite (Just binFile) _ <- sortOn suiteId suites]
-    case [(executable, sharing) | (executable, sharing@(_ : _ : _)) <- Map.toAscList suitesByExecutable] of
-        (executable, sharing) : _ -> Left (SharedSuiteExecutable executable sharing)
-        [] -> Right ()
-    matched <- traverse (matchedWith byExecutable) (sortOn suiteId suites)
-    let executables :: Set FilePath
-        executables = Set.fromList [executable | (_, executable, _) <- matched]
-    case [path | (path, capture) <- captures, Text.unpack (captureExecutable capture) `Set.notMember` executables] of
-        path : _ -> Left (CaptureWithoutSuite path)
-        [] -> Right ()
-    Map.fromList <$> traverse resolved matched
-  where
-    decoded :: (FilePath, Either CaptureFileFailure CaptureFile) -> Either CampaignFailure (FilePath, CaptureFile)
-    decoded (path, result) = either (Left . UndecodableCapture path) (Right . (path,)) result
-
-    matchedWith :: Map FilePath [(FilePath, CaptureFile)] -> LocalTestSuite -> Either CampaignFailure (Text, FilePath, (FilePath, CaptureFile))
-    matchedWith byExecutable (LocalTestSuite suite executable _) = case executable of
-        Nothing -> Left (SuiteWithoutExecutable suite)
-        Just binFile -> case Map.lookup binFile byExecutable of
-            Just (entry : _) -> Right (suite, binFile, entry)
-            _ -> Left (SuiteWithoutCapture suite)
-
-    resolved :: (Text, FilePath, (FilePath, CaptureFile)) -> Either CampaignFailure (Text, SuiteSetup)
-    resolved (suite, binFile, (path, capture)) = case resolveObservation separator salt snapshot (captureRun capture) (captureObservation capture) of
-        Left failure -> Left (UnresolvableCapture path failure)
-        Right resolution ->
-            Right
-                ( suite
-                , SuiteSetup
-                    { setupExecutable = binFile
-                    , setupArguments = map Text.unpack (captureArguments capture)
-                    , setupWorkingDirectory = Text.unpack (captureWorkingDirectory capture)
-                    , setupEnvironment = resolvedEnvironment resolution
-                    , setupChanges = resolvedChanges resolution
-                    }
-                )
 
 {- | The decoded captures in ascending order of their paths, which the matching of suites and captures needs before it asks for any canonical path.
 A plan without a local test suite fails with @PlanWithoutLocalTestSuite@ before any capture counts, since a campaign without a suite has nothing to run.

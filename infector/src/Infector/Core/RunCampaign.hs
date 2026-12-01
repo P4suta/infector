@@ -14,16 +14,21 @@ import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
+import Data.Text qualified as Text
+import Infector.Core.BuildPlan (LocalTestSuite (suiteExecutable, suiteId))
 import Infector.Core.CabalInvocation (cabalTestArguments)
 import Infector.Core.Campaign (
     BaselineRun (BaselineRun),
+    CanonicalCapture (CanonicalCapture),
+    CanonicalSuite (CanonicalSuite),
     baselineReach,
     buildOutcome,
     campaignMutants,
     campaignReport,
+    canonicalSuiteSetups,
+    decodedCaptures,
     packageDescriptionFile,
     packageShape,
-    suiteSetups,
  )
 import Infector.Core.CampaignFailure (CampaignFailure)
 import Infector.Core.CampaignProgram (
@@ -48,7 +53,7 @@ import Infector.Core.CampaignProgram (
     ),
     request,
  )
-import Infector.Core.CaptureFile (CaptureFile, CaptureFileFailure, decodeCaptureFile)
+import Infector.Core.CaptureFile (CaptureFile (captureExecutable), CaptureFileFailure, decodeCaptureFile)
 import Infector.Core.CaptureProtocol (runIdOf, saltLength, snapshotOf)
 import Infector.Core.CommandLine (Command (RunCommand), RunOptions (optionReports), parseCommandLine)
 import Infector.Core.MutableSources (MutableSources (mutablePaths), candidatePaths, mutableSources)
@@ -115,7 +120,9 @@ It then makes the workspace's directories, lists the runs directory, removes the
 It writes the @.gitignore@ and the session file.
 It makes the capture directory just before it runs cabal once with the capture's environment.
 It then reads the capture directory, the markers' lines, and the build's outcome.
-It reads the plan, the captures, and the suites' setups, then the manifests below the build directory, the mutable files' hashes, and the campaign's mutants.
+It reads the plan and the captures and decodes the captures.
+It asks for the canonical path of each suite's @bin-file@ in the plan's order and then of each capture's executable, and it takes the suites' setups.
+It then reads the manifests below the build directory, the mutable files' hashes, and the campaign's mutants.
 It runs each suite's baseline in ascending order of the suites' ids, each in a trace directory that it makes just before the run, and takes the reach.
 The mutant phase then asks for each run, which gets a trace directory made just before it.
 The run's observation comes from its ending and that directory's entries.
@@ -200,7 +207,10 @@ campaign separator options = do
     decided (buildOutcome ending markerLines)
     suites <- decided . campaignPlan (planPath root) =<< readBytes (planPath root)
     captureFiles <- traverse (captureOf . pathIn captures) (captureFileNames entries)
-    setups <- decided (suiteSetups separator salt snapshot suites captureFiles)
+    decoded <- decided (decodedCaptures suites captureFiles)
+    canonicalSuites <- traverse canonicalSuiteOf suites
+    canonicalCaptures <- traverse canonicalCaptureOf decoded
+    setups <- decided (canonicalSuiteSetups separator salt snapshot canonicalSuites canonicalCaptures)
     manifests <- traverse manifestOf . sort . filter isManifestFile =<< ask (RegularFilesBelow (manifestDirectory root) id)
     digests <- traverse (fmap digestOf . readBytes) files
     mutants <- decided (campaignMutants projectSession (currentHashes projectSession digests) manifests)
@@ -218,6 +228,14 @@ campaign separator options = do
 -- | A capture file with its capture or its decoding failure, where a capture file that the interpreter can't read ends the campaign.
 captureOf :: FilePath -> Campaign (FilePath, Either CaptureFileFailure CaptureFile)
 captureOf path = (path,) . decodeCaptureFile <$> readBytes path
+
+-- | A local test suite with the canonical path of its @bin-file@, which the program asks for, or with nothing for a suite without a @bin-file@.
+canonicalSuiteOf :: LocalTestSuite -> Campaign CanonicalSuite
+canonicalSuiteOf suite = CanonicalSuite (suiteId suite) <$> traverse (\binFile -> ask (CanonicalPath binFile id)) (suiteExecutable suite)
+
+-- | A decoded capture with the canonical path of the executable that cabal started, which the program asks for.
+canonicalCaptureOf :: (FilePath, CaptureFile) -> Campaign CanonicalCapture
+canonicalCaptureOf (path, capture) = CanonicalCapture path capture <$> ask (CanonicalPath (Text.unpack (captureExecutable capture)) id)
 
 -- | A manifest file below the build directory with its manifest, or with nothing when the program can't use it.
 manifestOf :: FilePath -> Campaign (FilePath, Maybe Manifest)
