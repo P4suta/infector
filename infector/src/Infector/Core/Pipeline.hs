@@ -15,19 +15,32 @@ module Infector.Core.Pipeline (
     markerLine,
     protocolPath,
     saltOfAnswer,
+    readableFile,
+    writtenFile,
+    newRunDirectory,
+    startedSuite,
+    packageComponents,
+    protocolSession,
+    campaignEnvironment,
+    campaignPlan,
+    usableManifest,
+    reportTargets,
 ) where
 
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
+import Data.Containers.ListUtils (nubOrd)
 import Data.Either (isRight)
 import Data.Kind (Type)
 import Data.List (sort)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
+import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8Lenient)
+import Infector.Core.BuildPlan (LocalTestSuite, decodeBuildPlan, localTestSuites)
 import Infector.Core.CabalInvocation (
     CabalTestRequest (
         CabalTestRequest,
@@ -40,23 +53,40 @@ import Infector.Core.CabalInvocation (
     ),
  )
 import Infector.Core.CampaignFailure (
-    CampaignFailure (MutantWithoutStatus, PathNotAbsolute, PathNotUnicode, UnexpectedCaptureEntry, UnusableRandomBytes),
+    CampaignFailure (
+        EnvironmentWithoutVariables,
+        MutantWithoutStatus,
+        PathNotAbsolute,
+        PathNotUnicode,
+        RefusedSession,
+        RunDirectoryExists,
+        SuiteDidNotStart,
+        UndecodablePlan,
+        UnexpectedCaptureEntry,
+        UnreadableFile,
+        UnreadablePackage,
+        UnusableRandomBytes,
+        UnwritableFile
+    ),
     campaignExitStatus,
     renderCampaignFailure,
  )
-import Infector.Core.CaptureProtocol (Salt, saltFromBytes)
+import Infector.Core.CaptureProtocol (CabalEnvironmentFailure (SnapshotWithoutVariables), Salt, Snapshot, cabalEnvironment, saltFromBytes)
 import Infector.Core.CaptureWrapper (unnamedFailureMarker)
-import Infector.Core.CommandLine (RunOptions (optionPluginPackageDb, optionPluginUnitId), UsageError, renderUsageError, usageText)
+import Infector.Core.CommandLine (ReportRequest (JsonReport), RunOptions (optionPluginPackageDb, optionPluginUnitId), UsageError, renderUsageError, usageText)
 import Infector.Core.EnvironmentChange (unicodeText)
 import Infector.Core.ExitStatus (ExitStatus (UsageError), completedExitStatus)
 import Infector.Core.InertText (LineFeeds (EscapeLineFeeds), inertText)
+import Infector.Core.ManifestFile (decodeManifest)
+import Infector.Core.MutableSources (ComponentSources, componentSources)
+import Infector.Core.ProcessEnding (ProcessEnding)
 import Infector.Core.Result (MutantStatus, Summary)
-import Infector.Core.Workspace (buildDirectory, sessionFilePath)
+import Infector.Core.Workspace (buildDirectory, reportPath, sessionFilePath)
 import Infector.Protocol.Digest (Digest, parseDigest)
-import Infector.Protocol.Manifest (MutantRecord)
+import Infector.Protocol.Manifest (Manifest, MutantRecord)
 import Infector.Protocol.MutantIdentity (MutantId, SourcePath)
 import Infector.Protocol.Path (AbsolutePath, parseAbsolutePath)
-import Infector.Protocol.Session (Session, SessionDigest, mutableSourcePath)
+import Infector.Protocol.Session (Session, SessionDigest, mutableSourcePath, session)
 
 -- | The entries of a run's capture directory, each kind in ascending order of the names.
 type CaptureEntries :: Type
@@ -166,3 +196,57 @@ Another count than 16 fails with @UnusableRandomBytes@ and the count, so the pro
 -}
 saltOfAnswer :: ByteString -> Either CampaignFailure Salt
 saltOfAnswer bytes = maybe (Left (UnusableRandomBytes (ByteString.length bytes))) Right (saltFromBytes bytes)
+
+{- | The bytes of the file at this path, as the request for them answered.
+A file that the interpreter can't read fails with @UnreadableFile@ and its path, so a file that vanished never looks like a module that the plugin skipped.
+-}
+readableFile :: FilePath -> Maybe ByteString -> Either CampaignFailure ByteString
+readableFile path = maybe (Left (UnreadableFile path)) Right
+
+-- | Whether the write of the file at this path worked, as its request answered, where a failed write fails with @UnwritableFile@ and the path.
+writtenFile :: FilePath -> Bool -> Either CampaignFailure ()
+writtenFile path written
+    | written = Right ()
+    | otherwise = Left (UnwritableFile path)
+
+-- | Whether the run's directory at this path is new, as the request that made it answered, where an existing one fails with @RunDirectoryExists@ and the path.
+newRunDirectory :: FilePath -> Bool -> Either CampaignFailure ()
+newRunDirectory path new
+    | new = Right ()
+    | otherwise = Left (RunDirectoryExists path)
+
+-- | How the run of the suite with this id and this executable ended, where a run that didn't start fails with @SuiteDidNotStart@, the suite, and the executable.
+startedSuite :: Text -> FilePath -> Maybe ProcessEnding -> Either CampaignFailure ProcessEnding
+startedSuite suite executable = maybe (Left (SuiteDidNotStart suite executable)) Right
+
+-- | The component sources of the package description at this path with these bytes, where a description that Cabal-syntax can't read fails with @UnreadablePackage@.
+packageComponents :: FilePath -> ByteString -> Either CampaignFailure [ComponentSources]
+packageComponents path bytes = either (Left . UnreadablePackage path) Right (componentSources bytes)
+
+-- | The session of the canonical project root and the canonical mutable files, where a session that the protocol refuses fails with @RefusedSession@ and the rejection.
+protocolSession :: AbsolutePath -> Set AbsolutePath -> Either CampaignFailure Session
+protocolSession root files = either (Left . RefusedSession) Right (session root files)
+
+{- | The environment of the cabal process, given the separator, the salt, the capture directory, and the snapshot.
+A snapshot without a variable apart from those of infector fails with @EnvironmentWithoutVariables@, since a capture then has nothing to compare with.
+-}
+campaignEnvironment :: Char -> Salt -> FilePath -> Snapshot -> Either CampaignFailure (Map String String)
+campaignEnvironment separator salt directory snapshot = case cabalEnvironment separator salt directory snapshot of
+    Left SnapshotWithoutVariables -> Left EnvironmentWithoutVariables
+    Right environment -> Right environment
+
+-- | The local test suites of the build plan at this path with these bytes, where a plan that doesn't decode fails with @UndecodablePlan@, the path, and the failure.
+campaignPlan :: FilePath -> ByteString -> Either CampaignFailure [LocalTestSuite]
+campaignPlan path bytes = either (Left . UndecodablePlan path) (Right . localTestSuites) (decodeBuildPlan bytes)
+
+{- | The manifest of a manifest file, as @campaignMutants@ takes it, given the bytes that the request for them answered.
+A file that the interpreter can't read and bytes that don't decode both give nothing, so the decision names the file as one without a manifest.
+-}
+usableManifest :: Maybe ByteString -> Maybe Manifest
+usableManifest bytes = bytes >>= either (const Nothing) Just . decodeManifest
+
+{- | The files of the reports on the command line, given the project root, in the order of the command line without repeats.
+Two targets that name one file give one write, so each file gets the report once.
+-}
+reportTargets :: FilePath -> [ReportRequest] -> [FilePath]
+reportTargets root reports = nubOrd [reportPath root target | JsonReport target <- reports]
