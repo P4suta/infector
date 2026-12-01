@@ -8,6 +8,7 @@ Paths are relative to the package directory, with @/@ between their components.
 module Infector.Core.MutableSources (
     componentSources,
     testSuiteNames,
+    packageContents,
     ComponentSources (..),
     SourceComponent (..),
     PackageDescriptionFailure (..),
@@ -72,13 +73,19 @@ An executable without any @main-is@ has no main file, and the other kinds of com
 A description that Cabal-syntax can't read fails with the errors of Cabal-syntax, which carry their lines and columns.
 -}
 componentSources :: ByteString -> Either PackageDescriptionFailure [ComponentSources]
-componentSources bytes = packageSources <$> readDescription bytes
+componentSources bytes = snd <$> packageContents bytes
 
 {- | The names of the test suites that a package description declares, in the order of the description.
 A description without a test suite gives no name, and a description that Cabal-syntax can't read fails as 'componentSources' fails.
 -}
 testSuiteNames :: ByteString -> Either PackageDescriptionFailure [Text]
-testSuiteNames bytes = map (nameText . fst) . condTestSuites <$> readDescription bytes
+testSuiteNames bytes = fst <$> packageContents bytes
+
+{- | The names of the test suites and the sources of the components from one parse of a package description.
+The names are what 'testSuiteNames' gives, and the sources are what 'componentSources' gives, since both take their part of this result.
+-}
+packageContents :: ByteString -> Either PackageDescriptionFailure ([Text], [ComponentSources])
+packageContents bytes = (\description -> (map (nameText . fst) (condTestSuites description), packageSources description)) <$> readDescription bytes
 
 -- | Reads the bytes of a package description with Cabal-syntax, whose errors carry their lines and columns.
 readDescription :: ByteString -> Either PackageDescriptionFailure GenericPackageDescription

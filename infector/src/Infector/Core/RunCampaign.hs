@@ -23,7 +23,7 @@ import Infector.Core.Campaign (
     campaignMutants,
     campaignReport,
     packageDescriptionFile,
-    requireTestSuites,
+    packageShape,
     suiteSetups,
  )
 import Infector.Core.CampaignFailure (CampaignFailure)
@@ -64,7 +64,6 @@ import Infector.Core.Pipeline (
     currentHashes,
     markerLine,
     newRunDirectory,
-    packageComponents,
     protocolPath,
     protocolSession,
     readableFile,
@@ -169,8 +168,7 @@ campaign separator options = do
     root <- ask (CanonicalWorkingDirectory id)
     description <- pathIn root <$> (decided . packageDescriptionFile =<< ask (RegularFilesIn root id))
     descriptionBytes <- readBytes description
-    _ <- decided (requireTestSuites description descriptionBytes)
-    components <- decided (packageComponents description descriptionBytes)
+    (_, components) <- decided (packageShape description descriptionBytes)
     existing <- ask (ExistingRegularFiles root (candidatePaths components) id)
     canonical <- traverse (\relative -> ask (CanonicalPath (pathIn root relative) id)) (Set.toAscList (mutablePaths (mutableSources (`Set.member` existing) components)))
     rootPath <- decided (protocolPath root)

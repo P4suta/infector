@@ -7,7 +7,6 @@ When more than one failure applies to one decision, the decision names one of th
 -}
 module Infector.Core.Campaign (
     packageDescriptionFile,
-    requireTestSuites,
     packageShape,
     buildOutcome,
     suiteSetups,
@@ -63,7 +62,7 @@ import Infector.Core.CaptureFile (
  )
 import Infector.Core.CaptureProtocol (Salt, Snapshot)
 import Infector.Core.EnvironmentChange (Resolution (resolvedChanges, resolvedEnvironment), resolveObservation)
-import Infector.Core.MutableSources (ComponentSources, testSuiteNames)
+import Infector.Core.MutableSources (ComponentSources, packageContents)
 import Infector.Core.Report (Report (Report), ReportedMutant (ReportedMutant), SuiteRecord (SuiteRecord))
 import Infector.Core.Result (MutantStatus)
 import Infector.Core.SuiteRun (
@@ -94,22 +93,15 @@ packageDescriptionFile names = case sort [name | name <- names, ".cabal" `isSuff
     [name] -> Right name
     several -> Left (AmbiguousPackageDescriptions several)
 
-{- | The names of the test suites of the package description at this path with these bytes, in the order of the description.
-A package without a test suite fails with @PackageWithoutTestSuite@ before cabal starts.
-A description that Cabal-syntax can't read fails with @UnreadablePackage@.
--}
-requireTestSuites :: FilePath -> ByteString -> Either CampaignFailure (NonEmpty Text)
-requireTestSuites path bytes = case testSuiteNames bytes of
-    Left failure -> Left (UnreadablePackage path failure)
-    Right names -> maybe (Left (PackageWithoutTestSuite path)) Right (nonEmpty names)
-
 {- | The test suites and the component sources of the package description at this path with these bytes, from one parse of the description.
 The names of the test suites follow the order of the description, and the components equal what @componentSources@ gives for the bytes.
 A package without a test suite fails with @PackageWithoutTestSuite@ before cabal starts.
 A description that Cabal-syntax can't read fails with @UnreadablePackage@.
 -}
 packageShape :: FilePath -> ByteString -> Either CampaignFailure (NonEmpty Text, [ComponentSources])
-packageShape _ _ = Left MissingPackageDescription
+packageShape path bytes = case packageContents bytes of
+    Left failure -> Left (UnreadablePackage path failure)
+    Right (names, components) -> maybe (Left (PackageWithoutTestSuite path)) (\suites -> Right (suites, components)) (nonEmpty names)
 
 {- | Whether the campaign goes on after the build, given how cabal ended, or nothing when cabal didn't start, and the lines of the failure markers in the capture directory.
 A marker fails with @CaptureFailed@ and the markers' lines in ascending order, whatever cabal's ending was.

@@ -22,7 +22,6 @@ module Infector.Core.Pipeline (
     writtenFile,
     newRunDirectory,
     startedSuite,
-    packageComponents,
     protocolSession,
     campaignEnvironment,
     campaignPlan,
@@ -67,7 +66,6 @@ import Infector.Core.CampaignFailure (
         UndecodablePlan,
         UnexpectedCaptureEntry,
         UnreadableFile,
-        UnreadablePackage,
         UnusableRandomBytes,
         UnwritableFile
     ),
@@ -81,7 +79,6 @@ import Infector.Core.EnvironmentChange (unicodeText)
 import Infector.Core.ExitStatus (ExitStatus (GatePassed, UsageError), completedExitStatus)
 import Infector.Core.InertText (LineFeeds (EscapeLineFeeds), inertText)
 import Infector.Core.ManifestFile (decodeManifest)
-import Infector.Core.MutableSources (ComponentSources, componentSources)
 import Infector.Core.ProcessEnding (ProcessEnding)
 import Infector.Core.Result (MutantStatus, Summary)
 import Infector.Core.Workspace (buildDirectory, reportPath, sessionFilePath)
@@ -240,10 +237,6 @@ newRunDirectory path new
 -- | How the run of the suite with this id and this executable ended, where a run that didn't start fails with @SuiteDidNotStart@, the suite, and the executable.
 startedSuite :: Text -> FilePath -> Maybe ProcessEnding -> Either CampaignFailure ProcessEnding
 startedSuite suite executable = maybe (Left (SuiteDidNotStart suite executable)) Right
-
--- | The component sources of the package description at this path with these bytes, where a description that Cabal-syntax can't read fails with @UnreadablePackage@.
-packageComponents :: FilePath -> ByteString -> Either CampaignFailure [ComponentSources]
-packageComponents path bytes = either (Left . UnreadablePackage path) Right (componentSources bytes)
 
 -- | The session of the canonical project root and the canonical mutable files, where a session that the protocol refuses fails with @RefusedSession@ and the rejection.
 protocolSession :: AbsolutePath -> Set AbsolutePath -> Either CampaignFailure Session
