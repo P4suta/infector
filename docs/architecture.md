@@ -1377,15 +1377,14 @@ The world and the real file system differ where the world's literal paths can't 
 The world refuses a directory made through a link to a directory, and the real request makes it.
 The world lists nothing in a directory reached through a link, and a real listing gives the target's entries.
 The world refuses a canonical path with a `..` segment, and the real request resolves it.
-A walk whose own path is a link to a directory gives nothing in the world, and the throwaway interpreter that made the contract pass walked the target.
+A walk whose own path is a link to a directory gives nothing in the world, and the request's documentation leaves that case open.
+The world refuses a read of a missing path and of a dangling link, and the real request answers nothing.
 The world refuses a write and a suite's output below a missing directory, since the program must make that directory.
 The real requests answer false and that the suite didn't start.
 The world answers false for a new directory where any entry exists, and the request's documentation names only an existing directory.
 The program never makes these requests in these shapes, so no scenario depends on either side.
 
 What the stand-ins can't check stays open.
-A suite that inherits a standard input at its end looks like a suite that got one.
-The test makes its own standard input a pipe that stays open for that reason.
 A umask of 077 gives a temporary file's bits and a plain creation's bits alike.
 The test of the permission bits can't tell the two apart then.
 The superuser reads and lists everything, so the cases of a missing read permission run only for another user.
@@ -1605,8 +1604,7 @@ Scenarios pin earlier runs of any kind, failures before a suite's process, and e
 Others pin an unreadable failure marker and a linked source that the interpreter can't read.
 The generated worlds hold earlier runs that are files and links.
 In `infector-contract-test`, the interpreter's contract covers every file-system request, the suite runs, and whole programs.
-Before the interpreter landed, 11 of the 571 tests of `infector-test` and 18 of the 62 tests of `infector-contract-test` failed.
-A throwaway interpreter outside the repository passed every one, and variants of it failed the tests that name their faults.
+Until the interpreter lands, 11 of the 571 tests of `infector-test` and 18 of the 62 tests of `infector-contract-test` fail.
 
 The switch tests of the compile suite check how the plugin switches the arithmetic operator.
 Their fixture programs live under `infector/plugin/fixtures/switch`, and each prints one line per site, so a test compares whole outputs.
