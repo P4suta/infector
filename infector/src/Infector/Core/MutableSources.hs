@@ -43,6 +43,7 @@ import Distribution.PackageDescription (
     condForeignLibs,
     condLibrary,
     condSubLibraries,
+    condTestSuites,
     exposedModules,
     foreignLibBuildInfo,
     hsSourceDirs,
@@ -70,18 +71,26 @@ An executable without any @main-is@ has no main file, and the other kinds of com
 A description that Cabal-syntax can't read fails with the errors of Cabal-syntax, which carry their lines and columns.
 -}
 componentSources :: ByteString -> Either PackageDescriptionFailure [ComponentSources]
-componentSources bytes = case snd (runParseResult (parseGenericPackageDescription bytes)) of
-    Left (_, errors) -> Left (UnreadablePackageDescription (fmap descriptionError errors))
-    Right description -> Right (packageSources description)
-  where
-    descriptionError :: PError -> DescriptionError
-    descriptionError (PError (Position line column) message) = DescriptionError line column (Text.pack message)
+componentSources bytes = packageSources <$> readDescription bytes
 
 {- | The names of the test suites that a package description declares, in the order of the description.
 A description without a test suite gives no name, and a description that Cabal-syntax can't read fails as 'componentSources' fails.
 -}
 testSuiteNames :: ByteString -> Either PackageDescriptionFailure [Text]
-testSuiteNames _ = Right ["stub"]
+testSuiteNames bytes = map (nameText . fst) . condTestSuites <$> readDescription bytes
+
+-- | Reads the bytes of a package description with Cabal-syntax, whose errors carry their lines and columns.
+readDescription :: ByteString -> Either PackageDescriptionFailure GenericPackageDescription
+readDescription bytes = case snd (runParseResult (parseGenericPackageDescription bytes)) of
+    Left (_, errors) -> Left (UnreadablePackageDescription (fmap descriptionError errors))
+    Right description -> Right description
+  where
+    descriptionError :: PError -> DescriptionError
+    descriptionError (PError (Position line column) message) = DescriptionError line column (Text.pack message)
+
+-- | A component's name as text.
+nameText :: UnqualComponentName -> Text
+nameText name = Text.pack (unUnqualComponentName name)
 
 -- | The sources of the components whose modules may be mutable, in the order of their kinds and, within a kind, of the description.
 packageSources :: GenericPackageDescription -> [ComponentSources]
@@ -96,9 +105,6 @@ packageSources description =
     -- The main-is of the executable's own stanza and of every conditional branch, where Cabal-syntax gives the empty path for a stanza without one.
     mainFiles :: CondTree variable constraint Executable -> Set FilePath
     mainFiles tree = Set.fromList (filter (not . null) [getSymbolicPath (modulePath stanza) | stanza <- toList tree])
-
-    nameText :: UnqualComponentName -> Text
-    nameText name = Text.pack (unUnqualComponentName name)
 
 -- | The sources that one stanza of a component's tree lists.
 type StanzaSources :: Type
