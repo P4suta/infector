@@ -204,6 +204,12 @@ observationTests =
             [("PATH", "/bin"), ("INFECTOR_CAPTURE_DIR", "/work/captures"), ("INFECTOR_ACTIVE", "x"), ("NEW", "1")]
             [("NEW", ObservedSet "1")]
         , observes "keeps the first entry of a repeated name" ':' [("PATH", "/bin")] [("PATH", "/bin"), ("NEW", "first"), ("NEW", "second")] [("NEW", ObservedSet "first")]
+        , observes
+            "keeps the first entry of a repeated inherited name, whose later entry would match the record"
+            ':'
+            [("PATH", "/bin")]
+            [("PATH", "/x:/bin"), ("PATH", "/bin")]
+            [("PATH", composed [AddedSegment "/x", InheritedValue])]
         , observes "sets a replaced value that keeps no inherited segment" ':' [("PATH", "/a:/b")] [("PATH", "/c")] [("PATH", ObservedSet "/c")]
         , observes "sets an inherited value that became empty, since the empty segment isn't inherited" ':' [("PATH", "/a")] [("PATH", "")] [("PATH", ObservedSet "")]
         , observes "collapses the inherited a:b:a seen as x:a:b:a into the added x and the inherited value" ':' [("PATH", "a:b:a")] [("PATH", "x:a:b:a")] [("PATH", composed [AddedSegment "x", InheritedValue])]
