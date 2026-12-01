@@ -103,7 +103,7 @@ campaignScenarioTests =
         [ testGroup
             "the model world"
             [ testCase "refuses cabal before the session file exists" cabalBeforeSession
-            , testCase "refuses a suite run in a trace directory that an earlier run left names in" reusedTraceDirectory
+            , testCase "refuses a suite run in a trace directory that an earlier run used, even an empty one, or that holds a name" reusedTraceDirectory
             , testCase "refuses a read of a path that no scenario put there" unknownRead
             , testCase "refuses a list of a directory that doesn't exist or is a regular file" missingListing
             , testCase "refuses a suite run whose trace directory differs from its INFECTOR_TRACE" mismatchedTrace
@@ -206,15 +206,22 @@ cabalBeforeSession = do
 reusedTraceDirectory :: Assertion
 reusedTraceDirectory = do
     values <- either assertFailure pure fixture
-    (killed, _, _, _) <- mutantIds values
+    (killed, _, _, notActivated) <- mutantIds values
     let trace = runDirectoryOf values </> "trace"
-        suiteRun = SuiteRun suiteExecutable [] root (Map.fromList [("INFECTOR_TRACE", trace), ("INFECTOR_ACTIVE", digits killed)]) trace
-        program :: Program ()
-        program = do
+        runOf mutant = SuiteRun suiteExecutable [] root (Map.fromList [("INFECTOR_TRACE", trace), ("INFECTOR_ACTIVE", digits mutant)]) trace
+        -- Two runs in one trace directory, the first of this mutant.
+        twice :: MutantId -> Program ()
+        twice mutant = do
             request (MakeDirectories [trace] ())
-            _ <- request (RunSuite suiteRun (trace <> ".stdout") (trace <> ".stderr") id)
-            void $ request (RunSuite suiteRun (trace <> ".stdout") (trace <> ".stderr") id)
-    assertRefused "isn't empty when its suite starts" (interpret (layoutWorld values) program)
+            _ <- request (RunSuite (runOf mutant) (trace <> ".stdout") (trace <> ".stderr") id)
+            void $ request (RunSuite (runOf killed) (trace <> ".stdout") (trace <> ".stderr") id)
+        stray :: Program ()
+        stray = do
+            request (MakeDirectories [trace] ())
+            void $ request (RunSuite (runOf killed) (trace <> ".stdout") (trace <> ".stderr") id)
+    -- The run of the not-activated mutant leaves its trace directory empty, and the world still refuses the second run there.
+    mapM_ (assertRefused "an earlier suite run used" . interpret (layoutWorld values) . twice) [killed, notActivated]
+    assertRefused "isn't empty when its suite starts" (interpret (withEntry (trace </> "stray") (Just (RegularFile "")) (layoutWorld values)) stray)
 
 unknownRead :: Assertion
 unknownRead = do

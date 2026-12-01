@@ -1326,7 +1326,8 @@ A salt, an inherited list, or a snapshot that doesn't fit thus fails at unit spe
 The world's suites answer from a table by suite and by `INFECTOR_ACTIVE`, with the names that they leave in the trace directory and their ending.
 
 A wrong program that canned answers would miss fails there.
-A program that reused one trace directory for two runs fails at the second run's request, since the first run left its witness there.
+A program that reused one trace directory for two runs fails at the second run's request.
+The world refuses a trace directory that an earlier run used, also an empty one.
 Canned endings would answer that request as if nothing were wrong.
 
 Tests with real processes are to keep what the world can't show, and none of them exists yet.
