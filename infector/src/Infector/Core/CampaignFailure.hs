@@ -137,7 +137,7 @@ campaignExitStatus failure = case failure of
     CaptureFailed _ -> InfrastructureError
     CabalDidNotStart -> InfrastructureError
     UndecodableCapture _ _ -> InfrastructureError
-    CaptureWithRelativeExecutable _ _ -> BuildFailed
+    CaptureWithRelativeExecutable _ _ -> InfrastructureError
     UnresolvableCapture _ _ -> InfrastructureError
     SuiteWithoutExecutable _ -> InfrastructureError
     SuiteWithoutCapture _ -> InfrastructureError
