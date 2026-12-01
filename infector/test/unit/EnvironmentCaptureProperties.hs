@@ -159,9 +159,11 @@ genCaptureWith alphabet = do
     cabal <- evalEither (cabalEnvironment separator salt "/work/captures" (snapshotOf entries))
     let wrapper = foldl (flip (applyChange separator)) cabal changes
         inherited = Map.fromList (reverse [entry | entry@(name, _) <- entries, not ("INFECTOR_" `isPrefixOf` name)])
-    cover 5 "a value repeats a segment" (any (repeats separator) inherited)
-    cover 5 "a value is empty" ("" `elem` inherited)
-    cover 5 "a value holds an empty segment" (any (elem "" . plainSplit separator) inherited)
+    let changed = [(before, after) | (name, before) <- Map.toList inherited, Just after <- [Map.lookup name wrapper], after /= before]
+    cover 5 "a changed variable repeats an inherited segment" (any (repeats separator . fst) changed)
+    cover 5 "a changed variable had the empty inherited value" (any (null . fst) changed)
+    cover 5 "a changed variable keeps an empty inherited segment" (any (\(before, after) -> all (elem "" . plainSplit separator) [before, after]) changed)
+    cover 5 "an inherited value becomes empty" (any (\(before, after) -> not (null before) && null after) changed)
     mapM_ (\(label, matches) -> cover 5 label (any matches changes)) changeLabels
     pure Capture{captureSalt = salt, captureSeparator = separator, captureEntries = entries, captureSnapshot = inherited, captureWrapper = wrapper}
   where
@@ -197,6 +199,7 @@ data Change
     | ReverseSegments Int
     | DuplicateSegment Int Int
     | RemoveVariable Int
+    | EmptyValue Int
     | AddInfectorVariable String String
     deriving stock (Show)
 
@@ -212,6 +215,7 @@ genChange separator alphabet =
         , ReverseSegments <$> index
         , DuplicateSegment <$> index <*> index
         , RemoveVariable <$> index
+        , EmptyValue <$> index
         , AddInfectorVariable <$> Gen.element ["INFECTOR_ACTIVE", "INFECTOR_OTHER"] <*> genValue separator (addedSegment alphabet)
         ]
   where
@@ -233,6 +237,7 @@ changeLabels =
     , ("reorders segments", \case ReverseSegments{} -> True; _ -> False)
     , ("duplicates a segment", \case DuplicateSegment{} -> True; _ -> False)
     , ("removes a variable", \case RemoveVariable{} -> True; _ -> False)
+    , ("empties a value", \case EmptyValue{} -> True; _ -> False)
     , ("adds a name of infector", \case AddInfectorVariable{} -> True; _ -> False)
     ]
 
@@ -248,6 +253,7 @@ applyChange separator change environment = case change of
     ReverseSegments target -> onSegments target reverse
     DuplicateSegment target position -> onSegments target (\segments -> let (before, after) = splitAt (position `mod` length segments) segments in before <> take 1 after <> after)
     RemoveVariable target -> maybe environment (`Map.delete` environment) (pick target)
+    EmptyValue target -> atVariable target (const "")
     AddInfectorVariable name value -> Map.insert name value environment
   where
     names :: [String]
