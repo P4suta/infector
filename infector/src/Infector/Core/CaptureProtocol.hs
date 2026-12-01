@@ -35,10 +35,12 @@ module Infector.Core.CaptureProtocol (
 
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
+import Data.Char (intToDigit)
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
+import Data.Word (Word8)
 import Infector.Protocol.Digest (Digest, digestOf)
 
 -- | The 16 random bytes that salt every fingerprint of one campaign.
@@ -58,7 +60,10 @@ saltLength = 16
 
 -- | The salt as 32 lowercase hexadecimal digits, two for each byte in order.
 renderSalt :: Salt -> String
-renderSalt _ = "0"
+renderSalt (Salt bytes) = concatMap hexByte (ByteString.unpack bytes)
+  where
+    hexByte :: Word8 -> String
+    hexByte byte = [intToDigit (fromIntegral (byte `div` 16)), intToDigit (fromIntegral (byte `mod` 16))]
 
 -- | Reads exactly 32 lowercase hexadecimal digits, the inverse of 'renderSalt', and refuses every other text, the empty one included.
 parseSalt :: String -> Either SaltRejection Salt
