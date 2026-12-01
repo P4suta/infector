@@ -4,6 +4,7 @@ module Main (main) where
 import BuildPlanTests (buildPlanTests)
 import CabalInvocationTests (cabalInvocationTests)
 import CaptureProtocolTests (captureProtocolTests)
+import EnvironmentCaptureProperties (environmentCaptureProperties)
 import EnvironmentCaptureTests (environmentCaptureTests)
 import ExitStatusTests (exitStatusTests)
 import FixedSeed (fixedSeed)
@@ -17,4 +18,4 @@ import Test.Tasty (adjustOption, defaultMain, testGroup)
 main :: IO ()
 main =
     defaultMain . adjustOption fixedSeed $
-        testGroup "infector" [manifestFileTests, buildPlanTests, mutableSourcesTests, cabalInvocationTests, resultTests, exitStatusTests, reportTests, reportProperties, captureProtocolTests, environmentCaptureTests]
+        testGroup "infector" [manifestFileTests, buildPlanTests, mutableSourcesTests, cabalInvocationTests, resultTests, exitStatusTests, reportTests, reportProperties, captureProtocolTests, environmentCaptureTests, environmentCaptureProperties]
