@@ -98,6 +98,13 @@ pinTests =
         , testCase "passes the scanner's version line that names the pinned version" $
             versionStep "2.7.1" (ToolEnded ExitSuccess "osv-scanner version: 2.7.1\nosv-scalibr version: 0.5.3\ncommit: n/a\n")
                 @?= StepPassed "osv-scanner 2.7.1"
+        , testCase "compares the whole version, so a line of 2.7.10 fails a pin of 2.7.1, and the reverse" $
+            [ versionStep "2.7.1" (ToolEnded ExitSuccess "osv-scanner version: 2.7.10\n")
+            , versionStep "2.7.10" (ToolEnded ExitSuccess "osv-scanner version: 2.7.1\n")
+            ]
+                @?= [ StepFailed ["the scanner's version line names 2.7.10, but mise.toml pins 2.7.1"]
+                    , StepFailed ["the scanner's version line names 2.7.1, but mise.toml pins 2.7.10"]
+                    ]
         , testCase "fails another version, a missing scanner, and a failed query, naming each" $
             map
                 (versionStep "2.7.1")
@@ -253,6 +260,25 @@ runTests =
             (drop 1 results, received)
                 @?= (
                         [ (RefreshStep, StepFailed ["the refresh exited with status 127"])
+                        , (ControlStep, StepFailed ["the control exited with status 0, not 1, so the database can't be trusted"])
+                        , (ScanStep, StepNotRun "because the control failed")
+                        , (CountStep, StepNotRun "because the control failed")
+                        ]
+                    , [versionInvocation, refreshInvocation, controlInvocation]
+                    )
+        , testCase "runs neither the scan nor the count when the control fails after a refresh that passed" $ do
+            noMatch <- advisoryFixture ("scans" </> "no-match.json")
+            (results, received) <-
+                runWith
+                    pinned
+                    ""
+                    [ (versionInvocation, ToolEnded ExitSuccess "osv-scanner version: 2.7.1\n")
+                    , (refreshInvocation, ToolEnded ExitSuccess noMatch)
+                    , (controlInvocation, ToolEnded ExitSuccess noMatch)
+                    ]
+            (drop 1 results, received)
+                @?= (
+                        [ (RefreshStep, StepPassed "the scanner refreshed its database")
                         , (ControlStep, StepFailed ["the control exited with status 0, not 1, so the database can't be trusted"])
                         , (ScanStep, StepNotRun "because the control failed")
                         , (CountStep, StepNotRun "because the control failed")

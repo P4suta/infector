@@ -1466,6 +1466,8 @@ After a failed build no suite may run, and the report must say that the build fa
 The fast suite runs the steps of `advisories` over recorded JSON of offline scans below `policy/fixtures/advisories`, with an abstract runner in place of the scanner.
 The end-to-end policy suite runs `advisories` with a stand-in `osv-scanner` that records each run with its arguments and the variable that names the database.
 Every run must pass `--offline`, the runs must come in order, and the database must lie below the scratch root.
+The suite gives the command a synthetic value of the database's variable, which the adapter must replace.
+No record thus shows a value of the environment that runs the suite.
 Without a pin, or with another version on the search path, nothing may run after the query of the version.
 It runs `commit-message` on a message file in a scratch directory that holds the files of the repository root.
 It doesn't drive the Lefthook job, because Lefthook isn't one of the repository's pinned tools.

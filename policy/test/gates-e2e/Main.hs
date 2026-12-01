@@ -493,6 +493,10 @@ fixtureSnapshot repository = concat <$> traverse (snapshot . (repository </>)) f
 acceptedLine :: Gate -> Text
 acceptedLine gate = reportStandardOutput (reportResults [Ran (gateName gate) Accepted])
 
+-- | The scanner's database variable with a synthetic value, which every run of the developer command inherits.
+inheritedDatabase :: (String, String)
+inheritedDatabase = ("OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY", "/work/inherited-database")
+
 -- | The exit status and the separately captured streams of one run of the developer command.
 type CommandRun :: Type
 data CommandRun = CommandRun
@@ -510,13 +514,19 @@ runRepositoryGates = runRepositoryGatesOn Nothing
 
 {- | Runs the developer command as 'runRepositoryGates' does, and with this search path in place of the inherited one, when there is one.
 The command takes its tool search path from its own search path, so a stand-in first on it replaces the real tool.
+The command always inherits 'inheritedDatabase' as the scanner's database variable, never the value of the environment that runs the suite.
+A stand-in scanner thus records the adapter's value or that synthetic one, and the adapter must replace it.
 -}
 runRepositoryGatesOn :: Maybe [FilePath] -> FilePath -> [String] -> IO CommandRun
 runRepositoryGatesOn searchPath directory arguments = do
     found <- findExecutable "repository-gates"
     executable <- maybe (assertFailure "repository-gates is not on the search path; run this suite through cabal") pure found
-    inherited <- getEnvironment
-    let environment = fmap (\directories -> ("PATH", intercalate ":" directories) : filter ((/= "PATH") . fst) inherited) searchPath
+    inherited <- filter ((/= fst inheritedDatabase) . fst) <$> getEnvironment
+    let environment =
+            Just
+                ( inheritedDatabase
+                    : maybe inherited (\directories -> ("PATH", intercalate ":" directories) : filter ((/= "PATH") . fst) inherited) searchPath
+                )
     withScratch $ \capture -> do
         let outputPath = capture </> "stdout"
             errorPath = capture </> "stderr"
