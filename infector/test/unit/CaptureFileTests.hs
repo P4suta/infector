@@ -9,6 +9,10 @@ import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
+import Generators (genText)
+import Hedgehog (Gen, forAll, property, (===))
+import Hedgehog.Gen qualified as Gen
+import Hedgehog.Range qualified as Range
 import Infector.Core.CaptureFile (CaptureFile (CaptureFile, captureArguments, captureExecutable, captureObservation, captureRun, captureWorkingDirectory), decodeCaptureFile, encodeCaptureFile)
 import Infector.Core.CaptureProtocol (NameFingerprint (NameFingerprint), RunId (RunId))
 import Infector.Core.EnvironmentChange (
@@ -16,9 +20,10 @@ import Infector.Core.EnvironmentChange (
     ObservedChange (ObservedComposed, ObservedSet),
     SearchPathItem (AddedSegment, InheritedSegment, InheritedValue),
  )
-import Infector.Protocol.Digest (Digest, parseDigest)
+import Infector.Protocol.Digest (Digest, digestOf, parseDigest)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
+import Test.Tasty.Hedgehog (testProperty)
 import ToolFixtures (readToolFixture)
 
 captureFileTests :: TestTree
@@ -33,7 +38,35 @@ captureFileTests =
             golden <- readToolFixture "capture-files/example.json"
             capture <- exampleCapture
             decodeCaptureFile golden @?= Right capture
+        , testProperty "reads the encoding of every generated capture as that capture" $ property $ do
+            capture <- forAll genCapture
+            decodeCaptureFile (encodeCaptureFile capture) === Right capture
         ]
+
+-- | A capture of generated texts, with set and composed variables of generated names and generated removed fingerprints.
+genCapture :: Gen CaptureFile
+genCapture = do
+    run <- digestOf <$> Gen.bytes (Range.linear 0 8)
+    executable <- genText
+    arguments <- Gen.list (Range.linear 0 4) genText
+    workingDirectory <- genText
+    changes <- Gen.map (Range.linear 0 5) ((,) <$> genText <*> genChange)
+    removed <- Gen.list (Range.linear 0 4) (digestOf <$> Gen.bytes (Range.linear 0 8))
+    pure
+        CaptureFile
+            { captureRun = RunId run
+            , captureExecutable = executable
+            , captureArguments = arguments
+            , captureWorkingDirectory = workingDirectory
+            , captureObservation = Observation changes (Set.fromList (map NameFingerprint removed))
+            }
+  where
+    genChange :: Gen ObservedChange
+    genChange = Gen.choice [ObservedSet <$> genText, ObservedComposed <$> Gen.nonEmpty (Range.linear 1 4) genItem]
+
+-- | An item of a composition, with a nonnegative index.
+genItem :: Gen SearchPathItem
+genItem = Gen.choice [AddedSegment <$> genText, InheritedSegment <$> Gen.int (Range.linear 0 20), pure InheritedValue]
 
 -- | A capture with two set variables, two composed variables with all three types of items, and two removed fingerprints, all given out of their order.
 exampleCapture :: IO CaptureFile
