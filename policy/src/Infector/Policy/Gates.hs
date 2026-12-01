@@ -13,6 +13,7 @@ module Infector.Policy.Gates (
     warnings,
     workflowSyntax,
     workflowSecurity,
+    guardedIgnores,
     commitMessage,
     fixtureRoots,
     belowFixtureRoot,
@@ -20,6 +21,7 @@ module Infector.Policy.Gates (
     outsidePackageRule,
 ) where
 
+import Data.ByteString (ByteString)
 import Data.Foldable (toList)
 import Data.List (isInfixOf)
 import Data.List.NonEmpty (NonEmpty, nonEmpty)
@@ -30,6 +32,7 @@ import Infector.Policy.CompilerDiagnostics (buildOutputDiagnostic)
 import Infector.Policy.Gate (
     Attribution (CheckedFile, ToolNamesFiles),
     Check (DecideFile, DecideProject, RunTool, RunToolAndDecide),
+    Diagnostic,
     Environment (repositoryRoot),
     Executable (Executable),
     Gate (Gate, gateChecks, gateCovers, gateDefaultTargets, gateName, gateRepairInvocations, gateScope),
@@ -40,12 +43,13 @@ import Infector.Policy.Gate (
     holds,
  )
 import Infector.Policy.GhcFreeComponents (ghcFreeDiagnostic)
+import Infector.Policy.GuardedIgnores (ignoreConfigurationDiagnostic, lintConfigurationDiagnostic)
 import Infector.Policy.Suites (fastSuites, localImports, projectPackages, slowSuites, suiteListDiagnostic)
-import System.FilePath (equalFilePath, normalise, splitDirectories, takeDirectory, takeExtension, (</>))
+import System.FilePath (equalFilePath, normalise, splitDirectories, takeDirectory, takeExtension, takeFileName, (</>))
 
 -- | Every gate, in the order the developer command runs them.
 gates :: [Gate]
-gates = [formatHaskell, formatCabal, lint, corePurity, ghcFreeComponents, listedTestSuites, warnings, workflowSyntax, workflowSecurity]
+gates = [formatHaskell, formatCabal, lint, corePurity, ghcFreeComponents, listedTestSuites, warnings, workflowSyntax, workflowSecurity, guardedIgnores]
 
 {- | The repair of every gate whose defects a tool repairs, in the order of the gate list.
 Each is its gate with the repair in place of the check, and it never rewrites a file below a fixture root.
@@ -257,6 +261,26 @@ workflowSecurity =
             ]
         , gateRepairInvocations = Nothing
         }
+
+{- | Holds the ignore configuration of the advisory command and the HLint configuration to the closed list of guarded advisories, which the developer command decides itself.
+@osv-scanner.toml@ may ignore exactly the listed advisories, each with a reason, and @.hlint.yaml@ must hold every restriction that a listed advisory names.
+An ignore thus can't stay in place without the rule that keeps its reason true.
+-}
+guardedIgnores :: Gate
+guardedIgnores =
+    Gate
+        { gateName = GateName "guarded-ignores"
+        , gateDefaultTargets = [Target "osv-scanner.toml", Target ".hlint.yaml"]
+        , gateScope = ReceivedFiles
+        , gateCovers = const (\path -> takeFileName path `elem` ["osv-scanner.toml", ".hlint.yaml"])
+        , gateChecks = \_ files -> [DecideFile file (decision file) | file <- toList files]
+        , gateRepairInvocations = Nothing
+        }
+  where
+    decision :: FilePath -> ByteString -> Maybe Diagnostic
+    decision file
+        | takeFileName file == "osv-scanner.toml" = ignoreConfigurationDiagnostic
+        | otherwise = lintConfigurationDiagnostic
 
 {- | Applies the rule for commit messages to every file that it receives.
 Only the command for commit messages runs it, over the one message file that git passes to its hook.

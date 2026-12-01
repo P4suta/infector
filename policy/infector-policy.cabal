@@ -33,6 +33,7 @@ library
     Infector.Policy.Gate
     Infector.Policy.Gates
     Infector.Policy.GhcFreeComponents
+    Infector.Policy.GuardedIgnores
     Infector.Policy.Report
     Infector.Policy.Run
     Infector.Policy.Staged
@@ -72,6 +73,7 @@ test-suite gates
     CompilerDiagnosticsTests
     FileDecisionTests
     GhcFreeComponentsTests
+    GuardedIgnoresTests
     ReportTests
     StagedPlanTests
     SuiteListTests

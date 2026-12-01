@@ -26,7 +26,7 @@ Automation compiles before it runs, which slows the first gate run on a clean ma
 
 ## Confirmation
 
-`repository-gates`, built from `policy/` with the pinned GHC, runs the seven gates, and the `mise` tasks run only that command and `cabal test`.
+`repository-gates`, built from `policy/` with the pinned GHC, runs the ten gates, and the `mise` tasks run only that command and `cabal test`.
 `mise run test` runs 97 passing tests, which show that every gate except `warnings` refuses its rejected fixtures under `policy/fixtures` and accepts its accepted ones.
 In `mise run e2e`, the end-to-end policy suite runs 15 passing tests, which show the same for `warnings`.
 They also show that the compiled command accepts an unmodified copy of the repository's gate inputs.

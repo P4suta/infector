@@ -1352,7 +1352,7 @@ The commit-msg hook runs `mise run check:commit-message` on the message file tha
 The pre-push hook runs `mise run check` and then `mise run e2e`.
 The record [write project automation in Haskell](adr/write-project-automation-in-haskell.md) explains why the gates are Haskell programs behind thin `mise` tasks.
 
-`repository-gates check` runs nine gates in a fixed order.
+`repository-gates check` runs ten gates in a fixed order.
 `format-haskell` refuses a Haskell source that Fourmolu would reformat under `fourmolu.yaml`, and `format-cabal` refuses a package description that cabal-gild would lay out differently.
 `lint` refuses any HLint finding under `.hlint.yaml`.
 Besides HLint's default hints, the file refuses `Numeric.readFloat`, the module `Text.Read.Lex`, and every parser of the class `Read`, such as `read` and `readMaybe`, in project code.
@@ -1396,6 +1396,13 @@ Each finding names the file, the line when the diagnostic has one, and the flags
 Cabal's progress, its own `Warning:` and `Error:` lines, a line of the linker, and the diagnostics of a C compiler have no such header, so the gate lets them pass.
 `workflow-syntax` refuses any actionlint finding in a workflow file, with actionlint's shellcheck and pyflakes integrations turned off.
 `workflow-security` runs zizmor in offline mode with its default audits and refuses every finding it reports.
+`guarded-ignores` holds `osv-scanner.toml` and `.hlint.yaml` to the closed list in the module `Infector.Policy.GuardedIgnores`.
+The list names each ignored advisory with the restrictions that keep the reason of its ignore true.
+The ignore configuration may ignore exactly the listed advisories, each in an entry of `[[IgnoredVulns]]` with a reason that isn't empty.
+The gate refuses any other table, such as `[[PackageOverrides]]`, which can ignore a package without a reason, and any line of a form that it doesn't read.
+`.hlint.yaml` must restrict every name that a listed advisory names, in an item `- functions:` or `- modules:` with an empty list of exceptions.
+A name in a comment or in an entry with exceptions doesn't count.
+The developer command decides both files itself, offline, and `staged` runs the gate over either file.
 
 `advisories` matches the pinned dependencies with a local copy of the published advisories.
 `check` never runs it, since its verdict changes whenever a new advisory appears.
@@ -1412,7 +1419,7 @@ Every scan passes `--offline`, so no request names a dependency of the project.
 The query of the version scans nothing and the scanner refuses `--offline` beside it, so it's the one run without the flag.
 A failed pin runs nothing more, a failed refresh still runs the control, and a failed control runs neither the scan nor the count.
 A scan that couldn't run leaves the count out, and the status is 1 when any step failed or didn't run.
-`osv-scanner.toml` ignores `HSEC-2023-0007`, which no release of base fixes, and the restriction of the `lint` gate on parsers keeps the reason true.
+`osv-scanner.toml` ignores `HSEC-2023-0007`, which no release of base fixes, and the restriction of the `lint` gate on parsers keeps the reason true, which the gate `guarded-ignores` holds in place.
 The command has limits.
 The freeze file holds no tool that `mise.toml` pins, so the scan never matches an advisory on cabal-install.
 It matches an advisory on the compiler only when the advisory names the package `ghc`, which the freeze file pins for the plugin.
@@ -1437,7 +1444,7 @@ A check of a range of commits in the hosted gate is later work.
 
 Each gate has rejected and accepted fixtures under `policy/fixtures`, and the policy suites run them through the same gate value that the developer command runs.
 A gate must refuse each rejected fixture with a diagnostic that names the offending file, and it must accept each accepted fixture.
-The fast suite runs the fixtures of the seven gates that check single files and of `listed-test-suites`, which needs no build.
+The fast suite runs the fixtures of the eight gates that check single files and of `listed-test-suites`, which needs no build.
 It also runs a gate of its own that decides about a file's bytes at a relative and at an absolute path.
 It runs the rule for commit messages on a table of messages, and the gate for commit messages on message files.
 It applies both decisions that the developer command computes to bytes alone as well, so no fragment of their diagnostics can come from a path.

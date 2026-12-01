@@ -16,6 +16,7 @@ import Data.Text qualified as Text
 import Data.Text.IO qualified as Text
 import FileDecisionTests (fileDecisionTests)
 import GhcFreeComponentsTests (ghcFreeComponentsTests)
+import GuardedIgnoresTests (guardedIgnoresTests)
 import Harness (
     FixtureKind (AcceptedFixture, RejectedFixture),
     WarningConfiguration (RepositoryWarnings),
@@ -38,7 +39,7 @@ import Infector.Policy.Gate (
     Verdict (Accepted, Rejected),
     judge,
  )
-import Infector.Policy.Gates (corePurity, formatCabal, formatHaskell, gates, ghcFreeComponents, lint, listedTestSuites, outsidePackageRule, warnings, workflowSecurity, workflowSyntax)
+import Infector.Policy.Gates (corePurity, formatCabal, formatHaskell, gates, ghcFreeComponents, guardedIgnores, lint, listedTestSuites, outsidePackageRule, warnings, workflowSecurity, workflowSyntax)
 import Infector.Policy.Run (runGate)
 import ReportTests (reportTests)
 import StagedPlanTests (stagedPlanTests)
@@ -71,6 +72,8 @@ main =
             , advisoriesTests
             , fileGateTests workflowSyntax workflowSyntaxCases
             , fileGateTests workflowSecurity workflowSecurityCases
+            , fileGateTests guardedIgnores guardedIgnoresCases
+            , guardedIgnoresTests
             , fileDecisionTests
             , commitMessageTests
             , commandTests
@@ -376,6 +379,27 @@ workflowSecurityCases =
         , acceptedCases = "pinned-least-privilege" :| []
         , uncoveredFile = plainNotes
         , requiredTool = Just (Executable "zizmor")
+        }
+
+{- | The rejecting fixtures hold one configuration each: an ignore configuration of the scanner or an HLint configuration.
+Each refusal must name the advisory, or the table that the gate refuses, beside the file.
+-}
+guardedIgnoresCases :: FileGateCases
+guardedIgnoresCases =
+    FileGateCases
+        { rejectedCases =
+            [ RejectedCase "unlisted-advisory" ["osv-scanner.toml", "HSEC-2026-0018"]
+            , RejectedCase "missing-entry" ["osv-scanner.toml", "HSEC-2023-0007"]
+            , RejectedCase "entry-without-reason" ["osv-scanner.toml", "HSEC-2023-0007", "reason"]
+            , RejectedCase "blank-reason" ["osv-scanner.toml", "HSEC-2023-0007", "reason"]
+            , RejectedCase "package-override" ["osv-scanner.toml", "PackageOverrides"]
+            , RejectedCase "missing-guard" [".hlint.yaml", "HSEC-2023-0007", "readFloat"]
+            , RejectedCase "commented-guard" [".hlint.yaml", "HSEC-2023-0007", "Text.Read.Lex"]
+            , RejectedCase "guard-with-exceptions" [".hlint.yaml", "HSEC-2023-0007", "readMaybe"]
+            ]
+        , acceptedCases = "guarded-ignore" :| ["inline-guards"]
+        , uncoveredFile = plainNotes
+        , requiredTool = Nothing
         }
 
 -- | Refusals of the warnings gate that need no build; the e2e suite runs the builds.

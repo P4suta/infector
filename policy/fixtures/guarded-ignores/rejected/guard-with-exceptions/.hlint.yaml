@@ -1,0 +1,21 @@
+- functions:
+    - name:
+        - numberToRational
+        - read
+        - readEither
+        - readFloat
+        - readIO
+        - readLn
+        - readPrec
+        - readSigned
+        - reads
+        - readsPrec
+      within: []
+      message: Parse numbers with Data.Text.Read instead of a Read-based parser.
+    - name: [readMaybe]
+      within: [Infector.Policy.CompilerDiagnostics]
+      message: Parse numbers with Data.Text.Read instead of a Read-based parser.
+- modules:
+    - name: [Text.Read.Lex]
+      within: []
+      message: Parse numbers with Data.Text.Read instead of the lexer of Read.
