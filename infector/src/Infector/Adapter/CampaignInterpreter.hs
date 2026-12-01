@@ -18,6 +18,7 @@ module Infector.Adapter.CampaignInterpreter (
 ) where
 
 import Control.Exception (IOException, try)
+import Data.Foldable (traverse_)
 import Data.Text (Text)
 import Infector.Core.CampaignProgram (
     Program,
@@ -41,7 +42,7 @@ import Infector.Core.CampaignProgram (
     ),
     abortLine,
  )
-import System.Directory (listDirectory)
+import System.Directory (createDirectoryIfMissing, listDirectory)
 
 {- | The answer to one request, or the request's fixed line when the interpreter can't answer it.
 Each request's own handling gives the answers that its documentation names, and one wrapper turns any other @IOException@ into the fixed line.
@@ -56,7 +57,7 @@ perform step = case step of
     EnvironmentEntries _ -> pure aborted
     RandomBytes{} -> pure aborted
     ExecutablePath _ -> pure aborted
-    MakeDirectories{} -> pure aborted
+    MakeDirectories directories next -> answered (next <$ traverse_ (createDirectoryIfMissing True) directories)
     MakeNewDirectory{} -> pure aborted
     RemoveRuns{} -> pure aborted
     WriteFileAtomically _ _ continue -> pure (Right (continue False))
