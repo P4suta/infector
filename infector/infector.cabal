@@ -19,6 +19,7 @@ library
     Infector.Core.ManifestFile
     Infector.Core.MutableSources
     Infector.Core.Result
+    Infector.Core.SearchPath
 
   other-modules: Infector.Core.JsonMembers
   build-depends:
