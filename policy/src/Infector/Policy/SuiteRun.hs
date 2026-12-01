@@ -12,8 +12,9 @@ module Infector.Policy.SuiteRun (
 ) where
 
 import Data.Kind (Type)
+import Data.Text qualified as Text
 import Infector.Policy.Report (Report (Report))
-import Infector.Policy.Suites (SuiteTarget)
+import Infector.Policy.Suites (SuiteTarget, renderSuiteTarget)
 import System.Exit (ExitCode (ExitSuccess))
 
 -- | The arguments of cabal's command lines in a run of a list of suites.
@@ -32,7 +33,10 @@ Each suite then runs in an invocation of its own, so no suite runs while cabal s
 A test invocation of more than one target after no build ran a suite before cabal had registered its package's library, and cabal failed with Cabal-9341.
 -}
 suitePlan :: [SuiteTarget] -> SuitePlan
-suitePlan _ = SuitePlan [] []
+suitePlan targets = SuitePlan ("build" : map cabalTarget targets) [(target, ["test", cabalTarget target]) | target <- targets]
+  where
+    cabalTarget :: SuiteTarget -> String
+    cabalTarget = Text.unpack . renderSuiteTarget
 
 -- | How the build of a run ended.
 type BuildEnding :: Type
