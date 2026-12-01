@@ -4,6 +4,10 @@
 Every run starts the executable through 'runExactly' with a synthetic environment, which comes from a synthetic snapshot through cabal's environment and cabal's changes.
 The suite never passes its own environment to a process and never prints one of its values.
 Temporary directories come from the system at run time, and every other path is a synthetic path under @/work@.
+
+The temporary root, which the system derives from @TMPDIR@, is the one value of the suite's own environment that reaches a process.
+It appears in paths of the synthetic environment and of the arguments, and no test prints it on a passing run.
+The path of infector comes from a search of the suite's @PATH@ and serves only to start the process.
 -}
 module Main (main) where
 
@@ -106,6 +110,8 @@ successTest infector =
         capture <- readCapture layout (captureName (layoutSuite layout) <> ".json")
         withoutPlatformVariables capture @?= expected
         (runStandardOutput run, runStandardError run) @?= ("", "")
+        work <- entriesOf (layoutWork layout)
+        work @?= []
         ran <- doesFileExist (layoutSentinel layout)
         assertBool "expected the wrapper not to run the suite, but the suite's sentinel exists" (not ran)
 
@@ -165,7 +171,8 @@ listOfAnotherRun = maybe "" renderInherited (saltFromBytes (ByteString.pack [2 .
 
 {- | No output holds a value of the snapshot's secret variable or a segment of its search paths.
 That holds on the success path and on every failure path that a black box can reach.
-The outputs are the names and the contents of the files in the capture directory and both output streams.
+The outputs are the names and the contents of every file under the test's temporary root and both output streams.
+The working directory also stays empty.
 A working directory that isn't valid Unicode stays out, since the test's file system may refuse such a name.
 -}
 noInheritedValueTests :: FilePath -> TestTree
@@ -192,9 +199,11 @@ noInheritedValueTests infector =
             run <- runWrapper infector layout (edit layout) (arguments layout)
             exitsWith status run
             traverse_ (\name -> doesFileExist (layoutCaptures layout </> name) >>= assertBool ("expected the file " <> name <> " in the capture directory")) (expectedFile layout)
-            names <- treeOf (layoutCaptures layout)
-            files <- filterM (doesFileExist . (layoutCaptures layout </>)) names
-            contents <- traverse (ByteString.readFile . (layoutCaptures layout </>)) files
+            work <- entriesOf (layoutWork layout)
+            work @?= []
+            names <- treeOf (layoutRoot layout)
+            files <- filterM (doesFileExist . (layoutRoot layout </>)) names
+            contents <- traverse (ByteString.readFile . (layoutRoot layout </>)) files
             let outputs = map (encodeUtf8 . Text.pack) names <> contents <> [runStandardOutput run, runStandardError run]
             [value | value <- [secretValue, inheritedSegment], output <- outputs, encodeUtf8 (Text.pack value) `ByteString.isInfixOf` output] @?= []
 
