@@ -1,0 +1,28 @@
+- functions:
+    - name:
+        - numberToRational
+        - read
+        - readEither
+        - readFloat
+        - readIO
+        - readList
+        - readListDefault
+        - readListPrec
+        - readListPrecDefault
+        - readLn
+        - readMaybe
+        - readPrec
+        - readPrec1
+        - readPrec2
+        - readSigned
+        - reads
+        - readsPrec
+        - readsPrec1
+        - readsPrec2
+      within: []
+      message: Parse numbers with Data.Text.Read instead of a Read-based parser.
+- modules:
+    - name: [Text.Read.Lex]
+      within: []
+      message: Parse numbers with Data.Text.Read instead of the lexer of Read.
+- ignore: {name: Avoid restricted function}

@@ -382,7 +382,7 @@ workflowSecurityCases =
         }
 
 {- | The rejecting fixtures hold one configuration each: an ignore configuration of the scanner or an HLint configuration.
-Each refusal must name the advisory, or the table that the gate refuses, beside the file.
+Each refusal must name the advisory, the table that the gate refuses, or the line of the one defect, beside the file.
 -}
 guardedIgnoresCases :: FileGateCases
 guardedIgnoresCases =
@@ -397,7 +397,16 @@ guardedIgnoresCases =
             , RejectedCase "quoted-key" ["osv-scanner.toml", "line 4"]
             , RejectedCase "missing-guard" [".hlint.yaml", "HSEC-2023-0007", "readFloat"]
             , RejectedCase "commented-guard" [".hlint.yaml", "HSEC-2023-0007", "Text.Read.Lex"]
-            , RejectedCase "guard-with-exceptions" [".hlint.yaml", "HSEC-2023-0007", "readMaybe"]
+            , RejectedCase "second-entry-without-within" [".hlint.yaml", "line 29"]
+            , RejectedCase "second-entry-with-exceptions" [".hlint.yaml", "line 30"]
+            , RejectedCase "ignore-item" [".hlint.yaml", "line 28"]
+            , RejectedCase "arguments-item" [".hlint.yaml", "line 28"]
+            , RejectedCase "severity-item" [".hlint.yaml", "line 28"]
+            , RejectedCase "flow-map-guard" [".hlint.yaml", "line 25"]
+            , RejectedCase "shifted-within" [".hlint.yaml", "line 27"]
+            , RejectedCase "repeated-within" [".hlint.yaml", "line 27"]
+            , RejectedCase "continued-message" [".hlint.yaml", "line 28"]
+            , RejectedCase "quoted-name" [".hlint.yaml", "line 6"]
             ]
         , acceptedCases = "guarded-ignore" :| ["inline-guards"]
         , uncoveredFile = plainNotes

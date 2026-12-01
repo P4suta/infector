@@ -1,14 +1,11 @@
-# Other hints and restrictions may stand beside the guards.
-- ignore: {name: Use camelCase}
+# Inline lists of names, entries without a message, and a further restriction.
 - functions:
-    - {name: unsafePerformIO, within: []}
     - name: [numberToRational, read, readEither, readFloat, readIO, readList, readListDefault, readListPrec, readListPrecDefault, readLn, readMaybe, readPrec, readPrec1, readPrec2, readSigned, reads, readsPrec, readsPrec1, readsPrec2]
       within: []
-      message: Parse numbers with Data.Text.Read instead of a Read-based parser.
-- modules:
-    - name: [Data.IORef]
-      within: [Infector.Adapter.Store]
-    - name:
-        - Text.Read.Lex
+    - name: [unsafePerformIO]
       within: []
-- warn: {name: Use explicit module export list}
+      message: Keep every effect visible in the types.
+
+- modules:
+    - name: [Text.Read.Lex]
+      within: []

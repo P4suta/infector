@@ -69,9 +69,24 @@ ignoreConfigurationFindings :: [GuardedIgnore] -> ByteString -> [Text]
 ignoreConfigurationFindings _ _ = []
 
 {- | The findings of an HLint configuration under a list of guarded ignores, one line each, or none for an accepted file.
-Each restriction that a listed advisory names must stand in an item @- functions:@ or @- modules:@ at the top level of the file.
-There, an entry @- name:@ must hold the name, inline as a list or as items below the key, and its key @within@ must be the empty list @[]@.
-A name in a comment, in another entry, or in an entry with exceptions doesn't count, and each missing restriction is a finding that names the advisory.
+The decision reads the whole file in a closed form, line by line, so that HLint reads every accepted file as the decision does.
+Each line outside the form is a finding with its number.
+
+The form holds blank lines, comment lines with @#@ in column 0, and items in column 0 that read exactly @- functions:@ or @- modules:@.
+Below such an item stand its entries, each starting with a line @- name:@ indented by four spaces.
+The names follow on that line as an inline list in brackets, or on the lines below, one per line after @- @ indented by eight spaces.
+A name holds letters, digits, underscores, primes, and dots alone, so a quoted name is outside the form.
+The keys of an entry follow, indented by six spaces: @within: []@ exactly once, and @message:@ at most once with its whole text on that line.
+The text of a message holds no colon followed by a space and no space followed by @#@.
+
+Every entry must hold @within: []@, whatever names it holds, since HLint joins the exceptions of every entry for a name.
+An entry without the key is a finding that names the line of its @- name:@.
+A key with exceptions or a second key is a finding that names its own line.
+Any other item, such as @- ignore:@, @- arguments:@, or @- warn:@, is outside the form and so is a finding, without a look at its content.
+A tab, an anchor, a reference to an anchor, a tag, and a document marker are outside the form as well.
+A flow map, a block scalar, and a message that continues on a further line are outside it too.
+Each restriction that a listed advisory names must stand in some entry, and a missing one is a finding that names the advisory and the name.
+A name in a comment doesn't count.
 -}
 lintConfigurationFindings :: [GuardedIgnore] -> ByteString -> [Text]
 lintConfigurationFindings _ _ = []

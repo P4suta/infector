@@ -3,13 +3,14 @@
         - numberToRational
         - read
         - readEither
-        - readFloat
+        - "readFloat"
         - readIO
         - readList
         - readListDefault
         - readListPrec
         - readListPrecDefault
         - readLn
+        - readMaybe
         - readPrec
         - readPrec1
         - readPrec2
@@ -19,9 +20,6 @@
         - readsPrec1
         - readsPrec2
       within: []
-      message: Parse numbers with Data.Text.Read instead of a Read-based parser.
-    - name: [readMaybe]
-      within: [Infector.Policy.CompilerDiagnostics]
       message: Parse numbers with Data.Text.Read instead of a Read-based parser.
 - modules:
     - name: [Text.Read.Lex]
