@@ -111,6 +111,7 @@ campaignScenarioTests =
             , testCase "ends a campaign without mutants with the status 0 after the baseline alone" noMutant
             , testCase "replays cabal's prepended segment and removed variable in every suite run" replay
             , testCase "removes the earlier run and keeps the session file's path in a second campaign" secondCampaign
+            , testCase "writes a report with a relative path below the project root, the working directory" relativeReport
             ]
         , testGroup
             "two suites"
@@ -261,6 +262,14 @@ secondCampaign = do
     [removal | removal@RemovedRuns{} <- worldLog afterSecond] @?= [RemovedRuns (runsDirectory root) [Text.unpack (renderDigest firstRun)]]
     [path | Wrote path _ _ <- worldLog afterSecond, path == sessionFile values] @?= [sessionFile values]
     Map.member (runDirectoryOf values) (worldEntries afterSecond) @?= False
+
+-- | A report whose path on the command line is relative, which names a file below the project root.
+relativeReport :: Assertion
+relativeReport = do
+    values <- either assertFailure pure fixture
+    (outcome, world) <- campaign (layoutWorld values) (take 6 arguments <> ["json=report.json"])
+    outcome @?= Outcome [] UndetectedMutants
+    Map.lookup (root </> "report.json") (worldEntries world) @?= Just (RegularFile (expectedReport values [(suiteId, suiteExecutable)]))
 
 twoSuites :: Assertion
 twoSuites = do

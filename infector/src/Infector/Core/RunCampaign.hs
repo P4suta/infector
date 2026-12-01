@@ -20,6 +20,7 @@ It runs each suite's baseline in ascending order of the suites' ids, each in a t
 The mutant phase then asks for each run, which gets a trace directory made just before it.
 The run's observation comes from its ending and that directory's entries.
 Last, the program writes the report's bytes to each target and ends with the outcome of the completed campaign.
+A report's relative path names a file below the project root, which is the working directory.
 A campaign failure at any step ends the program with that failure's lines and status.
 A report that the interpreter can't write ends a completed campaign with the status 5.
 -}
