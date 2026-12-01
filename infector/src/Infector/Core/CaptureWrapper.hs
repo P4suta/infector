@@ -15,6 +15,7 @@ module Infector.Core.CaptureWrapper (
     unnamedFailureMarker,
 ) where
 
+import Data.Bifunctor (first)
 import Data.Bits (shiftR, (.&.), (.|.))
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
@@ -24,7 +25,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
 import Data.Word (Word8)
-import Infector.Core.CaptureProtocol (InheritedRejection (MalformedInheritedList), SaltRejection (MalformedSalt))
+import Infector.Core.CaptureProtocol (InheritedRejection (MalformedInheritedList), SaltRejection (MalformedSalt), parseSalt)
 import Infector.Core.EnvironmentChange (
     ObservationFailure (InheritedListOfAnotherRun, InheritedListOfAnotherSeparator, NameNotUnicode, ValueNotUnicode),
  )
@@ -60,7 +61,17 @@ A failure writes nothing of the environment: no capture file exists, and the mar
 When more than one failure applies, the decision names one of them, and which one stays unspecified.
 -}
 decideCapture :: Char -> [(String, String)] -> [String] -> FilePath -> CaptureDecision
-decideCapture _ _ _ _ = WriteCapture "stub.json" "stub"
+decideCapture _ entries arguments _ = case arguments of
+    [] -> WriteFailureMarker unnamedFailureMarker MissingSuiteExecutable
+    executable : _ -> either (WriteFailureMarker (captureName executable <> ".failure")) id $ do
+        _ <- protocolValue "INFECTOR_CAPTURE_SALT" MissingSalt (first RejectedSalt . parseSalt)
+        Right (WriteCapture "stub.json" "stub")
+  where
+    -- The first entry of a protocol variable, read by its parser, where an empty value counts as absent.
+    protocolValue :: String -> WrapperFailure -> (String -> Either WrapperFailure a) -> Either WrapperFailure a
+    protocolValue name missing parse = case lookup name entries of
+        Just value | not (null value) -> parse value
+        _ -> Left missing
 
 {- | Why the wrapper writes no capture.
 Its rendering is one line of a kebab-case code and at most a variable's name, and it never holds a value, an argument, or a path.
