@@ -1,4 +1,5 @@
 {-# LANGUAGE DerivingStrategies #-}
+{-# LANGUAGE OverloadedStrings #-}
 
 {- | The decisions that the adapter of @infector run@ would otherwise make on its own, each a pure function.
 The adapter only reads, writes, and starts processes, and these functions decide what it reads and writes.
@@ -6,10 +7,15 @@ The adapter only reads, writes, and starts processes, and these functions decide
 module Infector.Core.Pipeline (
     CaptureEntries (..),
     captureEntries,
+    cabalRequest,
 ) where
 
 import Data.Kind (Type)
+import Infector.Core.BuildPlan (UnitId (UnitId))
+import Infector.Core.CabalInvocation (CabalTestRequest (CabalTestRequest))
 import Infector.Core.CampaignFailure (CampaignFailure (CabalDidNotStart))
+import Infector.Core.CommandLine (RunOptions)
+import Infector.Protocol.Session (SessionDigest)
 
 -- | The entries of a run's capture directory, each kind in ascending order of the names.
 type CaptureEntries :: Type
@@ -27,3 +33,10 @@ That covers a wrapper's leftover temporary file and a name in uppercase digits, 
 -}
 captureEntries :: [FilePath] -> Either CampaignFailure CaptureEntries
 captureEntries _ = Left CabalDidNotStart
+
+{- | The one invocation of cabal, given the run options, the project root, the session digest, and the path of the infector executable.
+The build directory and the session file come from the workspace, the plugin comes from the options, and the executable is the test wrapper.
+The request passes no extra argument.
+-}
+cabalRequest :: RunOptions -> FilePath -> SessionDigest -> FilePath -> CabalTestRequest
+cabalRequest _ _ _ _ = CabalTestRequest "stub" "stub" (UnitId "stub") "stub" "stub" ["stub"]
