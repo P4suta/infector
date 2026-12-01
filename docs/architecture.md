@@ -1363,7 +1363,9 @@ The success test thus leaves that variable out of its comparison.
 The design expects a real campaign's parent to hold the same value, and no check has confirmed that yet.
 In a check on macOS, a throwaway executable that set no encoding passed every encoding test, and the test of an added value passed also under a Latin-1 locale.
 The encoding tests thus bite only where the locale decides the encoding, and Linux stays unverified.
-The test of a working directory that isn't valid Unicode runs only where the file system accepts such a name, so Linux covers it and macOS doesn't.
+The test of a working directory that isn't valid Unicode runs only where the file system accepts such a name.
+A run of the suite on Linux covers it, and macOS skips it.
+No hosted job runs the contract suite yet.
 No test can see a write outside the temporary root.
 
 The tests of the first campaign's decisions live in `infector-test`, and every environment in them is synthetic.
