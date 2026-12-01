@@ -17,14 +17,16 @@ module Infector.Core.JsonMembers (
     objectOf,
     arrayOf,
     string,
+    integer,
 ) where
 
-import Data.Aeson (Object, Value (Array, Object, String))
+import Data.Aeson (Object, Value (Array, Number, Object, String))
 import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Bifunctor (first)
 import Data.Foldable (toList)
 import Data.Kind (Type)
+import Data.Scientific (toBoundedInteger)
 import Data.Text (Text)
 
 -- | One step from an object or an array to a value inside it.
@@ -104,3 +106,9 @@ string :: Value -> Either (Fault defect) Text
 string value = case value of
     String text -> Right text
     _ -> Left (Fault [] (WrongType StringType))
+
+-- | Reads a number whose value is an integer within the range of 'Int', in any notation.
+integer :: Value -> Either (Fault defect) Int
+integer value = case value of
+    Number number | Just bounded <- toBoundedInteger number -> Right bounded
+    _ -> Left (Fault [] (WrongType IntegerType))

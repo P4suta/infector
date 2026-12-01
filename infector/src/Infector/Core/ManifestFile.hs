@@ -20,7 +20,7 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)), nonEmpty)
-import Data.Scientific (Scientific, toBoundedInteger)
+import Data.Scientific (Scientific)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Infector.Core.JsonMembers (
@@ -30,6 +30,7 @@ import Infector.Core.JsonMembers (
     MemberStep (ArrayElement, MemberKey),
     arrayOf,
     formatFault,
+    integer,
     member,
     memberValue,
     objectOf,
@@ -234,12 +235,6 @@ memberDefect defect = case defect of
     AbsentMember -> MissingMember
     WrongType jsonType -> WrongJsonType jsonType
     FormatDefect formatDefect -> formatDefect
-
--- | Reads a number whose value is an integer within the range of 'Int', in any notation.
-integer :: Value -> Either ValueFault Int
-integer value = case value of
-    Number number | Just bounded <- toBoundedInteger number -> Right bounded
-    _ -> Left (Fault [] (WrongType IntegerType))
 
 -- | Reads a string that this parser accepts.
 stringWith :: (Text -> Either MemberDefect a) -> Value -> Either ValueFault a
