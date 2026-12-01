@@ -1429,7 +1429,7 @@ A property merges repeated current manifests beside manifests that aren't curren
 The baseline's reach has examples and a property over generated traces, and a run's environment has a property that keeps no other name of infector.
 Examples pin the report and every path of the workspace, and a property keeps the current run and every other name out of the earlier runs.
 
-Further tests in `infector-test` pin the mutant phase, the pipeline's decisions, and inert text, and the decisions behind them are stubs so far.
+Further tests in `infector-test` pin the mutant phase, the pipeline's decisions, and inert text.
 The mutant phase has five examples.
 They cover no mutant, one mutant with one suite, a `killed` verdict in the first of three suites, a mutant without a reaching suite, and the order of runs.
 A property drives the phase over generated reaches and observations and compares its runs and statuses with a model and with `classifyMutant`.
@@ -1443,7 +1443,6 @@ A property of the same form covers every usage error with an argument, and an ex
 Examples pin the rules for a package description named with a leading dot and for two suites with one `bin-file`.
 The rules for a plan without a local test suite and for a unit id that isn't valid Unicode have examples as well.
 The exit status and the rendering of each new failure join the two tables of campaign failures.
-Until the implementation lands, 37 of the suite's 502 tests fail, and each is a test that this paragraph names.
 
 Six further tests passed on arrival, and a temporary break of the code under test made each of them fail.
 They pin an unknown option followed by a separate value, a bare `--`, and both files of a campaign without current manifests.
