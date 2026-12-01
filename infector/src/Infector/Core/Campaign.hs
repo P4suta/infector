@@ -250,6 +250,7 @@ A run comes as how its process ended and the names in its trace directory.
 A baseline that didn't exit with status 0 fails with @BaselineFailedIn@, the suite, and its ending.
 A traced name that isn't the id of a mutant of the campaign, in 16 lowercase hexadecimal digits, fails with @UnknownTracedMutant@.
 Every suite's ending counts before any traced name, so a failed baseline wins over an unknown name in another suite.
+A suite's names count in ascending order, so the order of a directory's listing never decides the failure.
 The result maps every mutant id to the set of suites that reached it, the empty set included.
 -}
 baselineReach :: Set MutantId -> Map Text (ProcessEnding, [FilePath]) -> Either CampaignFailure (Map MutantId (Set Text))
@@ -257,7 +258,7 @@ baselineReach mutants runs = do
     case [(suite, ending) | (suite, (ending, _)) <- Map.toAscList runs, ending /= ExitedWith 0] of
         (suite, ending) : _ -> Left (BaselineFailedIn suite ending)
         [] -> Right ()
-    traced <- Map.traverseWithKey (\suite (_, names) -> Set.fromList <$> traverse (tracedMutant suite) names) runs
+    traced <- Map.traverseWithKey (\suite (_, names) -> Set.fromList <$> traverse (tracedMutant suite) (sort names)) runs
     Right (Map.fromSet (\mutant -> Map.keysSet (Map.filter (Set.member mutant) traced)) mutants)
   where
     tracedMutant :: Text -> FilePath -> Either CampaignFailure MutantId
