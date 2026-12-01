@@ -14,7 +14,9 @@ module Infector.Core.Report (
 import Data.ByteString (ByteString)
 import Data.Kind (Type)
 import Data.Map.Strict (Map)
+import Data.Map.Strict qualified as Map
 import Data.Text (Text)
+import Data.Text qualified as Text
 import Infector.Core.EnvironmentChange (VariableChange)
 import Infector.Core.ExitStatus (completedExitStatus, exitStatusCode)
 import Infector.Core.Result (MutantStatus, Summary, renderMutantStatus, summarize, summaryCount)
@@ -84,10 +86,19 @@ encodeReport report =
         JsonObject
             [ ("format", JsonString "infector-report")
             , ("format-number", JsonNumber 1)
-            , ("suites", JsonArray [])
+            , ("suites", JsonArray [suiteJson suiteId suite | (suiteId, suite) <- Map.toAscList (reportSuites report)])
             , ("summary", summaryJson (foldMap (map reportedStatus) (reportFiles report)))
             , ("files", JsonArray [])
             ]
+
+-- | A suite with its id and how to run it outside cabal.
+suiteJson :: Text -> SuiteRecord -> Json
+suiteJson suiteId suite =
+    JsonObject
+        [ ("id", JsonString suiteId)
+        , ("executable", JsonString (Text.pack (suiteExecutable suite)))
+        , ("working-directory", JsonString (Text.pack (suiteWorkingDirectory suite)))
+        ]
 
 -- | The counters of the statuses, in the order of 'MutantStatus', and the exit code of a completed campaign with those statuses.
 summaryJson :: [MutantStatus] -> Json
