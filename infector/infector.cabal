@@ -29,6 +29,7 @@ library
     Infector.Core.Report
     Infector.Core.Result
     Infector.Core.SuiteRun
+    Infector.Core.Workspace
 
   other-modules: Infector.Core.JsonMembers
   build-depends:
@@ -109,6 +110,7 @@ test-suite infector-test
     SuiteRunTests
     SuiteSetupTests
     ToolFixtures
+    WorkspaceTests
 
   build-depends:
     aeson ^>=2.3.3,
