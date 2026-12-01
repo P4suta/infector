@@ -105,6 +105,8 @@ queryTests =
             "a/b/c/M.hi.infector.json"
             (Just "relative")
         , owns "an absolute file to the dist-dir /" (distDirs [("root", "/")]) "/a/M.hi.infector.json" (Just "root")
+        , owns "a relative file to the empty dist-dir" (distDirs [("empty", "")]) "a/M.hi.infector.json" (Just "empty")
+        , owns "no absolute file to the empty dist-dir" (distDirs [("empty", "")]) "/a/M.hi.infector.json" Nothing
         , owns "a relative file to a relative dist-dir whose components it starts with" (distDirs [("relative", "a/b")]) "a/b/M.hi.infector.json" (Just "relative")
         , owns "a file whose path doubles a slash to the dist-dir with the same components" (distDirs [("layout", "/work/layout/dist")]) "/work/layout//dist/build/M.hi.infector.json" (Just "layout")
         , owns
