@@ -14,6 +14,7 @@ module Infector.Core.Report (
 import Data.ByteString (ByteString)
 import Data.Foldable (toList)
 import Data.Kind (Type)
+import Data.List (sortOn)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
@@ -25,7 +26,7 @@ import Infector.Core.EnvironmentChange (
 import Infector.Core.ExitStatus (completedExitStatus, exitStatusCode)
 import Infector.Core.Result (MutantStatus, Summary, renderMutantStatus, summarize, summaryCount)
 import Infector.Protocol.Json (Json (JsonArray, JsonNumber, JsonObject, JsonString), renderJson)
-import Infector.Protocol.Manifest (MutantRecord)
+import Infector.Protocol.Manifest (MutantRecord, mutantKeyMembers, mutantOrder)
 import Infector.Protocol.MutantIdentity (SourcePath, renderSourcePath)
 
 -- | The suites of a campaign and the mutants of each mutable file.
@@ -110,8 +111,17 @@ suiteJson suiteId suite =
     changes :: [(Text, VariableChange)]
     changes = Map.toAscList (suiteEnvironment suite)
 
+-- | A file with its mutants in the order of a manifest's mutants.
 fileJson :: SourcePath -> [ReportedMutant] -> Json
-fileJson path _ = JsonObject [("path", JsonString (renderSourcePath path)), ("mutants", JsonArray [])]
+fileJson path mutants =
+    JsonObject
+        [ ("path", JsonString (renderSourcePath path))
+        , ("mutants", JsonArray (map (mutantJson path) (sortOn (mutantOrder . reportedRecord) mutants)))
+        ]
+
+-- | A mutant with the members of its id and key fields, which a manifest writes the same way, and then its status.
+mutantJson :: SourcePath -> ReportedMutant -> Json
+mutantJson path mutant = JsonObject (mutantKeyMembers path (reportedRecord mutant) <> [("status", JsonString (renderMutantStatus (reportedStatus mutant)))])
 
 itemJson :: SearchPathItem -> Json
 itemJson item = case item of
