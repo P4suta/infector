@@ -94,6 +94,10 @@ commandLineTests =
             , refuses "refuses a missing unit id" ["run", "--plugin-package-db", "/work/db"] (MissingOption "--plugin-unit-id")
             , refuses "refuses a repeated package database, also with the same value" (complete <> ["--plugin-package-db=/work/db"]) (RepeatedOption "--plugin-package-db")
             , refuses "refuses a repeated unit id" (complete <> ["--plugin-unit-id", "other"]) (RepeatedOption "--plugin-unit-id")
+            , refuses
+                "refuses a repeated unit id that isn't valid Unicode as a repeated option"
+                ["run", "--plugin-package-db", "/work/db", "--plugin-unit-id", "a\xDC80", "--plugin-unit-id", "infector-plugin-0-inplace"]
+                (RepeatedOption "--plugin-unit-id")
             , refuses "refuses a report format other than json" (complete <> ["--report", "html=/work/report.html"]) (UnknownReportFormat "html=/work/report.html")
             , refuses "refuses a report format in another case" (complete <> ["--report", "JSON=/work/report.json"]) (UnknownReportFormat "JSON=/work/report.json")
             , refuses "refuses a report without =" (complete <> ["--report", "json"]) (ReportWithoutPath "json")
