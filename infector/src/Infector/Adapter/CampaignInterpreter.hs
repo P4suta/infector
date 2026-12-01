@@ -16,11 +16,13 @@ module Infector.Adapter.CampaignInterpreter (
 ) where
 
 import Control.Exception (IOException, bracketOnError, try, tryJust)
-import Control.Monad (guard)
+import Control.Monad (filterM, guard)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Foldable (traverse_)
 import Data.Text (Text)
+import Foreign.C.Error (Errno (Errno), eLOOP, eNOTDIR)
+import GHC.IO.Exception (IOException (ioe_errno))
 import Infector.Core.CampaignProgram (
     Program (Finish, Perform),
     Step (
@@ -44,9 +46,10 @@ import Infector.Core.CampaignProgram (
     abortLine,
  )
 import System.Directory (createDirectory, createDirectoryIfMissing, listDirectory, removeFile, renameFile)
-import System.FilePath (takeDirectory, takeFileName)
+import System.FilePath (takeDirectory, takeFileName, (</>))
 import System.IO (hClose, openBinaryTempFileWithDefaultPermissions)
-import System.IO.Error (isAlreadyExistsError)
+import System.IO.Error (isAlreadyExistsError, isDoesNotExistError)
+import System.Posix.Files (getFileStatus, isRegularFile)
 
 {- | The answer to one request, or the request's fixed line when the interpreter can't answer it.
 Each request's own handling gives the answers that its documentation names, and one wrapper turns any other @IOException@ into the fixed line.
@@ -54,7 +57,7 @@ Each request's own handling gives the answers that its documentation names, and 
 perform :: forall next. Step next -> IO (Either Text next)
 perform step = case step of
     CanonicalWorkingDirectory _ -> pure aborted
-    RegularFilesIn{} -> pure aborted
+    RegularFilesIn directory continue -> answered (continue <$> (filterM (isRegularPath . (directory </>)) =<< listDirectory directory))
     ReadFileBytes path continue -> answered (continue <$> fileBytes path)
     ExistingRegularFiles{} -> pure aborted
     CanonicalPath{} -> pure aborted
@@ -84,6 +87,18 @@ interpret :: Program a -> IO (Either Text a)
 interpret program = case program of
     Finish value -> pure (Right value)
     Perform step -> perform step >>= either (pure . Left) interpret
+
+{- | Whether the path leads to a regular file after its symbolic links, a file without read permission included.
+A path that leads to no entry leads to no regular file, and any other failure of the check reaches the caller.
+-}
+isRegularPath :: FilePath -> IO Bool
+isRegularPath path = either (const False) isRegularFile <$> tryJust (guard . leadsNowhere) (getFileStatus path)
+
+{- | Whether a failure says that a path leads to no entry.
+That's a missing entry, a dangling symbolic link, a part of the path that's no directory, or a loop of symbolic links.
+-}
+leadsNowhere :: IOException -> Bool
+leadsNowhere failure = isDoesNotExistError failure || (Errno <$> ioe_errno failure) `elem` [Just eNOTDIR, Just eLOOP]
 
 -- | The bytes of the file at this path, or nothing for every failure to read them, a missing path, a dangling link, and a directory included.
 fileBytes :: FilePath -> IO (Maybe ByteString)

@@ -49,6 +49,7 @@ library
     infector:protocol,
     scientific ^>=0.3.10,
     text ^>=2.1,
+    unix ^>=2.8.8,
 
 library protocol
   import: language
