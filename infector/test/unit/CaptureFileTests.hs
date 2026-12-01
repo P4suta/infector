@@ -8,11 +8,16 @@ module CaptureFileTests (captureFileTests) where
 import Data.Aeson (Key, Value (Array, Object), eitherDecodeStrict)
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString (ByteString)
+import Data.ByteString qualified as ByteString
 import Data.Foldable (toList)
+import Data.List (sortOn)
 import Data.List.NonEmpty (NonEmpty ((:|)))
+import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
+import Data.Text qualified as Text
+import Data.Text.Encoding (encodeUtf8)
 import Generators (genText)
 import Hedgehog (Gen, evalMaybe, forAll, property, (===))
 import Hedgehog.Gen qualified as Gen
@@ -57,6 +62,41 @@ captureFileTests =
             fromCapture <- evalMaybe (memberAt ["composed"] =<< decodeValue (encodeCaptureFile composed))
             fromReport <- evalMaybe (memberAt ["cabal-search-paths"] =<< firstSuite =<< decodeValue (encodeReport report))
             fromCapture === fromReport
+        , testCase "writes set names, composed names, and removed fingerprints in their ascending order" $ do
+            capture <- exampleCapture
+            high <- digest "ff00000000000000"
+            low <- digest "00000000000000ff"
+            let changes :: Map Text ObservedChange
+                changes =
+                    Map.fromList
+                        [ ("b-set", ObservedSet "2")
+                        , ("b-composed", ObservedComposed (InheritedValue :| []))
+                        , ("a-set", ObservedSet "1")
+                        , ("A-composed", ObservedComposed (InheritedValue :| []))
+                        , ("B-set", ObservedSet "0")
+                        ]
+                bytes = encodeCaptureFile capture{captureObservation = Observation changes (Set.fromList [NameFingerprint high, NameFingerprint low])}
+                needles :: [ByteString]
+                needles = ["\"B-set\"", "\"a-set\"", "\"b-set\"", "\"A-composed\"", "\"b-composed\"", "\"00000000000000ff\"", "\"ff00000000000000\""]
+            orderOfAppearance needles bytes @?= needles
+        , testCase "writes every collection when it's empty" $ do
+            run <- digest "0123456789abcdef"
+            encodeCaptureFile (CaptureFile (RunId run) "/work/layout/layout-test" [] "/work/layout" (Observation Map.empty Set.empty))
+                @?= encodeUtf8
+                    ( Text.unlines
+                        [ "{"
+                        , "  \"format\": \"infector-capture\","
+                        , "  \"format-number\": 1,"
+                        , "  \"run\": \"0123456789abcdef\","
+                        , "  \"executable\": \"/work/layout/layout-test\","
+                        , "  \"arguments\": [],"
+                        , "  \"working-directory\": \"/work/layout\","
+                        , "  \"set\": {},"
+                        , "  \"composed\": {},"
+                        , "  \"removed\": []"
+                        , "}"
+                        ]
+                    )
         ]
   where
     decodeValue :: ByteString -> Maybe Value
@@ -127,6 +167,10 @@ exampleCapture = do
   where
     buildDirectory :: Text
     buildDirectory = "/work/layout/dist-infector/build/aarch64-osx/ghc-9.14.1/layout-0.1.0.0"
+
+-- | The needles that occur in the bytes, in the order of their first occurrence.
+orderOfAppearance :: [ByteString] -> ByteString -> [ByteString]
+orderOfAppearance needles bytes = map snd (sortOn fst [(ByteString.length before, needle) | needle <- needles, let (before, after) = ByteString.breakSubstring needle bytes, not (ByteString.null after)])
 
 -- | The digest of 16 literal hexadecimal digits.
 digest :: Text -> IO Digest
