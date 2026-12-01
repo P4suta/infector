@@ -16,6 +16,7 @@ import EnvironmentCaptureProperties (environmentCaptureProperties)
 import EnvironmentCaptureTests (environmentCaptureTests)
 import ExitStatusTests (exitStatusTests)
 import FixedSeed (fixedSeed)
+import InertTextTests (inertTextTests)
 import ManifestFileTests (manifestFileTests)
 import MutableSourcesTests (mutableSourcesTests)
 import MutantPhaseTests (mutantPhaseTests)
@@ -31,4 +32,4 @@ import WorkspaceTests (workspaceTests)
 main :: IO ()
 main =
     defaultMain . adjustOption fixedSeed $
-        testGroup "infector" [manifestFileTests, buildPlanTests, mutableSourcesTests, cabalInvocationTests, resultTests, exitStatusTests, reportTests, reportProperties, captureProtocolTests, environmentCaptureTests, environmentCaptureProperties, captureFileTests, captureWrapperTests, commandLineTests, suiteRunTests, campaignFailureTests, campaignTests, suiteSetupTests, campaignMutantsTests, baselineReachTests, campaignReportTests, workspaceTests, mutantPhaseTests, pipelineTests]
+        testGroup "infector" [manifestFileTests, buildPlanTests, mutableSourcesTests, cabalInvocationTests, resultTests, exitStatusTests, reportTests, reportProperties, captureProtocolTests, environmentCaptureTests, environmentCaptureProperties, captureFileTests, captureWrapperTests, commandLineTests, suiteRunTests, campaignFailureTests, campaignTests, suiteSetupTests, campaignMutantsTests, baselineReachTests, campaignReportTests, workspaceTests, mutantPhaseTests, pipelineTests, inertTextTests]
