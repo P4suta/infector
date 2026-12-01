@@ -79,6 +79,7 @@ executable infector
   ghc-options: -rtsopts=ignoreAll
   build-depends:
     bytestring ^>=0.12.2,
+    filepath ^>=1.5.4,
     infector,
 
 test-suite infector-test
