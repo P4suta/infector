@@ -41,6 +41,7 @@ import Infector.Core.CampaignFailure (
         CabalDidNotStart,
         CabalKilledBy,
         CaptureFailed,
+        CaptureWithRelativeExecutable,
         CaptureWithoutSuite,
         ConflictingMutantId,
         DisagreeingManifests,
@@ -132,7 +133,10 @@ The real cabal passed an absolute path in each measurement, and a relative one c
 decodedCaptures :: [LocalTestSuite] -> [(FilePath, Either CaptureFileFailure CaptureFile)] -> Either CampaignFailure [(FilePath, CaptureFile)]
 decodedCaptures suites files = do
     when (null suites) (Left PlanWithoutLocalTestSuite)
-    traverse (\(path, result) -> either (Left . UndecodableCapture path) (Right . (path,)) result) (sortOn fst files)
+    captures <- traverse (\(path, result) -> either (Left . UndecodableCapture path) (Right . (path,)) result) (sortOn fst files)
+    case [(path, captureExecutable capture) | (path, capture) <- captures, not ("/" `Text.isPrefixOf` captureExecutable capture)] of
+        (path, executable) : _ -> Left (CaptureWithRelativeExecutable path executable)
+        [] -> Right captures
 
 -- | A local test suite with the canonical path of its @bin-file@, or nothing for a suite without a @bin-file@.
 type CanonicalSuite :: Type
