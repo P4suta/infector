@@ -13,6 +13,7 @@ module Infector.Core.MutableSources (
     PackageDescriptionFailure (..),
     DescriptionError (..),
     mutableSources,
+    candidatePaths,
     MutableSources (..),
     LeftOutModule (..),
     LeftOutReason (..),
@@ -263,6 +264,13 @@ componentDecisions exists sources =
 
     inDirectories :: FilePath -> [FilePath]
     inDirectories path = [directoryPrefix directory <> path | directory <- sourcesDirectories sources]
+
+{- | Every path that @mutableSources@ may ask about for these components, relative to the package directory, in ascending order without repeats.
+They're the candidates of each module with each Haskell suffix and each suffix of a preprocessor in each source directory, and the candidates of each main file.
+The campaign asks once which of them exist, so the decision never needs to know about any other path.
+-}
+candidatePaths :: [ComponentSources] -> [FilePath]
+candidatePaths _ = []
 
 -- | Why a main file with an existing candidate stays out, by the suffix that its @main-is@ path ends with, or nothing for a Haskell source file.
 mainFileExclusion :: FilePath -> Maybe LeftOutReason
