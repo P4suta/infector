@@ -34,23 +34,29 @@ import Infector.Protocol.Session (SessionDigest)
 
 -- | The build directory @dist-infector@ in the project root.
 buildDirectory :: FilePath -> FilePath
-buildDirectory _ = "stub"
+buildDirectory root = root </> "dist-infector"
 
 -- | The file @.gitignore@ in the build directory.
 gitignorePath :: FilePath -> FilePath
-gitignorePath _ = "stub"
+gitignorePath root = buildDirectory root </> ".gitignore"
 
 -- | The content of that file, @*@ and a line feed, which keeps the whole build directory out of git.
 gitignoreContent :: ByteString
-gitignoreContent = "stub"
+gitignoreContent = "*\n"
 
 -- | The build plan that cabal writes, @cache/plan.json@ in the build directory.
 planPath :: FilePath -> FilePath
-planPath _ = "stub"
+planPath root = buildDirectory root </> "cache" </> "plan.json"
 
 -- | The directory @build@ in the build directory, below which the plugin writes its manifests.
 manifestDirectory :: FilePath -> FilePath
-manifestDirectory _ = "stub"
+manifestDirectory root = buildDirectory root </> "build"
+
+-- | Joins two parts of a path with @/@.
+(</>) :: FilePath -> FilePath -> FilePath
+parent </> child = parent <> "/" <> child
+
+infixr 5 </>
 
 -- | Whether a file below the manifest directory is a manifest: its name ends in @.infector.json@.
 isManifestFile :: FilePath -> Bool
