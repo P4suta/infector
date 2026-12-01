@@ -19,11 +19,16 @@ import Data.Kind (Type)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
-import Infector.Core.CaptureProtocol (RunId (RunId))
-import Infector.Core.EnvironmentChange (CompositionDefect, Observation (Observation))
+import Infector.Core.CaptureProtocol (NameFingerprint (NameFingerprint), RunId (RunId))
+import Infector.Core.EnvironmentChange (
+    CompositionDefect,
+    Observation (Observation, observedChanges, observedRemoved),
+    ObservedChange (ObservedComposed, ObservedSet),
+    compositionJson,
+ )
 import Infector.Core.JsonMembers (JsonType (ArrayType, IntegerType, ObjectType, StringType), MemberStep (ArrayElement, MemberKey))
-import Infector.Protocol.Digest (digestOf)
-import Infector.Protocol.Json (Json (JsonObject), renderJson)
+import Infector.Protocol.Digest (digestOf, renderDigest)
+import Infector.Protocol.Json (Json (JsonArray, JsonNumber, JsonObject, JsonString), renderJson)
 
 -- | What the wrapper writes about one suite.
 type CaptureFile :: Type
@@ -50,7 +55,35 @@ The array @removed@ holds the name fingerprints of the removed variables, each a
 Names and fingerprints follow their ascending order, and every collection stays present when it's empty.
 -}
 encodeCaptureFile :: CaptureFile -> ByteString
-encodeCaptureFile _ = renderJson (JsonObject [])
+encodeCaptureFile capture =
+    renderJson $
+        JsonObject
+            [ ("format", JsonString captureFormat)
+            , ("format-number", JsonNumber captureFormatNumber)
+            , ("run", JsonString (renderDigest run))
+            , ("executable", JsonString (captureExecutable capture))
+            , ("arguments", JsonArray (map JsonString (captureArguments capture)))
+            , ("working-directory", JsonString (captureWorkingDirectory capture))
+            , ("set", JsonObject [(name, JsonString value) | (name, ObservedSet value) <- changes])
+            , ("composed", JsonObject [(name, compositionJson items) | (name, ObservedComposed items) <- changes])
+            , ("removed", JsonArray [JsonString (renderDigest fingerprint) | NameFingerprint fingerprint <- Set.toAscList (observedRemoved observation)])
+            ]
+  where
+    RunId run = captureRun capture
+
+    observation :: Observation
+    observation = captureObservation capture
+
+    changes :: [(Text, ObservedChange)]
+    changes = Map.toAscList (observedChanges observation)
+
+-- | The value of the member @format@ of every capture file.
+captureFormat :: Text
+captureFormat = "infector-capture"
+
+-- | The value of the member @format-number@ of every capture file.
+captureFormatNumber :: Int
+captureFormatNumber = 1
 
 {- | Reads exactly the bytes that 'encodeCaptureFile' writes, since the same executable wrote the file moments earlier.
 It decodes the bytes, validates the value, encodes the value again, and compares the two encodings.
