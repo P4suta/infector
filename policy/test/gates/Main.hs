@@ -183,8 +183,13 @@ formatCabalCases =
 lintCases :: FileGateCases
 lintCases =
     FileGateCases
-        { rejectedCases = [RejectedCase "concat-of-map" ["Wordlist.hs"]]
-        , acceptedCases = "concat-map" :| []
+        { rejectedCases =
+            [ RejectedCase "concat-of-map" ["Wordlist.hs"]
+            , RejectedCase "read-float" ["Measurement.hs", "readFloat", "HSEC-2023-0007"]
+            , RejectedCase "read-maybe" ["Setting.hs", "readMaybe", "HSEC-2023-0007"]
+            , RejectedCase "number-lexer" ["Exponent.hs", "Text.Read.Lex", "numberToRational", "HSEC-2023-0007"]
+            ]
+        , acceptedCases = "concat-map" :| ["text-decimal"]
         , uncoveredFile = plainNotes
         , requiredTool = Just (Executable "hlint")
         }
