@@ -22,6 +22,7 @@ import Data.Char (ord)
 import Data.Kind (Type)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Text.Encoding (encodeUtf8)
 import Data.Word (Word8)
 import Infector.Core.CaptureProtocol (InheritedRejection (MalformedInheritedList), SaltRejection (MalformedSalt))
 import Infector.Core.EnvironmentChange (
@@ -110,7 +111,7 @@ renderWrapperFailure failure = case failure of
 
 -- | The content of a failure marker: the failure's line and one line feed, in UTF-8.
 failureMarkerContent :: WrapperFailure -> ByteString
-failureMarkerContent _ = "stub"
+failureMarkerContent failure = encodeUtf8 (renderWrapperFailure failure <> "\n")
 
 {- | The 16 lowercase hexadecimal digits that name a suite's capture file and its failure marker.
 They render the protocol's 64-bit digest of the executable argument's code points in UTF-8.
