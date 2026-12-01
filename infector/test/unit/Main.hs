@@ -19,9 +19,10 @@ import ReportProperties (reportProperties)
 import ReportTests (reportTests)
 import ResultTests (resultTests)
 import SuiteRunTests (suiteRunTests)
+import SuiteSetupTests (suiteSetupTests)
 import Test.Tasty (adjustOption, defaultMain, testGroup)
 
 main :: IO ()
 main =
     defaultMain . adjustOption fixedSeed $
-        testGroup "infector" [manifestFileTests, buildPlanTests, mutableSourcesTests, cabalInvocationTests, resultTests, exitStatusTests, reportTests, reportProperties, captureProtocolTests, environmentCaptureTests, environmentCaptureProperties, captureFileTests, captureWrapperTests, commandLineTests, suiteRunTests, campaignFailureTests, campaignTests]
+        testGroup "infector" [manifestFileTests, buildPlanTests, mutableSourcesTests, cabalInvocationTests, resultTests, exitStatusTests, reportTests, reportProperties, captureProtocolTests, environmentCaptureTests, environmentCaptureProperties, captureFileTests, captureWrapperTests, commandLineTests, suiteRunTests, campaignFailureTests, campaignTests, suiteSetupTests]

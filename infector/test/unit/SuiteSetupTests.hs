@@ -1,0 +1,212 @@
+{-# LANGUAGE DerivingStrategies #-}
+{-# LANGUAGE OverloadedStrings #-}
+
+{- | The matching of the plan's local test suites with their captures, and the setup of each suite.
+Every environment here is synthetic, and no test reads the environment of the process.
+-}
+module SuiteSetupTests (suiteSetupTests) where
+
+import CompositionExamples (composedOf, observedComposed)
+import Data.ByteString qualified as ByteString
+import Data.Kind (Type)
+import Data.List (sort)
+import Data.List.NonEmpty (NonEmpty ((:|)))
+import Data.Map.Strict qualified as Map
+import Data.Set qualified as Set
+import Data.String (fromString)
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Hedgehog (Gen, PropertyT, annotate, cover, evalMaybe, failure, forAll, property, (===))
+import Hedgehog.Gen qualified as Gen
+import Hedgehog.Range qualified as Range
+import Infector.Core.BuildPlan (LocalTestSuite (LocalTestSuite))
+import Infector.Core.Campaign (suiteSetups)
+import Infector.Core.CampaignFailure (
+    CampaignFailure (CaptureWithoutSuite, DuplicateCaptures, SuiteWithoutCapture, SuiteWithoutExecutable, UndecodableCapture, UnresolvableCapture),
+    renderCampaignFailure,
+ )
+import Infector.Core.CaptureFile (CaptureFile (CaptureFile, captureArguments, captureExecutable, captureObservation, captureRun, captureWorkingDirectory), CaptureFileFailure (MalformedCaptureJson))
+import Infector.Core.CaptureProtocol (Salt, Snapshot, nameFingerprint, runIdOf, saltFromBytes, snapshotOf)
+import Infector.Core.EnvironmentChange (
+    Observation (Observation),
+    ObservedChange (ObservedSet),
+    ResolutionFailure (StaleCapture),
+    SearchPathItem (AddedSegment, InheritedValue),
+    VariableChange (Removed, SetTo),
+ )
+import Infector.Core.SuiteRun (SuiteSetup (setupArguments, setupChanges, setupEnvironment, setupExecutable, setupWorkingDirectory))
+import Test.Tasty (TestTree, testGroup)
+import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
+import Test.Tasty.Hedgehog (testProperty)
+
+suiteSetupTests :: TestTree
+suiteSetupTests =
+    testGroup
+        "suite setups"
+        [ testCase "matches each suite with its capture and resolves its environment" $ do
+            salt <- fixedSalt
+            setups salt [layoutSuite, doctestsSuite] [("/work/run/captures/b.json", Right (doctestsCapture salt)), ("/work/run/captures/a.json", Right (layoutCapture salt))]
+                @?= Right
+                    [
+                        ( "layout:test:doctests"
+                        , (doctestsExecutable, [], "/work/layout", [("API_TOKEN", secret), ("HOME", "/work/home"), ("OLD", "1"), ("PATH", "/work/bin:/usr/bin")], [])
+                        )
+                    ,
+                        ( "layout:test:layout-test"
+                        ,
+                            ( layoutExecutable
+                            , ["--hide-successes"]
+                            , "/work/layout"
+                            , [("API_TOKEN", secret), ("HASKELL_DIST_DIR", "/work/layout/dist"), ("HOME", "/work/home"), ("PATH", "/work/layout/bin:/work/bin:/usr/bin")]
+                            , [("HASKELL_DIST_DIR", SetTo "/work/layout/dist"), ("OLD", Removed), ("PATH", composedOf (AddedSegment "/work/layout/bin" :| [InheritedValue]))]
+                            )
+                        )
+                    ]
+        , testCase "gives no setup for no suite and no capture" $ do
+            salt <- fixedSalt
+            setups salt [] [] @?= Right []
+        , testCase "refuses a suite without a bin-file" $ do
+            salt <- fixedSalt
+            setups salt [layoutSuite, LocalTestSuite "layout:test:doctests" Nothing (Just "/work/layout/dist")] [("/work/run/captures/a.json", Right (layoutCapture salt))]
+                @?= Left (SuiteWithoutExecutable "layout:test:doctests")
+        , testCase "refuses a suite without a capture" $ do
+            salt <- fixedSalt
+            setups salt [layoutSuite, doctestsSuite] [("/work/run/captures/a.json", Right (layoutCapture salt))] @?= Left (SuiteWithoutCapture "layout:test:doctests")
+        , testCase "refuses a capture of an executable that no suite has" $ do
+            salt <- fixedSalt
+            setups salt [layoutSuite] [("/work/run/captures/a.json", Right (layoutCapture salt)), ("/work/run/captures/c.json", Right (doctestsCapture salt))]
+                @?= Left (CaptureWithoutSuite "/work/run/captures/c.json")
+        , testCase "refuses two captures of one executable, naming them in ascending order" $ do
+            salt <- fixedSalt
+            setups salt [layoutSuite] [("/work/run/captures/b.json", Right (layoutCapture salt)), ("/work/run/captures/a.json", Right (layoutCapture salt))]
+                @?= Left (DuplicateCaptures layoutExecutable ["/work/run/captures/a.json", "/work/run/captures/b.json"])
+        , testCase "refuses a capture that doesn't decode, naming its path" $ do
+            salt <- fixedSalt
+            setups salt [layoutSuite] [("/work/run/captures/a.json", Right (layoutCapture salt)), ("/work/run/captures/z.json", Left MalformedCaptureJson)]
+                @?= Left (UndecodableCapture "/work/run/captures/z.json" MalformedCaptureJson)
+        , testCase "refuses a capture of another campaign's run, naming its path" $ do
+            salt <- fixedSalt
+            other <- saltOf [2 .. 17]
+            setups salt [layoutSuite] [("/work/run/captures/a.json", Right (layoutCapture other))] @?= Left (UnresolvableCapture "/work/run/captures/a.json" StaleCapture)
+        , testProperty "matches suites and captures in any order, and no failure holds a value of the environment" (property matching)
+        ]
+
+-- | The setups as lists of their parts, since a setup has no 'Show' instance.
+setups :: Salt -> [LocalTestSuite] -> [(FilePath, Either CaptureFileFailure CaptureFile)] -> Either CampaignFailure [(Text, (FilePath, [String], FilePath, [(String, String)], [(Text, VariableChange)]))]
+setups salt suites captures = fmap (Map.toList . fmap view) (suiteSetups ':' salt snapshot suites captures)
+  where
+    view :: SuiteSetup -> (FilePath, [String], FilePath, [(String, String)], [(Text, VariableChange)])
+    view setup = (setupExecutable setup, setupArguments setup, setupWorkingDirectory setup, Map.toList (setupEnvironment setup), Map.toList (setupChanges setup))
+
+-- | The value of the snapshot's secret variable, which no failure may hold.
+secret :: String
+secret = "SECRETBAIT-value"
+
+snapshotEntries :: [(String, String)]
+snapshotEntries = [("PATH", "/work/bin:/usr/bin"), ("HOME", "/work/home"), ("OLD", "1"), ("API_TOKEN", secret)]
+
+snapshot :: Snapshot
+snapshot = snapshotOf snapshotEntries
+
+layoutExecutable :: FilePath
+layoutExecutable = "/work/layout/dist/build/layout-test/layout-test"
+
+doctestsExecutable :: FilePath
+doctestsExecutable = "/work/layout/dist/build/doctests/doctests"
+
+layoutSuite :: LocalTestSuite
+layoutSuite = LocalTestSuite "layout:test:layout-test" (Just layoutExecutable) (Just "/work/layout/dist")
+
+doctestsSuite :: LocalTestSuite
+doctestsSuite = LocalTestSuite "layout:test:doctests" (Just doctestsExecutable) (Just "/work/layout/dist")
+
+-- | The capture of the layout suite: a set variable, a composed search path, and a removed variable.
+layoutCapture :: Salt -> CaptureFile
+layoutCapture salt =
+    CaptureFile
+        { captureRun = runIdOf salt
+        , captureExecutable = Text.pack layoutExecutable
+        , captureArguments = ["--hide-successes"]
+        , captureWorkingDirectory = "/work/layout"
+        , captureObservation =
+            Observation
+                (Map.fromList [("HASKELL_DIST_DIR", ObservedSet "/work/layout/dist"), ("PATH", observedComposed (AddedSegment "/work/layout/bin" :| [InheritedValue]))])
+                (Set.singleton (nameFingerprint salt "OLD"))
+        }
+
+-- | The capture of the doctests suite, which changed nothing.
+doctestsCapture :: Salt -> CaptureFile
+doctestsCapture salt = CaptureFile (runIdOf salt) (Text.pack doctestsExecutable) [] "/work/layout" (Observation Map.empty Set.empty)
+
+fixedSalt :: IO Salt
+fixedSalt = saltOf [1 .. 16]
+
+saltOf :: [Integer] -> IO Salt
+saltOf bytes = maybe (assertFailure "expected 16 bytes to make a salt") pure (saltFromBytes (ByteString.pack (map fromInteger bytes)))
+
+-- | One defect of the suites and captures, or none.
+type Defect :: Type
+data Defect
+    = NoDefect
+    | DroppedCapture
+    | ExtraCapture
+    | DuplicatedCapture
+    | SuiteWithoutBinFile
+    | UndecodableExtra
+    | StaleRun
+    deriving stock (Bounded, Enum, Eq, Show)
+
+{- | For generated suites, their captures in a generated order, and one generated defect, the result follows the defect.
+A defect makes exactly one rule fail, and no failure's rendering or 'show' holds the snapshot's secret value.
+-}
+matching :: PropertyT IO ()
+matching = do
+    count <- forAll (Gen.int (Range.linear 1 4))
+    defect <- forAll (Gen.enumBounded :: Gen Defect)
+    mapM_ (\each -> cover 5 (fromString (show each)) (defect == each)) [minBound .. maxBound]
+    target <- forAll (Gen.int (Range.linear 0 (count - 1)))
+    arguments <- forAll (Gen.list (Range.singleton count) (Gen.list (Range.linear 0 2) (Gen.element ["--hide-successes", "--pattern=a b", "+RTS"])))
+    salt <- evalMaybe (saltFromBytes (ByteString.pack [1 .. 16]))
+    other <- evalMaybe (saltFromBytes (ByteString.pack [2 .. 17]))
+    let ids :: [Text]
+        ids = [Text.pack ("pkg:test:s" <> show index) | index <- [0 .. count - 1]]
+        bins :: [FilePath]
+        bins = ["/work/dist/s" <> show index <> "/s" <> show index | index <- [0 .. count - 1]]
+        capturePath :: Int -> FilePath
+        capturePath index = "/work/run/captures/" <> show index <> ".json"
+        captureOf :: Salt -> FilePath -> [String] -> Either CaptureFileFailure CaptureFile
+        captureOf run bin args = Right (CaptureFile (runIdOf run) (Text.pack bin) (map Text.pack args) "/work/pkg" (Observation Map.empty Set.empty))
+        suites :: [LocalTestSuite]
+        suites = [LocalTestSuite suite (if defect == SuiteWithoutBinFile && index == target then Nothing else Just bin) Nothing | (index, suite, bin) <- zip3 [0 ..] ids bins]
+        ownCaptures :: [(FilePath, Either CaptureFileFailure CaptureFile)]
+        ownCaptures =
+            [ (capturePath index, captureOf (if defect == StaleRun && index == target then other else salt) bin args)
+            | (index, bin, args) <- zip3 [0 :: Int ..] bins arguments
+            , not (defect `elem` [DroppedCapture, SuiteWithoutBinFile] && index == target)
+            ]
+        extra :: [(FilePath, Either CaptureFileFailure CaptureFile)]
+        extra = case defect of
+            ExtraCapture -> [("/work/run/captures/extra.json", captureOf salt "/work/dist/other/other" [])]
+            DuplicatedCapture -> [("/work/run/captures/duplicate.json", captureOf salt (bins !! target) [])]
+            UndecodableExtra -> [("/work/run/captures/undecodable.json", Left MalformedCaptureJson)]
+            _ -> []
+    captures <- forAll (Gen.shuffle (ownCaptures <> extra))
+    let result = suiteSetups ':' salt bait suites captures
+    case (defect, result) of
+        (NoDefect, Right found) ->
+            [(suite, (setupExecutable setup, setupArguments setup)) | (suite, setup) <- Map.toList found] === sort (zip ids (zip bins arguments))
+        (NoDefect, Left problem) -> annotate (show problem) >> failure
+        (_, Right _) -> annotate "expected a failure" >> failure
+        (_, Left problem) -> do
+            problem
+                === case defect of
+                    DroppedCapture -> SuiteWithoutCapture (ids !! target)
+                    ExtraCapture -> CaptureWithoutSuite "/work/run/captures/extra.json"
+                    DuplicatedCapture -> DuplicateCaptures (bins !! target) (sort [capturePath target, "/work/run/captures/duplicate.json"])
+                    SuiteWithoutBinFile -> SuiteWithoutExecutable (ids !! target)
+                    UndecodableExtra -> UndecodableCapture "/work/run/captures/undecodable.json" MalformedCaptureJson
+                    _ -> UnresolvableCapture (capturePath target) StaleCapture
+            filter (Text.isInfixOf "SECRETBAIT") [Text.pack (show problem), renderCampaignFailure problem] === []
+  where
+    bait :: Snapshot
+    bait = snapshotOf [("PATH", "/work/SECRETBAIT:/work/bin"), ("API_TOKEN", "SECRETBAIT-token")]
