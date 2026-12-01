@@ -20,7 +20,7 @@ import Data.Bifunctor (first)
 import Data.Bits (shiftR, (.&.), (.|.))
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
-import Data.Char (ord)
+import Data.Char (GeneralCategory (Control), generalCategory, ord)
 import Data.Kind (Type)
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -152,7 +152,9 @@ renderWrapperFailure failure = case failure of
     ArgumentNotUnicode -> "argument-not-unicode"
     WorkingDirectoryNotUnicode -> "working-directory-not-unicode"
     ObservationFailed NameNotUnicode -> "name-not-unicode"
-    ObservationFailed (ValueNotUnicode name) -> "value-not-unicode " <> name
+    ObservationFailed (ValueNotUnicode name)
+        | Text.any ((== Control) . generalCategory) name -> "value-not-unicode"
+        | otherwise -> "value-not-unicode " <> name
     ObservationFailed InheritedListOfAnotherRun -> "inherited-list-of-another-run"
     ObservationFailed InheritedListOfAnotherSeparator -> "inherited-list-of-another-separator"
     UnwritableCaptureDirectory -> "unwritable-capture-directory"
