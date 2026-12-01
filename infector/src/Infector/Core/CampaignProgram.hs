@@ -123,6 +123,9 @@ data Step next
       -}
       WriteFileAtomically FilePath ByteString (Bool -> next)
     | {- | Run the program @cabal@ that infector's own search path names, with exactly these arguments, exactly this environment, and this working directory.
+      That program is the first executable file @cabal@ along infector's own @PATH@, and a directory of that name never counts.
+      An empty entry names infector's own working directory, and a relative entry names a directory below it, never below the request's working directory.
+      With @PATH@ unset, the search finds nothing, so cabal didn't start.
       Cabal's standard input is at its end from the start, and it never reads infector's own standard input.
       Cabal gets infector's standard error itself for both of its output streams, and the interpreter relays nothing.
       Cabal's bytes thus arrive in the order in which cabal wrote them, and before any line that infector writes after cabal ended.

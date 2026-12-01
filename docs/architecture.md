@@ -111,6 +111,8 @@ Cabal's bytes thus arrive in the order in which cabal wrote them, and before any
 An exception that interrupts the wait for cabal or a suite terminates and reaps that process first, so no zombie remains.
 The working directory and the executable's path come from the operating system, and the interpreter canonicalizes both.
 The interpreter finds `cabal` on infector's own search path and makes the found path absolute, and a search path without `cabal` answers that cabal didn't start.
+The found `cabal` is the first executable file of that name along `PATH`, and a directory of that name never counts.
+An empty entry of `PATH` names infector's own working directory, and an unset `PATH` answers that cabal didn't start.
 Cabal's two output streams get duplicates of infector's standard error, since a start closes the handles that it gets.
 Cabal and every suite start through one shared helper, which gives the child `/dev/null` as its standard input and no descriptor of infector apart from its three standard streams.
 An interrupted wait sends the process library's termination signal and then waits for the process again.

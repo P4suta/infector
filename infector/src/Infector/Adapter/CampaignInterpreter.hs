@@ -187,7 +187,8 @@ runSuite run standardOutput standardError =
 
 {- | Runs the program @cabal@ that infector's own search path names, with exactly these arguments, this environment, and this working directory, and answers its ending.
 A search path without @cabal@ answers that cabal didn't start.
-A relative entry of the search path names a file relative to infector's own working directory, so the start takes the found path made absolute.
+An unset @PATH@ makes the search fail with an IO error, which also answers that cabal didn't start.
+A relative or an empty entry of the search path names a file relative to infector's own working directory, so the start takes the found path made absolute.
 Both of cabal's output streams get a duplicate of infector's standard error, since the start closes the handles that it gets, and the interpreter relays nothing.
 -}
 runCabal :: [String] -> Map String String -> FilePath -> IO (Maybe ProcessEnding)
