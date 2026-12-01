@@ -20,7 +20,7 @@ module Infector.Core.Campaign (
 import Control.Monad (foldM)
 import Data.ByteString (ByteString)
 import Data.Kind (Type)
-import Data.List (isSuffixOf, nub, sort, sortOn)
+import Data.List (isPrefixOf, isSuffixOf, nub, sort, sortOn)
 import Data.List.NonEmpty (NonEmpty, nonEmpty)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
@@ -87,7 +87,7 @@ cabal 3.16 finds no package in a name that starts with @.@, such as @.cabal@ its
 No such name fails with @MissingPackageDescription@, and more than one fails with @AmbiguousPackageDescriptions@ and their names in ascending order.
 -}
 packageDescriptionFile :: [FilePath] -> Either CampaignFailure FilePath
-packageDescriptionFile names = case sort (filter (isSuffixOf ".cabal") names) of
+packageDescriptionFile names = case sort [name | name <- names, ".cabal" `isSuffixOf` name, not ("." `isPrefixOf` name)] of
     [] -> Left MissingPackageDescription
     [name] -> Right name
     several -> Left (AmbiguousPackageDescriptions several)
