@@ -41,6 +41,7 @@ import Infector.Core.CampaignFailure (
         DuplicateCaptures,
         MissingManifests,
         MissingPackageDescription,
+        MixedPluginBuilds,
         ModuleInternalError,
         PackageWithoutTestSuite,
         SuiteWithoutCapture,
@@ -67,7 +68,7 @@ import Infector.Core.SuiteRun (
 import Infector.Protocol.Digest (Digest)
 import Infector.Protocol.Manifest (
     Instrumentation (instrumentationMutants),
-    Manifest (manifestOutcome, manifestSession, manifestSource),
+    Manifest (manifestOutcome, manifestPlugin, manifestSession, manifestSource),
     ModuleOutcome (Instrumented, InternalError),
     MutantRecord,
     SourceFile (sourceFileHash, sourceFilePath),
@@ -195,6 +196,10 @@ campaignMutants campaignSession hashes files = do
     case nonEmpty [(file, sort (Map.findWithDefault [] file stale)) | file <- Set.toAscList mutable, file `Map.notMember` current] of
         Just missing -> Left (MissingManifests missing (sort [path | (path, Left _) <- files]))
         Nothing -> Right ()
+    let currentManifests = sortOn fst (concat (Map.elems current))
+    case nub (map (manifestPlugin . snd) currentManifests) of
+        _ : _ : _ -> Left (MixedPluginBuilds (map fst currentManifests))
+        _ -> Right ()
     outcomes <- Map.traverseWithKey agreedOutcome current
     records <- Map.traverseWithKey recordsOf outcomes
     byId <- foldM withRecord Map.empty [(mutantRecordId file record, (file, record)) | (file, fileRecords) <- Map.toAscList records, record <- fileRecords]
