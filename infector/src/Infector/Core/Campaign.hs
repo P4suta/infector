@@ -19,7 +19,7 @@ module Infector.Core.Campaign (
 import Control.Monad (foldM)
 import Data.ByteString (ByteString)
 import Data.Kind (Type)
-import Data.List (isSuffixOf, sort, sortOn)
+import Data.List (isSuffixOf, nub, sort, sortOn)
 import Data.List.NonEmpty (NonEmpty, nonEmpty)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
@@ -37,9 +37,11 @@ import Infector.Core.CampaignFailure (
         CaptureFailed,
         CaptureWithoutSuite,
         ConflictingMutantId,
+        DisagreeingManifests,
         DuplicateCaptures,
         MissingManifests,
         MissingPackageDescription,
+        ModuleInternalError,
         PackageWithoutTestSuite,
         SuiteWithoutCapture,
         SuiteWithoutExecutable,
@@ -193,7 +195,9 @@ campaignMutants campaignSession hashes files = do
     case nonEmpty [(file, sort (Map.findWithDefault [] file stale)) | file <- Set.toAscList mutable, file `Map.notMember` current] of
         Just missing -> Left (MissingManifests missing (sort [path | (path, Left _) <- files]))
         Nothing -> Right ()
-    byId <- foldM withRecord Map.empty [(mutantRecordId file record, (file, record)) | (file, entries) <- Map.toAscList current, record <- concatMap (recordsOf . snd) entries]
+    outcomes <- Map.traverseWithKey agreedOutcome current
+    records <- Map.traverseWithKey recordsOf outcomes
+    byId <- foldM withRecord Map.empty [(mutantRecordId file record, (file, record)) | (file, fileRecords) <- Map.toAscList records, record <- fileRecords]
     Right (Map.union (Map.fromListWith Map.union [(file, Map.singleton mutant record) | (mutant, (file, record)) <- Map.toList byId]) (Map.fromSet (const Map.empty) mutable))
   where
     digest :: SessionDigest
@@ -215,10 +219,16 @@ campaignMutants campaignSession hashes files = do
     stale :: Map SourcePath [FilePath]
     stale = Map.fromListWith (<>) [(file, [path]) | (file, (path, manifest)) <- decoded, not (isCurrent manifest)]
 
-    recordsOf :: Manifest -> [MutantRecord]
-    recordsOf manifest = case manifestOutcome manifest of
-        Instrumented instrumentation -> instrumentationMutants instrumentation
-        InternalError _ -> []
+    -- The one outcome of a file's current manifests, which must agree on it.
+    agreedOutcome :: SourcePath -> [(FilePath, Manifest)] -> Either CampaignFailure ModuleOutcome
+    agreedOutcome file entries = case nub (map (manifestOutcome . snd) entries) of
+        [outcome] -> Right outcome
+        _ -> Left (DisagreeingManifests file (sort (map fst entries)))
+
+    recordsOf :: SourcePath -> ModuleOutcome -> Either CampaignFailure [MutantRecord]
+    recordsOf file outcome = case outcome of
+        Instrumented instrumentation -> Right (instrumentationMutants instrumentation)
+        InternalError detail -> Left (ModuleInternalError file detail)
 
     -- Adds a record with its file under its id, where an equal entry counts once and a different one conflicts.
     withRecord :: Map MutantId (SourcePath, MutantRecord) -> (MutantId, (SourcePath, MutantRecord)) -> Either CampaignFailure (Map MutantId (SourcePath, MutantRecord))
