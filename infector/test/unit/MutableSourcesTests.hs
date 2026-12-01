@@ -66,6 +66,9 @@ mainFileSuffixTests =
         , testCase "leaves a main file out as not found when a source directory holds its name only with the suffix of a preprocessor" $
             mutableSources (== "app/Main.hsc") [executable ["app"] ["Main.hs"]] @?= "Main.hs" `leftOutAs` NotFound
         , decidesEach "decides an existing main file with the suffix .hs or .lhs as mutable" ["Main.hs", "Main.lhs"] (\mainFile -> MutableSources (Set.singleton ("app/" <> mainFile)) Set.empty)
+        , decidesEach "decides an existing main file whose main-is ends with .hs after another dot as mutable" ["Main.x.hs"] (\mainFile -> MutableSources (Set.singleton ("app/" <> mainFile)) Set.empty)
+        , decidesEach "leaves an existing main file out as not haskell when .hs sits inside its main-is but doesn't end it" ["Main.hs-boot"] (`leftOutAs` NotHaskell)
+        , decidesEach "leaves an existing main file out as not haskell when only a directory of its main-is has a preprocessor's suffix" ["app.y/Main"] (`leftOutAs` NotHaskell)
         , testCase "decides the first existing candidate of a main file in the order of the directories" $
             mutableSources (`elem` ["first/Main.hs", "second/Main.hs"]) [executable ["second", "first"] ["Main.hs"]]
                 @?= MutableSources (Set.singleton "second/Main.hs") Set.empty
