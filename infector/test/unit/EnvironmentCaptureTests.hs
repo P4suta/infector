@@ -48,6 +48,12 @@ environmentCaptureTests =
             [ observesResult "refuses a set value with a lone surrogate, naming the variable alone" [("PATH", "/bin")] [("PATH", "/bin"), ("NEW", "a\xD800")] (Left (ValueNotUnicode "NEW"))
             , observesResult "refuses a name with a lone surrogate without naming it" [("PATH", "/bin")] [("PATH", "/bin"), ("NEW\xDC00", "1")] (Left NameNotUnicode)
             , observesResult "refuses an added segment with a lone surrogate, naming the variable alone" [("PATH", "/bin")] [("PATH", "/x\xD800:/bin")] (Left (ValueNotUnicode "PATH"))
+            , observesResult "refuses an added segment with a lone surrogate after the whole inherited run, naming the variable alone" [("PATH", "/bin")] [("PATH", "/bin:/x\xD800")] (Left (ValueNotUnicode "PATH"))
+            , observesResult
+                "refuses an added segment with a lone surrogate in a value without the whole inherited run, naming the variable alone"
+                [("PATH", "/a:/b")]
+                [("PATH", "/b:/x\xD800")]
+                (Left (ValueNotUnicode "PATH"))
             , observesResult "accepts a lone surrogate in the value of an unchanged variable, which stays off the disk" [("ODD", "a\xD800")] [("ODD", "a\xD800"), ("NEW", "1")] (Right ([("NEW", ObservedSet "1")], []))
             , observesResult
                 "accepts a lone surrogate in an inherited segment, which the capture names by its place"
