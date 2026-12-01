@@ -1,5 +1,3 @@
-{-# LANGUAGE OverloadedStrings #-}
-
 {- | The interpreter of the campaign program, which answers each request with the real file system and real processes.
 It decides nothing, since every choice and the order of every step live in the program.
 'perform' answers one request, and 'interpret' performs a program's requests in order.
@@ -21,7 +19,7 @@ import Control.Exception (IOException, try)
 import Data.Foldable (traverse_)
 import Data.Text (Text)
 import Infector.Core.CampaignProgram (
-    Program,
+    Program (Finish, Perform),
     Step (
         CanonicalPath,
         CanonicalWorkingDirectory,
@@ -75,7 +73,8 @@ perform step = case step of
 
 {- | The program's value after its requests in order, or the fixed line of the first request that the interpreter couldn't answer.
 No request runs after that one.
-The stub performs no request.
 -}
 interpret :: Program a -> IO (Either Text a)
-interpret _ = pure (Left "infector: unexpected failure")
+interpret program = case program of
+    Finish value -> pure (Right value)
+    Perform step -> perform step >>= either (pure . Left) interpret
