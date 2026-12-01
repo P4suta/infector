@@ -700,6 +700,7 @@ The walk below the build directory for the manifests doesn't follow symbolic lin
 A mutable source, a capture, or the plan that the interpreter can't read fails the campaign with its path, and a missing hash never turns into missing manifests.
 A manifest that the interpreter can't read counts like one that doesn't decode, and it's a hint when a mutable file lacks a current manifest.
 After the runs, the program writes the report's bytes to each target, and a report that the interpreter can't write ends a completed campaign with the status 5.
+A report's relative path names a file below the project root, which is the working directory.
 The files below `dist-infector/build` whose names end in `.infector.json` are the manifests.
 A manifest is current when it decodes and its session digest, source path, and source hash fit the campaign, and the campaign ignores every other manifest.
 Every mutable file needs a current manifest, and current manifests must agree on the plugin's build and, for one file, on their outcome.
@@ -1328,9 +1329,9 @@ A wrong program that canned answers would miss fails there.
 A program that reused one trace directory for two runs fails at the second run's request, since the first run left its witness there.
 Canned endings would answer that request as if nothing were wrong.
 
-Tests with real processes keep what the world can't show.
-They check the interpreter's fidelity for each request, such as a symbolic link at the root, a walk that doesn't follow links, and an atomic write.
-They also cover a few whole runs on a simulated project, the run with real cabal under a synthetic environment, and the acceptance test.
+Tests with real processes are to keep what the world can't show, and none of them exists yet.
+The plan gives them the interpreter's fidelity for each request, such as a symbolic link at the root, a walk that doesn't follow links, and an atomic write.
+It also gives them a few whole runs on a simulated project, the run with real cabal under a synthetic environment, and the acceptance test.
 
 ### Planned product verification
 
@@ -1524,10 +1525,11 @@ Others cover the statuses 0 and 2 and the replay of cabal's changes.
 They also cover a second campaign, two suites, each usage error, and the project's shape.
 Others cover the failures of cabal, the captures, the manifests, the runs, and the report.
 Further scenarios cover a linked package description, an existing run directory, unreadable files and manifests, and a linked manifest.
-The last ones cover suites that don't start and failed writes of the workspace.
+Others cover suites that don't start, failed writes of the workspace, and a relative report path.
+The last ones reach a plan that doesn't decode, a session that the protocol refuses, and an environment without variables.
 Five properties over generated worlds state containment, cabal's environment, the absence of inherited values in writes, the order of the suite runs, and determinism.
 Determinism of one world can't fail, since the program and the world are pure, so its property also requires the same log for the environment in another order.
-Until the implementation lands, 39 of the suite's 542 tests fail, and each is a test that this paragraph names.
+Until the implementation lands, 41 of the suite's 544 tests fail, and each is a test that this paragraph names.
 Three tests of the world itself pass, and so do two pins.
 The pins hold a repeated unit id that isn't valid Unicode and a failed run that leaves only a foreign name.
 
