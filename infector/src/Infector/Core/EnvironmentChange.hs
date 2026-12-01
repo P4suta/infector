@@ -160,9 +160,16 @@ When more than one variable fails, the observation names one of the failures, an
 -}
 observeEnvironment :: Char -> Salt -> InheritedList -> [(String, String)] -> Either ObservationFailure Observation
 observeEnvironment separator salt inherited entries = do
-    changes <- traverse observe (Map.toList (snapshotVariables (snapshotOf entries)))
-    Right Observation{observedChanges = Map.fromList (catMaybes changes), observedRemoved = Set.empty}
+    changes <- traverse observe (Map.toList wrapper)
+    Right
+        Observation
+            { observedChanges = Map.fromList (catMaybes changes)
+            , observedRemoved = Map.keysSet (Map.withoutKeys (inheritedRecords inherited) (Set.map (nameFingerprint salt) (Map.keysSet wrapper)))
+            }
   where
+    wrapper :: Map String String
+    wrapper = snapshotVariables (snapshotOf entries)
+
     observe :: (String, String) -> Either ObservationFailure (Maybe (Text, ObservedChange))
     observe (name, value) = case Map.lookup (nameFingerprint salt name) (inheritedRecords inherited) of
         Nothing -> Just <$> setTo name value
