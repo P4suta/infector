@@ -61,7 +61,6 @@ import Infector.Core.CaptureFile (
  )
 import Infector.Core.CaptureProtocol (Salt, Snapshot)
 import Infector.Core.EnvironmentChange (Resolution (resolvedChanges, resolvedEnvironment), resolveObservation)
-import Infector.Core.ManifestFile (ManifestDecodeFailure)
 import Infector.Core.MutableSources (testSuiteNames)
 import Infector.Core.Report (Report (Report), ReportedMutant (ReportedMutant), SuiteRecord (SuiteRecord))
 import Infector.Core.Result (MutantStatus)
@@ -180,13 +179,14 @@ suiteSetups separator salt snapshot suites files = do
                 )
 
 {- | The mutants of each mutable file.
-The decision takes the session, the current hash of each mutable file, and each manifest file's path with its manifest or its decoding failure.
+The decision takes the session, the current hash of each mutable file, and each manifest file's path with its manifest.
+A manifest file comes with nothing when the program can't use it, because the interpreter can't read it or it doesn't decode.
 
 A manifest is current when it decodes and its session digest is the session's.
 Its source path must also be a mutable file, and its source hash must be that file's current hash.
-The decision ignores every other manifest, so a manifest that doesn't decode never fails a campaign in which every mutable file has a current manifest.
+The decision ignores every other manifest, so a manifest file without a manifest never fails a campaign in which every mutable file has a current manifest.
 A mutable file without a current manifest fails with @MissingManifests@.
-That failure names each such file with the manifests that were stale for it and names every manifest that didn't decode, all in ascending order.
+That failure names each such file with the manifests that were stale for it and names every manifest file without a manifest, all in ascending order.
 A mutable file without a current hash has no current manifest.
 
 A current manifest with the outcome @internal-error@ fails with @ModuleInternalError@ and the module's detail.
@@ -198,10 +198,10 @@ The result maps each mutable file's source path to its mutants by id, a file wit
 One map keyed by id over all files holds every record with its file, so two different records with one id conflict also when they come from two files.
 Only a collision of the 64-bit digest can give two files one id, and that case takes the same code as the tested case of one file.
 -}
-campaignMutants :: Session -> Map SourcePath Digest -> [(FilePath, Either ManifestDecodeFailure Manifest)] -> Either CampaignFailure (Map SourcePath (Map MutantId MutantRecord))
+campaignMutants :: Session -> Map SourcePath Digest -> [(FilePath, Maybe Manifest)] -> Either CampaignFailure (Map SourcePath (Map MutantId MutantRecord))
 campaignMutants campaignSession hashes files = do
     case nonEmpty [(file, sort (Map.findWithDefault [] file stale)) | file <- Set.toAscList mutable, file `Map.notMember` current] of
-        Just missing -> Left (MissingManifests missing (sort [path | (path, Left _) <- files]))
+        Just missing -> Left (MissingManifests missing (sort [path | (path, Nothing) <- files]))
         Nothing -> Right ()
     let currentManifests = sortOn fst (concat (Map.elems current))
     case nub (map (manifestPlugin . snd) currentManifests) of
@@ -220,7 +220,7 @@ campaignMutants campaignSession hashes files = do
 
     -- The decoded manifests of mutable files by their source paths, each with its path.
     decoded :: [(SourcePath, (FilePath, Manifest))]
-    decoded = [(sourceFilePath (manifestSource manifest), (path, manifest)) | (path, Right manifest) <- files, sourceFilePath (manifestSource manifest) `Set.member` mutable]
+    decoded = [(sourceFilePath (manifestSource manifest), (path, manifest)) | (path, Just manifest) <- files, sourceFilePath (manifestSource manifest) `Set.member` mutable]
 
     isCurrent :: Manifest -> Bool
     isCurrent manifest = manifestSession manifest == digest && Map.lookup (sourceFilePath (manifestSource manifest)) hashes == Just (sourceFileHash (manifestSource manifest))
