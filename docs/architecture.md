@@ -960,6 +960,7 @@ The platform's search-path separator joins the items.
 The suite's `cabal-removed` array names the inherited variables that the suite didn't have under cabal, and it's `[]` when there are none.
 On macOS, a `#!/bin/sh` hop in front of cabal strips the `DYLD_*` variables, so a user who runs the suite outside cabal unsets those names.
 The array holds names only and never the value of an inherited variable.
+Each changed variable has exactly one change, so a name appears in at most one of the three members.
 Suites follow their ids, and the names in each object and in `cabal-removed` follow their ascending order.
 
 The `summary` object has the counters `killed`, `survived`, `not-reached`, `not-activated`, `timeout`, `output-limit`, and `ignored`, and the campaign's exit status in `exit-code`.
@@ -1188,9 +1189,10 @@ The encoder of the native report must reproduce the golden file `infector/fixtur
 A person wrote that file by hand from the format's rules, and `md5` over the netstrings of each key gave the ids.
 A property parses the encodings of generated reports with aeson and compares them with an oracle that builds the expected value from the report's fields.
 Another compares each mutant's key members with the manifest's encoding place by place, and a third ties the summary's keys to the rendered statuses.
+A fourth checks that each member of a suite's environment lists exactly the names whose change that member holds.
 Examples pin the order of suites, variables, files, and mutants, and the exact encodings of empty collections and of a report without mutants.
-Until `renderMutantStatus`, `classifyMutant`, `summarize`, `exitStatusCode`, `completedExitStatus`, and `encodeReport` follow these rules, 55 tests of `infector-test` fail.
-Of those, 33 test the result model, 11 test the exit status, and 11 test the native report.
+Until `renderMutantStatus`, `classifyMutant`, `summarize`, `exitStatusCode`, `completedExitStatus`, and `encodeReport` follow these rules, 56 tests of `infector-test` fail.
+Of those, 33 test the result model, 11 test the exit status, and 12 test the native report.
 
 The switch tests of the compile suite check how the plugin switches the arithmetic operator.
 Their fixture programs live under `infector/plugin/fixtures/switch`, and each prints one line per site, so a test compares whole outputs.
