@@ -12,7 +12,6 @@ module Infector.Core.Report (
 ) where
 
 import Data.ByteString (ByteString)
-import Data.Foldable (toList)
 import Data.Kind (Type)
 import Data.List (sortOn)
 import Data.Map.Strict (Map)
@@ -20,9 +19,8 @@ import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Infector.Core.EnvironmentChange (
-    SearchPathItem (AddedSegment, InheritedSegment, InheritedValue),
     VariableChange (ComposedOf, Removed, SetTo),
-    compositionItems,
+    compositionJson,
  )
 import Infector.Core.ExitStatus (completedExitStatus, exitStatusCode)
 import Infector.Core.Result (MutantStatus, Summary, renderMutantStatus, summarize, summaryCount)
@@ -105,7 +103,7 @@ suiteJson suiteId suite =
         , ("executable", JsonString (Text.pack (suiteExecutable suite)))
         , ("working-directory", JsonString (Text.pack (suiteWorkingDirectory suite)))
         , ("cabal-environment", JsonObject [(name, JsonString value) | (name, SetTo value) <- changes])
-        , ("cabal-search-paths", JsonObject [(name, JsonArray (map itemJson (toList (compositionItems items)))) | (name, ComposedOf items) <- changes])
+        , ("cabal-search-paths", JsonObject [(name, compositionJson items) | (name, ComposedOf items) <- changes])
         , ("cabal-removed", JsonArray [JsonString name | (name, Removed) <- changes])
         ]
   where
@@ -123,12 +121,6 @@ fileJson path mutants =
 -- | A mutant with the members of its id and key fields, which a manifest writes the same way, and then its status.
 mutantJson :: SourcePath -> ReportedMutant -> Json
 mutantJson path mutant = JsonObject (mutantKeyMembers path (reportedRecord mutant) <> [("status", JsonString (renderMutantStatus (reportedStatus mutant)))])
-
-itemJson :: SearchPathItem -> Json
-itemJson item = case item of
-    AddedSegment segment -> JsonObject [("kind", JsonString "added"), ("segment", JsonString segment)]
-    InheritedSegment index -> JsonObject [("kind", JsonString "inherited-segment"), ("index", JsonNumber index)]
-    InheritedValue -> JsonObject [("kind", JsonString "inherited-value")]
 
 -- | The counters of the statuses, in the order of 'MutantStatus', and the exit code of a completed campaign with those statuses.
 summaryJson :: [MutantStatus] -> Json

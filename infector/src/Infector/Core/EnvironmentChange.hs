@@ -1,4 +1,5 @@
 {-# LANGUAGE DerivingStrategies #-}
+{-# LANGUAGE OverloadedStrings #-}
 
 {- | How cabal changed one variable of a suite's environment: the wrapper's observation of the change and the parent's resolution of it.
 Each changed variable has exactly one change.
@@ -10,6 +11,7 @@ module Infector.Core.EnvironmentChange (
     Composition,
     composition,
     compositionItems,
+    compositionJson,
     CompositionDefect (..),
     Observation (..),
     ObservedChange (..),
@@ -48,6 +50,7 @@ import Infector.Core.CaptureProtocol (
     snapshotVariables,
     splitSegments,
  )
+import Infector.Protocol.Json (Json (JsonArray, JsonNumber, JsonObject, JsonString))
 
 -- | The one change that cabal made to a variable.
 type VariableChange :: Type
@@ -94,6 +97,18 @@ composition items = case items of
 -- | The items of a composition, in order.
 compositionItems :: Composition -> NonEmpty SearchPathItem
 compositionItems (Composition items) = items
+
+{- | The items of a composition as a JSON array in order, the one encoding that the report and the capture file share.
+An item is an object whose @kind@ is @added@ beside the text @segment@, @inherited-segment@ beside the number @index@, or @inherited-value@ alone.
+-}
+compositionJson :: Composition -> Json
+compositionJson (Composition items) = JsonArray (map itemJson (toList items))
+  where
+    itemJson :: SearchPathItem -> Json
+    itemJson item = case item of
+        AddedSegment segment -> JsonObject [("kind", JsonString "added"), ("segment", JsonString segment)]
+        InheritedSegment index -> JsonObject [("kind", JsonString "inherited-segment"), ("index", JsonNumber index)]
+        InheritedValue -> JsonObject [("kind", JsonString "inherited-value")]
 
 -- | Why items aren't a composition.
 type CompositionDefect :: Type
