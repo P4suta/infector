@@ -6,6 +6,7 @@ Every environment here is synthetic, and no test reads the environment of the pr
 module CaptureProtocolTests (captureProtocolTests) where
 
 import Data.ByteString qualified as ByteString
+import Data.Foldable (toList)
 import Data.List (nub)
 import Data.Maybe (isJust)
 import Hedgehog (Gen, evalMaybe, forAll, property, (===))
@@ -17,12 +18,14 @@ import Infector.Core.CaptureProtocol (
     Salt,
     SaltRejection (MalformedSalt),
     SegmentFingerprint (SegmentFingerprint),
+    joinSegments,
     nameFingerprint,
     parseSalt,
     renderSalt,
     runIdOf,
     saltFromBytes,
     segmentFingerprint,
+    splitSegments,
  )
 import Infector.Protocol.Digest (Digest)
 import Test.Tasty (TestTree, testGroup)
@@ -49,6 +52,30 @@ captureProtocolTests =
                 distinct [run, name, segment]
             ]
         , fingerprintTests
+        , testGroup
+            "segments"
+            [ testCase "splits a value at the separator, keeping empty segments, and the empty value into one empty segment" $
+                [(value, toList (splitSegments ':' value)) | value <- map fst splits] @?= splits
+            , testCase "splits only at the separator that it gets" $
+                toList (splitSegments ';' "/a:/b;/c") @?= ["/a:/b", "/c"]
+            , testProperty "joins the segments of a value back into the value, and splits joined segments back into the segments" $ property $ do
+                separator <- forAll (Gen.element (":;" :: String))
+                value <- forAll (Gen.string (Range.linear 0 12) (Gen.element ['a', 'b', ':', ';']))
+                segments <- forAll (Gen.nonEmpty (Range.linear 1 5) (Gen.string (Range.linear 0 3) (Gen.element ['a', 'b'])))
+                (joinSegments separator (splitSegments separator value), toList (splitSegments separator (joinSegments separator segments)))
+                    === (value, toList segments)
+            ]
+        ]
+  where
+    splits :: [(String, [String])]
+    splits =
+        [ ("", [""])
+        , ("/a", ["/a"])
+        , ("/a:/b", ["/a", "/b"])
+        , (":/a", ["", "/a"])
+        , ("/a:", ["/a", ""])
+        , ("::", ["", "", ""])
+        , ("/a::/b", ["/a", "", "/b"])
         ]
 
 {- | The fingerprints of names and segments, which depend on the salt, the role, and every character of their strings.
