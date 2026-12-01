@@ -278,13 +278,10 @@ baselineReach mutants runsWithValues = do
         (suite, run) : _ -> Left (BaselineFailedIn suite (baselineEnding run) (baselineOutputStandardOutput (baselineOutput run)) (baselineOutputStandardError (baselineOutput run)))
         [] -> Right ()
     traced <- Map.traverseWithKey (\suite run -> Set.fromList <$> traverse (tracedMutant suite) (sort (baselineTracedNames run))) runs
-    Right (Map.fromSet (\mutant -> valued (Map.keysSet (Map.filter (Set.member mutant) traced))) mutants)
+    Right (Map.fromSet (\mutant -> Map.map snd (Map.restrictKeys runsWithValues (Map.keysSet (Map.filter (Set.member mutant) traced)))) mutants)
   where
     runs :: Map Text BaselineRun
     runs = Map.map fst runsWithValues
-
-    valued :: Set Text -> Map Text suite
-    valued reaching = maybe Map.empty (\(_, (_, value)) -> Map.fromSet (const value) reaching) (Map.lookupMin runsWithValues)
 
     tracedMutant :: Text -> FilePath -> Either CampaignFailure MutantId
     tracedMutant suite name = case parseMutantId (Text.pack name) of
