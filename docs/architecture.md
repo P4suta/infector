@@ -1318,7 +1318,7 @@ A directive that matches no mutant appears in the report as stale.
 
 The repository's gates exist, and each one is a value defined once in the module `Infector.Policy.Gates` of the development package under `policy/`.
 The developer command `repository-gates` and the policy test suites run those same values.
-`repository-gates` accepts the commands `check`, `staged`, `format`, `commit-message`, `test`, and `e2e`.
+`repository-gates` accepts the commands `check`, `staged`, `format`, `commit-message`, `test`, `e2e`, and `advisories`.
 `check` runs every gate over its default targets.
 Together those targets hold the sources and package descriptions of the development package and the two product packages, `.github/workflows`, and the Cabal project at the repository root.
 `staged` runs the gates that check single files over the files it receives, and it skips every file below the fixture roots `policy/fixtures`, `infector/fixtures`, and `infector/plugin/fixtures`.
@@ -1355,6 +1355,8 @@ The record [write project automation in Haskell](adr/write-project-automation-in
 `repository-gates check` runs nine gates in a fixed order.
 `format-haskell` refuses a Haskell source that Fourmolu would reformat under `fourmolu.yaml`, and `format-cabal` refuses a package description that cabal-gild would lay out differently.
 `lint` refuses any HLint finding under `.hlint.yaml`.
+Besides HLint's default hints, the file refuses `Numeric.readFloat`, the module `Text.Read.Lex`, and every parser of the class `Read`, such as `read` and `readMaybe`, in project code.
+HLint can't see the type that such a parser reads, so the rule refuses the whole family, and `Data.Text.Read` parses numbers instead.
 `core-purity` applies the rules in `policy/core-purity.yaml` to modules under an `Infector/Core/` directory.
 It refuses imports of effect modules such as `System.IO`, `Data.IORef`, and `Control.Exception`, and uses of `Prelude` IO actions such as `putStrLn` and `readFile`.
 Outside the fixtures, the rule checks the library of `infector` below `infector/src`, whose first such module is `Infector.Core.ManifestFile`.
@@ -1395,6 +1397,28 @@ Cabal's progress, its own `Warning:` and `Error:` lines, a line of the linker, a
 `workflow-syntax` refuses any actionlint finding in a workflow file, with actionlint's shellcheck and pyflakes integrations turned off.
 `workflow-security` runs zizmor in offline mode with its default audits and refuses every finding it reports.
 
+`advisories` matches the pinned dependencies with a local copy of the published advisories.
+`check` never runs it, since its verdict changes whenever a new advisory appears.
+It runs five steps with the scanner `osv-scanner` and names the result of each on standard output.
+The pin step reads the version that `mise.toml` pins for `aqua:google/osv-scanner`, which must be exact, and the scanner's answer to `--version` must name that version.
+The refresh step scans the rejecting fixture with `--download-offline-databases`.
+The download fetches the whole database of the ecosystem into `dist-newstyle/advisories` below the repository root, never into the home directory.
+The control step scans the same fixture without the download and must find `HSEC-2023-0004` with status 1, or else nobody can trust the database.
+The scan step reads `cabal.project.freeze` with the ignore configuration `osv-scanner.toml`, and status 0 passes.
+Status 1 lists each advisory with its package, its version, and the fixed version when there is one, and any other status means that the scan couldn't run.
+The count step compares the packages of the scan with the pins of the freeze file, so a line that the scanner's extractor skips can't hide a package.
+Every scan passes `--offline`, so no request names a dependency of the project.
+The query of the version scans nothing and the scanner refuses `--offline` beside it, so it's the one run without the flag.
+A failed pin runs nothing more, a failed refresh still runs the control, and a failed control runs neither the scan nor the count.
+A scan that couldn't run leaves the count out, and the status is 1 when any step failed or didn't run.
+`osv-scanner.toml` ignores `HSEC-2023-0007`, which no release of base fixes, and the restriction of the `lint` gate on parsers keeps the reason true.
+The command has limits.
+The freeze file holds no tool that `mise.toml` pins, so the scan never matches an advisory on cabal-install.
+It matches an advisory on the compiler only when the advisory names the package `ghc`, which the freeze file pins for the plugin.
+Nor does it match an advisory on a library of the operating system that a package links.
+The verdict is only as fresh as the last refresh, and the refresh needs the network.
+The record [scan the freeze file offline with osv-scanner](adr/scan-the-freeze-file-offline-with-osv-scanner.md) compares the other scanners.
+
 The rule for commit messages ignores comment lines and everything from git's scissors line on.
 The subject must be nonempty and at most 72 code points long, and it must have the form of Conventional Commits.
 Its type is one of `build`, `chore`, `ci`, `docs`, `feat`, `fix`, `perf`, `refactor`, `revert`, `style`, and `test`.
@@ -1430,6 +1454,10 @@ Two more cases put a stand-in `cabal` first on the search path of `test`, in a s
 The stand-in records each command line in that root, ends with status 0, and fails the build when a case asks for it.
 The build must come first and name every fast suite, and then each suite must get a test invocation of its own.
 After a failed build no suite may run, and the report must say that the build failed.
+The fast suite runs the steps of `advisories` over recorded JSON of offline scans below `policy/fixtures/advisories`, with an abstract runner in place of the scanner.
+The end-to-end policy suite runs `advisories` with a stand-in `osv-scanner` that records each run with its arguments and the variable that names the database.
+Every scan must pass `--offline`, the runs must come in order, and the database must lie below the scratch root.
+Without a pin, or with another version on the search path, nothing may run after the query of the version.
 It runs `commit-message` on a message file in a scratch directory that holds the files of the repository root.
 It doesn't drive the Lefthook job, because Lefthook isn't one of the repository's pinned tools.
 The job's mise task would also need a trusted mise configuration in the scratch directory.
