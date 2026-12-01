@@ -20,7 +20,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Infector.Core.CaptureProtocol (isInfectorName)
 import Infector.Core.EnvironmentChange (VariableChange)
-import Infector.Core.Result (RunEnding (TimedOut), RunObservation (RunObservation), Witness (Unwitnessed))
+import Infector.Core.Result (RunEnding (Failed, Passed), RunObservation (RunObservation), Witness (Unwitnessed, Witnessed))
 import Infector.Protocol.MutantIdentity (MutantId, renderMutantId)
 
 -- | How a process ended.
@@ -88,4 +88,14 @@ The run passed for the status 0 and failed for any other status or a signal.
 It has a witness exactly when the mutant's id, in 16 lowercase hexadecimal digits, is among the names.
 -}
 observeMutantRun :: MutantId -> ProcessEnding -> [FilePath] -> RunObservation
-observeMutantRun _ _ _ = RunObservation TimedOut Unwitnessed
+observeMutantRun mutant ending names = RunObservation runEnding witness
+  where
+    runEnding :: RunEnding
+    runEnding = case ending of
+        ExitedWith 0 -> Passed
+        _ -> Failed
+
+    witness :: Witness
+    witness
+        | Text.unpack (renderMutantId mutant) `elem` names = Witnessed
+        | otherwise = Unwitnessed
