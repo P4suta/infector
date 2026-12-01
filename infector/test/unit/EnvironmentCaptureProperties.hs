@@ -8,7 +8,13 @@ The wrapper then reads its own environment and observes it, and a property ends 
 The expectations come from the snapshot and the wrapper's environment alone, with the test's own splitting, and never from the changes that ran.
 Every environment here is synthetic, and no test reads the environment of the process.
 -}
-module EnvironmentCaptureProperties (environmentCaptureProperties) where
+module EnvironmentCaptureProperties (
+    environmentCaptureProperties,
+    Capture (..),
+    genCaptureWith,
+    disjointAlphabet,
+    plainSplit,
+) where
 
 import Data.ByteString qualified as ByteString
 import Data.Foldable (toList)

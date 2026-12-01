@@ -17,6 +17,7 @@ library
     Infector.Core.CabalInvocation
     Infector.Core.CaptureFile
     Infector.Core.CaptureProtocol
+    Infector.Core.CaptureWrapper
     Infector.Core.EnvironmentChange
     Infector.Core.ExitStatus
     Infector.Core.ManifestFile
@@ -72,6 +73,7 @@ test-suite infector-test
     CabalInvocationTests
     CaptureFileTests
     CaptureProtocolTests
+    CaptureWrapperTests
     CompositionExamples
     EncodingEdits
     EnvironmentCaptureProperties
