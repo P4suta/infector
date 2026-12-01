@@ -6,22 +6,30 @@ Every environment here is synthetic, and no test reads the environment of the pr
 module CaptureProtocolTests (captureProtocolTests) where
 
 import Data.ByteString qualified as ByteString
+import Data.Char (toUpper)
 import Data.Foldable (toList)
-import Data.List (nub)
+import Data.List (intercalate, nub, sortOn)
+import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Map.Strict qualified as Map
 import Data.Maybe (isJust)
+import Data.Text qualified as Text
 import Hedgehog (Gen, evalMaybe, forAll, property, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Infector.Core.CaptureProtocol (
+    InheritedList (InheritedList),
+    InheritedRejection (MalformedInheritedList),
     NameFingerprint (NameFingerprint),
     RunId (RunId),
     Salt,
     SaltRejection (MalformedSalt),
     SegmentFingerprint (SegmentFingerprint),
+    inheritedOf,
     joinSegments,
     nameFingerprint,
+    parseInherited,
     parseSalt,
+    renderInherited,
     renderSalt,
     runIdOf,
     saltFromBytes,
@@ -30,7 +38,7 @@ import Infector.Core.CaptureProtocol (
     snapshotVariables,
     splitSegments,
  )
-import Infector.Protocol.Digest (Digest)
+import Infector.Protocol.Digest (Digest, digestOf, renderDigest)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
@@ -78,6 +86,7 @@ captureProtocolTests =
             , snapshots "keeps the first entry of a repeated name" [("HOME", "/home/first"), ("PATH", "/bin"), ("HOME", "/home/second")] [("HOME", "/home/first"), ("PATH", "/bin")]
             , snapshots "keeps a variable with the empty value, beside a dropped name" [("EMPTY", ""), ("INFECTOR_ACTIVE", "")] [("EMPTY", "")]
             ]
+        , inheritedListTests
         ]
   where
     splits :: [(String, [String])]
@@ -90,6 +99,85 @@ captureProtocolTests =
         , ("::", ["", "", ""])
         , ("/a::/b", ["/a", "", "/b"])
         ]
+
+{- | The inherited list of a snapshot, its rendering as one environment string, and its strict parser.
+The expected renderings sort the records by their text, which agrees with the order of the digests, since a digest renders as 16 hexadecimal digits of fixed width.
+-}
+inheritedListTests :: TestTree
+inheritedListTests =
+    testGroup
+        "inherited list"
+        [ testCase "renders the list of a snapshot without variables as the version and a semicolon alone" $ do
+            salt <- saltOf [1 .. 16]
+            renderInherited (inheritedOf ':' salt (snapshotOf [])) @?= "1;"
+        , testCase "renders one record per variable in the ascending order of the name fingerprints, with the segment fingerprints in order" $ do
+            salt <- saltOf [1 .. 16]
+            let variables :: [(String, String)]
+                variables = [("PATH", "/a::/b"), ("HOME", "/home/user"), ("EMPTY", "")]
+                record :: (String, String) -> (String, [String])
+                record (name, value) = (hex (nameDigest salt name), [hex (segmentDigest salt name segment) | segment <- plainSplit ':' value])
+                records :: [(String, [String])]
+                records = sortOn fst (map record variables)
+            renderInherited (inheritedOf ':' salt (snapshotOf variables))
+                @?= "1;" <> intercalate "," [name <> "=" <> intercalate "." segments | (name, segments) <- records]
+        , testCase "gives a variable with the empty value one segment fingerprint" $ do
+            salt <- saltOf [1 .. 16]
+            let InheritedList records = inheritedOf ':' salt (snapshotOf [("EMPTY", "")])
+            Map.toList records @?= [(nameFingerprint salt "EMPTY", segmentFingerprint salt "EMPTY" "" :| [])]
+        , testProperty "reads every rendered list as that list" $ property $ do
+            records <- forAll (Gen.map (Range.linear 0 5) ((,) . NameFingerprint <$> genDigest <*> Gen.nonEmpty (Range.linear 1 4) (SegmentFingerprint <$> genDigest)))
+            fmap inheritedEntries (parseInherited (renderInherited (InheritedList records))) === Right (Map.toList records)
+        , testCase "refuses the empty string and every malformed one" $
+            [(text, inheritedEntries <$> parseInherited text) | text <- malformed]
+                @?= [(text, Left MalformedInheritedList) | text <- malformed]
+        ]
+  where
+    malformed :: [String]
+    malformed =
+        [ ""
+        , "1"
+        , "2;"
+        , " 1;"
+        , "1;,"
+        , "1;" <> low
+        , "1;" <> low <> "="
+        , "1;" <> low <> "=" <> high <> "."
+        , "1;" <> low <> "=" <> high <> ","
+        , "1;" <> low <> "=." <> high
+        , "1;" <> map toUpper ('a' : drop 1 low) <> "=" <> high
+        , "1;" <> drop 1 low <> "=" <> high
+        , "1;" <> high <> "=" <> low <> "," <> low <> "=" <> high
+        , "1;" <> low <> "=" <> high <> "," <> low <> "=" <> high
+        ]
+
+    low :: String
+    low = "0000000000000001"
+
+    high :: String
+    high = "00000000000000ff"
+
+    hex :: Digest -> String
+    hex = Text.unpack . renderDigest
+
+-- | The digest of generated bytes.
+genDigest :: Gen Digest
+genDigest = digestOf <$> Gen.bytes (Range.linear 0 8)
+
+-- | The records of an inherited list in their order.
+inheritedEntries :: InheritedList -> [(NameFingerprint, NonEmpty SegmentFingerprint)]
+inheritedEntries (InheritedList records) = Map.toList records
+
+-- | The segments of a value at the separator, by the test's own splitting.
+plainSplit :: Char -> String -> [String]
+plainSplit separator value = case break (== separator) value of
+    (segment, []) -> [segment]
+    (segment, _ : rest) -> segment : plainSplit separator rest
+
+nameDigest :: Salt -> String -> Digest
+nameDigest salt name = let NameFingerprint digest = nameFingerprint salt name in digest
+
+segmentDigest :: Salt -> String -> String -> Digest
+segmentDigest salt name segment = let SegmentFingerprint digest = segmentFingerprint salt name segment in digest
 
 {- | The fingerprints of names and segments, which depend on the salt, the role, and every character of their strings.
 A conversion to `Text` would turn every lone surrogate into the replacement character `U+FFFD`, so the tests compare lone surrogates with each other and with that character.
@@ -131,12 +219,6 @@ fingerprintTests =
             other <- forAll genRawString
             (segmentFingerprint salt name first == segmentFingerprint salt name other) === (first == other)
         ]
-  where
-    nameDigest :: Salt -> String -> Digest
-    nameDigest salt name = let NameFingerprint digest = nameFingerprint salt name in digest
-
-    segmentDigest :: Salt -> String -> String -> Digest
-    segmentDigest salt name segment = let SegmentFingerprint digest = segmentFingerprint salt name segment in digest
 
 -- | Short strings of any characters, often lone surrogates and the replacement character, so two strings often differ in one of them alone.
 genRawString :: Gen String
