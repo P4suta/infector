@@ -450,7 +450,8 @@ exitsWith expected run = when (runExitCode run /= expected) (assertFailure ("exp
 {- | The capture without the variables that the platform gives the wrapper's process, whatever the environment that started it holds.
 On macOS, an executable that GHC built got @__CF_USER_TEXT_ENCODING@ with a value of its own, also over a synthetic value.
 A synthetic snapshot thus can't hold the wrapper's value.
-The design expects the parent of a real campaign to hold the same value, so that the variable stays out of the capture, and no check has confirmed that yet.
+The design expects the parent of a real campaign to hold the same value, so that the variable stays out of the capture.
+The exact report of the first whole run checks that expectation once the wiring lands.
 -}
 withoutPlatformVariables :: CaptureFile -> CaptureFile
 withoutPlatformVariables capture = capture{captureObservation = observation{observedChanges = Map.delete "__CF_USER_TEXT_ENCODING" (observedChanges observation)}}
