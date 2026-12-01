@@ -1369,6 +1369,7 @@ Neither list may be empty or name a target twice.
 The gate refuses a glob, a package description, an absolute path, or a URL as an entry of `packages`, and it refuses the field `optional-packages`.
 It also reads every local file that the project file imports, directly or through another import, each once by its canonical path, so a cycle of imports ends.
 Neither `packages` nor `optional-packages` may stand inside a conditional section of the project file or anywhere in an imported file.
+A conditional section is an `if`, an `elif`, or an `else` at any depth, and the project file counts as read, so an import back to it ends the walk.
 The gate refuses an import that names a URL, which it can't read, and an imported file that doesn't exist.
 Every package description below the project's directory must lie directly in a package directory that `cabal.project` names.
 The rule never looks below the fixture roots, which the format command and `staged` also exempt.
