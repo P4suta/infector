@@ -9,7 +9,7 @@ It also holds the two steps that find mutable source files and the arguments of 
 Beside them it holds the result of a mutant from its runs, the exit status of a completed campaign, and the encoder of the native report.
 It also holds the pure half of capturing a suite's environment.
 That half covers the protocol, the observation and the resolution of cabal's changes, the capture file, and the wrapper's decision.
-The decisions of the first `infector run` exist as typed stubs with failing tests, which the sections on build integration and the execution engine describe.
+It also holds the pure decisions of the first `infector run`, which the sections on build integration and the execution engine describe.
 Every other product behavior here is a design commitment and not implemented behavior.
 The repository's own gates and the product's end-to-end acceptance test do exist, and the section on verification strategy describes them as implemented.
 The design work read the GHC 9.14.1 and cabal-install 3.16 sources and their official documentation.
@@ -649,7 +649,7 @@ The record [drive the user build with compiler flags alone](adr/drive-the-user-b
 ### The first campaign
 
 The first implementation of `infector run` covers one package in the project root, runs each baseline once, has no deadline, and starts one run at a time.
-`Infector.Core.Campaign` and `Infector.Core.Workspace` hold its decisions as pure functions, which are stubs with failing tests.
+`Infector.Core.Campaign` and `Infector.Core.Workspace` hold its decisions as pure functions.
 The root is the working directory, and exactly one of its regular files has a name that ends in `.cabal`.
 That package must declare a test suite, which the campaign checks before cabal starts.
 `dist-infector` gets a `.gitignore` that holds `*` and a line feed.
@@ -926,7 +926,7 @@ A run gets the suite's resolved environment without any name that starts with `I
 It passes with status 0 and fails with any other status or a signal, and it has a witness exactly when its trace directory holds the mutant's id.
 The first campaign has no deadline, so a mutant that never terminates keeps the whole run waiting forever.
 Its runs get no `TMPDIR` or `HPCTIXFILE` of their own yet, which the section on process supervision plans for every run.
-`Infector.Core.SuiteRun` holds a run as a value, and its functions are stubs with failing tests.
+`Infector.Core.SuiteRun` holds a run as a value.
 
 ### Baseline
 
@@ -1041,7 +1041,6 @@ No constructor holds a value of the environment.
 Four constructors hold text read from a file: the markers' lines, the messages of Cabal-syntax, the plugin's detail, and a name in a trace directory.
 Each failure renders from `infector: ` on and names what failed and which file, suite, or mutant it concerns.
 The first campaign's report takes each suite's executable, working directory, and changes from its capture, and never its resolved environment.
-These functions are stubs with failing tests.
 
 ## Reports
 
@@ -1120,7 +1119,7 @@ The first argument names the command, and an option takes its value after `=` or
 Both plugin options must appear exactly once, and `--report` may appear any number of times with the one format `json`.
 Each usage error has a constructor of its own and renders as one line that names the error and the offending argument.
 An argument with a control, separator, format, private-use, or unassigned character stays out of that line.
-Scopes, the other options, and the other report formats are later work, and the parser is a stub with failing tests.
+Scopes, the other options, and the other report formats are later work.
 
 In-source suppression uses whole-line comments with a mandatory reason.
 
@@ -1377,8 +1376,6 @@ Each reason that a manifest isn't current has an example beside a current manife
 A property merges repeated current manifests beside manifests that aren't current.
 The baseline's reach has examples and a property over generated traces, and a run's environment has a property that keeps no other name of infector.
 Examples pin the report and every path of the workspace, and a property keeps the current run and every other name out of the earlier runs.
-These 93 tests fail until their implementation exists, and so does the test of the widened rule for a name in a failure line.
-They're 94 of the suite's 466 tests.
 
 The switch tests of the compile suite check how the plugin switches the arithmetic operator.
 Their fixture programs live under `infector/plugin/fixtures/switch`, and each prints one line per site, so a test compares whole outputs.
