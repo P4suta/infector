@@ -69,8 +69,10 @@ data Step next
       A failure ends the run.
       -}
       ExistingRegularFiles FilePath [FilePath] (Set FilePath -> next)
-    | -- | The canonical path of each of these existing files, keyed by the path as given. A failure ends the run.
-      CanonicalPaths [FilePath] (Map FilePath FilePath -> next)
+    | {- | The canonical path of this one existing file, so no answer can lack the path that the program asked about.
+      A failure ends the run.
+      -}
+      CanonicalPath FilePath (FilePath -> next)
     | -- | The entries of the environment, in the order that the operating system lists them. A failure ends the run.
       EnvironmentEntries ([(String, String)] -> next)
     | -- | This many random bytes from the operating system's source of randomness. A failure ends the run.

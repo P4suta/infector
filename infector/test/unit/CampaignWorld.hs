@@ -33,7 +33,7 @@ import Data.Text qualified as Text
 import Infector.Core.CampaignProgram (
     Program (Finish, Perform),
     Step (
-        CanonicalPaths,
+        CanonicalPath,
         CanonicalWorkingDirectory,
         DirectoryEntries,
         EnvironmentEntries,
@@ -132,7 +132,7 @@ data Event
     | ListedRegularFiles FilePath
     | ReadBytes FilePath
     | CheckedExisting FilePath [FilePath]
-    | ResolvedPaths [FilePath]
+    | ResolvedPath FilePath
     | ReadEnvironment
     | DrewRandom Int
     | AskedExecutable
@@ -173,9 +173,9 @@ answer world step = case step of
     ExistingRegularFiles directory candidates continue -> do
         requireDirectory world "check the files below" directory
         pure (continue (Set.fromList [candidate | candidate <- candidates, isRegular world (directory </> candidate)]), logged (CheckedExisting directory candidates) world)
-    CanonicalPaths paths continue -> do
-        mapM_ (\path -> if Map.member (resolved world path) (worldEntries world) then Right () else Left ("the program resolved " <> path <> ", which doesn't exist")) paths
-        pure (continue (Map.fromList [(path, resolved world path) | path <- paths]), logged (ResolvedPaths paths) world)
+    CanonicalPath path continue
+        | Map.member (resolved world path) (worldEntries world) -> pure (continue (resolved world path), logged (ResolvedPath path) world)
+        | otherwise -> Left ("the program resolved " <> path <> ", which doesn't exist")
     EnvironmentEntries continue -> pure (continue (worldEnvironment world), logged ReadEnvironment world)
     RandomBytes count continue -> case worldRandom world of
         bytes : rest

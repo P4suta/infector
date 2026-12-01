@@ -7,7 +7,7 @@ import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Infector.Core.CampaignProgram (
     Step (
-        CanonicalPaths,
+        CanonicalPath,
         CanonicalWorkingDirectory,
         DirectoryEntries,
         EnvironmentEntries,
@@ -49,7 +49,7 @@ campaignProgramTests =
         , (RegularFilesIn "/work/a\nb" (const ()), Just "infector: can't list the regular files in /work/a<U+000A>b")
         , (ReadFileBytes "/work/layout/layout.cabal" (const ()), Nothing)
         , (ExistingRegularFiles "/work/layout" ["src/Layout.hs"] (const ()), Just "infector: can't check which source files exist below /work/layout")
-        , (CanonicalPaths ["/work/layout/src/Layout.hs"] (const ()), Just "infector: can't resolve the paths of the mutable files")
+        , (CanonicalPath "/work/layout/src/Layout.hs" (const ()), Just "infector: can't resolve the canonical path of /work/layout/src/Layout.hs")
         , (EnvironmentEntries (const ()), Just "infector: can't read the environment")
         , (RandomBytes 16 (const ()), Just "infector: can't get random bytes")
         , (ExecutablePath (const ()), Just "infector: can't find the path of the infector executable")
