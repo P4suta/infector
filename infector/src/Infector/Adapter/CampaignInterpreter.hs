@@ -17,6 +17,7 @@ module Infector.Adapter.CampaignInterpreter (
     interpret,
 ) where
 
+import Control.Exception (IOException, try)
 import Data.Text (Text)
 import Infector.Core.CampaignProgram (
     Program,
@@ -40,31 +41,36 @@ import Infector.Core.CampaignProgram (
     ),
     abortLine,
  )
+import System.Directory (listDirectory)
 
 {- | The answer to one request, or the request's fixed line when the interpreter can't answer it.
-The stub touches nothing: each request with a fixed line gives it, and each other request gives the answer of a failure.
+Each request's own handling gives the answers that its documentation names, and one wrapper turns any other @IOException@ into the fixed line.
 -}
-perform :: Step next -> IO (Either Text next)
-perform step = pure $ case step of
-    CanonicalWorkingDirectory _ -> aborted
-    RegularFilesIn{} -> aborted
-    ReadFileBytes _ continue -> Right (continue Nothing)
-    ExistingRegularFiles{} -> aborted
-    CanonicalPath{} -> aborted
-    EnvironmentEntries _ -> aborted
-    RandomBytes{} -> aborted
-    ExecutablePath _ -> aborted
-    MakeDirectories{} -> aborted
-    MakeNewDirectory{} -> aborted
-    RemoveRuns{} -> aborted
-    WriteFileAtomically _ _ continue -> Right (continue False)
-    RunCabal _ _ _ continue -> Right (continue Nothing)
-    DirectoryEntries{} -> aborted
-    RegularFilesBelow{} -> aborted
-    RunSuite _ _ _ continue -> Right (continue Nothing)
+perform :: forall next. Step next -> IO (Either Text next)
+perform step = case step of
+    CanonicalWorkingDirectory _ -> pure aborted
+    RegularFilesIn{} -> pure aborted
+    ReadFileBytes _ continue -> pure (Right (continue Nothing))
+    ExistingRegularFiles{} -> pure aborted
+    CanonicalPath{} -> pure aborted
+    EnvironmentEntries _ -> pure aborted
+    RandomBytes{} -> pure aborted
+    ExecutablePath _ -> pure aborted
+    MakeDirectories{} -> pure aborted
+    MakeNewDirectory{} -> pure aborted
+    RemoveRuns{} -> pure aborted
+    WriteFileAtomically _ _ continue -> pure (Right (continue False))
+    RunCabal _ _ _ continue -> pure (Right (continue Nothing))
+    DirectoryEntries directory continue -> answered (continue <$> listDirectory directory)
+    RegularFilesBelow{} -> pure aborted
+    RunSuite _ _ _ continue -> pure (Right (continue Nothing))
   where
     aborted :: Either Text next
     aborted = Left (abortLine step)
+
+    -- The one wrapper of every request that touches the system: an @IOException@ that the request didn't answer gives its fixed line.
+    answered :: IO next -> IO (Either Text next)
+    answered action = either (\(_ :: IOException) -> aborted) Right <$> try action
 
 {- | The program's value after its requests in order, or the fixed line of the first request that the interpreter couldn't answer.
 No request runs after that one.
