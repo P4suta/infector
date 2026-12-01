@@ -7,7 +7,7 @@ module CampaignScenarioTests (campaignScenarioTests) where
 
 import CampaignWorld (
     Entry (Directory, RegularFile, SymbolicLink, Unreadable),
-    Event (DrewRandom, MadeDirectories, MadeNewDirectory, RanCabal, RanSuite, RemovedRuns, Wrote),
+    Event (DrewRandom, MadeDirectories, MadeNewDirectory, RanCabal, RanSuite, RemovedRuns, ResolvedPath, Wrote),
     RunView (viewEnvironment, viewExecutable),
     SuiteAct (SuiteAct),
     World (worldCabal, worldEntries, worldEnvironment, worldLog, worldRandom, worldRoot, worldSuites, worldUnwritable),
@@ -23,6 +23,7 @@ import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text qualified as Text
+import Data.Text.Encoding (encodeUtf8)
 import Infector.Core.BuildPlan (UnitId (UnitId), decodeBuildPlan)
 import Infector.Core.CabalInvocation (CabalTestRequest (CabalTestRequest), cabalTestArguments)
 import Infector.Core.Campaign (packageShape)
@@ -68,7 +69,7 @@ import Infector.Core.SuiteRun (SuiteRun (SuiteRun))
 import Infector.Core.Workspace (BaselineOutputPaths (BaselineOutputPaths), baselineOutputPaths, gitignoreContent, runsDirectory)
 import Infector.Protocol.Digest (renderDigest)
 import Infector.Protocol.Manifest (Manifest (manifestOutcome, manifestSession), ModuleOutcome (InternalError), encodeManifest)
-import Infector.Protocol.MutantIdentity (MutantId, renderMutantId)
+import Infector.Protocol.MutantIdentity (MutantId, parseSourcePath, renderMutantId)
 import Infector.Protocol.Path (parseAbsolutePath)
 import Infector.Protocol.Session (
     SessionRejection (UnrepresentablePath),
@@ -89,6 +90,7 @@ import LayoutProject (
     layoutWorld,
     manifestOf,
     otherSource,
+    planWith,
     root,
     runDirectoryOf,
     sessionFile,
@@ -125,6 +127,7 @@ campaignScenarioTests =
             , testCase "removes the earlier run and keeps the session file's path in a second campaign" secondCampaign
             , testCase "removes an earlier run that is a regular file or a symbolic link, and leaves the link's target" earlierRunsOfAnyKind
             , testCase "writes a report with a relative path below the project root, the working directory" relativeReport
+            , testCase "takes the sources of the directories ., ./src, and ../shared by their canonical paths" sourceDirectorySpellings
             , testCase "writes once to two targets of one path after the join with the root, and twice to two paths of one file" samePathTargets
             ]
         , testGroup
@@ -399,6 +402,56 @@ earlierRunsOfAnyKind = do
 
     linkRun :: FilePath
     linkRun = "fedcba9876543210"
+
+{- | A library whose source directories are @.@, @./src@, and @../shared@, with one module in each.
+The program asks for the canonical path of each file in its own spelling, and the canonical paths make the session.
+Cabal checks that session, and the campaign completes without mutants.
+-}
+sourceDirectorySpellings :: Assertion
+sourceDirectorySpellings = do
+    values <- either assertFailure pure fixture
+    let shared = "/work/shared" :: FilePath
+        sources :: [(FilePath, FilePath, Text.Text, ByteString.ByteString)]
+        sources =
+            [ ("Top.hs", root </> "Top.hs", "Top", "module Top where\n")
+            , ("src/Layout.hs", root </> "src/Layout.hs", "Layout", layoutSource)
+            , ("../shared/Shared.hs", shared </> "Shared.hs", "Shared", "module Shared where\n")
+            ]
+        description =
+            encodeUtf8 . Text.unlines $
+                [ "cabal-version: 3.0"
+                , "name: layout"
+                , "version: 0"
+                , "library"
+                , "  exposed-modules: Top Layout Shared"
+                , "  hs-source-dirs: . ./src ../shared"
+                , "  build-depends: base"
+                , "  default-language: Haskell2010"
+                , "test-suite layout-test"
+                , "  type: exitcode-stdio-1.0"
+                , "  main-is: Main.hs"
+                , "  hs-source-dirs: test"
+                , "  build-depends: base, layout"
+                , "  default-language: Haskell2010"
+                ]
+    rootPath <- maybe (assertFailure "expected an absolute root") pure (parseAbsolutePath (Text.pack root))
+    files <- traverse (\(_, canonical, _, _) -> maybe (assertFailure "expected an absolute source") pure (parseAbsolutePath (Text.pack canonical))) sources
+    encoded <- either (assertFailure . show) (pure . encodeSession) (session rootPath (Set.fromList files))
+    manifests <-
+        traverse
+            ( \(relative, _, name, bytes) -> do
+                path <- either (assertFailure . show) pure (parseSourcePath (Text.pack relative))
+                pure ("build/layout-0/" <> Text.unpack name <> ".infector.json", RegularFile (encodeManifest ((manifestOf values path name bytes []){manifestSession = sessionDigest encoded})))
+            )
+            sources
+    let entries = [(root </> "layout.cabal", RegularFile description), (shared, Directory)] <> [(canonical, RegularFile bytes) | (_, canonical, _, bytes) <- sources]
+        world =
+            withActs suiteExecutable [(Nothing, SuiteAct [] (Just (ExitedWith 0)))]
+                . withCabal (\cabal -> cabal{cabalSession = encoded, cabalOutputs = ("cache/plan.json", RegularFile (planWith [("layout-test", suiteExecutable)])) : manifests})
+                $ foldr (\(path, entry) -> withEntry path (Just entry)) (layoutWorld values) entries
+    (outcome, after) <- campaign world arguments
+    outcomeExit outcome @?= ([], GatePassed)
+    [path | ResolvedPath path <- reverse (worldLog after)] @?= [root </> "../shared/Shared.hs", root </> "./src/Layout.hs", root </> "Top.hs"]
 
 -- | A report whose path on the command line is relative, which names a file below the project root.
 relativeReport :: Assertion

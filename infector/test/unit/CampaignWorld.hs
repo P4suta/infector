@@ -6,11 +6,13 @@ It holds files, directories, the environment, random bytes, the executable's pat
 It answers each request from its arguments and checks what the request assumes at the time of the request.
 A request that the world can't answer, such as a read of a path that no scenario put there, fails the test with a message.
 
-The world is stricter than the interpreter wherever a correct program never goes, so a program that goes there has a defect that the tests catch.
-It refuses a symbolic link inside a directory's path, as in a directory made, listed, or checked through a link.
-It refuses a @..@ in the argument of a canonical path, and a read of a path that no scenario prepared.
-It refuses a write and a suite's output file below a directory that doesn't exist.
-The interpreter answers those requests instead, as their documentation says.
+The world resolves @.@ and @..@ segments lexically before it follows links, so source directories such as @./src@ and @../shared@ work as on a real file system.
+
+The world is stricter than the interpreter in a few places, and the interpreter answers those requests as their documentation says.
+It refuses a read of a path that no scenario prepared, and a write or a suite's output file below a directory that doesn't exist.
+A correct program never asks for those, so a program that does has a defect that the tests catch.
+It also refuses a symbolic link inside a directory's path, as in a directory made, listed, or checked through a link.
+A correct program does ask for such paths when @dist-infector@ is a link, so the scenarios leave that case to the interpreter's contract.
 -}
 module CampaignWorld (
     Entry (..),
@@ -27,7 +29,7 @@ module CampaignWorld (
 
 import Data.ByteString (ByteString)
 import Data.Kind (Type)
-import Data.List (isPrefixOf)
+import Data.List (intercalate, isPrefixOf)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (mapMaybe)
@@ -333,14 +335,37 @@ children world directory = [(path, drop (length directory + 1) path) | path <- M
 entriesBelow :: World -> FilePath -> [FilePath]
 entriesBelow world directory = [path | path <- Map.keys (worldEntries world), (directory <> "/") `isPrefixOf` path]
 
--- | The path that a chain of symbolic links leads to, or the path itself.
+{- | The path that a chain of symbolic links leads to, or the path itself.
+The world first takes each @.@ segment out and each @..@ segment back lexically, and then it follows the links of the whole path.
+A link's target gets the same lexical treatment.
+-}
 resolved :: World -> FilePath -> FilePath
-resolved world = follow (10 :: Int)
+resolved world = follow (10 :: Int) . lexical
   where
     follow :: Int -> FilePath -> FilePath
     follow budget path = case Map.lookup path (worldEntries world) of
-        Just (SymbolicLink target) | budget > 0 -> follow (budget - 1) target
+        Just (SymbolicLink target) | budget > 0 -> follow (budget - 1) (lexical target)
         _ -> path
+
+{- | The path without its @.@ segments, with each @..@ segment taking back the segment before it, and without empty segments.
+An absolute path stays absolute, and a relative one stays relative.
+-}
+lexical :: FilePath -> FilePath
+lexical path = start <> intercalate "/" (reverse (foldl step [] (segmentsOf path)))
+  where
+    start :: FilePath
+    start = if "/" `isPrefixOf` path then "/" else ""
+
+    step :: [FilePath] -> FilePath -> [FilePath]
+    step kept segment
+        | segment `elem` ["", "."] = kept
+        | segment == ".." = drop 1 kept
+        | otherwise = segment : kept
+
+    segmentsOf :: FilePath -> [FilePath]
+    segmentsOf remaining = case break (== '/') remaining of
+        (segment, []) -> [segment]
+        (segment, _ : rest) -> segment : segmentsOf rest
 
 -- | Whether a path is a directory after its symbolic links.
 isDirectory :: World -> FilePath -> Bool

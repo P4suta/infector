@@ -1385,12 +1385,14 @@ Each run of a stand-in has a deadline, and the test's own standard input is a pi
 One process-wide lock covers every start of a child process and every swap of that standard input, so test threads can't interleave them.
 A hard link to the old file shows that an atomic write replaces the file by a rename.
 
-The world is stricter than the interpreter wherever a correct program never goes, and it refuses what the interpreter answers there.
-It refuses a link inside a directory's path, as in a directory made, listed, or checked through a link, and the real requests follow the link.
-It refuses a `..` in a canonical path's argument, and the real request resolves it.
+The world resolves `.` and `..` segments lexically before it follows links, so source directories such as `.`, `./src`, and `../shared` work in it as on a real file system.
+A scenario pins a library with those three source directories, whose canonical paths make the session.
+The world is stricter than the interpreter in a few places, and it refuses what the interpreter answers there.
 It refuses a read of a path that no scenario prepared, and the real request answers nothing for a missing path or a dangling link.
-It refuses a write and a suite's output below a missing directory, since the program must make that directory.
+It refuses a write and a suite's output below a missing directory, since the program must make that directory first.
 The real requests answer false and that the suite didn't start.
+It refuses a link inside a directory's path, as in a directory made, listed, or checked through a link, and the real requests follow the link.
+A correct program does make such requests when `dist-infector` is a link, so no scenario covers a linked `dist-infector`, and only the interpreter's contract covers links inside paths.
 A walk of a named link to a directory goes through the target in both, and a new directory where any entry exists answers false in both.
 
 What the stand-ins can't check stays open.
