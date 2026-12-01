@@ -5,13 +5,13 @@ It never runs the suite executable.
 -}
 module Infector.Adapter.CaptureWrapper (captureSuite) where
 
-import Control.Exception (IOException, bracketOnError, try)
+import Control.Exception (IOException, SomeAsyncException, SomeException, bracketOnError, catch, fromException, throwIO, try)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Text.Encoding (encodeUtf8)
 import Infector.Core.CaptureWrapper (
     CaptureDecision (WriteCapture, WriteFailureMarker),
-    WrapperFailure (UnwritableCaptureDirectory),
+    WrapperFailure (UnexpectedFailure, UnwritableCaptureDirectory),
     decideCapture,
     failureMarkerContent,
     renderWrapperFailure,
@@ -25,18 +25,28 @@ import System.IO (hClose, openBinaryTempFile, stderr)
 
 {- | Writes what the decision names into this capture directory, given the wrapper's whole environment, and gives the wrapper's exit status.
 The working directory comes from the operating system in its physical spelling.
+Any synchronous exception, such as a working directory that the operating system can't give, ends as 'UnexpectedFailure' with no file.
+An asynchronous exception passes on, and the caller exits outside this handler, so the exit itself never counts as a failure.
 -}
 captureSuite :: FilePath -> [(String, String)] -> IO ExitCode
-captureSuite directory environment = do
-    arguments <- getArgs
-    workingDirectory <- getCurrentDirectory
-    case decideCapture searchPathSeparator environment arguments workingDirectory of
-        WriteCapture name bytes -> do
-            written <- writeAtomically directory name bytes
-            if written then pure (statusOf GatePassed) else reportFailure UnwritableCaptureDirectory
-        WriteFailureMarker name failure -> do
-            written <- writeAtomically directory name (failureMarkerContent failure)
-            reportFailure (if written then failure else UnwritableCaptureDirectory)
+captureSuite directory environment = capture `catch` unexpected
+  where
+    capture :: IO ExitCode
+    capture = do
+        arguments <- getArgs
+        workingDirectory <- getCurrentDirectory
+        case decideCapture searchPathSeparator environment arguments workingDirectory of
+            WriteCapture name bytes -> do
+                written <- writeAtomically directory name bytes
+                if written then pure (statusOf GatePassed) else reportFailure UnwritableCaptureDirectory
+            WriteFailureMarker name failure -> do
+                written <- writeAtomically directory name (failureMarkerContent failure)
+                reportFailure (if written then failure else UnwritableCaptureDirectory)
+
+    unexpected :: SomeException -> IO ExitCode
+    unexpected exception = case fromException exception of
+        Just (_ :: SomeAsyncException) -> throwIO exception
+        Nothing -> reportFailure UnexpectedFailure
 
 -- | Writes the failure's line after its prefix to standard error as UTF-8 bytes, and gives the status of an infrastructure error.
 reportFailure :: WrapperFailure -> IO ExitCode
