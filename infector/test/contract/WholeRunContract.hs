@@ -317,6 +317,7 @@ It then checks the replayed environment: the added segment comes first on the se
 Its statuses are 121, 122, and 123 for those checks, and 124 for a run without a log argument.
 Before it writes anything, it checks that the trace directory and the log lie inside the per-test root, without a @..@ segment.
 A trace directory elsewhere gives 125, and a log elsewhere gives 126, so a defect of the core stays inside the root.
+An empty per-test root in the expectations also gives 125, since the pattern of a path below it would then take any absolute path.
 It then checks by behaviour that it started with the default disposition of the broken-pipe signal, and it gives 120 otherwise.
 A writer into a pipe whose reader has gone must die of the signal, status 141, instead of getting a write error.
 The writer stops once its reader does, so the check can't hang, and it records the status in a file inside the per-test root.
@@ -337,6 +338,7 @@ suiteStandIn project spelled actsFile =
     , "for argument in \"$@\"; do case \"$argument\" in --log=*) log=${argument#--log=} ;; esac; done"
     , "[ -n \"$log\" ] || exit 124"
     , "root=$(cat \"$e/per-test-root\")"
+    , "[ -n \"$root\" ] || exit 125"
     , "case \"${INFECTOR_TRACE-}\" in *'/..'*) exit 125 ;; \"$root\"/*) ;; *) exit 125 ;; esac"
     , "case \"$log\" in *'/..'*) exit 126 ;; \"$root\"/*) ;; *) exit 126 ;; esac"
     , "probe=\"$root/broken-pipe-probe.$$\""
