@@ -1,0 +1,83 @@
+{-# LANGUAGE DerivingStrategies #-}
+{-# LANGUAGE OverloadedStrings #-}
+
+{- | One suite as its capture gives it, the runs of its executable that a campaign starts, and what a finished run shows.
+A value here that holds an environment has no 'Show' instance, since the environment holds inherited values.
+-}
+module Infector.Core.SuiteRun (
+    ProcessEnding (..),
+    SuiteSetup (..),
+    SuiteRun (..),
+    baselineRun,
+    mutantRun,
+    observeMutantRun,
+) where
+
+import Data.Kind (Type)
+import Data.Map.Strict (Map)
+import Data.Map.Strict qualified as Map
+import Data.Text (Text)
+import Infector.Core.EnvironmentChange (VariableChange)
+import Infector.Core.Result (RunEnding (TimedOut), RunObservation (RunObservation), Witness (Unwitnessed))
+import Infector.Protocol.MutantIdentity (MutantId)
+
+-- | How a process ended.
+type ProcessEnding :: Type
+data ProcessEnding
+    = -- | The process exited with this status.
+      ExitedWith Int
+    | -- | The signal with this number ended the process.
+      KilledBy Int
+    deriving stock (Eq, Show)
+
+{- | A test suite as cabal ran it, which its capture and the snapshot give.
+It has no 'Show' instance, since its environment holds inherited values.
+-}
+type SuiteSetup :: Type
+data SuiteSetup = SuiteSetup
+    { setupExecutable :: FilePath
+    , setupArguments :: [String]
+    -- ^ The arguments after the executable, in their order.
+    , setupWorkingDirectory :: FilePath
+    , setupEnvironment :: Map String String
+    -- ^ The snapshot with every change of cabal applied.
+    , setupChanges :: Map Text VariableChange
+    -- ^ Each variable that cabal changed, with its one change, as the report lists it.
+    }
+
+{- | One run of a suite's executable: the adapter starts the executable with these arguments in this directory and with exactly this environment.
+The adapter gives the run no standard input.
+The trace directory is where the plugin's probe records each mutant that the run reached.
+It has no 'Show' instance, since its environment holds inherited values.
+-}
+type SuiteRun :: Type
+data SuiteRun = SuiteRun
+    { runExecutable :: FilePath
+    , runArguments :: [String]
+    , runWorkingDirectory :: FilePath
+    , runEnvironment :: Map String String
+    , runTraceDirectory :: FilePath
+    }
+
+{- | The baseline run of a suite, given its trace directory.
+The environment is the suite's environment without any name that starts with @INFECTOR_@, plus @INFECTOR_TRACE@ with the trace directory.
+-}
+baselineRun :: SuiteSetup -> FilePath -> SuiteRun
+baselineRun _ _ = stubRun
+
+{- | The run of a mutant in a suite, given the run's trace directory.
+The environment is the one of the baseline run plus @INFECTOR_ACTIVE@ with the mutant's id in 16 lowercase hexadecimal digits.
+-}
+mutantRun :: SuiteSetup -> FilePath -> MutantId -> SuiteRun
+mutantRun _ _ _ = stubRun
+
+-- | A run that no rule gives.
+stubRun :: SuiteRun
+stubRun = SuiteRun "stub" [] "stub" (Map.singleton "STUB" "stub") "stub"
+
+{- | What a finished run of a mutant shows, from how its process ended and the names in its trace directory.
+The run passed for the status 0 and failed for any other status or a signal.
+It has a witness exactly when the mutant's id, in 16 lowercase hexadecimal digits, is among the names.
+-}
+observeMutantRun :: MutantId -> ProcessEnding -> [FilePath] -> RunObservation
+observeMutantRun _ _ _ = RunObservation TimedOut Unwitnessed

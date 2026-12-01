@@ -1,0 +1,124 @@
+{-# LANGUAGE OverloadedStrings #-}
+
+{- | The runs of a suite that a campaign starts, and what a finished run of a mutant shows.
+Every environment here is synthetic, and no test reads the environment of the process.
+-}
+module SuiteRunTests (suiteRunTests) where
+
+import Data.List (isPrefixOf)
+import Data.Map.Strict (Map)
+import Data.Map.Strict qualified as Map
+import Data.Text qualified as Text
+import Hedgehog (Gen, PropertyT, cover, evalEither, forAll, property, (===))
+import Hedgehog.Gen qualified as Gen
+import Hedgehog.Range qualified as Range
+import Infector.Core.EnvironmentChange (VariableChange (SetTo))
+import Infector.Core.Result (RunEnding (Failed, Passed), RunObservation (RunObservation), Witness (Unwitnessed, Witnessed))
+import Infector.Core.SuiteRun (
+    ProcessEnding (ExitedWith, KilledBy),
+    SuiteRun (runArguments, runEnvironment, runExecutable, runTraceDirectory, runWorkingDirectory),
+    SuiteSetup (SuiteSetup, setupArguments, setupChanges, setupEnvironment, setupExecutable, setupWorkingDirectory),
+    baselineRun,
+    mutantRun,
+    observeMutantRun,
+ )
+import Infector.Protocol.MutantIdentity (MutantId, parseMutantId, renderMutantId)
+import Test.Tasty (TestTree, testGroup)
+import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
+import Test.Tasty.Hedgehog (testProperty)
+
+suiteRunTests :: TestTree
+suiteRunTests =
+    testGroup
+        "suite runs"
+        [ testCase "runs the baseline with the suite's command, the environment without names of infector, and INFECTOR_TRACE" $
+            runView (baselineRun (setupWith staleEnvironment) "/work/run/baseline/1")
+                @?= ( "/work/layout/layout-test"
+                    , ["--hide-successes"]
+                    , "/work/layout"
+                    , [("HOME", "/work/home"), ("INFECTOR_TRACE", "/work/run/baseline/1"), ("PATH", "/work/bin"), ("XINFECTOR_RUN", "1"), ("infector_trace", "2")]
+                    , "/work/run/baseline/1"
+                    )
+        , testCase "runs a mutant with the baseline's environment plus INFECTOR_ACTIVE with its id" $ do
+            mutant <- mutantIdOfDigits "0123456789abcdef"
+            runView (mutantRun (setupWith staleEnvironment) "/work/run/mutants/0123456789abcdef/1/trace" mutant)
+                @?= ( "/work/layout/layout-test"
+                    , ["--hide-successes"]
+                    , "/work/layout"
+                    , [("HOME", "/work/home"), ("INFECTOR_ACTIVE", "0123456789abcdef"), ("INFECTOR_TRACE", "/work/run/mutants/0123456789abcdef/1/trace"), ("PATH", "/work/bin"), ("XINFECTOR_RUN", "1"), ("infector_trace", "2")]
+                    , "/work/run/mutants/0123456789abcdef/1/trace"
+                    )
+        , testProperty "keeps no name of infector but the ones that a run sets, and every other variable with its value" $ property $ do
+            environment <- forAll genEnvironment
+            trace <- forAll (Gen.element ["/work/trace", "/work/run/trace dir", "/work/ünïcode"])
+            mutant <- genMutantId
+            cover 10 "the suite's environment holds a stale name of infector" (any (isPrefixOf "INFECTOR_") (Map.keys environment))
+            cover 10 "the suite's environment holds a name that only resembles the prefix" (any (\name -> not ("INFECTOR_" `isPrefixOf` name) && "INFECTOR" `isPrefixOf` drop 1 name) (Map.keys environment))
+            let kept = Map.filterWithKey (\name _ -> not ("INFECTOR_" `isPrefixOf` name)) environment
+                setup = setupWith environment
+            Map.toList (runEnvironment (baselineRun setup trace)) === Map.toList (Map.insert "INFECTOR_TRACE" trace kept)
+            Map.toList (runEnvironment (mutantRun setup trace mutant)) === Map.toList (Map.insert "INFECTOR_ACTIVE" (Text.unpack (renderMutantId mutant)) (Map.insert "INFECTOR_TRACE" trace kept))
+        , testCase "observes a run of a mutant by its process's ending and its trace's names" $ do
+            mutant <- mutantIdOfDigits "0123456789abcdef"
+            [observeMutantRun mutant ending names | (ending, names, _) <- observations] @?= [expected | (_, _, expected) <- observations]
+        ]
+  where
+    observations :: [(ProcessEnding, [FilePath], RunObservation)]
+    observations =
+        [ (ExitedWith 0, ["0123456789abcdef"], RunObservation Passed Witnessed)
+        , (ExitedWith 0, [], RunObservation Passed Unwitnessed)
+        , (ExitedWith 0, ["fedcba9876543210"], RunObservation Passed Unwitnessed)
+        , (ExitedWith 1, ["fedcba9876543210", "0123456789abcdef"], RunObservation Failed Witnessed)
+        , (ExitedWith 1, [], RunObservation Failed Unwitnessed)
+        , (KilledBy 9, ["0123456789abcdef"], RunObservation Failed Witnessed)
+        , (KilledBy 15, ["0123456789ABCDEF"], RunObservation Failed Unwitnessed)
+        ]
+
+-- | An environment with stale names of infector beside names that only resemble the prefix.
+staleEnvironment :: Map String String
+staleEnvironment =
+    Map.fromList
+        [ ("PATH", "/work/bin")
+        , ("HOME", "/work/home")
+        , ("INFECTOR_TRACE", "/work/stale-trace")
+        , ("INFECTOR_ACTIVE", "fedcba9876543210")
+        , ("INFECTOR_CAPTURE_DIR", "/work/captures")
+        , ("XINFECTOR_RUN", "1")
+        , ("infector_trace", "2")
+        ]
+
+-- | The example suite with this environment.
+setupWith :: Map String String -> SuiteSetup
+setupWith environment =
+    SuiteSetup
+        { setupExecutable = "/work/layout/layout-test"
+        , setupArguments = ["--hide-successes"]
+        , setupWorkingDirectory = "/work/layout"
+        , setupEnvironment = environment
+        , setupChanges = Map.singleton "HASKELL_DIST_DIR" (SetTo "/work/layout/dist")
+        }
+
+-- | The parts of a run, since a run has no 'Show' instance.
+runView :: SuiteRun -> (FilePath, [String], FilePath, [(String, String)], FilePath)
+runView run = (runExecutable run, runArguments run, runWorkingDirectory run, Map.toList (runEnvironment run), runTraceDirectory run)
+
+-- | A nonempty environment that often holds stale names of infector and names that only resemble the prefix.
+genEnvironment :: Gen (Map String String)
+genEnvironment = Gen.map (Range.linear 1 8) ((,) <$> genName <*> Gen.string (Range.linear 0 6) Gen.unicode)
+  where
+    genName :: Gen String
+    genName =
+        Gen.frequency
+            [ (3, Gen.element ["PATH", "HOME", "LANG", "XDG_DATA_DIRS"])
+            , (2, Gen.element ["INFECTOR_TRACE", "INFECTOR_ACTIVE", "INFECTOR_CAPTURE_DIR", "INFECTOR_", "INFECTOR_OTHER"])
+            , (2, Gen.element ["XINFECTOR_RUN", "_INFECTOR_TRACE", "infector_trace", "INFECTOR"])
+            , (1, Gen.string (Range.linear 1 6) Gen.alphaNum)
+            ]
+
+genMutantId :: PropertyT IO MutantId
+genMutantId = do
+    digits <- forAll (Gen.string (Range.singleton 16) Gen.hexit)
+    evalEither (parseMutantId (Text.toLower (Text.pack digits)))
+
+mutantIdOfDigits :: String -> IO MutantId
+mutantIdOfDigits digits = either (\rejection -> assertFailure ("expected a mutant id, but got " <> show rejection)) pure (parseMutantId (Text.pack digits))

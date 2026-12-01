@@ -26,6 +26,7 @@ library
     Infector.Core.MutableSources
     Infector.Core.Report
     Infector.Core.Result
+    Infector.Core.SuiteRun
 
   other-modules: Infector.Core.JsonMembers
   build-depends:
@@ -98,6 +99,7 @@ test-suite infector-test
     ReportTests
     ResultTests
     SharedContractFiles
+    SuiteRunTests
     ToolFixtures
 
   build-depends:
