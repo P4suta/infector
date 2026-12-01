@@ -38,11 +38,11 @@ import Infector.Core.CommandLine (RunOptions (optionPluginPackageDb, optionPlugi
 import Infector.Core.ExitStatus (ExitStatus (Interrupted))
 import Infector.Core.Result (MutantStatus, Summary)
 import Infector.Core.Workspace (buildDirectory, sessionFilePath)
-import Infector.Protocol.Digest (Digest, digestOf, parseDigest)
+import Infector.Protocol.Digest (Digest, parseDigest)
 import Infector.Protocol.Manifest (MutantRecord)
-import Infector.Protocol.MutantIdentity (MutantId, SourcePath, parseSourcePath)
+import Infector.Protocol.MutantIdentity (MutantId, SourcePath)
 import Infector.Protocol.Path (AbsolutePath)
-import Infector.Protocol.Session (Session, SessionDigest)
+import Infector.Protocol.Session (Session, SessionDigest, mutableSourcePath)
 
 -- | The entries of a run's capture directory, each kind in ascending order of the names.
 type CaptureEntries :: Type
@@ -93,7 +93,7 @@ It takes the session and the digest of each file's bytes by the file's absolute 
 A mutable file without a digest has no entry, and a digest of a path that isn't mutable stays out.
 -}
 currentHashes :: Session -> Map AbsolutePath Digest -> Map SourcePath Digest
-currentHashes _ _ = either (const Map.empty) (\path -> Map.singleton path (digestOf "stub")) (parseSourcePath "stub")
+currentHashes campaignSession digests = Map.fromList [(source, digest) | (path, digest) <- Map.toList digests, Just source <- [mutableSourcePath campaignSession path]]
 
 {- | Each mutable file's mutants with their statuses, the input of the report, given the campaign's mutants and the mutant phase's statuses.
 Every file stays, a file without mutants included, and each file's mutants follow the ascending order of their ids.
