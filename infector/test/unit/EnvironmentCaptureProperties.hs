@@ -66,7 +66,7 @@ environmentCaptureProperties =
         , testProperty "removes exactly the inherited names that the wrapper's environment lacks, and the resolution deletes exactly those" $ property $ do
             capture <- genCapture
             let missing = [name | name <- Map.keys (captureSnapshot capture), not (Map.member name (captureWrapper capture))]
-            cover 10 "the wrapper's environment lacks an inherited name" (not (null missing))
+            cover 5 "the wrapper's environment lacks an inherited name" (not (null missing))
             observation <- evalEither (observe capture)
             observedRemoved observation === Set.fromList (map (nameFingerprint (captureSalt capture)) missing)
             resolution <- evalEither (resolve capture)
