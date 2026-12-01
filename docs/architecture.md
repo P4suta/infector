@@ -925,6 +925,7 @@ Each mutant then runs in its reaching suites one at a time until `classifyMutant
 A run gets the suite's resolved environment without any name that starts with `INFECTOR_`, plus `INFECTOR_TRACE` and, for a mutant, `INFECTOR_ACTIVE`.
 It passes with status 0 and fails with any other status or a signal, and it has a witness exactly when its trace directory holds the mutant's id.
 The first campaign has no deadline, so a mutant that never terminates keeps the whole run waiting forever.
+Its runs get no `TMPDIR` or `HPCTIXFILE` of their own yet, which the section on process supervision plans for every run.
 `Infector.Core.SuiteRun` holds a run as a value, and its functions are stubs with failing tests.
 
 ### Baseline
@@ -1037,6 +1038,7 @@ Status 5 means an infrastructure error, status 64 a usage error, and status 130 
 Every way the first campaign can fail before it has results is one constructor of `Infector.Core.CampaignFailure`.
 A failed build exits with status 4, a failed baseline with status 3, and every other such failure with status 5.
 No constructor holds a value of the environment.
+Four constructors hold text read from a file: the markers' lines, the messages of Cabal-syntax, the plugin's detail, and a name in a trace directory.
 Each failure renders from `infector: ` on and names what failed and which file, suite, or mutant it concerns.
 The first campaign's report takes each suite's executable, working directory, and changes from its capture, and never its resolved environment.
 These functions are stubs with failing tests.
