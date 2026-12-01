@@ -76,7 +76,7 @@ perform step = case step of
     WriteFileAtomically path bytes continue -> answered (continue <$> writeAtomically path bytes)
     RunCabal _ _ _ continue -> pure (Right (continue Nothing))
     DirectoryEntries directory continue -> answered (continue <$> listDirectory directory)
-    RegularFilesBelow{} -> pure aborted
+    RegularFilesBelow directory continue -> answered (continue <$> regularFilesBelow directory)
     RunSuite _ _ _ continue -> pure (Right (continue Nothing))
   where
     aborted :: Either Text next
@@ -132,6 +132,31 @@ removeEntry path = tryJust (guard . isDoesNotExistError) (getSymbolicLinkStatus 
     removeOf entry
         | isDirectory entry = removeDirectoryRecursive path
         | otherwise = removeFile path
+
+{- | The paths of the regular files below this directory at any depth, each as this directory, a @/@, and the path below it.
+The named directory resolves like any path, so a link to a directory leads to the link's target, and a path that leads to no directory gives nothing.
+Below it, the walk takes each entry's own status, so it lists no link to a file and enters no link to a directory.
+A directory below it that the walk can't list reaches the caller as a failure.
+-}
+regularFilesBelow :: FilePath -> IO [FilePath]
+regularFilesBelow directory = tryJust (guard . leadsNowhere) (getFileStatus directory) >>= either (const (pure [])) walkFrom
+  where
+    walkFrom :: FileStatus -> IO [FilePath]
+    walkFrom status
+        | isDirectory status = walk directory
+        | otherwise = pure []
+
+    walk :: FilePath -> IO [FilePath]
+    walk below = listDirectory below >>= fmap concat . traverse (entryFiles . (\name -> below <> "/" <> name))
+
+    entryFiles :: FilePath -> IO [FilePath]
+    entryFiles path = filesOf path =<< getSymbolicLinkStatus path
+
+    filesOf :: FilePath -> FileStatus -> IO [FilePath]
+    filesOf path entry
+        | isRegularFile entry = pure [path]
+        | isDirectory entry = walk path
+        | otherwise = pure []
 
 -- | Fails unless the path leads to a directory, since opening a directory's stream fails for a missing path and for any other entry.
 requireDirectory :: FilePath -> IO ()
