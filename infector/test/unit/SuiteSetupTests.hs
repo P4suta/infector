@@ -19,8 +19,8 @@ import Data.Text qualified as Text
 import Hedgehog (Gen, PropertyT, annotate, cover, evalMaybe, failure, forAll, property, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
-import Infector.Core.BuildPlan (LocalTestSuite (LocalTestSuite))
-import Infector.Core.Campaign (suiteSetups)
+import Infector.Core.BuildPlan (LocalTestSuite (LocalTestSuite, suiteExecutable, suiteId))
+import Infector.Core.Campaign (CanonicalCapture (CanonicalCapture), CanonicalSuite (CanonicalSuite), canonicalSuiteSetups, decodedCaptures)
 import Infector.Core.CampaignFailure (
     CampaignFailure (CaptureWithoutSuite, DuplicateCaptures, PlanWithoutLocalTestSuite, SharedSuiteExecutable, SuiteWithoutCapture, SuiteWithoutExecutable, UndecodableCapture, UnresolvableCapture),
     renderCampaignFailure,
@@ -92,15 +92,56 @@ suiteSetupTests =
             salt <- fixedSalt
             other <- saltOf [2 .. 17]
             setups salt [doctestsSuite] [("/work/run/captures/b.json", Right (doctestsCapture other))] @?= Left (UnresolvableCapture "/work/run/captures/b.json" StaleCapture)
-        , testProperty "matches suites and captures in any order, and no failure holds a value of the environment" (property matching)
+        , testCase "matches a capture that cabal spelled with /./ by the file that it names, and keeps cabal's spelling for the runs" $ do
+            salt <- fixedSalt
+            let spelled = (layoutCapture salt){captureExecutable = Text.pack (spelledAs layoutExecutable)}
+            fmap (map (\(suite, (executable, _, _, _, _)) -> (suite, executable))) (setups salt [layoutSuite] [("/work/run/captures/a.json", Right spelled)])
+                @?= Right [("layout:test:layout-test", spelledAs layoutExecutable)]
+        , testCase "refuses two captures that spell one file differently, naming the canonical path" $ do
+            salt <- fixedSalt
+            let spelled = (layoutCapture salt){captureExecutable = Text.pack (spelledAs layoutExecutable)}
+            setups salt [layoutSuite] [("/work/run/captures/b.json", Right spelled), ("/work/run/captures/a.json", Right (layoutCapture salt))]
+                @?= Left (DuplicateCaptures layoutExecutable ["/work/run/captures/a.json", "/work/run/captures/b.json"])
+        , testCase "refuses two suites whose bin-files spell one file differently, naming the canonical path" $ do
+            salt <- fixedSalt
+            setups salt [LocalTestSuite "layout:test:twin" (Just (spelledAs layoutExecutable)) (Just "/work/layout/dist"), layoutSuite] [("/work/run/captures/a.json", Right (layoutCapture salt))]
+                @?= Left (SharedSuiteExecutable layoutExecutable ["layout:test:layout-test", "layout:test:twin"])
+        , testCase "decodes the captures in ascending order of their paths, after the check for a local test suite" $ do
+            salt <- fixedSalt
+            [fmap (map fst) (decodedCaptures suites captures) | (suites, captures) <- [([layoutSuite], [("/work/run/captures/b.json", Right (doctestsCapture salt)), ("/work/run/captures/a.json", Right (layoutCapture salt))]), ([], [("/work/run/captures/z.json", Left MalformedCaptureJson)])]]
+                @?= [Right ["/work/run/captures/a.json", "/work/run/captures/b.json"], Left PlanWithoutLocalTestSuite]
+        , testProperty "matches suites and captures in any order and any spelling, and no failure holds a value of the environment" (property matching)
         ]
 
--- | The setups as lists of their parts, since a setup has no 'Show' instance.
+{- | The setups as lists of their parts, since a setup has no 'Show' instance.
+The captures go through 'decodedCaptures' first, and then each suite and each capture gets its canonical path, as the program asks for them.
+-}
 setups :: Salt -> [LocalTestSuite] -> [(FilePath, Either CaptureFileFailure CaptureFile)] -> Either CampaignFailure [(Text, (FilePath, [String], FilePath, [(String, String)], [(Text, VariableChange)]))]
-setups salt suites captures = fmap (Map.toList . fmap view) (suiteSetups ':' salt snapshot suites captures)
+setups salt suites captures = fmap (Map.toList . fmap view) (matched salt snapshot suites captures)
   where
     view :: SuiteSetup -> (FilePath, [String], FilePath, [(String, String)], [(Text, VariableChange)])
     view setup = (setupExecutable setup, setupArguments setup, setupWorkingDirectory setup, Map.toList (setupEnvironment setup), Map.toList (setupChanges setup))
+
+-- | The setups of the two decisions in the order of the program, with the canonical paths that 'canonicalOf' gives.
+matched :: Salt -> Snapshot -> [LocalTestSuite] -> [(FilePath, Either CaptureFileFailure CaptureFile)] -> Either CampaignFailure (Map.Map Text SuiteSetup)
+matched salt environment suites captures = do
+    decoded <- decodedCaptures suites captures
+    canonicalSuiteSetups
+        ':'
+        salt
+        environment
+        [CanonicalSuite (suiteId suite) (canonicalOf <$> suiteExecutable suite) | suite <- suites]
+        [CanonicalCapture path capture (canonicalOf (Text.unpack (captureExecutable capture))) | (path, capture) <- decoded]
+
+{- | The canonical path of a synthetic path, which drops each @/./@ segment.
+The synthetic paths hold no link and no @..@, so that's the whole canonicalization here.
+-}
+canonicalOf :: FilePath -> FilePath
+canonicalOf = Text.unpack . Text.replace "/./" "/" . Text.pack
+
+-- | A path of the package as cabal spells it when it starts a suite: the package's directory, @/./@, and the rest.
+spelledAs :: FilePath -> FilePath
+spelledAs = Text.unpack . Text.replace "/work/layout/" "/work/layout/./" . Text.pack
 
 -- | The value of the snapshot's secret variable, which no failure may hold.
 secret :: String
@@ -160,7 +201,7 @@ data Defect
     | StaleRun
     deriving stock (Bounded, Enum, Eq, Show)
 
-{- | For generated suites, their captures in a generated order, and one generated defect, the result follows the defect.
+{- | For generated suites, their captures in a generated order and spelling, and one generated defect, the result follows the defect.
 A defect makes exactly one rule fail, and no failure's rendering or 'show' holds the snapshot's secret value.
 -}
 matching :: PropertyT IO ()
@@ -170,12 +211,20 @@ matching = do
     mapM_ (\each -> cover 5 (fromString (show each)) (defect == each)) [minBound .. maxBound]
     target <- forAll (Gen.int (Range.linear 0 (count - 1)))
     arguments <- forAll (Gen.list (Range.singleton count) (Gen.list (Range.linear 0 2) (Gen.element ["--hide-successes", "--pattern=a b", "+RTS"])))
+    spellings <- forAll (Gen.list (Range.singleton count) Gen.bool)
+    cover 10 "a capture spells its executable with /./" (or spellings)
     salt <- evalMaybe (saltFromBytes (ByteString.pack [1 .. 16]))
     other <- evalMaybe (saltFromBytes (ByteString.pack [2 .. 17]))
     let ids :: [Text]
         ids = [Text.pack ("pkg:test:s" <> show index) | index <- [0 .. count - 1]]
         bins :: [FilePath]
         bins = ["/work/dist/s" <> show index <> "/s" <> show index | index <- [0 .. count - 1]]
+        -- The other spelling of one file: with /./ after /work, or without it.
+        respelled :: FilePath -> FilePath
+        respelled bin = if "/work/./" `Text.isPrefixOf` Text.pack bin then canonicalOf bin else "/work/./" <> drop (length ("/work/" :: String)) bin
+        -- The spelling of each capture's executable, which cabal may choose.
+        spelledBins :: [FilePath]
+        spelledBins = [if spelled then respelled bin else bin | (spelled, bin) <- zip spellings bins]
         capturePath :: Int -> FilePath
         capturePath index = "/work/run/captures/" <> show index <> ".json"
         captureOf :: Salt -> FilePath -> [String] -> Either CaptureFileFailure CaptureFile
@@ -185,20 +234,20 @@ matching = do
         ownCaptures :: [(FilePath, Either CaptureFileFailure CaptureFile)]
         ownCaptures =
             [ (capturePath index, captureOf (if defect == StaleRun && index == target then other else salt) bin args)
-            | (index, bin, args) <- zip3 [0 :: Int ..] bins arguments
+            | (index, bin, args) <- zip3 [0 :: Int ..] spelledBins arguments
             , not (defect `elem` [DroppedCapture, SuiteWithoutBinFile] && index == target)
             ]
         extra :: [(FilePath, Either CaptureFileFailure CaptureFile)]
         extra = case defect of
             ExtraCapture -> [("/work/run/captures/extra.json", captureOf salt "/work/dist/other/other" [])]
-            DuplicatedCapture -> [("/work/run/captures/duplicate.json", captureOf salt (bins !! target) [])]
+            DuplicatedCapture -> [("/work/run/captures/duplicate.json", captureOf salt (respelled (bins !! target)) [])]
             UndecodableExtra -> [("/work/run/captures/undecodable.json", Left MalformedCaptureJson)]
             _ -> []
     captures <- forAll (Gen.shuffle (ownCaptures <> extra))
-    let result = suiteSetups ':' salt bait suites captures
+    let result = matched salt bait suites captures
     case (defect, result) of
         (NoDefect, Right found) ->
-            [(suite, (setupExecutable setup, setupArguments setup)) | (suite, setup) <- Map.toList found] === sort (zip ids (zip bins arguments))
+            [(suite, (setupExecutable setup, setupArguments setup)) | (suite, setup) <- Map.toList found] === sort (zip ids (zip spelledBins arguments))
         (NoDefect, Left problem) -> annotate (show problem) >> failure
         (_, Right _) -> annotate "expected a failure" >> failure
         (_, Left problem) -> do

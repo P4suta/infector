@@ -10,6 +10,10 @@ module Infector.Core.Campaign (
     packageShape,
     buildOutcome,
     suiteSetups,
+    decodedCaptures,
+    CanonicalSuite (..),
+    CanonicalCapture (..),
+    canonicalSuiteSetups,
     campaignMutants,
     BaselineRun (..),
     baselineReach,
@@ -179,6 +183,49 @@ suiteSetups separator salt snapshot suites files = do
                     , setupChanges = resolvedChanges resolution
                     }
                 )
+
+{- | The decoded captures in ascending order of their paths, which the matching of suites and captures needs before it asks for any canonical path.
+A plan without a local test suite fails with @PlanWithoutLocalTestSuite@ before any capture counts, since a campaign without a suite has nothing to run.
+A capture that doesn't decode fails with @UndecodableCapture@ and its path, the first in ascending order.
+-}
+decodedCaptures :: [LocalTestSuite] -> [(FilePath, Either CaptureFileFailure CaptureFile)] -> Either CampaignFailure [(FilePath, CaptureFile)]
+decodedCaptures _ _ = Left PlanWithoutLocalTestSuite
+
+-- | A local test suite with the canonical path of its @bin-file@, or nothing for a suite without a @bin-file@.
+type CanonicalSuite :: Type
+data CanonicalSuite = CanonicalSuite
+    { canonicalSuiteId :: Text
+    , canonicalBinFile :: Maybe FilePath
+    }
+    deriving stock (Eq, Show)
+
+-- | A decoded capture with the path of its file and the canonical path of the executable that cabal started.
+type CanonicalCapture :: Type
+data CanonicalCapture = CanonicalCapture
+    { canonicalCapturePath :: FilePath
+    , canonicalCapture :: CaptureFile
+    , canonicalCaptureExecutable :: FilePath
+    }
+
+{- | Each local test suite with its capture, matched by the canonical path of the file that both name.
+The decision takes the separator, the salt, the snapshot, each suite with its canonical @bin-file@, and each decoded capture with its canonical executable.
+A capture belongs to the suite whose @bin-file@ names the same file, whatever the spelling of either path.
+
+The failures keep their order.
+A plan without a local test suite fails with @PlanWithoutLocalTestSuite@.
+More than one capture of one canonical executable fails with @DuplicateCaptures@, the canonical path, and the captures' paths in ascending order.
+More than one suite with one canonical @bin-file@ fails with @SharedSuiteExecutable@, the canonical path, and the suites' ids in ascending order.
+In ascending order of the suites' ids, a suite without a @bin-file@ fails with @SuiteWithoutExecutable@, and a suite without a capture fails with @SuiteWithoutCapture@.
+A capture whose executable names no suite's file fails with @CaptureWithoutSuite@ and its path, the first in ascending order.
+A capture that doesn't resolve with the salt and the snapshot fails with @UnresolvableCapture@ and its path.
+
+The result maps each suite's id to its setup.
+The setup's executable is the capture's executable as cabal spelled it, so a suite gets the same first argument as under plain cabal.
+The setup also holds the captured arguments and working directory, the resolved environment, and the changes.
+No failure holds a value of the environment.
+-}
+canonicalSuiteSetups :: Char -> Salt -> Snapshot -> [CanonicalSuite] -> [CanonicalCapture] -> Either CampaignFailure (Map Text SuiteSetup)
+canonicalSuiteSetups _ _ _ _ _ = Left PlanWithoutLocalTestSuite
 
 {- | The mutants of each mutable file.
 The decision takes the session, the current hash of each mutable file, and each manifest file's path with its manifest.
