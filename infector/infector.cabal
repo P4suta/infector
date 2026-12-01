@@ -15,6 +15,7 @@ library
   exposed-modules:
     Infector.Core.BuildPlan
     Infector.Core.CabalInvocation
+    Infector.Core.CaptureFile
     Infector.Core.CaptureProtocol
     Infector.Core.EnvironmentChange
     Infector.Core.ExitStatus
@@ -69,6 +70,7 @@ test-suite infector-test
   other-modules:
     BuildPlanTests
     CabalInvocationTests
+    CaptureFileTests
     CaptureProtocolTests
     EncodingEdits
     EnvironmentCaptureProperties
