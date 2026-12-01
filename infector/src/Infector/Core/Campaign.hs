@@ -189,7 +189,9 @@ A plan without a local test suite fails with @PlanWithoutLocalTestSuite@ before 
 A capture that doesn't decode fails with @UndecodableCapture@ and its path, the first in ascending order.
 -}
 decodedCaptures :: [LocalTestSuite] -> [(FilePath, Either CaptureFileFailure CaptureFile)] -> Either CampaignFailure [(FilePath, CaptureFile)]
-decodedCaptures _ _ = Left PlanWithoutLocalTestSuite
+decodedCaptures suites files = do
+    when (null suites) (Left PlanWithoutLocalTestSuite)
+    traverse (\(path, result) -> either (Left . UndecodableCapture path) (Right . (path,)) result) (sortOn fst files)
 
 -- | A local test suite with the canonical path of its @bin-file@, or nothing for a suite without a @bin-file@.
 type CanonicalSuite :: Type
