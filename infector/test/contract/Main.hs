@@ -108,7 +108,7 @@ successTest infector =
         exitsWith ExitSuccess run
         expected <- expectedCapture layout
         capture <- readCapture layout (captureName (layoutSuite layout) <> ".json")
-        capture @?= expected
+        withoutPlatformVariables capture @?= expected
         (runStandardOutput run, runStandardError run) @?= ("", "")
         ran <- doesFileExist (layoutSentinel layout)
         assertBool "expected the wrapper not to run the suite, but the suite's sentinel exists" (not ran)
@@ -308,6 +308,17 @@ exitsWith :: ExitCode -> Run -> Assertion
 exitsWith expected run = when (runExitCode run /= expected) (assertFailure ("expected " <> show expected <> ", but the run ended this way:\n" <> describeRun run))
 
 -- | Reads the one file of the capture directory, which must have this name and hold a capture.
+
+{- | The capture without the variables that the platform gives every process, whatever the environment that started it holds.
+On macOS, each process gets @__CF_USER_TEXT_ENCODING@ with a value of its own, so a synthetic snapshot can't hold the wrapper's value.
+In a real campaign the parent gets the same value, so the variable stays unchanged and out of the capture.
+-}
+withoutPlatformVariables :: CaptureFile -> CaptureFile
+withoutPlatformVariables capture = capture{captureObservation = observation{observedChanges = Map.delete "__CF_USER_TEXT_ENCODING" (observedChanges observation)}}
+  where
+    observation :: Observation
+    observation = captureObservation capture
+
 readCapture :: Layout -> FilePath -> IO CaptureFile
 readCapture layout name = do
     entries <- entriesOf (layoutCaptures layout)
