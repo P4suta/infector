@@ -78,6 +78,7 @@ main = do
             , encodingTests infector
             , unwritableDirectoryTest infector
             , workingDirectoryTest infector
+            , unexpectedFailureTest infector
             , runtimeOptionTests infector
             ]
 
@@ -264,6 +265,22 @@ unwritableDirectoryTest infector =
         (runStandardError run, runStandardOutput run) @?= ("infector: capture failed: unwritable-capture-directory\n", "")
         after <- treeOf (layoutRoot layout)
         after @?= before
+
+{- | A failure that the decision doesn't name ends with status 5 and the line @unexpected-failure@, and the wrapper writes nothing else.
+A stand-in shell starts in a fresh directory, removes it, and replaces itself with the wrapper, so the operating system can't give the wrapper its working directory.
+The shell runs under the synthetic environment, to which it may add variables of its own.
+-}
+unexpectedFailureTest :: FilePath -> TestTree
+unexpectedFailureTest infector =
+    testCase "fails with status 5 and unexpected-failure alone when its working directory is gone, and writes nothing else" . withLayout $ \layout -> do
+        let gone = layoutRoot layout </> "gone"
+        createDirectory gone
+        environment <- wrapperEnvironment [] (layoutCaptures layout) id
+        run <- runExactly "/bin/sh" gone (["-c", "/bin/rmdir \"$1\" && shift && exec \"$@\"", "remove-and-exec", gone, infector] <> suiteArguments layout) environment
+        exitsWith (ExitFailure 5) run
+        (runStandardError run, runStandardOutput run) @?= ("infector: capture failed: unexpected-failure\n", "")
+        entries <- entriesOf (layoutCaptures layout)
+        entries @?= []
 
 {- | The suite's runtime options belong to the suite, so the runtime of the wrapper reads none of them.
 A `+RTS` section among the arguments reaches the capture as arguments, and a @GHCRTS@ that cabal added reaches it as a set variable.

@@ -46,6 +46,7 @@ import Infector.Core.CaptureWrapper (
         ObservationFailed,
         RejectedInheritedList,
         RejectedSalt,
+        UnexpectedFailure,
         UnwritableCaptureDirectory,
         WorkingDirectoryNotUnicode
     ),
@@ -151,6 +152,7 @@ captureWrapperTests =
         , (ObservationFailed InheritedListOfAnotherRun, "inherited-list-of-another-run")
         , (ObservationFailed InheritedListOfAnotherSeparator, "inherited-list-of-another-separator")
         , (UnwritableCaptureDirectory, "unwritable-capture-directory")
+        , (UnexpectedFailure, "unexpected-failure")
         ]
 
 -- | The parent's environment, from which cabal's environment comes.
@@ -277,6 +279,7 @@ noInheritedSegment = do
         WriteFailureMarker name failure' -> do
             defect /== NoDefect
             failure' /== UnwritableCaptureDirectory
+            failure' /== UnexpectedFailure
             if defect == NoArgument then name === "missing-suite-executable.failure" else digitsOf ".failure" name
             let line = renderWrapperFailure failure'
             assert (not (Text.any (== '\n') line))
