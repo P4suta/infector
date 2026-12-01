@@ -175,4 +175,11 @@ renderUsageError failure = case failure of
 
 -- | The usage of @infector@, which names the command and each of its options.
 usageText :: Text
-usageText = "stub"
+usageText =
+    Text.unlines
+        [ "Usage: infector run --plugin-package-db DIR --plugin-unit-id ID [--report json=PATH]..."
+        , ""
+        , "  --plugin-package-db DIR  the package database that holds the plugin's package"
+        , "  --plugin-unit-id ID      the unit id of the plugin's package"
+        , "  --report json=PATH       write the native report in JSON to PATH, once for each option"
+        ]
