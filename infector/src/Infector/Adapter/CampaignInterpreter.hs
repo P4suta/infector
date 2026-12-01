@@ -47,7 +47,7 @@ import Infector.Core.CampaignProgram (
     ),
     abortLine,
  )
-import System.Directory (createDirectory, createDirectoryIfMissing, listDirectory, removeFile, renameFile)
+import System.Directory (canonicalizePath, createDirectory, createDirectoryIfMissing, listDirectory, removeFile, renameFile)
 import System.FilePath (takeDirectory, takeFileName, (</>))
 import System.IO (hClose, openBinaryTempFileWithDefaultPermissions)
 import System.IO.Error (isAlreadyExistsError, isDoesNotExistError)
@@ -63,7 +63,7 @@ perform step = case step of
     RegularFilesIn directory continue -> answered (continue <$> (filterM (isRegularPath . (directory </>)) =<< listDirectory directory))
     ReadFileBytes path continue -> answered (continue <$> fileBytes path)
     ExistingRegularFiles directory candidates continue -> answered (continue <$> existingRegularFiles directory candidates)
-    CanonicalPath{} -> pure aborted
+    CanonicalPath path continue -> answered (continue <$> existingCanonicalPath path)
     EnvironmentEntries _ -> pure aborted
     RandomBytes{} -> pure aborted
     ExecutablePath _ -> pure aborted
@@ -98,6 +98,12 @@ existingRegularFiles :: FilePath -> [FilePath] -> IO (Set FilePath)
 existingRegularFiles directory candidates = do
     requireDirectory directory
     Set.fromList <$> filterM (isRegularPath . (directory </>)) candidates
+
+{- | The canonical path of this path, with every symbolic link, @.@, and @..@ resolved, which must lead to an existing entry.
+A canonical path alone doesn't show that, so the check of the resolved path's status makes a missing path or a dangling link fail.
+-}
+existingCanonicalPath :: FilePath -> IO FilePath
+existingCanonicalPath path = canonicalizePath path >>= \canonical -> canonical <$ getFileStatus canonical
 
 -- | Fails unless the path leads to a directory, since opening a directory's stream fails for a missing path and for any other entry.
 requireDirectory :: FilePath -> IO ()
