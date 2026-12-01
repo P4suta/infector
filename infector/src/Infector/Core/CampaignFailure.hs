@@ -26,6 +26,7 @@ import Data.Text qualified as Text
 import Infector.Core.CaptureFile (CaptureFileFailure)
 import Infector.Core.EnvironmentChange (ResolutionFailure)
 import Infector.Core.ExitStatus (ExitStatus (BaselineFailed, BuildFailed, InfrastructureError))
+import Infector.Core.InertText (LineFeeds (KeepLineFeeds), inertText)
 import Infector.Core.MutableSources (DescriptionError (DescriptionError), PackageDescriptionFailure (UnreadablePackageDescription))
 import Infector.Core.ProcessEnding (ProcessEnding (ExitedWith, KilledBy))
 import Infector.Protocol.MutantIdentity (MutantId, SourcePath, renderMutantId, renderSourcePath)
@@ -132,41 +133,51 @@ renderCampaignFailure failure = case failure of
     MissingPackageDescription -> line "the project root holds no .cabal file"
     AmbiguousPackageDescriptions names -> line ("the project root holds more than one .cabal file: " <> paths names)
     UnreadablePackage path (UnreadablePackageDescription (DescriptionError row column _ :| _)) ->
-        line ("Cabal-syntax can't read " <> Text.pack path <> " at line " <> number row <> ", column " <> number column)
-    PackageWithoutTestSuite path -> line (Text.pack path <> " declares no test suite")
-    CaptureFailed markerLines -> line ("a capture failed: " <> Text.intercalate ", " markerLines)
+        line ("Cabal-syntax can't read " <> inert path <> " at line " <> number row <> ", column " <> number column)
+    PackageWithoutTestSuite path -> line (inert path <> " declares no test suite")
+    CaptureFailed markerLines -> line ("a capture failed: " <> Text.intercalate ", " (map inertOf markerLines))
     CabalDidNotStart -> line "cabal didn't start"
     BuildFailedWithStatus status -> line ("the build failed with status " <> number status)
-    UndecodableCapture path _ -> line ("the capture file " <> Text.pack path <> " doesn't decode")
-    UnresolvableCapture path _ -> line ("the capture file " <> Text.pack path <> " doesn't fit the campaign's snapshot")
-    SuiteWithoutExecutable suite -> line ("the build plan gives the suite " <> suite <> " no executable")
-    SuiteWithoutCapture suite -> line ("no capture names the executable of the suite " <> suite)
-    CaptureWithoutSuite path -> line ("the capture file " <> Text.pack path <> " names no local test suite")
-    DuplicateCaptures executable captures -> line ("more than one capture names the executable " <> Text.pack executable <> ": " <> paths captures)
+    UndecodableCapture path _ -> line ("the capture file " <> inert path <> " doesn't decode")
+    UnresolvableCapture path _ -> line ("the capture file " <> inert path <> " doesn't fit the campaign's snapshot")
+    SuiteWithoutExecutable suite -> line ("the build plan gives the suite " <> inertOf suite <> " no executable")
+    SuiteWithoutCapture suite -> line ("no capture names the executable of the suite " <> inertOf suite)
+    CaptureWithoutSuite path -> line ("the capture file " <> inert path <> " names no local test suite")
+    DuplicateCaptures executable captures -> line ("more than one capture names the executable " <> inert executable <> ": " <> paths captures)
     MissingManifests files undecodable ->
         Text.intercalate "\n" $
-            line ("no current manifest exists for " <> Text.intercalate ", " [renderSourcePath file | (file, _) <- toList files])
-                : [line ("the manifest " <> Text.pack manifest <> " is stale for " <> renderSourcePath file) | (file, stale) <- toList files, manifest <- stale]
-                    <> [line ("the manifest " <> Text.pack manifest <> " doesn't decode") | manifest <- undecodable]
-    ModuleInternalError file detail -> line ("the plugin failed on " <> renderSourcePath file <> ": " <> detail)
+            line ("no current manifest exists for " <> Text.intercalate ", " [source file | (file, _) <- toList files])
+                : [line ("the manifest " <> inert manifest <> " is stale for " <> source file) | (file, stale) <- toList files, manifest <- stale]
+                    <> [line ("the manifest " <> inert manifest <> " doesn't decode") | manifest <- undecodable]
+    ModuleInternalError file detail -> line ("the plugin failed on " <> source file <> ": " <> inertOf detail)
     MixedPluginBuilds manifests -> line ("the current manifests come from different builds of the plugin: " <> paths manifests)
-    DisagreeingManifests file manifests -> line ("the current manifests of " <> renderSourcePath file <> " disagree: " <> paths manifests)
+    DisagreeingManifests file manifests -> line ("the current manifests of " <> source file <> " disagree: " <> paths manifests)
     ConflictingMutantId mutant -> line ("two different mutants have the id " <> renderMutantId mutant)
     BaselineFailedIn suite ending standardOutput standardError ->
-        line ("the baseline of the suite " <> suite <> " " <> endingText ending <> ", and its output is in " <> Text.pack standardOutput <> " and " <> Text.pack standardError)
-    UnknownTracedMutant suite name -> line ("the baseline of the suite " <> suite <> " traced " <> Text.pack name <> ", which is no mutant of the campaign")
+        line ("the baseline of the suite " <> inertOf suite <> " " <> endingText ending <> ", and its output is in " <> inert standardOutput <> " and " <> inert standardError)
+    UnknownTracedMutant suite name -> line ("the baseline of the suite " <> inertOf suite <> " traced " <> inert name <> ", which is no mutant of the campaign")
     ForeignTracedName mutant suite name ->
-        line ("the run of the mutant " <> renderMutantId mutant <> " in the suite " <> suite <> " left " <> Text.pack name <> " in its trace directory, where only the active mutant writes")
-    UnexpectedCaptureEntry name -> line ("the capture directory holds " <> Text.pack name <> ", which is neither a capture nor a failure marker")
+        line ("the run of the mutant " <> renderMutantId mutant <> " in the suite " <> inertOf suite <> " left " <> inert name <> " in its trace directory, where only the active mutant writes")
+    UnexpectedCaptureEntry name -> line ("the capture directory holds " <> inert name <> ", which is neither a capture nor a failure marker")
     MutantWithoutStatus mutant -> line ("the mutant phase gave the mutant " <> renderMutantId mutant <> " no status")
-    SharedSuiteExecutable executable suites -> line ("more than one suite has the executable " <> Text.pack executable <> ": " <> Text.intercalate ", " suites)
+    SharedSuiteExecutable executable suites -> line ("more than one suite has the executable " <> inert executable <> ": " <> Text.intercalate ", " (map inertOf suites))
     PlanWithoutLocalTestSuite -> line "the build plan holds no local test suite"
   where
     line :: Text -> Text
     line = ("infector: " <>)
 
+    -- Embedded text from outside infector, which keeps its line feeds and nothing else that could steer a terminal.
+    inert :: String -> Text
+    inert = inertText KeepLineFeeds
+
+    inertOf :: Text -> Text
+    inertOf = inert . Text.unpack
+
+    source :: SourcePath -> Text
+    source = inertOf . renderSourcePath
+
     paths :: [FilePath] -> Text
-    paths = Text.intercalate ", " . map Text.pack
+    paths = Text.intercalate ", " . map inert
 
     number :: Int -> Text
     number = Text.pack . show
