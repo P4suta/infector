@@ -18,31 +18,46 @@ module Infector.Core.Campaign (
 
 import Data.ByteString (ByteString)
 import Data.Kind (Type)
-import Data.List (isSuffixOf, sort)
+import Data.List (isSuffixOf, sort, sortOn)
 import Data.List.NonEmpty (NonEmpty, nonEmpty)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Set (Set)
+import Data.Set qualified as Set
 import Data.Text (Text)
-import Infector.Core.BuildPlan (LocalTestSuite)
+import Data.Text qualified as Text
+import Infector.Core.BuildPlan (LocalTestSuite (LocalTestSuite, suiteId))
 import Infector.Core.CampaignFailure (
     CampaignFailure (
         AmbiguousPackageDescriptions,
         BuildFailedWithStatus,
         CabalDidNotStart,
         CaptureFailed,
+        CaptureWithoutSuite,
+        DuplicateCaptures,
         MissingPackageDescription,
         PackageWithoutTestSuite,
-        UnreadablePackage
+        SuiteWithoutCapture,
+        SuiteWithoutExecutable,
+        UndecodableCapture,
+        UnreadablePackage,
+        UnresolvableCapture
     ),
  )
-import Infector.Core.CaptureFile (CaptureFile, CaptureFileFailure)
+import Infector.Core.CaptureFile (
+    CaptureFile (captureArguments, captureExecutable, captureObservation, captureRun, captureWorkingDirectory),
+    CaptureFileFailure,
+ )
 import Infector.Core.CaptureProtocol (Salt, Snapshot)
+import Infector.Core.EnvironmentChange (Resolution (resolvedChanges, resolvedEnvironment), resolveObservation)
 import Infector.Core.ManifestFile (ManifestDecodeFailure)
 import Infector.Core.MutableSources (testSuiteNames)
 import Infector.Core.Report (Report (Report), SuiteRecord (SuiteRecord))
 import Infector.Core.Result (MutantStatus)
-import Infector.Core.SuiteRun (ProcessEnding, SuiteSetup)
+import Infector.Core.SuiteRun (
+    ProcessEnding,
+    SuiteSetup (SuiteSetup, setupArguments, setupChanges, setupEnvironment, setupExecutable, setupWorkingDirectory),
+ )
 import Infector.Protocol.Digest (Digest)
 import Infector.Protocol.Manifest (Manifest, MutantRecord)
 import Infector.Protocol.MutantIdentity (MutantId, SourcePath)
@@ -103,7 +118,45 @@ The result maps each suite's id to its setup: its @bin-file@ as the executable, 
 No failure holds a value of the environment.
 -}
 suiteSetups :: Char -> Salt -> Snapshot -> [LocalTestSuite] -> [(FilePath, Either CaptureFileFailure CaptureFile)] -> Either CampaignFailure (Map Text SuiteSetup)
-suiteSetups _ _ _ _ _ = Left CabalDidNotStart
+suiteSetups separator salt snapshot suites files = do
+    captures <- traverse decoded (sortOn fst files)
+    let byExecutable :: Map FilePath [(FilePath, CaptureFile)]
+        byExecutable = Map.fromListWith (flip (<>)) [(Text.unpack (captureExecutable capture), [entry]) | entry@(_, capture) <- captures]
+    case [(executable, map fst entries) | (executable, entries@(_ : _ : _)) <- Map.toAscList byExecutable] of
+        (executable, paths) : _ -> Left (DuplicateCaptures executable paths)
+        [] -> Right ()
+    matched <- traverse (matchedWith byExecutable) (sortOn suiteId suites)
+    let executables :: Set FilePath
+        executables = Set.fromList [executable | (_, executable, _) <- matched]
+    case [path | (path, capture) <- captures, Text.unpack (captureExecutable capture) `Set.notMember` executables] of
+        path : _ -> Left (CaptureWithoutSuite path)
+        [] -> Right ()
+    Map.fromList <$> traverse resolved matched
+  where
+    decoded :: (FilePath, Either CaptureFileFailure CaptureFile) -> Either CampaignFailure (FilePath, CaptureFile)
+    decoded (path, result) = either (Left . UndecodableCapture path) (Right . (path,)) result
+
+    matchedWith :: Map FilePath [(FilePath, CaptureFile)] -> LocalTestSuite -> Either CampaignFailure (Text, FilePath, (FilePath, CaptureFile))
+    matchedWith byExecutable (LocalTestSuite suite executable _) = case executable of
+        Nothing -> Left (SuiteWithoutExecutable suite)
+        Just binFile -> case Map.lookup binFile byExecutable of
+            Just (entry : _) -> Right (suite, binFile, entry)
+            _ -> Left (SuiteWithoutCapture suite)
+
+    resolved :: (Text, FilePath, (FilePath, CaptureFile)) -> Either CampaignFailure (Text, SuiteSetup)
+    resolved (suite, binFile, (path, capture)) = case resolveObservation separator salt snapshot (captureRun capture) (captureObservation capture) of
+        Left failure -> Left (UnresolvableCapture path failure)
+        Right resolution ->
+            Right
+                ( suite
+                , SuiteSetup
+                    { setupExecutable = binFile
+                    , setupArguments = map Text.unpack (captureArguments capture)
+                    , setupWorkingDirectory = Text.unpack (captureWorkingDirectory capture)
+                    , setupEnvironment = resolvedEnvironment resolution
+                    , setupChanges = resolvedChanges resolution
+                    }
+                )
 
 {- | The mutants of each mutable file.
 The decision takes the session, the current hash of each mutable file, and each manifest file's path with its manifest or its decoding failure.
