@@ -25,7 +25,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
 import Data.Word (Word8)
-import Infector.Core.CaptureProtocol (InheritedRejection (MalformedInheritedList), SaltRejection (MalformedSalt), parseSalt)
+import Infector.Core.CaptureProtocol (InheritedRejection (MalformedInheritedList), SaltRejection (MalformedSalt), parseInherited, parseSalt)
 import Infector.Core.EnvironmentChange (
     ObservationFailure (InheritedListOfAnotherRun, InheritedListOfAnotherSeparator, NameNotUnicode, ValueNotUnicode),
  )
@@ -65,6 +65,7 @@ decideCapture _ entries arguments _ = case arguments of
     [] -> WriteFailureMarker unnamedFailureMarker MissingSuiteExecutable
     executable : _ -> either (WriteFailureMarker (captureName executable <> ".failure")) id $ do
         _ <- protocolValue "INFECTOR_CAPTURE_SALT" MissingSalt (first RejectedSalt . parseSalt)
+        _ <- protocolValue "INFECTOR_CAPTURE_INHERITED" MissingInheritedList (first RejectedInheritedList . parseInherited)
         Right (WriteCapture "stub.json" "stub")
   where
     -- The first entry of a protocol variable, read by its parser, where an empty value counts as absent.
