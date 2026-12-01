@@ -19,7 +19,7 @@ import Data.List (isPrefixOf)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Infector.Core.BuildPlan (UnitId (UnitId))
-import Infector.Core.InertText (steersTerminal)
+import Infector.Core.InertText (LineFeeds (EscapeLineFeeds), inertText)
 
 -- | What the command line asks @infector@ to do.
 type Command :: Type
@@ -174,11 +174,9 @@ renderUsageError failure = case failure of
     UnexpectedArgument argument -> naming "argument that isn't an option" argument
     UnitIdNotUnicode -> "stub"
   where
-    -- The error's line, which names the argument unless a character of it could break the line.
+    -- The error's line, which names the argument as inert text on the one line.
     naming :: Text -> String -> Text
-    naming what argument
-        | any steersTerminal argument = "infector: " <> what
-        | otherwise = "infector: " <> what <> ": " <> Text.pack argument
+    naming what argument = "infector: " <> what <> ": " <> inertText EscapeLineFeeds argument
 
 -- | The usage of @infector@, which names the command and each of its options.
 usageText :: Text
