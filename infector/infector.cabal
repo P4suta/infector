@@ -58,6 +58,9 @@ executable infector
   import: language
   hs-source-dirs: app
   main-is: Main.hs
+  build-depends:
+    bytestring ^>=0.12.2,
+    infector,
 
 test-suite infector-test
   import: language
