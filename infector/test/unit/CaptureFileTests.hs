@@ -5,12 +5,16 @@ The golden's run id and fingerprints are literal digits, since the byte layout o
 -}
 module CaptureFileTests (captureFileTests) where
 
+import Data.Aeson (Key, Value (Array, Object), eitherDecodeStrict)
+import Data.Aeson.KeyMap qualified as KeyMap
+import Data.ByteString (ByteString)
+import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Generators (genText)
-import Hedgehog (Gen, forAll, property, (===))
+import Hedgehog (Gen, evalMaybe, forAll, property, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Infector.Core.CaptureFile (CaptureFile (CaptureFile, captureArguments, captureExecutable, captureObservation, captureRun, captureWorkingDirectory), decodeCaptureFile, encodeCaptureFile)
@@ -19,7 +23,9 @@ import Infector.Core.EnvironmentChange (
     Observation (Observation),
     ObservedChange (ObservedComposed, ObservedSet),
     SearchPathItem (AddedSegment, InheritedSegment, InheritedValue),
+    VariableChange (ComposedOf),
  )
+import Infector.Core.Report (Report (Report, reportFiles, reportSuites), SuiteRecord (SuiteRecord, suiteEnvironment, suiteExecutable, suiteWorkingDirectory), encodeReport)
 import Infector.Protocol.Digest (Digest, digestOf, parseDigest)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
@@ -41,7 +47,34 @@ captureFileTests =
         , testProperty "reads the encoding of every generated capture as that capture" $ property $ do
             capture <- forAll genCapture
             decodeCaptureFile (encodeCaptureFile capture) === Right capture
+        , testProperty "encodes the items of a composed variable as the report encodes them under cabal-search-paths" $ property $ do
+            capture <- forAll genCapture
+            name <- forAll genText
+            items <- forAll (Gen.nonEmpty (Range.linear 1 4) genItem)
+            let composed = capture{captureObservation = Observation (Map.singleton name (ObservedComposed items)) Set.empty}
+                suite = SuiteRecord{suiteExecutable = "/work/layout/layout-test", suiteWorkingDirectory = "/work/layout", suiteEnvironment = Map.singleton name (ComposedOf items)}
+                report = Report{reportSuites = Map.singleton "layout:test:layout-test" suite, reportFiles = Map.empty}
+            fromCapture <- evalMaybe (memberAt ["composed"] =<< decodeValue (encodeCaptureFile composed))
+            fromReport <- evalMaybe (memberAt ["cabal-search-paths"] =<< firstSuite =<< decodeValue (encodeReport report))
+            fromCapture === fromReport
         ]
+  where
+    decodeValue :: ByteString -> Maybe Value
+    decodeValue = either (const Nothing) Just . eitherDecodeStrict
+
+    firstSuite :: Value -> Maybe Value
+    firstSuite value = do
+        Array suites <- memberAt ["suites"] value
+        case toList suites of
+            [suite] -> Just suite
+            _ -> Nothing
+
+    memberAt :: [Key] -> Value -> Maybe Value
+    memberAt steps value = case steps of
+        [] -> Just value
+        step : rest -> case value of
+            Object members -> memberAt rest =<< KeyMap.lookup step members
+            _ -> Nothing
 
 -- | A capture of generated texts, with set and composed variables of generated names and generated removed fingerprints.
 genCapture :: Gen CaptureFile
