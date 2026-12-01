@@ -20,9 +20,9 @@ module Infector.Core.Result (
 
 import Data.Foldable (toList)
 import Data.Kind (Type)
-import Data.List.NonEmpty (NonEmpty)
+import Data.List.NonEmpty (NonEmpty, nonEmpty)
 import Data.Map.Strict (Map)
-import Data.Maybe (isJust)
+import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 
 -- | The result of one mutant.
@@ -111,8 +111,44 @@ Otherwise a suite without a run leaves the mutant 'Undecided' with exactly the s
 Otherwise the strongest verdict decides, in the order @timeout@, @output-limit@, @not-activated@, @survived@.
 The result is never 'Ignored', and never 'NotReached' when a suite reached the mutant.
 -}
-classifyMutant :: Map suite (Maybe RunObservation) -> Classification suite
-classifyMutant observations = Decided (if all isJust observations then Ignored else Timeout)
+classifyMutant :: forall suite. Map suite (Maybe RunObservation) -> Classification suite
+classifyMutant observations
+    | not (null missing) = Decided Ignored
+    | Just runs <- nonEmpty verdicts = Decided (verdictStatus (maximum runs))
+    | otherwise = Decided Ignored
+  where
+    missing :: [suite]
+    missing = [suite | (suite, Nothing) <- Map.toAscList observations]
+
+    verdicts :: [RunVerdict]
+    verdicts = [runVerdict run | Just run <- Map.elems observations]
+
+-- | The verdict of one run, in ascending order of strength, so that the strongest verdict of a mutant's runs decides.
+type RunVerdict :: Type
+data RunVerdict
+    = SurvivedRun
+    | NotActivatedRun
+    | OutputLimitRun
+    | TimeoutRun
+    | KilledRun
+    deriving stock (Eq, Ord)
+
+runVerdict :: RunObservation -> RunVerdict
+runVerdict (RunObservation ending witness) = case (ending, witness) of
+    (Failed, Witnessed) -> KilledRun
+    (TimedOut, _) -> TimeoutRun
+    (ExceededOutputLimit, _) -> OutputLimitRun
+    (Passed, Unwitnessed) -> NotActivatedRun
+    (Failed, Unwitnessed) -> NotActivatedRun
+    (Passed, Witnessed) -> SurvivedRun
+
+verdictStatus :: RunVerdict -> MutantStatus
+verdictStatus verdict = case verdict of
+    SurvivedRun -> Survived
+    NotActivatedRun -> NotActivated
+    OutputLimitRun -> OutputLimit
+    TimeoutRun -> Timeout
+    KilledRun -> Killed
 
 -- | The number of mutants with each status.
 type Summary :: Type
