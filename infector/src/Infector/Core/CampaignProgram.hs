@@ -63,13 +63,16 @@ data Step next
       CanonicalWorkingDirectory (FilePath -> next)
     | {- | The names of the regular files directly in this directory, in any order.
       It follows symbolic links, as cabal does when it reads a package description, so a link to a regular file counts.
-      A directory never counts, not even one named @x.cabal@. A failure ends the run.
+      A directory never counts, not even one named @x.cabal@.
+      An entry whose links lead nowhere doesn't count either: a missing component, a component that's no directory, and a loop of links all mean that nothing is there.
+      A failure ends the run.
       -}
       RegularFilesIn FilePath ([FilePath] -> next)
     | -- | The bytes of the file at this path, or nothing when the interpreter can't read them, which the program decides on.
       ReadFileBytes FilePath (Maybe ByteString -> next)
     | {- | Which of these paths, relative to this directory, name regular files, following symbolic links.
       The answer holds a subset of the paths as given.
+      A candidate that leads nowhere stays out: a missing component, a component that's no directory, and a loop of links all mean that nothing is there.
       The directory must exist: a directory that doesn't exist is a failure, and a failure ends the run.
       -}
       ExistingRegularFiles FilePath [FilePath] (Set FilePath -> next)
@@ -120,7 +123,8 @@ data Step next
     | {- | The paths of the regular files below this directory at any depth, each as this directory, a @/@, and the path below it, in any order.
       The request resolves the directory that it names like any path, so it walks a link to a directory through the link's target.
       The walk follows no symbolic link below that directory, so it never enters a link to a directory there and never lists a link to a file.
-      A path that doesn't exist or names no directory gives the empty list.
+      A path that leads nowhere or names no directory gives the empty list.
+      A path leads nowhere when a component is missing, when a component is no directory, or when its links loop.
       A directory below it that the interpreter can't list is a failure, and a failure ends the run.
       -}
       RegularFilesBelow FilePath ([FilePath] -> next)
@@ -141,6 +145,7 @@ request step = Perform (fmap Finish step)
 
 {- | The line that the interpreter prints when this request fails in a way that its answer doesn't carry, and then ends the run with the status 5.
 Every request has one, also a request whose answer carries the failures that its documentation names.
+The interpreter never prints the lines of @ReadFileBytes@ and @WriteFileAtomically@, since every failure of input or output of those two is an answer.
 Each line starts with @infector: @, names the request's directory, path, or executable through @inertText@, and holds no value of the environment.
 -}
 abortLine :: Step next -> Text

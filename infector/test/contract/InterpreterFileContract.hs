@@ -41,14 +41,14 @@ interpreterFileTests =
         "file system"
         [ testGroup
             "reads"
-            [ testCase "lists regular files, unreadable ones included, and links to them, never a directory named x.cabal or a dangling link" regularFilesIn
+            [ testCase "lists regular files, unreadable ones included, and links to them, never a directory named x.cabal, a dangling link, or a link loop" regularFilesIn
             , testCase "gives the exact bytes of a file and of a link to it" readExactBytes
             , testCaseInfo "gives nothing for a missing path, a dangling link, a directory, and a file without read permission" readNothing
-            , testCase "gives the subset of the paths as given that name regular files, unreadable ones included, links followed, and directories left out" existingRegularFiles
+            , testCase "gives the subset of the paths as given that name regular files, unreadable ones included, links followed, and paths that lead nowhere left out" existingRegularFiles
             , testCase "resolves symbolic links and .. to the canonical path of an existing file" canonicalPath
             , testCase "gives the asked count of random bytes, and two answers of 16 bytes differ" randomBytes
             , testCase "lists the names of a directory without . and .., whatever each entry is" directoryEntries
-            , testCase "walks every depth, a named link to a directory through its target, follows no link below, lists an unreadable file, and gives nothing for a missing directory or a regular file" regularFilesBelow
+            , testCase "walks every depth, a named link to a directory through its target, follows no link below, lists an unreadable file, and gives nothing for a path that leads nowhere or to a regular file" regularFilesBelow
             ]
         , testGroup
             "changes"
@@ -73,6 +73,7 @@ regularFilesIn = withBase $ \base -> do
     createDirectory (base </> "x.cabal")
     createFileLink (base </> "missing.cabal") (base </> "dangling.cabal")
     ByteString.writeFile (base </> "closed.cabal") "name: closed\n"
+    createFileLink (base </> "loop.cabal") (base </> "loop.cabal")
     names <- withMode (base </> "closed.cabal") 0o000 (answer (RegularFilesIn base id))
     sort names @?= ["README", "closed.cabal", "layout.cabal", "linked.cabal"]
 
@@ -107,12 +108,14 @@ existingRegularFiles = withBase $ \base -> do
     ByteString.writeFile (base </> "src" </> "A.hs") "module A where\n"
     createFileLink (base </> "src" </> "A.hs") (base </> "src" </> "Link.hs")
     createFileLink (base </> "src" </> "Missing.hs") (base </> "src" </> "Dangling.hs")
+    createFileLink (base </> "src" </> "LoopB.hs") (base </> "src" </> "LoopA.hs")
+    createFileLink (base </> "src" </> "LoopA.hs") (base </> "src" </> "LoopB.hs")
     ByteString.writeFile (base </> "src" </> "Closed.hs") "module Closed where\n"
     existing <-
         withMode
             (base </> "src" </> "Closed.hs")
             0o000
-            (answer (ExistingRegularFiles base ["src/A.hs", "./src/A.hs", "src/Link.hs", "src/Closed.hs", "src/Dir.hs", "src/Missing.hs", "src/Dangling.hs"] id))
+            (answer (ExistingRegularFiles base ["src/A.hs", "./src/A.hs", "src/Link.hs", "src/Closed.hs", "src/Dir.hs", "src/Missing.hs", "src/Dangling.hs", "src/A.hs/Below.hs", "src/LoopA.hs"] id))
     existing @?= Set.fromList ["src/A.hs", "./src/A.hs", "src/Link.hs", "src/Closed.hs"]
 
 canonicalPath :: Assertion
@@ -161,8 +164,9 @@ regularFilesBelow = withBase $ \base -> do
     createDirectoryLink walked (base </> "walked-link")
     throughLink <- answer (RegularFilesBelow (base </> "walked-link") id)
     sort throughLink @?= [base </> "walked-link" </> below | below <- ["a.json", "x/.hidden", "x/closed.json", "x/y/b.json"]]
-    others <- traverse (\path -> answer (RegularFilesBelow path id)) [base </> "missing", base </> "regular"]
-    others @?= [[], []]
+    createFileLink (base </> "loop") (base </> "loop")
+    others <- traverse (\path -> answer (RegularFilesBelow path id)) [base </> "missing", base </> "regular", base </> "regular" </> "below", base </> "loop"]
+    others @?= [[], [], [], []]
 
 makeDirectories :: Assertion
 makeDirectories = withBase $ \base -> do
