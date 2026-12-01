@@ -33,6 +33,7 @@ module Infector.Core.CaptureProtocol (
     CabalEnvironmentFailure (..),
 ) where
 
+import Control.Monad (guard)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.ByteString.Builder (Builder)
@@ -40,13 +41,13 @@ import Data.ByteString.Builder qualified as Builder
 import Data.Char (digitToInt, intToDigit, isDigit, ord)
 import Data.Foldable (toList)
 import Data.Kind (Type)
-import Data.List (intercalate, isPrefixOf)
+import Data.List (intercalate, isPrefixOf, stripPrefix)
 import Data.List.NonEmpty (NonEmpty ((:|)), (<|))
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Text qualified as Text
 import Data.Word (Word8)
-import Infector.Protocol.Digest (Digest, digestOf, renderDigest)
+import Infector.Protocol.Digest (Digest, digestOf, parseDigest, renderDigest)
 
 -- | The 16 random bytes that salt every fingerprint of one campaign.
 type Salt :: Type
@@ -236,7 +237,20 @@ It refuses a list without a record, records out of their ascending order, a repe
 It refuses a fingerprint of another length, a digit that isn't lowercase hexadecimal, and any byte after the last record.
 -}
 parseInherited :: String -> Either InheritedRejection InheritedList
-parseInherited _ = Right (InheritedList Map.empty)
+parseInherited text = maybe (Left MalformedInheritedList) Right $ do
+    body <- stripPrefix inheritedVersion text
+    records <- traverse parseRecord (toList (splitSegments ',' body))
+    let names = map fst records
+    guard (and (zipWith (<) names (drop 1 names)))
+    inheritedListOf (Map.fromList records)
+  where
+    parseRecord :: String -> Maybe (NameFingerprint, NonEmpty SegmentFingerprint)
+    parseRecord record = case break (== '=') record of
+        (name, '=' : segments) -> (,) . NameFingerprint <$> digestFrom name <*> traverse (fmap SegmentFingerprint . digestFrom) (splitSegments '.' segments)
+        _ -> Nothing
+
+    digestFrom :: String -> Maybe Digest
+    digestFrom digits = either (const Nothing) Just (parseDigest (Text.pack digits))
 
 -- | Why a string isn't a rendered inherited list.
 type InheritedRejection :: Type
