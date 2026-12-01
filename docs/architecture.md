@@ -1484,7 +1484,7 @@ The acceptance test also searches its campaign's outputs for a marker variable a
 ### Planned product verification
 
 The rest of this section describes the verification of the plugin and of the `infector` executable.
-The `protocol` library and the plugin's plumbing hold working code, the plugin switches the arithmetic operator, and the executable holds only the test wrapper.
+The `protocol` library and the plugin's plumbing hold working code, the plugin switches the arithmetic operator, and the executable holds the test wrapper and the first campaign of `infector run`.
 The gates already cover the sources of the product packages.
 `mise run check` already runs the fast suite `infector-plugin-test`, which tests the `protocol` library.
 That suite also holds the tests of the column mapping.
