@@ -14,7 +14,7 @@ import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Infector.Core.BuildPlan (UnitId (UnitId))
 import Infector.Core.CabalInvocation (CabalTestRequest (CabalTestRequest, requestBuildDirectory, requestExtraArguments, requestPluginPackageDb, requestPluginUnitId, requestSessionFile, requestTestWrapper))
-import Infector.Core.CampaignFailure (CampaignFailure (BuildFailedWithStatus, MissingManifests, MutantWithoutStatus, UnexpectedCaptureEntry))
+import Infector.Core.CampaignFailure (CampaignFailure (BuildFailedWithStatus, MissingManifests, ModuleInternalError, MutantWithoutStatus, UnexpectedCaptureEntry, UnreadableFile))
 import Infector.Core.CaptureWrapper (unnamedFailureMarker)
 import Infector.Core.CommandLine (ReportRequest (JsonReport), RunOptions (RunOptions), UsageError (UnknownCommand), usageText)
 import Infector.Core.ExitStatus (ExitStatus (BuildFailed, GatePassed, InconclusiveResults, InfrastructureError, UndetectedMutants, UsageError))
@@ -100,6 +100,12 @@ pipelineTests =
                 [outcomeExit (CampaignStopped failure) | failure <- [BuildFailedWithStatus 1, MissingManifests ((layout, ["/work/build/a.infector.json"]) :| []) []]]
                     @?= [ (["infector: the build failed with status 1"], BuildFailed)
                         , (["infector: no current manifest exists for src/Layout.hs", "infector: the manifest /work/build/a.infector.json is stale for src/Layout.hs"], InfrastructureError)
+                        ]
+            , testCase "writes each continuation line of a plugin's detail after two spaces, and a path with a line feed on one line" $ do
+                layout <- either (assertFailure . show) pure (parseSourcePath "src/Layout.hs")
+                [fst (outcomeExit (CampaignStopped failure)) | failure <- [ModuleInternalError layout "first\ninfector: forged", UnreadableFile "/work/a\ninfector: forged"]]
+                    @?= [ ["infector: the plugin failed on src/Layout.hs: first", "  infector: forged"]
+                        , ["infector: can't read /work/a<U+000A>infector: forged"]
                         ]
             , testCase "writes no line for a completed campaign and exits with the status of its counts" $
                 [outcomeExit (CampaignCompleted (summarize statuses)) | statuses <- [[], [Killed, Survived], [Killed, Timeout]]]

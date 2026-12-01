@@ -7,7 +7,8 @@ import Data.Foldable (for_)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Hedgehog (PropertyT, annotateShow, assert, evalEither, evalMaybe, forAll, property, withTests, (===))
+import Hedgehog (PropertyT, annotateShow, assert, cover, evalEither, evalMaybe, forAll, property, withTests, (===))
+import Hedgehog.Gen qualified as Gen
 import InertTextTests (steeringText, steers)
 import Infector.Core.BuildPlan (BuildPlanDecodeFailure (MalformedPlanJson))
 import Infector.Core.CampaignFailure (
@@ -50,7 +51,7 @@ import Infector.Core.CampaignFailure (
 import Infector.Core.CaptureFile (CaptureFileFailure (MalformedCaptureJson))
 import Infector.Core.EnvironmentChange (ResolutionFailure (StaleCapture))
 import Infector.Core.ExitStatus (ExitStatus (BaselineFailed, BuildFailed, InfrastructureError))
-import Infector.Core.InertText (LineFeeds (KeepLineFeeds), inertText)
+import Infector.Core.InertText (LineFeeds (EscapeLineFeeds, KeepLineFeeds), inertText)
 import Infector.Core.MutableSources (DescriptionError (DescriptionError), PackageDescriptionFailure (UnreadablePackageDescription))
 import Infector.Core.SuiteRun (ProcessEnding (ExitedWith, KilledBy))
 import Infector.Protocol.MutantIdentity (MutantId, SourcePath, parseMutantId, parseSourcePath)
@@ -70,12 +71,28 @@ campaignFailureTests =
         , testCase "renders each failure from infector: on, naming what failed and which file, suite, or mutant it concerns" $ do
             failures <- examples
             [(failure, renderCampaignFailure failure) | (failure, _) <- failures] @?= failures
-        , testProperty "renders every embedded text inert, as the inert text function does, with only its line feeds kept" (withTests 200 (property inertRenderings))
+        , testProperty
+            "renders every embedded text inert, as the inert text function does, with line feeds kept only in multi-line detail"
+            (withTests 200 (property inertRenderings))
+        , testProperty "lets no embedded text forge a line, so every line beyond the rendering's own starts with two spaces" (withTests 200 (property unforgedLines))
+        , testCase "indents each continuation line of the plugin's detail and of Cabal-syntax's message by two spaces" $ do
+            layout <- sourcePath "src/Layout.hs"
+            map
+                renderCampaignFailure
+                [ ModuleInternalError layout "first\nsecond\n"
+                , UnreadablePackage "/work/layout/layout.cabal" (UnreadablePackageDescription (DescriptionError 3 5 "unexpected\nfield" :| []))
+                , PackageWithoutTestSuite "/work/layout/a\nb.cabal"
+                ]
+                @?= [ "infector: the plugin failed on src/Layout.hs: first\n  second\n  "
+                    , "infector: Cabal-syntax can't read /work/layout/layout.cabal at line 3, column 5: unexpected\n  field"
+                    , "infector: /work/layout/a<U+000A>b.cabal declares no test suite"
+                    ]
         ]
 
 {- | Every failure that embeds a path, a source path, a suite id, a name, or a detail, rendered with generated text in that place.
-The rendering holds no character that can steer a terminal but a line feed.
+The rendering holds no character that can steer a terminal but a line feed of multi-line detail.
 It also equals the rendering of the text that the inert text function already escaped, so the escape is the function's own.
+A place that holds one line by nature escapes its line feeds, and multi-line detail keeps them.
 -}
 inertRenderings :: PropertyT IO ()
 inertRenderings = do
@@ -85,23 +102,67 @@ inertRenderings = do
     -- A Text replaces a lone surrogate, so a failure that holds a Text gets the text that the Text holds.
     let held :: Text
         held = Text.pack text
+        oneLine :: String -> Text
+        oneLine = inertText EscapeLineFeeds
         -- A source path refuses a backslash, so its generated part has none.
         sourceText :: Text
         sourceText = Text.filter (/= '\\') held
     source <- evalEither (parseSourcePath ("src/" <> sourceText))
-    escapedSource <- evalEither (parseSourcePath ("src/" <> inertText KeepLineFeeds (Text.unpack sourceText)))
+    escapedSource <- evalEither (parseSourcePath ("src/" <> oneLine (Text.unpack sourceText)))
     absolute <- evalMaybe (parseAbsolutePath ("/work/" <> held))
-    escapedAbsolute <- evalMaybe (parseAbsolutePath ("/work/" <> inertText KeepLineFeeds (Text.unpack held)))
+    escapedAbsolute <- evalMaybe (parseAbsolutePath ("/work/" <> oneLine (Text.unpack held)))
     let pairs :: [(CampaignFailure, CampaignFailure)]
         pairs =
-            [(failure text, failure (Text.unpack (inertText KeepLineFeeds text))) | failure <- pathFailures layout mutant]
-                <> [(failure held, failure (inertText KeepLineFeeds (Text.unpack held))) | failure <- textFailures layout mutant]
+            [(failure text, failure (Text.unpack (oneLine text))) | failure <- pathFailures layout mutant]
+                <> [(failure held, failure (oneLine (Text.unpack held))) | failure <- textFailures mutant]
                 <> [(failure source, failure escapedSource) | failure <- sourceFailures]
                 <> [(failure absolute, failure escapedAbsolute) | failure <- absoluteFailures]
+                <> [(failure held, failure (inertText KeepLineFeeds (Text.unpack held))) | failure <- detailFailures layout]
     for_ pairs $ \(raw, escaped) -> do
         annotateShow raw
         assert (Text.all (\character -> character == '\n' || not (steers character)) (renderCampaignFailure raw))
         renderCampaignFailure raw === renderCampaignFailure escaped
+
+{- | Every failure with generated text in each place, beside the same failure with plain text there.
+The lines that don't start with two spaces are exactly as many as in the plain rendering, and each of them starts with @infector: @.
+A place that holds one line by nature adds no line at all.
+-}
+unforgedLines :: PropertyT IO ()
+unforgedLines = do
+    text <- forAll (Gen.frequency [(1, steeringText), (1, (\before after -> before <> "\ninfector: forged" <> after) <$> steeringText <*> steeringText)])
+    cover 40 "the text holds a line feed" ('\n' `elem` text)
+    layout <- evalEither (parseSourcePath "src/Layout.hs")
+    mutant <- evalEither (parseMutantId "0123456789abcdef")
+    for_ (zip (generatedFailures layout mutant text) (generatedFailures layout mutant "plain")) $ \((detail, failure), (_, plain)) -> do
+        annotateShow failure
+        let rendered :: [Text]
+            rendered = Text.splitOn "\n" (renderCampaignFailure failure)
+            own :: [Text]
+            own = filter (not . Text.isPrefixOf "  ") rendered
+            built :: [Text]
+            built = Text.splitOn "\n" (renderCampaignFailure plain)
+        length own === length built
+        assert (all (Text.isPrefixOf "infector: ") own)
+        if detail then pure () else length rendered === length built
+
+-- | Every failure with this text in one place, and whether that place holds multi-line detail.
+generatedFailures :: SourcePath -> MutantId -> String -> [(Bool, CampaignFailure)]
+generatedFailures layout mutant text =
+    [(False, failure text) | failure <- pathFailures layout mutant]
+        <> [(False, failure held) | failure <- textFailures mutant]
+        <> [(False, failure source) | Right source <- [parseSourcePath ("src/" <> Text.filter (/= '\\') held)], failure <- sourceFailures]
+        <> [(False, failure absolute) | Just absolute <- [parseAbsolutePath ("/work/" <> held)], failure <- absoluteFailures]
+        <> [(True, failure held) | failure <- detailFailures layout]
+  where
+    held :: Text
+    held = Text.pack text
+
+-- | Each failure with multi-line detail in one place: the plugin's detail or Cabal-syntax's message.
+detailFailures :: SourcePath -> [Text -> CampaignFailure]
+detailFailures layout =
+    [ ModuleInternalError layout
+    , \message -> UnreadablePackage "/work/layout/layout.cabal" (UnreadablePackageDescription (DescriptionError 3 5 message :| []))
+    ]
 
 -- | Each failure with a path or a file's name in one place.
 pathFailures :: SourcePath -> MutantId -> [FilePath -> CampaignFailure]
@@ -128,13 +189,12 @@ pathFailures layout mutant =
     , SuiteDidNotStart "layout:test:layout-test"
     ]
 
--- | Each failure with a suite id, a marker's line, or a detail of the plugin in one place.
-textFailures :: SourcePath -> MutantId -> [Text -> CampaignFailure]
-textFailures layout mutant =
+-- | Each failure with a suite id or a marker's line in one place.
+textFailures :: MutantId -> [Text -> CampaignFailure]
+textFailures mutant =
     [ \markerLine -> CaptureFailed [markerLine, "missing-salt"]
     , SuiteWithoutExecutable
     , SuiteWithoutCapture
-    , ModuleInternalError layout
     , \suite -> BaselineFailedIn suite (ExitedWith 1) "/work/run/baseline/1.stdout" "/work/run/baseline/1.stderr"
     , (`UnknownTracedMutant` "fedcba9876543210")
     , \suite -> ForeignTracedName mutant suite "fedcba9876543210"
@@ -202,7 +262,7 @@ examples = do
     pure
         [ (MissingPackageDescription, "infector: the project root holds no .cabal file")
         , (AmbiguousPackageDescriptions ["a.cabal", "b.cabal"], "infector: the project root holds more than one .cabal file: a.cabal, b.cabal")
-        , (UnreadablePackage "/work/layout/layout.cabal" (UnreadablePackageDescription (DescriptionError 3 5 "unexpected" :| [])), "infector: Cabal-syntax can't read /work/layout/layout.cabal at line 3, column 5")
+        , (UnreadablePackage "/work/layout/layout.cabal" (UnreadablePackageDescription (DescriptionError 3 5 "unexpected" :| [])), "infector: Cabal-syntax can't read /work/layout/layout.cabal at line 3, column 5: unexpected")
         , (PackageWithoutTestSuite "/work/layout/layout.cabal", "infector: /work/layout/layout.cabal declares no test suite")
         , (CaptureFailed ["missing-salt", "value-not-unicode PATH"], "infector: a capture failed: missing-salt, value-not-unicode PATH")
         , (CabalDidNotStart, "infector: cabal didn't start")
