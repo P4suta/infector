@@ -15,7 +15,6 @@ Four requests read the state of the process itself: @CanonicalWorkingDirectory@,
 Cabal gets a standard input at its end from the start, and both of its output streams go to the process's standard error.
 An exception that interrupts the wait for cabal ends cabal first.
 The contract suite performs these four only through whole runs of the executable, never inside its own process.
-Until the executable's wiring lands, @RunCabal@ stays a stub that starts nothing and answers that cabal didn't start.
 -}
 module Infector.Adapter.CampaignInterpreter (
     perform,
@@ -23,10 +22,11 @@ module Infector.Adapter.CampaignInterpreter (
 ) where
 
 import Control.Exception (IOException, bracket, bracketOnError, onException, try, tryJust)
-import Control.Monad (filterM, guard)
+import Control.Monad (filterM, guard, (>=>))
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Foldable (traverse_)
+import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Set (Set)
 import Data.Set qualified as Set
@@ -34,6 +34,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Foreign.C.Error (Errno (Errno), eLOOP, eNOTDIR)
 import GHC.IO.Exception (IOException (ioe_errno))
+import GHC.IO.Handle (hDuplicate)
 import Infector.Core.CampaignProgram (
     Program (Finish, Perform),
     Step (
@@ -60,11 +61,11 @@ import Infector.Core.CaptureProtocol (RunId (RunId))
 import Infector.Core.ProcessEnding (ProcessEnding, endingOfCode)
 import Infector.Core.SuiteRun (SuiteRun (runArguments, runEnvironment, runExecutable, runWorkingDirectory))
 import Infector.Protocol.Digest (renderDigest)
-import System.Directory (canonicalizePath, createDirectory, createDirectoryIfMissing, getCurrentDirectory, listDirectory, removeDirectoryRecursive, removeFile, renameFile)
+import System.Directory (canonicalizePath, createDirectory, createDirectoryIfMissing, findExecutable, getCurrentDirectory, listDirectory, makeAbsolute, removeDirectoryRecursive, removeFile, renameFile)
 import System.Environment (getEnvironment, getExecutablePath)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath (takeDirectory, takeFileName, (</>))
-import System.IO (Handle, IOMode (ReadMode, WriteMode), hClose, openBinaryTempFileWithDefaultPermissions, withBinaryFile)
+import System.IO (Handle, IOMode (ReadMode, WriteMode), hClose, openBinaryTempFileWithDefaultPermissions, stderr, withBinaryFile)
 import System.IO.Error (isAlreadyExistsError, isDoesNotExistError)
 import System.Posix.Directory (closeDirStream, openDirStream)
 import System.Posix.Files (FileStatus, getFileStatus, getSymbolicLinkStatus, isDirectory, isRegularFile)
@@ -87,7 +88,7 @@ perform step = case step of
     MakeNewDirectory directory continue -> answered (continue <$> newDirectory directory)
     RemoveRuns directory runs next -> answered (next <$ removeRuns directory runs)
     WriteFileAtomically path bytes continue -> answered (continue <$> writeAtomically path bytes)
-    RunCabal _ _ _ continue -> pure (Right (continue Nothing))
+    RunCabal arguments environment directory continue -> answered (continue <$> runCabal arguments environment directory)
     DirectoryEntries directory continue -> answered (continue <$> listDirectory directory)
     RegularFilesBelow directory continue -> answered (continue <$> regularFilesBelow directory)
     RunSuite run standardOutput standardError continue -> answered (continue <$> runSuite run standardOutput standardError)
@@ -183,6 +184,20 @@ runSuite run standardOutput standardError =
   where
     suite :: CreateProcess
     suite = (proc (runExecutable run) (runArguments run)){cwd = Just (runWorkingDirectory run), env = Just (Map.toList (runEnvironment run))}
+
+{- | Runs the program @cabal@ that infector's own search path names, with exactly these arguments, this environment, and this working directory, and answers its ending.
+A search path without @cabal@ answers that cabal didn't start.
+A relative entry of the search path names a file relative to infector's own working directory, so the start takes the found path made absolute.
+Both of cabal's output streams get a duplicate of infector's standard error, since the start closes the handles that it gets, and the interpreter relays nothing.
+-}
+runCabal :: [String] -> Map String String -> FilePath -> IO (Maybe ProcessEnding)
+runCabal arguments environment directory = childEnding (findExecutable "cabal" >>= traverse (makeAbsolute >=> start))
+  where
+    start :: FilePath -> IO ProcessHandle
+    start cabal =
+        bracket (hDuplicate stderr) hClose $ \output ->
+            bracket (hDuplicate stderr) hClose $
+                startChild (proc cabal arguments){cwd = Just directory, env = Just (Map.toList environment)} output
 
 {- | The ending of the child process that this action starts, or nothing when the action starts none.
 Every failure before the process exists, a start that fails included, answers that the process didn't start.
