@@ -1134,7 +1134,7 @@ A field that holds one line by nature, a path, a name, a suite id, or a marker's
 No embedded text can thus forge a line.
 Only multi-line detail, the plugin's detail and the message of Cabal-syntax, keeps its line feeds.
 The rendering drops the detail's trailing line feeds, each non-empty continuation line starts with two spaces, and an empty one stays empty.
-No line of a rendering thus consists of spaces alone.
+The rendering itself adds no line of spaces, and a detail line that holds only spaces keeps them behind the indentation.
 The rendering of an unreadable package description names the first error's line, its column, and its message.
 A usage error's argument goes through the same function with line feeds escaped, so its line stays one line.
 The function takes a `String`, since a path or an argument may hold a lone surrogate, which a `Text` can't hold.
