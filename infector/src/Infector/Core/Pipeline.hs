@@ -14,17 +14,21 @@ module Infector.Core.Pipeline (
     outcomeExit,
 ) where
 
+import Data.Either (isRight)
 import Data.Kind (Type)
+import Data.List (sort)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
+import Data.Text qualified as Text
 import Infector.Core.BuildPlan (UnitId (UnitId))
 import Infector.Core.CabalInvocation (CabalTestRequest (CabalTestRequest))
-import Infector.Core.CampaignFailure (CampaignFailure (CabalDidNotStart))
+import Infector.Core.CampaignFailure (CampaignFailure (CabalDidNotStart, UnexpectedCaptureEntry))
+import Infector.Core.CaptureWrapper (unnamedFailureMarker)
 import Infector.Core.CommandLine (RunOptions, UsageError)
 import Infector.Core.ExitStatus (ExitStatus (Interrupted))
 import Infector.Core.Result (MutantStatus, Summary)
-import Infector.Protocol.Digest (Digest, digestOf)
+import Infector.Protocol.Digest (Digest, digestOf, parseDigest)
 import Infector.Protocol.Manifest (MutantRecord)
 import Infector.Protocol.MutantIdentity (MutantId, SourcePath, parseSourcePath)
 import Infector.Protocol.Path (AbsolutePath)
@@ -45,7 +49,19 @@ The directory is fresh and only wrappers write there, so every other name fails 
 That covers a wrapper's leftover temporary file and a name in uppercase digits, and the failure names the first such name in ascending order.
 -}
 captureEntries :: [FilePath] -> Either CampaignFailure CaptureEntries
-captureEntries _ = Left CabalDidNotStart
+captureEntries names = case sort [name | name <- names, not (isCapture name || isMarker name)] of
+    stray : _ -> Left (UnexpectedCaptureEntry stray)
+    [] -> Right (CaptureEntries (sort (filter isCapture names)) (sort (filter isMarker names)))
+  where
+    isCapture :: FilePath -> Bool
+    isCapture = digitsBefore ".json"
+
+    isMarker :: FilePath -> Bool
+    isMarker name = name == unnamedFailureMarker || digitsBefore ".failure" name
+
+    -- Whether a name is 16 lowercase hexadecimal digits followed by this suffix.
+    digitsBefore :: Text -> FilePath -> Bool
+    digitsBefore suffix name = maybe False (isRight . parseDigest) (Text.stripSuffix suffix (Text.pack name))
 
 {- | The one invocation of cabal, given the run options, the project root, the session digest, and the path of the infector executable.
 The build directory and the session file come from the workspace, the plugin comes from the options, and the executable is the test wrapper.
