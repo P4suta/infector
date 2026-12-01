@@ -40,7 +40,7 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.ByteString.Builder (Builder)
 import Data.ByteString.Builder qualified as Builder
-import Data.Char (digitToInt, intToDigit, isDigit, ord)
+import Data.Char (chr, digitToInt, intToDigit, isDigit, ord)
 import Data.Foldable (toList)
 import Data.Kind (Type)
 import Data.List (intercalate, isPrefixOf, stripPrefix)
@@ -233,8 +233,12 @@ A record is the name fingerprint, an equals sign, and the segment fingerprints i
 The operating system's limit for one environment string bounds the string's length.
 -}
 renderInherited :: InheritedList -> String
-renderInherited (InheritedList _ _ records) =
+renderInherited (InheritedList (RunId run) separator records) =
     inheritedVersion
+        <> digitsOf run
+        <> ";"
+        <> show (ord separator)
+        <> ";"
         <> intercalate
             ","
             [ digitsOf name <> "=" <> intercalate "." [digitsOf segment | SegmentFingerprint segment <- toList segments]
@@ -257,12 +261,29 @@ It refuses a fingerprint of another length, a digit that isn't lowercase hexadec
 -}
 parseInherited :: String -> Either InheritedRejection InheritedList
 parseInherited text = maybe (Left MalformedInheritedList) Right $ do
-    body <- stripPrefix inheritedVersion text
+    fields <- stripPrefix inheritedVersion text
+    (run, afterRun) <- field fields
+    (codePoint, body) <- field afterRun
+    runDigest <- digestFrom run
+    separator <- separatorFrom codePoint
     records <- traverse parseRecord (toList (splitSegments ',' body))
     let names = map fst records
     guard (and (zipWith (<) names (drop 1 names)))
-    inheritedListOf (RunId (digestOf ByteString.empty)) '\NUL' (Map.fromList records)
+    inheritedListOf (RunId runDigest) separator (Map.fromList records)
   where
+    field :: String -> Maybe (String, String)
+    field rest = case break (== ';') rest of
+        (value, ';' : after) -> Just (value, after)
+        _ -> Nothing
+
+    -- At most seven decimal digits without a leading zero, so the value can't wrap before the bound.
+    separatorFrom :: String -> Maybe Char
+    separatorFrom digits = do
+        guard (not (null digits) && length digits <= 7 && all isDigit digits && (digits == "0" || take 1 digits /= "0"))
+        let value = foldl (\total digit -> 10 * total + digitToInt digit) 0 digits
+        guard (value <= ord maxBound)
+        Just (chr value)
+
     parseRecord :: String -> Maybe (NameFingerprint, NonEmpty SegmentFingerprint)
     parseRecord record = case break (== '=') record of
         (name, '=' : segments) -> (,) . NameFingerprint <$> digestFrom name <*> traverse (fmap SegmentFingerprint . digestFrom) (splitSegments '.' segments)
