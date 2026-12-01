@@ -13,7 +13,8 @@ import Hedgehog (PropertyT, cover, evalEither, forAll, property, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Infector.Core.Campaign (BaselineRun (BaselineRun), baselineReach)
-import Infector.Core.CampaignFailure (CampaignFailure (BaselineFailedIn, UnknownTracedMutant))
+import Infector.Core.CampaignFailure (CampaignFailure (BaselineFailedIn, UnknownTracedMutant), campaignExitStatus)
+import Infector.Core.ExitStatus (exitStatusCode)
 import Infector.Core.SuiteRun (ProcessEnding (ExitedWith, KilledBy))
 import Infector.Core.Workspace (BaselineOutputPaths (BaselineOutputPaths))
 import Infector.Protocol.MutantIdentity (MutantId, parseMutantId, renderMutantId)
@@ -44,6 +45,11 @@ baselineReachTests =
             first <- mutantId "0000000000000001"
             [reach (Set.singleton first) [("layout:test:a", (ExitedWith 0, ["0000000000000001", name]))] | name <- ["fedcba9876543210", "core", "000000000000000A"]]
                 @?= [Left (UnknownTracedMutant "layout:test:a" name) | name <- ["fedcba9876543210", "core", "000000000000000A"]]
+        , testCase "lets a failed baseline win over an unknown traced name of a suite before it, with the status of a failed baseline" $ do
+            first <- mutantId "0000000000000001"
+            case reach (Set.singleton first) [("layout:test:a", (ExitedWith 0, ["fedcba9876543210"])), ("layout:test:b", (ExitedWith 1, []))] of
+                Left failure@(BaselineFailedIn suite ending _ _) -> (suite, ending, exitStatusCode (campaignExitStatus failure)) @?= ("layout:test:b", ExitedWith 1, 3)
+                other -> assertFailure ("expected the failed baseline of layout:test:b, but got " <> show other)
         , testProperty "maps each generated mutant to exactly the generated suites that traced it" (property reaching)
         ]
 
