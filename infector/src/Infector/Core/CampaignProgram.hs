@@ -69,7 +69,7 @@ data Step next
       ReadFileBytes FilePath (Maybe ByteString -> next)
     | {- | Which of these paths, relative to this directory, name regular files, following symbolic links.
       The answer holds a subset of the paths as given.
-      A failure ends the run.
+      The directory must exist: a directory that doesn't exist is a failure, and a failure ends the run.
       -}
       ExistingRegularFiles FilePath [FilePath] (Set FilePath -> next)
     | {- | The canonical path of this one existing file, so no answer can lack the path that the program asked about.
@@ -80,7 +80,9 @@ data Step next
       CanonicalPath FilePath (FilePath -> next)
     | -- | The entries of the environment, in the order that the operating system lists them. A failure ends the run.
       EnvironmentEntries ([(String, String)] -> next)
-    | -- | This many random bytes from the operating system's source of randomness. A failure ends the run.
+    | {- | This many random bytes from the operating system's source of randomness.
+      A negative count is a failure, and a failure ends the run.
+      -}
       RandomBytes Int (ByteString -> next)
     | -- | The absolute path of the running @infector@ executable. A failure ends the run.
       ExecutablePath (FilePath -> next)
@@ -115,9 +117,9 @@ data Step next
       -}
       DirectoryEntries FilePath ([FilePath] -> next)
     | {- | The paths of the regular files below this directory at any depth, each as this directory, a @/@, and the path below it, in any order.
-      The walk doesn't follow symbolic links.
-      A directory that doesn't exist gives the empty list.
-      A failure ends the run.
+      The walk doesn't follow symbolic links, so it never enters a link to a directory and never lists a link to a file.
+      A path that doesn't exist or names no directory gives the empty list.
+      A directory below it that the interpreter can't list is a failure, and a failure ends the run.
       -}
       RegularFilesBelow FilePath ([FilePath] -> next)
     | {- | Run a suite with exactly the run's executable, arguments, working directory, and environment, and with a standard input at its end from the start.

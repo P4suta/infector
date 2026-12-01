@@ -13,6 +13,7 @@ library
   import: language
   hs-source-dirs: src
   exposed-modules:
+    Infector.Adapter.CampaignInterpreter
     Infector.Adapter.CaptureWrapper
     Infector.Core.BuildPlan
     Infector.Core.CabalInvocation
@@ -143,18 +144,24 @@ test-suite infector-contract-test
   type: exitcode-stdio-1.0
   hs-source-dirs: test/contract
   main-is: Main.hs
-  other-modules: ExactEnvironment
+  other-modules:
+    ExactEnvironment
+    InterpreterFileContract
+    InterpreterTree
+
   build-depends:
     bytestring ^>=0.12.2,
     containers ^>=0.8,
     directory ^>=1.3.10,
     filepath ^>=1.5.4,
     infector,
+    infector:protocol,
     process ^>=1.6.26,
     tasty ^>=1.5.5,
     tasty-hunit ^>=0.10.2,
     temporary ^>=1.3,
     text ^>=2.1,
+    unix ^>=2.8.8,
 
   build-tool-depends: infector:infector
 

@@ -1,0 +1,269 @@
+{-# LANGUAGE OverloadedStrings #-}
+
+-- | The contract of the campaign interpreter's requests that read or change the file system, on a real temporary tree.
+module InterpreterFileContract (interpreterFileTests) where
+
+import Data.ByteString qualified as ByteString
+import Data.List (sort)
+import Data.Set qualified as Set
+import Infector.Core.CampaignProgram (
+    Step (
+        CanonicalPath,
+        DirectoryEntries,
+        ExistingRegularFiles,
+        MakeDirectories,
+        MakeNewDirectory,
+        RandomBytes,
+        ReadFileBytes,
+        RegularFilesBelow,
+        RegularFilesIn,
+        RemoveRuns,
+        WriteFileAtomically
+    ),
+ )
+import InterpreterTree (abortsWithItsLine, answer, exactBytes, namesIn, runNamed, superuser, withBase, withMode)
+import System.Directory (
+    createDirectory,
+    createDirectoryIfMissing,
+    createDirectoryLink,
+    createFileLink,
+    doesDirectoryExist,
+    doesFileExist,
+ )
+import System.FilePath ((</>))
+import System.Posix.Files (fileMode, getFileStatus)
+import System.Posix.Types (FileMode)
+import Test.Tasty (TestTree, testGroup)
+import Test.Tasty.HUnit (Assertion, assertBool, testCase, testCaseInfo, (@?=))
+
+interpreterFileTests :: TestTree
+interpreterFileTests =
+    testGroup
+        "file system"
+        [ testGroup
+            "reads"
+            [ testCase "lists regular files and links to them, never a directory named x.cabal or a dangling link" regularFilesIn
+            , testCase "gives the exact bytes of a file and of a link to it" readExactBytes
+            , testCaseInfo "gives nothing for a missing path, a dangling link, a directory, and a file without read permission" readNothing
+            , testCase "gives the subset of the paths as given that name regular files, links followed and directories left out" existingRegularFiles
+            , testCase "resolves symbolic links and .. to the canonical path of an existing file" canonicalPath
+            , testCase "gives the asked count of random bytes, and two answers of 16 bytes differ" randomBytes
+            , testCase "lists the names of a directory without . and .., whatever each entry is" directoryEntries
+            , testCase "walks every depth without following links, and gives nothing for a missing directory or a regular file" regularFilesBelow
+            ]
+        , testGroup
+            "changes"
+            [ testCase "makes directories with their parents, and an existing directory is no failure" makeDirectories
+            , testCase "answers whether a directory is new, true for a new one and false for an existing one" makeNewDirectory
+            , testCase "removes exactly the named runs of any kind, a link without its target, and a missing run is no failure" removeRuns
+            , testCase "writes the exact bytes, replaces an existing file, and leaves no other entry" writeExactBytes
+            , testCase "answers false for a missing parent and a directory, leaves the directory, and leaves no other entry" writeFailures
+            , testCase "gives a written file the permission bits of a plainly created file beside it" writePermissions
+            ]
+        , testCaseInfo "gives exactly the fixed line of each request that can't be answered" abortLines
+        ]
+
+regularFilesIn :: Assertion
+regularFilesIn = withBase $ \base -> do
+    createDirectory (base </> "target")
+    ByteString.writeFile (base </> "target" </> "real.cabal") "name: layout\n"
+    ByteString.writeFile (base </> "layout.cabal") "name: layout\n"
+    ByteString.writeFile (base </> "README") "readme\n"
+    createFileLink (base </> "target" </> "real.cabal") (base </> "linked.cabal")
+    createDirectory (base </> "x.cabal")
+    createFileLink (base </> "missing.cabal") (base </> "dangling.cabal")
+    names <- answer (RegularFilesIn base id)
+    sort names @?= ["README", "layout.cabal", "linked.cabal"]
+
+readExactBytes :: Assertion
+readExactBytes = withBase $ \base -> do
+    ByteString.writeFile (base </> "file") exactBytes
+    createFileLink (base </> "file") (base </> "link")
+    results <- traverse (\path -> answer (ReadFileBytes path id)) [base </> "file", base </> "link"]
+    results @?= [Just exactBytes, Just exactBytes]
+
+{- | A missing path, a dangling link, and a directory each give nothing.
+A file without read permission gives nothing as well, which only a user other than the superuser can see.
+-}
+readNothing :: IO String
+readNothing = withBase $ \base -> do
+    createDirectory (base </> "directory")
+    createFileLink (base </> "missing") (base </> "dangling")
+    ByteString.writeFile (base </> "secret") "secret\n"
+    results <- traverse (\path -> answer (ReadFileBytes path id)) [base </> "missing", base </> "dangling", base </> "directory"]
+    results @?= [Nothing, Nothing, Nothing]
+    root <- superuser
+    if root
+        then pure "the superuser reads any file, so the case of a file without read permission didn't run"
+        else do
+            unreadable <- withMode (base </> "secret") 0o200 (answer (ReadFileBytes (base </> "secret") id))
+            unreadable @?= Nothing
+            pure "the case of a file without read permission ran"
+
+existingRegularFiles :: Assertion
+existingRegularFiles = withBase $ \base -> do
+    createDirectoryIfMissing True (base </> "src" </> "Dir.hs")
+    ByteString.writeFile (base </> "src" </> "A.hs") "module A where\n"
+    createFileLink (base </> "src" </> "A.hs") (base </> "src" </> "Link.hs")
+    createFileLink (base </> "src" </> "Missing.hs") (base </> "src" </> "Dangling.hs")
+    existing <- answer (ExistingRegularFiles base ["src/A.hs", "./src/A.hs", "src/Link.hs", "src/Dir.hs", "src/Missing.hs", "src/Dangling.hs"] id)
+    existing @?= Set.fromList ["src/A.hs", "./src/A.hs", "src/Link.hs"]
+
+canonicalPath :: Assertion
+canonicalPath = withBase $ \base -> do
+    createDirectory (base </> "real")
+    ByteString.writeFile (base </> "real" </> "File.hs") "module File where\n"
+    createDirectoryLink (base </> "real") (base </> "linked-directory")
+    createFileLink (base </> "real" </> "File.hs") (base </> "linked-file")
+    paths <- traverse (\path -> answer (CanonicalPath path id)) [base </> "linked-directory" </> "File.hs", base </> "linked-directory" </> ".." </> "real" </> "File.hs", base </> "linked-file"]
+    paths @?= replicate 3 (base </> "real" </> "File.hs")
+
+randomBytes :: Assertion
+randomBytes = do
+    counts <- traverse (\count -> ByteString.length <$> answer (RandomBytes count id)) [0, 16, 1000]
+    counts @?= [0, 16, 1000]
+    first <- answer (RandomBytes 16 id)
+    second <- answer (RandomBytes 16 id)
+    assertBool "expected two answers of 16 random bytes to differ" (first /= second)
+
+directoryEntries :: Assertion
+directoryEntries = withBase $ \base -> do
+    let directory = base </> "entries"
+    createDirectoryIfMissing True (directory </> "sub")
+    ByteString.writeFile (directory </> "a") "a\n"
+    ByteString.writeFile (directory </> ".hidden") "hidden\n"
+    createFileLink (directory </> "a") (directory </> "link")
+    createFileLink (directory </> "missing") (directory </> "dangling")
+    names <- answer (DirectoryEntries directory id)
+    sort names @?= [".hidden", "a", "dangling", "link", "sub"]
+
+regularFilesBelow :: Assertion
+regularFilesBelow = withBase $ \base -> do
+    let walked = base </> "walked"
+    createDirectoryIfMissing True (walked </> "x" </> "y")
+    createDirectoryIfMissing True (base </> "outside")
+    ByteString.writeFile (walked </> "a.json") "a\n"
+    ByteString.writeFile (walked </> "x" </> ".hidden") "hidden\n"
+    ByteString.writeFile (walked </> "x" </> "y" </> "b.json") "b\n"
+    ByteString.writeFile (base </> "outside" </> "c.json") "c\n"
+    ByteString.writeFile (base </> "regular") "regular\n"
+    createDirectoryLink (base </> "outside") (walked </> "linked-directory")
+    createFileLink (walked </> "a.json") (walked </> "linked-file")
+    paths <- answer (RegularFilesBelow walked id)
+    sort paths @?= [walked </> "a.json", walked </> "x/.hidden", walked </> "x/y/b.json"]
+    others <- traverse (\path -> answer (RegularFilesBelow path id)) [base </> "missing", base </> "regular"]
+    others @?= [[], []]
+
+makeDirectories :: Assertion
+makeDirectories = withBase $ \base -> do
+    createDirectory (base </> "existing")
+    answer (MakeDirectories [base </> "x" </> "y" </> "z", base </> "existing", base </> "x" </> "y"] ())
+    made <- traverse doesDirectoryExist [base </> "x" </> "y" </> "z", base </> "existing"]
+    made @?= [True, True]
+
+makeNewDirectory :: Assertion
+makeNewDirectory = withBase $ \base -> do
+    first <- answer (MakeNewDirectory (base </> "run") id)
+    second <- answer (MakeNewDirectory (base </> "run") id)
+    exists <- doesDirectoryExist (base </> "run")
+    (first, second, exists) @?= (True, False, True)
+
+{- | A runs directory with four runs: a directory with entries below it, a regular file, a link to a directory, and a directory with a link inside.
+The request names those four and a run without an entry, and leaves a run that it doesn't name and an entry that's no run.
+-}
+removeRuns :: Assertion
+removeRuns = withBase $ \base -> do
+    (directoryRun, directoryName) <- runNamed "0000000000000001"
+    (fileRun, fileName) <- runNamed "0000000000000002"
+    (linkRun, linkName) <- runNamed "0000000000000003"
+    (innerLinkRun, innerLinkName) <- runNamed "0000000000000004"
+    (missingRun, _) <- runNamed "0000000000000005"
+    (_, keptName) <- runNamed "0000000000000006"
+    let runs = base </> "runs"
+        kept = base </> "kept"
+    createDirectoryIfMissing True (runs </> directoryName </> "captures" </> "deep")
+    ByteString.writeFile (runs </> directoryName </> "captures" </> "deep" </> "file") "file\n"
+    ByteString.writeFile (runs </> fileName) "run\n"
+    createDirectoryIfMissing True (kept </> "linked" </> "captures")
+    ByteString.writeFile (kept </> "linked" </> "captures" </> "kept.json") "{}\n"
+    ByteString.writeFile (kept </> "inner") "inner\n"
+    createDirectoryLink (kept </> "linked") (runs </> linkName)
+    createDirectory (runs </> innerLinkName)
+    createFileLink (kept </> "inner") (runs </> innerLinkName </> "inner")
+    createDirectory (runs </> keptName)
+    ByteString.writeFile (runs </> "notes") "notes\n"
+    answer (RemoveRuns runs [directoryRun, fileRun, linkRun, innerLinkRun, missingRun] ())
+    remaining <- namesIn runs
+    remaining @?= sort ["notes", keptName]
+    targets <- traverse doesFileExist [kept </> "linked" </> "captures" </> "kept.json", kept </> "inner"]
+    targets @?= [True, True]
+
+writeExactBytes :: Assertion
+writeExactBytes = withBase $ \base -> do
+    let directory = base </> "written"
+        path = directory </> "report.json"
+    createDirectory directory
+    new <- answer (WriteFileAtomically path exactBytes id)
+    first <- ByteString.readFile path
+    replaced <- answer (WriteFileAtomically path "short\n" id)
+    second <- ByteString.readFile path
+    names <- namesIn directory
+    (new, first, replaced, second, names) @?= (True, exactBytes, True, "short\n", ["report.json"])
+
+{- | A path below a missing parent, and a path that names a directory with a file in it.
+Each answers false, the directory keeps its file, and no other entry appears in the tree.
+-}
+writeFailures :: Assertion
+writeFailures = withBase $ \base -> do
+    createDirectoryIfMissing True (base </> "target")
+    ByteString.writeFile (base </> "target" </> "inside") "inside\n"
+    before <- namesIn base
+    results <- traverse (\path -> answer (WriteFileAtomically path "bytes\n" id)) [base </> "missing" </> "report.json", base </> "target"]
+    after <- namesIn base
+    inside <- namesIn (base </> "target")
+    bytes <- ByteString.readFile (base </> "target" </> "inside")
+    (results, after, inside, bytes) @?= ([False, False], before, ["inside"], "inside\n")
+
+{- | A written file has the permission bits of a file that a plain creation gives under the process's umask.
+Under a umask of 077, a write that keeps a temporary file's bits gives the same bits as a plain creation.
+The test can't tell the two apart then.
+-}
+writePermissions :: Assertion
+writePermissions = withBase $ \base -> do
+    ByteString.writeFile (base </> "plain") "plain\n"
+    written <- answer (WriteFileAtomically (base </> "written") "written\n" id)
+    plainBits <- permissionBits (base </> "plain")
+    writtenBits <- permissionBits (base </> "written")
+    (written, writtenBits) @?= (True, plainBits)
+  where
+    permissionBits :: FilePath -> IO FileMode
+    permissionBits path = (`mod` 0o1000) . fileMode <$> getFileStatus path
+
+{- | One case for each request with a fixed line that reads or changes the file system, in which the interpreter can't answer it.
+A directory below a walk that the interpreter can't list needs a missing read permission, which only a user other than the superuser can see.
+-}
+abortLines :: IO String
+abortLines = withBase $ \base -> do
+    ByteString.writeFile (base </> "regular") "regular\n"
+    createFileLink (base </> "missing") (base </> "dangling")
+    let missing = base </> "missing" </> "deeper"
+    abortsWithItsLine (RegularFilesIn missing id)
+    abortsWithItsLine (ExistingRegularFiles missing ["src/A.hs"] id)
+    abortsWithItsLine (CanonicalPath missing id)
+    abortsWithItsLine (CanonicalPath (base </> "dangling") id)
+    abortsWithItsLine (RandomBytes (-1) id)
+    abortsWithItsLine (MakeDirectories [base </> "fine", base </> "regular" </> "below"] ())
+    abortsWithItsLine (MakeNewDirectory (missing </> "run") id)
+    (run, _) <- runNamed "0000000000000001"
+    abortsWithItsLine (RemoveRuns missing [run] ())
+    abortsWithItsLine (DirectoryEntries missing id)
+    abortsWithItsLine (DirectoryEntries (base </> "regular") id)
+    root <- superuser
+    if root
+        then pure "the superuser lists any directory, so the case of a walk below an unreadable directory didn't run"
+        else do
+            let walked = base </> "walked"
+            createDirectoryIfMissing True (walked </> "closed")
+            ByteString.writeFile (walked </> "closed" </> "file") "file\n"
+            withMode (walked </> "closed") 0o000 (abortsWithItsLine (RegularFilesBelow walked id))
+            pure "the case of a walk below an unreadable directory ran"

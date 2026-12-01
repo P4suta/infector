@@ -8,6 +8,9 @@ Temporary directories come from the system at run time, and every other path is 
 The temporary root, which the system derives from @TMPDIR@, is the one value of the suite's own environment that reaches a process.
 It appears in paths of the synthetic environment and of the arguments, and no test prints it on a passing run.
 The path of infector comes from a search of the suite's @PATH@ and serves only to start the process.
+
+The group of the campaign interpreter performs the interpreter's requests inside the suite's own process, on fresh temporary trees.
+Its suite stand-ins get synthetic environments, never the suite's own.
 -}
 module Main (main) where
 
@@ -37,6 +40,7 @@ import Infector.Core.EnvironmentChange (
     SearchPathItem (AddedSegment, InheritedValue),
     composition,
  )
+import InterpreterFileContract (interpreterFileTests)
 import System.Directory (
     canonicalizePath,
     createDirectory,
@@ -79,6 +83,7 @@ main = do
             , workingDirectoryTest infector
             , unexpectedFailureTest infector
             , runtimeOptionTests infector
+            , testGroup "campaign interpreter" [interpreterFileTests]
             ]
 
 modeTests :: FilePath -> TestTree
