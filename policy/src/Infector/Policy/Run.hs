@@ -66,7 +66,8 @@ runGate environment gate targets = do
         Right checks -> conclude <$> traverse (runCheck environment) checks
 
 {- | Runs 'runAdvisories' with the repository's @mise.toml@ and @cabal.project.freeze@, and returns the report of its steps.
-A missing @mise.toml@ reads as an empty file, so the pin step fails, and a missing freeze file reads the same way, so the count fails.
+A missing @mise.toml@ reads as an empty file, so the pin step fails.
+A missing freeze file reads as an empty file too, and the scanner can't read it, so the scan couldn't run and the count doesn't run.
 The runner takes the first @osv-scanner@ on the tool search path and runs it in the repository root with standard input at its end.
 It gives every run the variable 'databaseVariable', naming the absolute path of 'databaseDirectory' below the repository root.
 It keeps the scanner's standard output for the steps and lets its progress on standard error through to the command's standard error.
