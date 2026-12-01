@@ -72,7 +72,7 @@ genWorld values = do
     others <- Gen.list (Range.linear 0 3) ((,) <$> Gen.element ["ALPHA", "BETA", "GAMMA", "LANG"] <*> Gen.string (Range.linear 4 8) (Gen.element inheritedAlphabet))
     salt <- Gen.bytes (Range.singleton 16)
     let base = projectWorld values [(name, executable, acts) | (name, _, executable, acts) <- suites]
-        environment = Map.toList (Map.fromList (("PATH", foldr1 (\segment rest -> segment <> ":" <> rest) segments) : others))
+        environment = Map.toList (Map.fromList (("PATH", foldr1 (\segment rest -> segment <> ":" <> rest) segments) : ("INFECTOR_ACTIVE", "0000000000000000") : others))
     pure
         Generated
             { generatedSuites = [(identifier, executable, acts) | (_, identifier, executable, acts) <- suites]
@@ -96,9 +96,9 @@ generatedCampaign = do
     describe :: Generated -> String
     describe generated = show [(identifier, acts) | (identifier, _, acts) <- generatedSuites generated] <> " " <> show (worldEnvironment (generatedWorld generated))
 
--- | Whether a path lies below a directory by whole segments, without a segment @..@ or @.@.
+-- | Whether a path is the directory or lies below it by whole segments, without a segment @..@ or @.@.
 below :: FilePath -> FilePath -> Bool
-below directory path = directorySegments `isPrefixOf` pathSegments && length pathSegments > length directorySegments && all (`notElem` ["..", "."]) pathSegments
+below directory path = directorySegments `isPrefixOf` pathSegments && all (`notElem` ["..", "."]) pathSegments
   where
     directorySegments :: [Text]
     directorySegments = segmentsOf directory
