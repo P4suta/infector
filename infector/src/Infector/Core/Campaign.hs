@@ -19,16 +19,26 @@ module Infector.Core.Campaign (
 import Data.ByteString (ByteString)
 import Data.Kind (Type)
 import Data.List (isSuffixOf, sort)
-import Data.List.NonEmpty (NonEmpty)
+import Data.List.NonEmpty (NonEmpty, nonEmpty)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Set (Set)
 import Data.Text (Text)
 import Infector.Core.BuildPlan (LocalTestSuite)
-import Infector.Core.CampaignFailure (CampaignFailure (AmbiguousPackageDescriptions, CabalDidNotStart, MissingPackageDescription, SuiteWithoutCapture))
+import Infector.Core.CampaignFailure (
+    CampaignFailure (
+        AmbiguousPackageDescriptions,
+        CabalDidNotStart,
+        MissingPackageDescription,
+        PackageWithoutTestSuite,
+        SuiteWithoutCapture,
+        UnreadablePackage
+    ),
+ )
 import Infector.Core.CaptureFile (CaptureFile, CaptureFileFailure)
 import Infector.Core.CaptureProtocol (Salt, Snapshot)
 import Infector.Core.ManifestFile (ManifestDecodeFailure)
+import Infector.Core.MutableSources (testSuiteNames)
 import Infector.Core.Report (Report (Report), SuiteRecord (SuiteRecord))
 import Infector.Core.Result (MutantStatus)
 import Infector.Core.SuiteRun (ProcessEnding, SuiteSetup)
@@ -52,7 +62,9 @@ A package without a test suite fails with @PackageWithoutTestSuite@ before cabal
 A description that Cabal-syntax can't read fails with @UnreadablePackage@.
 -}
 requireTestSuites :: FilePath -> ByteString -> Either CampaignFailure (NonEmpty Text)
-requireTestSuites _ _ = Left CabalDidNotStart
+requireTestSuites path bytes = case testSuiteNames bytes of
+    Left failure -> Left (UnreadablePackage path failure)
+    Right names -> maybe (Left (PackageWithoutTestSuite path)) Right (nonEmpty names)
 
 -- | How the process of cabal ended.
 type CabalEnding :: Type
