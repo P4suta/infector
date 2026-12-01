@@ -55,6 +55,22 @@ environmentCaptureTests =
                 [("PATH", "/x:a\xD800:/bin")]
                 (Right ([("PATH", observedComposed (AddedSegment "/x" :| [InheritedValue]))], []))
             , observesResult "accepts a removed name with a lone surrogate, which the capture writes as its fingerprint" [("OLD\xD800", "1")] [] (Right ([], ["OLD\xD800"]))
+            , observesResult "refuses an inherited name with a lone surrogate whose variable is composed, without naming it" [("PATH\xD800", "/bin")] [("PATH\xD800", "/x:/bin")] (Left NameNotUnicode)
+            , observesResult
+                "accepts an inherited name with a lone surrogate whose variable stays unchanged, since the name stays off the disk"
+                [("ODD\xD800", "1")]
+                [("ODD\xD800", "1"), ("NEW", "1")]
+                (Right ([("NEW", ObservedSet "1")], []))
+            , observesResult
+                "skips a name of infector with a lone surrogate in its name or in its value"
+                [("PATH", "/bin")]
+                [("PATH", "/bin"), ("INFECTOR_ODD\xD800", "1"), ("INFECTOR_OTHER", "a\xDC00"), ("NEW", "1")]
+                (Right ([("NEW", ObservedSet "1")], []))
+            , observesResult
+                "checks a name before its value, so a name and a value with lone surrogates fail without naming the variable"
+                [("PATH", "/bin")]
+                [("PATH", "/bin"), ("NEW\xD800", "a\xDC00")]
+                (Left NameNotUnicode)
             ]
         , testGroup
             "limits"

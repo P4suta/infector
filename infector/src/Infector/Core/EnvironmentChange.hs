@@ -125,6 +125,7 @@ Two limits stay: a segment copied from another variable counts as added text, an
 
 Text that goes to disk must be valid Unicode.
 A lone surrogate in a name that goes to disk fails with 'NameNotUnicode', and one in a value or an added segment fails with 'ValueNotUnicode' and the variable's name.
+The observation checks a name before its value, so a value failure always carries a valid name.
 A lone surrogate in text that stays off the disk, such as the value of an unchanged variable or an inherited segment, fails nothing.
 When more than one variable fails, the observation names one of the failures, and which one stays unspecified.
 -}
