@@ -1367,7 +1367,7 @@ The module `Infector.Policy.Suites` holds two lists of Cabal targets, the fast s
 Every `test-suite` stanza of the project's packages must be in exactly one of those lists, and every listed target must be such a stanza of a package with that name.
 Neither list may be empty or name a target twice.
 The gate refuses a glob, a package description, an absolute path, or a URL as an entry of `packages`, and it refuses the field `optional-packages`.
-It also reads every local file that the project file imports, directly or through another import, each once, so a cycle of imports ends.
+It also reads every local file that the project file imports, directly or through another import, each once by its canonical path, so a cycle of imports ends.
 Neither `packages` nor `optional-packages` may stand inside a conditional section of the project file or anywhere in an imported file.
 The gate refuses an import that names a URL, which it can't read, and an imported file that doesn't exist.
 Every package description below the project's directory must lie directly in a package directory that `cabal.project` names.

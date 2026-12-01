@@ -106,7 +106,8 @@ data Check
       DecideFile FilePath (ByteString -> Maybe Diagnostic)
     | {- | Reads the project file at this path, relative to the repository root unless absolute, and decides about the project in the developer command itself.
       The first function gives the local files that a project file's bytes import, each relative to the repository root unless absolute.
-      The adapter reads every local file that the project file imports, directly or through another import, each once, so a cycle of imports ends.
+      The adapter reads every local file that the project file imports, directly or through another import, each once by its canonical path.
+      A cycle of imports thus ends, also one through a parent directory or a link.
       The second decision takes the project file and those imported files, and it gives the package directories or the diagnostic of a project that it can't read.
       Each directory lies relative to the project file's directory.
       The adapter then reads the package descriptions, the files with the extension @.cabal@, directly in each such directory, and a directory that doesn't exist holds none.

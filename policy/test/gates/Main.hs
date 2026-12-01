@@ -45,7 +45,7 @@ import SuiteRunTests (suiteRunTests)
 import System.Directory (createDirectory)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath ((</>))
-import Test.Tasty (TestTree, defaultMain, testGroup)
+import Test.Tasty (TestTree, defaultMain, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
 
 main :: IO ()
@@ -60,7 +60,7 @@ main =
             , fileGateTests corePurity corePurityCases
             , fileGateTests ghcFreeComponents ghcFreeComponentsCases
             , ghcFreeComponentsTests
-            , fileGateTests listedTestSuites listedTestSuitesCases
+            , localOption (mkTimeout 30000000) (fileGateTests listedTestSuites listedTestSuitesCases)
             , suiteListTests
             , suiteRunTests
             , warningsRefusalTests
@@ -247,7 +247,8 @@ ghcFreeComponentsCases =
 
 {- | Each fixture is a project with the repository's three packages, which the gate judges by the repository's two lists.
 The accepted ones hold exactly the listed suites, with a fourth package that has no test suite, a description below a fixture root, or imports.
-Their imports include a nested one and a cycle, and each fixture imports its own @cabal/warnings.project@, which holds no package.
+Their imports include a nested one and two cycles, one of them through the parent directory, and each fixture imports its own @cabal/warnings.project@, which holds no package.
+A deadline of 30 seconds turns an adapter that follows a cycle forever into a failure instead of a hang.
 Each refused one has one defect, and its diagnostic must name the project file, the description, directory, or imported file, and the target or entry.
 -}
 listedTestSuitesCases :: FileGateCases
@@ -269,7 +270,7 @@ listedTestSuitesCases =
             , RejectedCase "missing-import" ["cabal.project", "cabal/gone.project"]
             , RejectedCase "description-outside-the-packages" ["cabal.project", "tools/scoreboard-tools.cabal"]
             ]
-        , acceptedCases = "every-suite-in-one-list" :| ["package-without-test-suite", "description-below-a-fixture-root", "nested-imports", "import-cycle"]
+        , acceptedCases = "every-suite-in-one-list" :| ["package-without-test-suite", "description-below-a-fixture-root", "nested-imports", "import-cycle", "import-cycle-through-the-parent"]
         , uncoveredFile = plainNotes
         , requiredTool = Nothing
         }
