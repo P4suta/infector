@@ -15,11 +15,17 @@ module Infector.Core.CaptureWrapper (
     unnamedFailureMarker,
 ) where
 
+import Data.Bits (shiftR, (.&.), (.|.))
 import Data.ByteString (ByteString)
+import Data.ByteString qualified as ByteString
+import Data.Char (ord)
 import Data.Kind (Type)
 import Data.Text (Text)
+import Data.Text qualified as Text
+import Data.Word (Word8)
 import Infector.Core.CaptureProtocol (InheritedRejection, SaltRejection)
 import Infector.Core.EnvironmentChange (ObservationFailure)
+import Infector.Protocol.Digest (digestOf, renderDigest)
 
 -- | What the wrapper writes to the capture directory.
 type CaptureDecision :: Type
@@ -98,7 +104,24 @@ A lone surrogate there takes the three bytes that UTF-8's pattern gives its code
 An executable argument that isn't valid Unicode thus has digits too.
 -}
 captureName :: String -> String
-captureName _ = "stub"
+captureName executable = Text.unpack (renderDigest (digestOf (ByteString.pack (concatMap codePointBytes executable))))
+  where
+    -- The bytes of UTF-8's pattern for a code point, which a lone surrogate gets as well, since it lies below U+10000.
+    codePointBytes :: Char -> [Word8]
+    codePointBytes character
+        | point < 0x80 = [fromIntegral point]
+        | point < 0x800 = [0xC0 .|. high 6, continuation 0]
+        | point < 0x10000 = [0xE0 .|. high 12, continuation 6, continuation 0]
+        | otherwise = [0xF0 .|. high 18, continuation 12, continuation 6, continuation 0]
+      where
+        point :: Int
+        point = ord character
+
+        high :: Int -> Word8
+        high shift = fromIntegral (point `shiftR` shift)
+
+        continuation :: Int -> Word8
+        continuation shift = 0x80 .|. fromIntegral ((point `shiftR` shift) .&. 0x3F)
 
 -- | The name of the failure marker of a wrapper without an argument, which no name of 16 hexadecimal digits can equal.
 unnamedFailureMarker :: FilePath
