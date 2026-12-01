@@ -7,6 +7,7 @@ The `infector` executable still holds only a stub.
 The library of `infector` holds the manifest reader and the reader of the build plan with its queries.
 It also holds the two steps that find mutable source files and the arguments of the cabal invocation.
 Beside them it holds the result of a mutant from its runs, the exit status of a completed campaign, and the encoder of the native report.
+It also holds the pure half of capturing a suite's environment, which covers the protocol, the observation and the resolution of cabal's changes, and the capture file.
 Every other product behavior here is a design commitment and not implemented behavior.
 The repository's own gates and the product's end-to-end acceptance test do exist, and the section on verification strategy describes them as implemented.
 The design work read the GHC 9.14.1 and cabal-install 3.16 sources and their official documentation.
@@ -732,7 +733,7 @@ Text that goes to the disk must be valid Unicode.
 A set value or an added segment with a lone surrogate also makes the wrapper write nothing about the environment.
 Such a failure names at most the variable.
 The inherited list is one environment string, so the operating system's limit for one string bounds its length, and a failure to start cabal is an infrastructure error.
-The pure half of the protocol exists as stubs with their tests in `Infector.Core.CaptureProtocol`, `Infector.Core.EnvironmentChange`, and `Infector.Core.CaptureFile`, and the wrapper itself is the next work.
+The pure half of the protocol lives with its tests in `Infector.Core.CaptureProtocol`, `Infector.Core.EnvironmentChange`, and `Infector.Core.CaptureFile`, and the wrapper itself is the next work.
 
 The campaign key covers only the captured changes.
 infector reads a captured `HPCTIXFILE` only as the sign that the build has coverage turned on.
@@ -1238,8 +1239,6 @@ Labels require each constructor of a change and each special case of the changed
 The capture file has a golden file, `infector/fixtures/capture-files/example.json`, written by hand with literal digests.
 A round trip, the report's encoding of an item, and the order of its collections complete those tests.
 Each refusal of its reader edits the golden file once, and other layouts of the same value fail at their first differing byte.
-Throwaway correct versions of the three modules passed every one of them, so each property meets its `cover` too.
-Until the protocol, the observation, the resolution, and the file follow these rules, 115 tests of `infector-test` fail.
 
 The switch tests of the compile suite check how the plugin switches the arithmetic operator.
 Their fixture programs live under `infector/plugin/fixtures/switch`, and each prints one line per site, so a test compares whole outputs.
