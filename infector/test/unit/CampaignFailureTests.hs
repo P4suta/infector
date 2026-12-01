@@ -32,6 +32,7 @@ import Infector.Core.CampaignFailure (
         PackageWithoutTestSuite,
         PlanWithoutLocalTestSuite,
         RefusedSession,
+        RunDirectoryExists,
         SharedSuiteExecutable,
         SuiteDidNotStart,
         SuiteWithoutCapture,
@@ -187,6 +188,7 @@ pathFailures layout mutant =
     , UnreadableFile
     , UnwritableFile
     , SuiteDidNotStart "layout:test:layout-test"
+    , RunDirectoryExists
     ]
 
 -- | Each failure with a suite id or a marker's line in one place.
@@ -250,6 +252,7 @@ expectedStatus failure = case failure of
     UnreadableFile _ -> InfrastructureError
     UnwritableFile _ -> InfrastructureError
     SuiteDidNotStart _ _ -> InfrastructureError
+    RunDirectoryExists _ -> InfrastructureError
 
 -- | One example of each failure, two of a failed baseline, with its rendering.
 examples :: IO [(CampaignFailure, Text)]
@@ -301,6 +304,7 @@ examples = do
         , (UnreadableFile "/work/layout/src/Layout.hs", "infector: can't read /work/layout/src/Layout.hs")
         , (UnwritableFile "/work/layout/dist-infector/.gitignore", "infector: can't write /work/layout/dist-infector/.gitignore")
         , (SuiteDidNotStart "layout:test:layout-test" "/work/layout/layout-test", "infector: the suite layout:test:layout-test didn't start from /work/layout/layout-test")
+        , (RunDirectoryExists "/work/layout/dist-infector/infector/runs/0123456789abcdef", "infector: the run's directory /work/layout/dist-infector/infector/runs/0123456789abcdef already exists")
         ]
 
 sourcePath :: Text -> IO SourcePath

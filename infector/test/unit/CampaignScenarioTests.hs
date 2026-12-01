@@ -38,6 +38,7 @@ import Infector.Core.CampaignFailure (
         MissingPackageDescription,
         ModuleInternalError,
         PackageWithoutTestSuite,
+        RunDirectoryExists,
         SuiteWithoutCapture,
         UnexpectedCaptureEntry,
         UnknownTracedMutant,
@@ -118,6 +119,7 @@ campaignScenarioTests =
         , testGroup
             "the project root"
             [ testCase "takes a symbolic link to a package description as the description, and never a directory named like one" rootEntries
+            , testCase "ends a campaign whose run directory already exists with the status 5 before cabal starts" existingRunDirectory
             ]
         ]
 
@@ -390,3 +392,14 @@ rootEntries = do
                 $ layoutWorld values
     (outcome, _) <- campaign world arguments
     outcome @?= Outcome [] UndetectedMutants
+
+{- | A world that already holds the directory of the run that its random bytes give.
+The run's directory must be new, which makes everything below it new by construction.
+-}
+existingRunDirectory :: Assertion
+existingRunDirectory = do
+    values <- either assertFailure pure fixture
+    let runs = runsDirectory root
+        world = foldr (\path -> withEntry path (Just Directory)) (layoutWorld values) [root </> "dist-infector", root </> "dist-infector/infector", runs, runDirectoryOf values]
+    (outcome, after) <- campaign world arguments
+    (outcome, ranCabal after) @?= (stopped (RunDirectoryExists (runDirectoryOf values)), False)

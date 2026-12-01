@@ -105,6 +105,8 @@ data CampaignFailure
       UnwritableFile FilePath
     | -- | The run of the suite with this id didn't start from this executable.
       SuiteDidNotStart Text FilePath
+    | -- | The run's directory at this path already exists, so the run's files wouldn't all be new.
+      RunDirectoryExists FilePath
     deriving stock (Eq, Show)
 
 {- | The exit status of a failed campaign.
@@ -143,6 +145,7 @@ campaignExitStatus failure = case failure of
     UnreadableFile _ -> UsageError
     UnwritableFile _ -> UsageError
     SuiteDidNotStart _ _ -> UsageError
+    RunDirectoryExists _ -> UsageError
 
 {- | The failure as text that starts with @infector: @ and names what failed and which file, suite, or mutant it concerns.
 Missing manifests give one line for the files and then one line for each stale or undecodable manifest, and every other failure gives one line.
@@ -191,6 +194,7 @@ renderCampaignFailure failure = case failure of
     UnreadableFile _ -> "stub"
     UnwritableFile _ -> "stub"
     SuiteDidNotStart{} -> "stub"
+    RunDirectoryExists _ -> "stub"
   where
     line :: Text -> Text
     line = ("infector: " <>)
