@@ -1,0 +1,14 @@
+cabal-version: 3.12
+name: infector-plugin
+version: 0
+
+library
+  default-language: GHC2021
+
+test-suite infector-plugin-test
+  type: exitcode-stdio-1.0
+  main-is: Main.hs
+
+test-suite infector-plugin-compile-test
+  type: exitcode-stdio-1.0
+  main-is: Main.hs

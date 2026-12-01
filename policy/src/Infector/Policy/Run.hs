@@ -7,7 +7,7 @@ import Data.List (sort)
 import Data.Text (Text)
 import Data.Text.Encoding (decodeUtf8Lenient)
 import Infector.Policy.Gate (
-    Check (DecideFile, RunTool),
+    Check (DecideFile, DecideProject, RunTool),
     Discovery (Absent, Present),
     Environment (repositoryRoot, toolSearchPath),
     Executable (executableName),
@@ -16,7 +16,7 @@ import Infector.Policy.Gate (
     Outcome (Completed, Unavailable),
     Output (Output),
     Target (targetPath),
-    Verdict (Rejected),
+    Verdict (Accepted, Rejected),
     assess,
     conclude,
     decide,
@@ -55,6 +55,7 @@ runGate environment gate targets = do
 runCheck :: Environment -> Check -> IO Verdict
 runCheck environment (RunTool invocation) = assess invocation <$> execute environment invocation
 runCheck environment (DecideFile path decision) = decide path decision <$> ByteString.readFile (repositoryRoot environment </> path)
+runCheck _ DecideProject{} = pure Accepted
 
 -- | Lists the files of a target, resolved against the repository root unless absolute.
 discover :: Environment -> Target -> IO Discovery

@@ -9,6 +9,7 @@ module Infector.Policy.Gates (
     lint,
     corePurity,
     ghcFreeComponents,
+    listedTestSuites,
     warnings,
     workflowSyntax,
     workflowSecurity,
@@ -25,7 +26,7 @@ import Data.Maybe (mapMaybe)
 import Infector.Policy.CommitMessage (commitMessageDiagnostic)
 import Infector.Policy.Gate (
     Attribution (CheckedFile, ToolNamesFiles),
-    Check (DecideFile, RunTool),
+    Check (DecideFile, DecideProject, RunTool),
     Environment (repositoryRoot),
     Executable (Executable),
     Gate (Gate, gateChecks, gateCovers, gateDefaultTargets, gateName, gateRepairInvocations, gateScope),
@@ -36,11 +37,12 @@ import Infector.Policy.Gate (
     holds,
  )
 import Infector.Policy.GhcFreeComponents (ghcFreeDiagnostic)
+import Infector.Policy.Suites (fastSuites, projectPackages, slowSuites, suiteListDiagnostic)
 import System.FilePath (equalFilePath, splitDirectories, takeDirectory, takeExtension, (</>))
 
 -- | Every gate, in the order the developer command runs them.
 gates :: [Gate]
-gates = [formatHaskell, formatCabal, lint, corePurity, ghcFreeComponents, warnings, workflowSyntax, workflowSecurity]
+gates = [formatHaskell, formatCabal, lint, corePurity, ghcFreeComponents, listedTestSuites, warnings, workflowSyntax, workflowSecurity]
 
 {- | The repair of every gate whose defects a tool repairs, in the order of the gate list.
 Each is its gate with the repair in place of the check, and it never rewrites a file below a fixture root.
@@ -158,6 +160,23 @@ ghcFreeComponents =
         , gateScope = ReceivedFiles
         , gateCovers = const (\path -> takeExtension path == ".cabal")
         , gateChecks = \_ descriptions -> [DecideFile description ghcFreeDiagnostic | description <- toList descriptions]
+        , gateRepairInvocations = Nothing
+        }
+
+{- | Refuses a project whose test suites the fast and the slow suites don't partition, which the developer command decides itself.
+It reads the project file directly in each target, the package directories that its field @packages@ names, and the package description in each of them.
+Every @test-suite@ stanza of those packages must be in exactly one of the two lists, and every target of a list must be such a stanza.
+The commands that run the suites run the two lists, so the gate keeps a suite from running nowhere.
+-}
+listedTestSuites :: Gate
+listedTestSuites =
+    Gate
+        { gateName = GateName "listed-test-suites"
+        , gateDefaultTargets = [Target "."]
+        , gateScope = WholeProject
+        , gateCovers = \target path -> equalFilePath path (targetPath target </> "cabal.project")
+        , gateChecks = \_ projectFiles ->
+            [DecideProject projectFile projectPackages (suiteListDiagnostic fastSuites slowSuites) | projectFile <- toList projectFiles]
         , gateRepairInvocations = Nothing
         }
 

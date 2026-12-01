@@ -35,10 +35,11 @@ import Infector.Policy.Gate (
     Verdict (Accepted, Rejected),
     judge,
  )
-import Infector.Policy.Gates (corePurity, formatCabal, formatHaskell, gates, ghcFreeComponents, lint, warnings, workflowSecurity, workflowSyntax)
+import Infector.Policy.Gates (corePurity, formatCabal, formatHaskell, gates, ghcFreeComponents, lint, listedTestSuites, warnings, workflowSecurity, workflowSyntax)
 import Infector.Policy.Run (runGate)
 import ReportTests (reportTests)
 import StagedPlanTests (stagedPlanTests)
+import SuiteListTests (suiteListTests)
 import System.Directory (createDirectory)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath ((</>))
@@ -57,6 +58,8 @@ main =
             , fileGateTests corePurity corePurityCases
             , fileGateTests ghcFreeComponents ghcFreeComponentsCases
             , ghcFreeComponentsTests
+            , fileGateTests listedTestSuites listedTestSuitesCases
+            , suiteListTests
             , warningsRefusalTests
             , fileGateTests workflowSyntax workflowSyntaxCases
             , fileGateTests workflowSecurity workflowSecurityCases
@@ -234,6 +237,29 @@ ghcFreeComponentsCases =
             , RejectedCase "tool-foreign-library-lists-plugin" ["infector.cabal", "foreign-library infector-bridge"]
             ]
         , acceptedCases = "plugin-ghc-only-where-allowed" :| ["tool-plugin-only-in-end-to-end-suite", "tool-benchmark-lists-plugin"]
+        , uncoveredFile = plainNotes
+        , requiredTool = Nothing
+        }
+
+{- | Each fixture is a project with the repository's three packages, which the gate judges by the repository's two lists.
+The accepted ones hold exactly the listed suites, once with a fourth package that has no test suite.
+Each refused one has one defect, and its diagnostic must name the project file, the description or directory, and the target or entry.
+The fixture without the package infector-policy keeps that package's directory, so the gate must take the packages from the project file.
+-}
+listedTestSuitesCases :: FileGateCases
+listedTestSuitesCases =
+    FileGateCases
+        { rejectedCases =
+            [ RejectedCase "suite-in-neither-list" ["cabal.project", "infector.cabal", "infector:test:infector-forgotten-test"]
+            , RejectedCase "listed-suite-missing" ["cabal.project", "infector:test:infector-contract-test"]
+            , RejectedCase "listed-package-missing" ["cabal.project", "infector-policy:test:gates", "infector-policy:test:gates-e2e"]
+            , RejectedCase "suite-name-in-another-package" ["cabal.project", "infector-plugin.cabal", "infector-plugin:test:infector-test"]
+            , RejectedCase "unreadable-description" ["cabal.project", "infector.cabal", "Cabal-syntax"]
+            , RejectedCase "package-directory-without-description" ["cabal.project", "extras"]
+            , RejectedCase "glob-in-packages" ["cabal.project", "*/"]
+            , RejectedCase "optional-packages" ["cabal.project", "optional-packages"]
+            ]
+        , acceptedCases = "every-suite-in-one-list" :| ["package-without-test-suite"]
         , uncoveredFile = plainNotes
         , requiredTool = Nothing
         }

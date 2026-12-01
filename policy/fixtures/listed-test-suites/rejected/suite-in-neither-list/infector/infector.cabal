@@ -1,0 +1,25 @@
+cabal-version: 3.12
+name: infector
+version: 0
+
+library
+  default-language: GHC2021
+
+executable infector
+  main-is: Main.hs
+
+test-suite infector-test
+  type: exitcode-stdio-1.0
+  main-is: Main.hs
+
+test-suite infector-contract-test
+  type: exitcode-stdio-1.0
+  main-is: Main.hs
+
+test-suite infector-forgotten-test
+  type: exitcode-stdio-1.0
+  main-is: Main.hs
+
+test-suite infector-e2e
+  type: exitcode-stdio-1.0
+  main-is: Main.hs

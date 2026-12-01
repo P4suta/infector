@@ -12,6 +12,7 @@ module Infector.Policy.Gate (
     Executable (..),
     Invocation (..),
     Check (..),
+    ProjectPackage (..),
     Attribution (..),
     Discovery (..),
     Output (..),
@@ -96,6 +97,23 @@ data Check
       The decision gives the diagnostic of a refused file, which the gate's findings name with the file's path, or nothing for an accepted file.
       -}
       DecideFile FilePath (ByteString -> Maybe Diagnostic)
+    | {- | Reads the project file at this path, relative to the repository root unless absolute, and decides about the project in the developer command itself.
+      The first decision gives the package directories that the project file's bytes name, or the diagnostic of a project file that it can't read.
+      Each directory lies relative to the project file's directory.
+      The adapter then reads the package descriptions, the files with the extension @.cabal@, directly in each such directory, and a directory that doesn't exist holds none.
+      The second decision gives the diagnostic of a refused project or nothing, and the gate's findings name the project file.
+      -}
+      DecideProject FilePath (ByteString -> Either Diagnostic [FilePath]) ([ProjectPackage] -> Maybe Diagnostic)
+
+{- | One package directory that a project file names, with each package description directly in it.
+The directory and each description's path are relative to the repository root unless absolute, and the descriptions come in ascending order of their paths.
+-}
+type ProjectPackage :: Type
+data ProjectPackage = ProjectPackage
+    { projectPackageDirectory :: FilePath
+    , projectPackageDescriptions :: [(FilePath, ByteString)]
+    }
+    deriving stock (Eq, Show)
 
 -- | How the findings of a failing invocation name the offending file.
 type Attribution :: Type

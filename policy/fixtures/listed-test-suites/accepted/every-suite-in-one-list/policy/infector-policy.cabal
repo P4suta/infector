@@ -1,0 +1,17 @@
+cabal-version: 3.12
+name: infector-policy
+version: 0
+
+library
+  default-language: GHC2021
+
+executable repository-gates
+  main-is: Main.hs
+
+test-suite gates
+  type: exitcode-stdio-1.0
+  main-is: Main.hs
+
+test-suite gates-e2e
+  type: exitcode-stdio-1.0
+  main-is: Main.hs

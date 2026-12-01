@@ -1322,10 +1322,11 @@ The developer command `repository-gates` and the policy test suites run those sa
 `check` runs every gate over its default targets.
 Together those targets hold the sources and package descriptions of the development package and the two product packages, `.github/workflows`, and the Cabal project at the repository root.
 `staged` runs the gates that check single files over the files it receives, and it skips every file below the fixture roots `policy/fixtures`, `infector/fixtures`, and `infector/plugin/fixtures`.
-It never runs the `warnings` gate, whose verdict depends on the whole project.
+It never runs the `warnings` and `listed-test-suites` gates, whose verdicts depend on the whole project.
 `format` runs Fourmolu and cabal-gild in their rewriting modes over the default targets of the two formatting gates, and it never rewrites a file below a fixture root.
 `commit-message` runs the gate `commit-message` over the one message file that it receives, and no other command runs that gate.
-A check of a gate either runs a tool or reads a file and decides about its bytes in the developer command itself.
+A check of a gate runs a tool, or the developer command itself reads files and decides about their bytes.
+It reads either one file, or a project file with the package descriptions in the directories that the project file names.
 The findings of such a decision name the file.
 `mise run check` runs `repository-gates check` and then the `test` task.
 That task runs the fast policy suite, the fast suites of the plugin and of `infector`, and the plugin's compile suite.
@@ -1337,7 +1338,7 @@ The commit-msg hook runs `mise run check:commit-message` on the message file tha
 The pre-push hook runs `mise run check` and then `mise run e2e`.
 The record [write project automation in Haskell](adr/write-project-automation-in-haskell.md) explains why the gates are Haskell programs behind thin `mise` tasks.
 
-`repository-gates check` runs eight gates in a fixed order.
+`repository-gates check` runs nine gates in a fixed order.
 `format-haskell` refuses a Haskell source that Fourmolu would reformat under `fourmolu.yaml`, and `format-cabal` refuses a package description that cabal-gild would lay out differently.
 `lint` refuses any HLint finding under `.hlint.yaml`.
 `core-purity` applies the rules in `policy/core-purity.yaml` to modules under an `Infector/Core/` directory.
@@ -1347,6 +1348,13 @@ Outside the fixtures, the rule checks the library of `infector` below `infector/
 In `infector-plugin`, only `library ghc-api` and `test-suite infector-plugin-compile-test` may list `ghc`.
 In `infector`, no component may list `ghc`, and no library or executable may list `infector-plugin`, so the CLI never links the `ghc` library.
 The gate takes the union over conditional branches, and it refuses a description that it can't read or that names another package.
+`listed-test-suites` reads `cabal.project`, the package directories that its field `packages` names, and the one package description in each of them.
+The module `Infector.Policy.Suites` holds two lists of Cabal targets, the fast suites and the slow suites, each defined once.
+Every `test-suite` stanza of the project's packages must be in exactly one of those lists, and every listed target must be such a stanza of a package with that name.
+Neither list may be empty or name a target twice.
+The gate refuses a glob, a package description, an absolute path, or a URL as an entry of `packages`, and it refuses the field `optional-packages`.
+It reads no file that an `import` of the project file names.
+A test suite that no list names would run nowhere, so the gate refuses the family of defects of a forgotten suite, not just the one forgotten contract suite.
 `warnings` builds the Cabal project at the repository root and refuses any build failure.
 The project policy in `cabal/warnings.project` turns on every GHC warning except four and makes each one an error, so a warning fails that build.
 `workflow-syntax` refuses any actionlint finding in a workflow file, with actionlint's shellcheck and pyflakes integrations turned off.
@@ -1369,7 +1377,7 @@ A check of a range of commits in the hosted gate is later work.
 
 Each gate has rejected and accepted fixtures under `policy/fixtures`, and the policy suites run them through the same gate value that the developer command runs.
 A gate must refuse each rejected fixture with a diagnostic that names the offending file, and it must accept each accepted fixture.
-The fast suite runs the fixtures of the seven gates that check single files.
+The fast suite runs the fixtures of the seven gates that check single files and of `listed-test-suites`, which needs no build.
 It also runs a gate of its own that decides about a file's bytes at a relative and at an absolute path.
 It runs the rule for commit messages on a table of messages, and the gate for commit messages on message files.
 It applies both decisions that the developer command computes to bytes alone as well, so no fragment of their diagnostics can come from a path.

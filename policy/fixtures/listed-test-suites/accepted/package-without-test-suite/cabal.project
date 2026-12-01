@@ -1,0 +1,7 @@
+packages:
+  policy
+  infector
+  infector/plugin
+  tools
+tests: True
+import: cabal/warnings.project
