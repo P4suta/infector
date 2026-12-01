@@ -28,9 +28,12 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Infector.Core.CaptureProtocol (NameFingerprint (NameFingerprint), RunId (RunId))
 import Infector.Core.EnvironmentChange (
+    Composition,
     CompositionDefect,
     Observation (Observation, observedChanges, observedRemoved),
     ObservedChange (ObservedComposed, ObservedSet),
+    SearchPathItem (AddedSegment, InheritedSegment, InheritedValue),
+    composition,
     compositionJson,
  )
 import Infector.Core.JsonMembers (
@@ -143,9 +146,32 @@ captureMembers members = do
         <*> member "arguments" (arrayOf string) members
         <*> member "working-directory" string members
         <*> ( Observation
-                <$> member "set" (objectOf (fmap Map.fromList . entries (fmap ObservedSet . string))) members
+                <$> ( Map.union
+                        <$> member "set" (objectOf (fmap Map.fromList . entries (fmap ObservedSet . string))) members
+                        <*> member "composed" (objectOf (fmap Map.fromList . entries (fmap ObservedComposed . compositionValue))) members
+                    )
                 <*> member "removed" (fmap Set.fromList . arrayOf (fmap NameFingerprint . digest)) members
             )
+
+-- | Reads an array of items that the checked constructor accepts, whose defect fails at the array's path.
+compositionValue :: Value -> Either CaptureFault Composition
+compositionValue = arrayOf searchPathItem >=> first (\defect -> formatFault (`InvalidComposition` defect)) . composition
+
+-- | Reads an item, whose member @kind@ decides its other member.
+searchPathItem :: Value -> Either CaptureFault SearchPathItem
+searchPathItem = objectOf itemMembers
+  where
+    itemMembers :: Object -> Either CaptureFault SearchPathItem
+    itemMembers members = do
+        readItem <- member "kind" (string >=> itemOfKind) members
+        readItem members
+
+    itemOfKind :: Text -> Either CaptureFault (Object -> Either CaptureFault SearchPathItem)
+    itemOfKind kind = case kind of
+        "added" -> Right (fmap AddedSegment . member "segment" string)
+        "inherited-segment" -> Right (fmap InheritedSegment . member "index" integer)
+        "inherited-value" -> Right (const (Right InheritedValue))
+        _ -> Left (formatFault (`UnknownItemKind` kind))
 
 -- | Reads every member of an object with this reader, in the ascending order of the keys.
 entries :: forall a. (Value -> Either CaptureFault a) -> Object -> Either CaptureFault [(Text, a)]
