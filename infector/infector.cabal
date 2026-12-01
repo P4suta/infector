@@ -17,6 +17,7 @@ library
     Infector.Core.CabalInvocation
     Infector.Core.ManifestFile
     Infector.Core.MutableSources
+    Infector.Core.Result
 
   other-modules: Infector.Core.JsonMembers
   build-depends:
@@ -70,6 +71,7 @@ test-suite infector-test
     ManifestFileProperties
     ManifestFileTests
     MutableSourcesTests
+    ResultTests
     SharedContractFiles
     ToolFixtures
 

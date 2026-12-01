@@ -6,9 +6,10 @@ import CabalInvocationTests (cabalInvocationTests)
 import FixedSeed (fixedSeed)
 import ManifestFileTests (manifestFileTests)
 import MutableSourcesTests (mutableSourcesTests)
+import ResultTests (resultTests)
 import Test.Tasty (adjustOption, defaultMain, testGroup)
 
 main :: IO ()
 main =
     defaultMain . adjustOption fixedSeed $
-        testGroup "infector" [manifestFileTests, buildPlanTests, mutableSourcesTests, cabalInvocationTests]
+        testGroup "infector" [manifestFileTests, buildPlanTests, mutableSourcesTests, cabalInvocationTests, resultTests]

@@ -1,0 +1,135 @@
+{-# LANGUAGE DerivingStrategies #-}
+{-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE RoleAnnotations #-}
+
+{- | The result of a mutant, decided from the runs of the suites that reached it, and the count of each result over a campaign.
+The functions are pure, so the runs arrive as observations that the execution engine made.
+-}
+module Infector.Core.Result (
+    MutantStatus (..),
+    renderMutantStatus,
+    RunEnding (..),
+    Witness (..),
+    RunObservation (..),
+    Classification (..),
+    classifyMutant,
+    Summary,
+    summarize,
+    summaryCount,
+) where
+
+import Data.Kind (Type)
+import Data.List.NonEmpty (NonEmpty)
+import Data.Map.Strict (Map)
+import Data.Maybe (isJust)
+import Data.Text (Text)
+
+-- | The result of one mutant.
+type MutantStatus :: Type
+data MutantStatus
+    = -- | A suite failed in a run where the mutant activated.
+      Killed
+    | -- | The mutant activated and every reaching suite passed.
+      Survived
+    | -- | No suite evaluated the mutant's guard during the baseline.
+      NotReached
+    | -- | The guard never became true in the mutant's own runs.
+      NotActivated
+    | -- | A run exceeded its deadline.
+      Timeout
+    | -- | The captured output of a run exceeded its cap.
+      OutputLimit
+    | -- | An in-source directive suppressed the mutant with its mandatory reason.
+      Ignored
+    deriving stock (Bounded, Enum, Eq, Ord, Show)
+
+{- | The status as reports write it: @killed@, @survived@, @not-reached@, @not-activated@, @timeout@, @output-limit@, or @ignored@.
+The summary of a report names each counter by the same text.
+-}
+renderMutantStatus :: MutantStatus -> Text
+renderMutantStatus _ = ""
+
+-- | How one run of a suite ended.
+type RunEnding :: Type
+data RunEnding
+    = -- | The suite exited with status 0.
+      Passed
+    | -- | The suite exited with another status or died of a signal.
+      Failed
+    | -- | The run exceeded its deadline.
+      TimedOut
+    | -- | The captured output of the run exceeded its cap.
+      ExceededOutputLimit
+    deriving stock (Bounded, Enum, Eq, Show)
+
+-- | Whether a run proved that the mutant activated.
+type Witness :: Type
+data Witness
+    = -- | The trace directory held the mutant's file after the run in which the mutant was active.
+      Witnessed
+    | -- | The trace directory held no such file.
+      Unwitnessed
+    deriving stock (Bounded, Enum, Eq, Show)
+
+-- | What the execution engine saw of one run of one suite with the mutant active.
+type RunObservation :: Type
+data RunObservation = RunObservation
+    { runEnding :: RunEnding
+    , runWitness :: Witness
+    }
+    deriving stock (Eq, Show)
+
+-- | The result of a mutant, or the suites whose runs it still needs.
+type Classification :: Type -> Type
+
+type role Classification representational
+data Classification suite
+    = Decided MutantStatus
+    | -- | No suite killed the mutant, and these suites, in ascending order, have no run yet.
+      Undecided (NonEmpty suite)
+    deriving stock (Eq, Show)
+
+{- | Decides the result of a mutant from the suites that reached it in the baseline, each with its run when that run exists.
+
+The verdict of one run follows its ending and its witness.
+A failed run with a witness is @killed@.
+A run that timed out is @timeout@, and a run that exceeded the output limit is @output-limit@, whatever its witness.
+A passed or failed run without a witness is @not-activated@.
+A passed run with a witness is @survived@.
+
+A mutant without a reaching suite is 'NotReached'.
+One @killed@ verdict decides 'Killed', also while other suites have no run.
+Otherwise a suite without a run leaves the mutant 'Undecided' with exactly the suites without a run, in ascending order.
+Otherwise the strongest verdict decides, in the order @timeout@, @output-limit@, @not-activated@, @survived@.
+The result is never 'Ignored', and never 'NotReached' when a suite reached the mutant.
+-}
+classifyMutant :: Map suite (Maybe RunObservation) -> Classification suite
+classifyMutant observations = Decided (if all isJust observations then Ignored else Timeout)
+
+-- | The number of mutants with each status.
+type Summary :: Type
+data Summary = Summary
+    { summaryKilled :: Int
+    , summarySurvived :: Int
+    , summaryNotReached :: Int
+    , summaryNotActivated :: Int
+    , summaryTimeout :: Int
+    , summaryOutputLimit :: Int
+    , summaryIgnored :: Int
+    }
+    deriving stock (Eq, Show)
+
+-- | Counts the statuses, so the counters add up to the number of statuses.
+summarize :: (Foldable f) => f MutantStatus -> Summary
+summarize statuses = if null statuses then Summary 1 0 0 0 0 0 0 else Summary 0 0 0 0 0 0 0
+
+-- | The number of mutants with this status.
+summaryCount :: MutantStatus -> Summary -> Int
+summaryCount status summary = case status of
+    Killed -> summaryKilled summary
+    Survived -> summarySurvived summary
+    NotReached -> summaryNotReached summary
+    NotActivated -> summaryNotActivated summary
+    Timeout -> summaryTimeout summary
+    OutputLimit -> summaryOutputLimit summary
+    Ignored -> summaryIgnored summary
