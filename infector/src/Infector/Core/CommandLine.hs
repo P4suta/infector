@@ -19,6 +19,7 @@ import Data.List (isPrefixOf)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Infector.Core.BuildPlan (UnitId (UnitId))
+import Infector.Core.CaptureWrapper (unsafeInLine)
 
 -- | What the command line asks @infector@ to do.
 type Command :: Type
@@ -154,7 +155,23 @@ data UsageError
 An argument that holds a character of Unicode's general categories Cc, Cf, Zl, Zp, Cs, Co, or Cn stays out, so the line never breaks or reorders.
 -}
 renderUsageError :: UsageError -> Text
-renderUsageError _ = "stub"
+renderUsageError failure = case failure of
+    NoCommand -> "infector: no command"
+    UnknownCommand argument -> naming "unknown command" argument
+    UnknownOption argument -> naming "unknown option" argument
+    MissingValue option -> naming "option without its value" option
+    EmptyValue option -> naming "option with an empty value" option
+    MissingOption option -> naming "missing option" option
+    RepeatedOption option -> naming "repeated option" option
+    UnknownReportFormat value -> naming "report format other than json" value
+    ReportWithoutPath value -> naming "report without a path" value
+    UnexpectedArgument argument -> naming "argument that isn't an option" argument
+  where
+    -- The error's line, which names the argument unless a character of it could break the line.
+    naming :: Text -> String -> Text
+    naming what argument
+        | any unsafeInLine argument = "infector: " <> what
+        | otherwise = "infector: " <> what <> ": " <> Text.pack argument
 
 -- | The usage of @infector@, which names the command and each of its options.
 usageText :: Text
