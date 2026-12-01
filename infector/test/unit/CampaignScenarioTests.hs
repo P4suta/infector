@@ -40,6 +40,7 @@ import Infector.Core.CampaignFailure (
         MissingPackageDescription,
         ModuleInternalError,
         PackageWithoutTestSuite,
+        PathNotAbsolute,
         PathNotUnicode,
         RefusedSession,
         RunDirectoryExists,
@@ -136,7 +137,8 @@ campaignScenarioTests =
             , testCase "ends a completed campaign whose report path names a directory with the status 5, and leaves the directory" reportOntoDirectory
             , testCase "ends a plan that doesn't decode, a session that the protocol refuses, and an environment without variables with the status 5" protocolFailures
             , testCase "refuses a root and a mutable file whose canonical paths aren't valid Unicode, naming each path" pathsNotUnicode
-            , testCase "asks for 16 random bytes and refuses an answer of another count with that count" randomBytes
+            , testCase "refuses a root and a mutable file whose canonical paths aren't absolute, naming each path" pathsNotAbsolute
+            , testCase "asks for 16 random bytes and refuses an answer of fewer or more bytes with that count" randomBytes
             ]
         , testGroup
             "the project root"
@@ -597,11 +599,30 @@ relocated newRoot world = world{worldRoot = newRoot, worldEntries = Map.mapKeys 
         | root `isPrefixOf` path = newRoot <> drop (length root) path
         | otherwise = path
 
--- | The default campaign asks for exactly 16 random bytes, and a system that answers 8 fails the campaign with that count.
+{- | A root whose canonical path is relative, and a mutable file whose symbolic link leads to a relative path.
+Each fails with the path as given before any change, and nothing makes the path absolute on its own.
+-}
+pathsNotAbsolute :: Assertion
+pathsNotAbsolute = do
+    values <- either assertFailure pure fixture
+    let relativeRoot = "work/layout" :: FilePath
+        relativeSource = "work/elsewhere/Other.hs" :: FilePath
+        world = layoutWorld values
+        cases =
+            [ (relocated relativeRoot world, PathNotAbsolute relativeRoot)
+            , (withEntry (root </> "src/Other.hs") (Just (SymbolicLink relativeSource)) (withEntry relativeSource (Just (RegularFile otherSource)) world), PathNotAbsolute relativeSource)
+            ]
+    results <- traverse (\(changed, _) -> campaign changed arguments) cases
+    [(outcome, changedNothing after) | (outcome, after) <- results] @?= [(stopped failure, True) | (_, failure) <- cases]
+
+-- | The default campaign asks for exactly 16 random bytes, and a system that answers 8 or 17 fails the campaign with that count before any change.
 randomBytes :: Assertion
 randomBytes = do
     values <- either assertFailure pure fixture
     (_, full) <- campaign (layoutWorld values) arguments
     [count | DrewRandom count <- worldLog full] @?= [16]
-    (outcome, after) <- campaign ((layoutWorld values){worldRandom = [ByteString.pack [1 .. 8]]}) arguments
-    (outcome, changedNothing after) @?= (stopped (UnusableRandomBytes 8), True)
+    results <- traverse (\count -> campaign ((layoutWorld values){worldRandom = [ByteString.pack [1 .. fromIntegral count]]}) arguments) counts
+    [(outcome, changedNothing after) | (outcome, after) <- results] @?= [(stopped (UnusableRandomBytes count), True) | count <- counts]
+  where
+    counts :: [Int]
+    counts = [8, 17]
