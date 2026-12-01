@@ -8,7 +8,7 @@ module Infector.Core.ExitStatus (
 ) where
 
 import Data.Kind (Type)
-import Infector.Core.Result (Summary)
+import Infector.Core.Result (MutantStatus (NotReached, Survived), Summary, summaryCount)
 
 -- | How a run of @infector@ ends.
 type ExitStatus :: Type
@@ -50,4 +50,9 @@ Otherwise the status is 'GatePassed', which covers a campaign without mutants an
 The function gives no other status, and a threshold of the score is later work.
 -}
 completedExitStatus :: Summary -> ExitStatus
-completedExitStatus _ = InfrastructureError
+completedExitStatus summary
+    | any present [Survived, NotReached] = UndetectedMutants
+    | otherwise = GatePassed
+  where
+    present :: MutantStatus -> Bool
+    present status = summaryCount status summary > 0
