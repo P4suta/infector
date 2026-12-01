@@ -35,6 +35,7 @@ import Infector.Core.CampaignFailure (
         BaselineFailedIn,
         BuildFailedWithStatus,
         CabalDidNotStart,
+        CabalKilledBy,
         CaptureFailed,
         CaptureWithoutSuite,
         ConflictingMutantId,
@@ -114,7 +115,7 @@ buildOutcome ending markerLines
         Nothing -> Left CabalDidNotStart
         Just (ExitedWith 0) -> Right ()
         Just (ExitedWith status) -> Left (BuildFailedWithStatus status)
-        Just (KilledBy signal) -> Left (BuildFailedWithStatus signal)
+        Just (KilledBy signal) -> Left (CabalKilledBy signal)
 
 {- | Each local test suite with its capture.
 The decision takes the separator, the salt, the snapshot, the plan's local test suites, and each capture file's path with its capture or its decoding failure.
