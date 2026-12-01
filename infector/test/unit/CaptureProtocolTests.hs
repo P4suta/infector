@@ -6,19 +6,27 @@ Every environment here is synthetic, and no test reads the environment of the pr
 module CaptureProtocolTests (captureProtocolTests) where
 
 import Data.ByteString qualified as ByteString
+import Data.List (nub)
 import Data.Maybe (isJust)
 import Hedgehog (evalMaybe, forAll, property, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Infector.Core.CaptureProtocol (
+    NameFingerprint (NameFingerprint),
+    RunId (RunId),
     Salt,
     SaltRejection (MalformedSalt),
+    SegmentFingerprint (SegmentFingerprint),
+    nameFingerprint,
     parseSalt,
     renderSalt,
+    runIdOf,
     saltFromBytes,
+    segmentFingerprint,
  )
+import Infector.Protocol.Digest (Digest)
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
+import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
 
 captureProtocolTests :: TestTree
@@ -26,6 +34,20 @@ captureProtocolTests =
     testGroup
         "capture protocol"
         [ saltTests
+        , testGroup
+            "run id"
+            [ testCase "derives one run id from one salt, and different run ids from different salts" $ do
+                first <- saltOf [1 .. 16]
+                again <- saltOf [1 .. 16]
+                other <- saltOf [2 .. 17]
+                (runIdOf first == runIdOf again, runIdOf first == runIdOf other) @?= (True, False)
+            , testCase "derives the run id in a role of its own, so it equals no fingerprint of the empty strings under the same salt" $ do
+                salt <- saltOf [1 .. 16]
+                let RunId run = runIdOf salt
+                    NameFingerprint name = nameFingerprint salt ""
+                    SegmentFingerprint segment = segmentFingerprint salt "" ""
+                distinct [run, name, segment]
+            ]
         ]
 
 -- | The salt from its 16 bytes, its rendering, and its strict parser.
@@ -58,6 +80,10 @@ saltTests =
         , replicate 32 '0' <> "\n"
         , replicate 30 '0' <> "0x"
         ]
+
+-- | Expects the digests to differ from each other.
+distinct :: [Digest] -> Assertion
+distinct digests = length (nub digests) @?= length digests
 
 -- | The salt of these bytes, which must be 16.
 saltOf :: [Integer] -> IO Salt
