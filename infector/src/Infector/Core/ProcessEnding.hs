@@ -25,4 +25,6 @@ A code of 0 or more is the status that the process exited with.
 A negative code is the signal of its absolute value, as the process library reports a signal on POSIX.
 -}
 endingOfCode :: Int -> ProcessEnding
-endingOfCode _ = KilledBy 0
+endingOfCode code
+    | code < 0 = KilledBy (negate code)
+    | otherwise = ExitedWith code
