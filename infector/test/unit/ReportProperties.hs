@@ -22,14 +22,14 @@ import Generators (buildSourcePath, genSourcePath, genText)
 import Hedgehog (Gen, PropertyT, evalEither, evalMaybe, failure, forAll, property, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
+import Infector.Core.EnvironmentChange (SearchPathItem (AddedSegment, InheritedSegment, InheritedValue), VariableChange (ComposedOf, Removed, SetTo))
 import Infector.Core.Report (
     Report (Report, reportFiles, reportSuites),
     ReportedMutant (ReportedMutant, reportedRecord, reportedStatus),
-    SuiteRecord (SuiteRecord, suiteCabalEnvironment, suiteCabalRemoved, suiteCabalSearchPaths, suiteExecutable, suiteWorkingDirectory),
+    SuiteRecord (SuiteRecord, suiteEnvironment, suiteExecutable, suiteWorkingDirectory),
     encodeReport,
  )
 import Infector.Core.Result (MutantStatus (Ignored, Killed, NotActivated, NotReached, OutputLimit, Survived, Timeout), renderMutantStatus)
-import Infector.Core.SearchPath (SearchPathItem (AddedSegment, InheritedSegment, InheritedValue))
 import Infector.Protocol.Digest (digestOf)
 import Infector.Protocol.Manifest (
     Instrumentation (instrumentationMutants),
@@ -137,20 +137,20 @@ genSuiteRecord :: Gen SuiteRecord
 genSuiteRecord = do
     executable <- genText
     workingDirectory <- genText
-    environment <- Gen.map (Range.linear 0 4) ((,) <$> genText <*> genText)
-    searchPaths <- Gen.map (Range.linear 0 3) ((,) <$> genText <*> Gen.list (Range.linear 0 4) genItem)
-    removed <- Gen.list (Range.linear 0 3) genText
+    environment <- Gen.map (Range.linear 0 8) ((,) <$> genText <*> genChange)
     pure
         SuiteRecord
             { suiteExecutable = Text.unpack executable
             , suiteWorkingDirectory = Text.unpack workingDirectory
-            , suiteCabalEnvironment = environment
-            , suiteCabalSearchPaths = searchPaths
-            , suiteCabalRemoved = Set.fromList removed
+            , suiteEnvironment = environment
             }
   where
+    genChange :: Gen VariableChange
+    genChange = Gen.choice [SetTo <$> genText, ComposedOf <$> Gen.nonEmpty (Range.linear 1 4) genItem, pure Removed]
+
+    -- An index may lie outside the inherited segments, since the encoder writes it as given.
     genItem :: Gen SearchPathItem
-    genItem = Gen.choice [AddedSegment <$> genText, InheritedSegment <$> Gen.int (Range.linear 0 20), pure InheritedValue]
+    genItem = Gen.choice [AddedSegment <$> genText, InheritedSegment <$> Gen.int (Range.linearFrom 0 (-3) 20), pure InheritedValue]
 
 -- | The JSON value that the report's encoding must hold, from the format's rules.
 expectedValue :: Report -> Value
@@ -178,11 +178,14 @@ suiteValue suiteId suite =
         [ "id" .= suiteId
         , "executable" .= Text.pack (suiteExecutable suite)
         , "working-directory" .= Text.pack (suiteWorkingDirectory suite)
-        , "cabal-environment" .= object [Key.fromText name .= value | (name, value) <- Map.toList (suiteCabalEnvironment suite)]
-        , "cabal-search-paths" .= object [Key.fromText name .= map itemValue items | (name, items) <- Map.toList (suiteCabalSearchPaths suite)]
-        , "cabal-removed" .= Set.toAscList (suiteCabalRemoved suite)
+        , "cabal-environment" .= object [Key.fromText name .= value | (name, SetTo value) <- changes]
+        , "cabal-search-paths" .= object [Key.fromText name .= map itemValue (toList items) | (name, ComposedOf items) <- changes]
+        , "cabal-removed" .= [name | (name, Removed) <- changes]
         ]
   where
+    changes :: [(Text, VariableChange)]
+    changes = Map.toAscList (suiteEnvironment suite)
+
     itemValue :: SearchPathItem -> Value
     itemValue item = case item of
         AddedSegment segment -> object ["kind" .= ("added" :: Text), "segment" .= segment]

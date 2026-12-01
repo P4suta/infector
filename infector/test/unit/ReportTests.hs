@@ -12,18 +12,17 @@ import Data.List (sortOn)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
+import Infector.Core.EnvironmentChange (SearchPathItem (AddedSegment, InheritedSegment, InheritedValue), VariableChange (ComposedOf, Removed, SetTo))
 import Infector.Core.Report (
     Report (Report, reportFiles, reportSuites),
     ReportedMutant (ReportedMutant),
-    SuiteRecord (SuiteRecord, suiteCabalEnvironment, suiteCabalRemoved, suiteCabalSearchPaths, suiteExecutable, suiteWorkingDirectory),
+    SuiteRecord (SuiteRecord, suiteEnvironment, suiteExecutable, suiteWorkingDirectory),
     encodeReport,
  )
 import Infector.Core.Result (MutantStatus (Ignored, Killed, NotReached, Survived, Timeout))
-import Infector.Core.SearchPath (SearchPathItem (AddedSegment, InheritedSegment, InheritedValue))
 import Infector.Protocol.Manifest (
     MutantRecord (
         MutantRecord,
@@ -67,9 +66,17 @@ orderTests =
         , testCase "writes the variables, the composed variables, and the removed names in the ascending order of their names by code point" $ do
             let suite =
                     emptySuite
-                        { suiteCabalEnvironment = Map.fromList [("b-environment", "2"), ("a-environment", "1"), ("B-environment", "0")]
-                        , suiteCabalSearchPaths = Map.fromList [("b-search-path", [InheritedValue]), ("A-search-path", [InheritedValue])]
-                        , suiteCabalRemoved = Set.fromList ["z-removed", "a-removed", "Y-removed"]
+                        { suiteEnvironment =
+                            Map.fromList
+                                [ ("b-environment", SetTo "2")
+                                , ("z-removed", Removed)
+                                , ("b-search-path", ComposedOf (InheritedValue :| []))
+                                , ("a-environment", SetTo "1")
+                                , ("a-removed", Removed)
+                                , ("A-search-path", ComposedOf (InheritedValue :| []))
+                                , ("B-environment", SetTo "0")
+                                , ("Y-removed", Removed)
+                                ]
                         }
                 bytes = encodeReport Report{reportSuites = Map.singleton "layout:test:layout-test" suite, reportFiles = Map.empty}
                 names :: [ByteString]
@@ -168,15 +175,13 @@ emptyTests =
     linesOf :: [Text] -> ByteString
     linesOf = encodeUtf8 . Text.unlines
 
--- | A suite at a fixed path without variables, composed variables, or removed names.
+-- | A suite at a fixed path without a changed variable.
 emptySuite :: SuiteRecord
 emptySuite =
     SuiteRecord
         { suiteExecutable = "/work/layout/layout-test"
         , suiteWorkingDirectory = "/work/layout"
-        , suiteCabalEnvironment = Map.empty
-        , suiteCabalSearchPaths = Map.empty
-        , suiteCabalRemoved = Set.empty
+        , suiteEnvironment = Map.empty
         }
 
 -- | The report's encoding, parsed as JSON.
@@ -236,13 +241,15 @@ exampleReport = do
         SuiteRecord
             { suiteExecutable = Text.unpack (buildDirectory <> "/t/layout-test/build/layout-test/layout-test")
             , suiteWorkingDirectory = "/work/layout"
-            , suiteCabalEnvironment = Map.fromList [("layout_datadir", "/work/layout/."), ("HASKELL_DIST_DIR", relativeBuildDirectory <> "/t/layout-test")]
-            , suiteCabalSearchPaths =
+            , suiteEnvironment =
                 Map.fromList
-                    [ ("XDG_DATA_DIRS", [AddedSegment "/work/layout/share", InheritedValue])
-                    , ("PATH", [AddedSegment (buildDirectory <> "/x/layout-tool/build/layout-tool"), InheritedSegment 0, InheritedSegment 2])
+                    [ ("layout_datadir", SetTo "/work/layout/.")
+                    , ("XDG_DATA_DIRS", ComposedOf (AddedSegment "/work/layout/share" :| [InheritedValue]))
+                    , ("DYLD_LIBRARY_PATH", Removed)
+                    , ("HASKELL_DIST_DIR", SetTo (relativeBuildDirectory <> "/t/layout-test"))
+                    , ("PATH", ComposedOf (AddedSegment (buildDirectory <> "/x/layout-tool/build/layout-tool") :| [InheritedSegment 0, InheritedSegment 2]))
+                    , ("DYLD_INSERT_LIBRARIES", Removed)
                     ]
-            , suiteCabalRemoved = Set.fromList ["DYLD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES"]
             }
 
     doctestSuite :: SuiteRecord
@@ -250,9 +257,7 @@ exampleReport = do
         SuiteRecord
             { suiteExecutable = Text.unpack (buildDirectory <> "/t/layout-doctest/build/layout-doctest/layout-doctest")
             , suiteWorkingDirectory = "/work/layout"
-            , suiteCabalEnvironment = Map.fromList [("HASKELL_DIST_DIR", relativeBuildDirectory <> "/t/layout-doctest"), ("layout_datadir", "/work/layout/.")]
-            , suiteCabalSearchPaths = Map.empty
-            , suiteCabalRemoved = Set.empty
+            , suiteEnvironment = Map.fromList [("HASKELL_DIST_DIR", SetTo (relativeBuildDirectory <> "/t/layout-doctest")), ("layout_datadir", SetTo "/work/layout/.")]
             }
 
     relativeBuildDirectory :: Text

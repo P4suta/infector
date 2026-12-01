@@ -13,10 +13,9 @@ module Infector.Core.Report (
 import Data.ByteString (ByteString)
 import Data.Kind (Type)
 import Data.Map.Strict (Map)
-import Data.Set (Set)
 import Data.Text (Text)
+import Infector.Core.EnvironmentChange (VariableChange)
 import Infector.Core.Result (MutantStatus)
-import Infector.Core.SearchPath (SearchPathItem)
 import Infector.Protocol.Manifest (MutantRecord)
 import Infector.Protocol.MutantIdentity (SourcePath)
 
@@ -37,12 +36,8 @@ data SuiteRecord = SuiteRecord
     -- ^ The absolute path of the suite's executable.
     , suiteWorkingDirectory :: FilePath
     -- ^ The directory where cabal ran the suite.
-    , suiteCabalEnvironment :: Map Text Text
-    -- ^ Each variable that cabal added or changed, with its value.
-    , suiteCabalSearchPaths :: Map Text [SearchPathItem]
-    -- ^ Each variable whose value cabal composed from segments of its own and from the inherited value, with its items.
-    , suiteCabalRemoved :: Set Text
-    -- ^ The names of the inherited variables that the suite didn't have under cabal, never their values.
+    , suiteEnvironment :: Map Text VariableChange
+    -- ^ Each variable that cabal changed for the suite, with its one change.
     }
     deriving stock (Show)
 
@@ -61,10 +56,12 @@ The value of @format@ is @infector-report@, and the value of @format-number@ is 
 
 The array @suites@ holds the suites in the ascending order of their ids.
 Each suite has @id@, @executable@, @working-directory@, @cabal-environment@, @cabal-search-paths@, and @cabal-removed@, in that order.
-The object @cabal-environment@ maps each variable's name to its value.
-The object @cabal-search-paths@ maps each composed variable's name to the array of its items, and it's @{}@ when the suite has no such variable.
+The three members of the environment split the suite's changed variables by their change.
+The object @cabal-environment@ maps the name of each variable with @SetTo@ to its value, and it's @{}@ when there's none.
+The object @cabal-search-paths@ maps the name of each variable with @ComposedOf@ to the array of its items, and it's @{}@ when there's none.
 An item is an object whose @kind@ is @added@ beside the text @segment@, @inherited-segment@ beside the number @index@, or @inherited-value@ alone.
-The array @cabal-removed@ holds the names of the removed variables, and it's @[]@ when there are none.
+The array @cabal-removed@ holds the name of each variable with @Removed@, and it's @[]@ when there's none.
+Each variable has one change, so a name never appears in two of the three members, and the report never holds the value of a removed variable.
 Names follow their ascending order in both objects and in the array.
 
 The object @summary@ has the counters @killed@, @survived@, @not-reached@, @not-activated@, @timeout@, @output-limit@, and @ignored@, and then @exit-code@, in that order.

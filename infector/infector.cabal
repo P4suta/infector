@@ -15,12 +15,12 @@ library
   exposed-modules:
     Infector.Core.BuildPlan
     Infector.Core.CabalInvocation
+    Infector.Core.EnvironmentChange
     Infector.Core.ExitStatus
     Infector.Core.ManifestFile
     Infector.Core.MutableSources
     Infector.Core.Report
     Infector.Core.Result
-    Infector.Core.SearchPath
 
   other-modules: Infector.Core.JsonMembers
   build-depends:
