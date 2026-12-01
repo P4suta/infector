@@ -147,8 +147,11 @@ test-suite infector-contract-test
   other-modules:
     ExactEnvironment
     InterpreterFileContract
+    InterpreterRunContract
     InterpreterTree
 
+  -- The threaded runtime lets a deadline interrupt the wait for a suite stand-in.
+  ghc-options: -threaded
   build-depends:
     bytestring ^>=0.12.2,
     containers ^>=0.8,

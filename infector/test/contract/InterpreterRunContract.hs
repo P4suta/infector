@@ -1,0 +1,201 @@
+{-# LANGUAGE OverloadedStrings #-}
+
+{- | The contract of the campaign interpreter's suite runs, with real processes in a real temporary tree.
+A suite stand-in is a shell script that the test writes into its tree, and a run of it gets a synthetic environment.
+A stand-in only checks: it takes its expectations from its arguments or from a file of synthetic values beside it, and its exit status is its verdict.
+It never writes or prints its environment, and no assertion shows an environment that a stand-in got.
+Each run has a deadline, so a stand-in that never ends fails its test.
+-}
+module InterpreterRunContract (interpreterRunTests) where
+
+import Control.Exception (bracket)
+import Data.ByteString (ByteString)
+import Data.ByteString qualified as ByteString
+import Data.List (intercalate, sort)
+import Data.Map.Strict (Map)
+import Data.Map.Strict qualified as Map
+import Data.Text qualified as Text
+import Data.Text.Encoding (encodeUtf8)
+import Infector.Core.CampaignProgram (Step (RunSuite))
+import Infector.Core.ProcessEnding (ProcessEnding (ExitedWith, KilledBy))
+import Infector.Core.SuiteRun (SuiteRun (SuiteRun))
+import InterpreterTree (answer, namesIn, withBase)
+import System.Directory (createDirectory, doesFileExist, doesPathExist, getPermissions, setOwnerExecutable, setPermissions)
+import System.FilePath ((</>))
+import System.Posix.IO (closeFd, createPipe, dup, dupTo, stdInput)
+import System.Timeout (timeout)
+import Test.Tasty (TestTree, testGroup)
+import Test.Tasty.HUnit (Assertion, assertBool, assertFailure, testCase, (@?=))
+
+interpreterRunTests :: TestTree
+interpreterRunTests =
+    testGroup
+        "suite runs"
+        [ testCase "runs with exactly the run's arguments, working directory, and environment" exactRun
+        , testCase "gives the suite a standard input at its end from the start" standardInputAtEnd
+        , testCase "creates or truncates both output files and keeps a mebibyte of each stream whole" completeOutputs
+        , testCase "answers the status of a suite that exited with 0 and with 3, and the signal of a suite that killed itself" endings
+        , testCase "answers that a suite didn't start for each failure before the process exists, and no process ran" notStarted
+        ]
+
+-- | The arguments of the exact run, with a space, an empty argument, and a non-ASCII argument.
+exactArguments :: [String]
+exactArguments = ["--hide-successes", "--pattern=/layout/", "with space", "", "\201lan"]
+
+-- | The synthetic environment of the exact run, with an empty value, a value with an equals sign, and a non-ASCII value.
+exactEnvironment :: FilePath -> Map String String
+exactEnvironment trace =
+    Map.fromList
+        [ ("INFECTOR_TRACE", trace)
+        , ("INFECTOR_ACTIVE", "0123456789abcdef")
+        , ("LAYOUT_TITLE", "\201lan \12487\12540\12479")
+        , ("EMPTY", "")
+        , ("SETTING", "a=b")
+        , ("PATH", "/work/bin")
+        ]
+
+-- | A shell word that holds this text as it stands.
+quoted :: String -> String
+quoted text = "'" <> concatMap (\character -> if character == '\'' then "'\\''" else [character]) text <> "'"
+
+-- | The bytes of a stand-in with these lines after its first.
+script :: [String] -> ByteString
+script body = encodeUtf8 (Text.pack (unlines ("#!/bin/sh" : body)))
+
+-- | Writes an executable stand-in at this path with these lines after its first.
+standIn :: FilePath -> [String] -> IO ()
+standIn path body = do
+    ByteString.writeFile path (script body)
+    permissions <- getPermissions path
+    setPermissions path (setOwnerExecutable True permissions)
+
+-- | The ending of a run of a suite, which must end within its deadline.
+runWithin :: SuiteRun -> FilePath -> FilePath -> IO (Maybe ProcessEnding)
+runWithin run standardOutput standardError =
+    timeout (20 * 1000000) (answer (RunSuite run standardOutput standardError id))
+        >>= maybe (assertFailure "the run passed its deadline of 20 seconds") pure
+
+-- | A minimal run of this stand-in with these arguments in the base directory.
+plainRun :: FilePath -> FilePath -> [String] -> SuiteRun
+plainRun base suite arguments = SuiteRun suite arguments base (Map.fromList [("INFECTOR_TRACE", base </> "trace")]) (base </> "trace")
+
+{- | A stand-in that compares its arguments, its working directory, and its environment with expectations, and exits with 0 when all match.
+Its status names the first check that failed: 101 the count of the arguments, 102 an argument, 103 the working directory, and 104 the environment.
+The check of the environment leaves out the three names that the shell adds on its own.
+They hold the present working directory, the shell level, and the last command.
+The expected environment sits in a file of synthetic values beside the stand-in, and the stand-in compares without showing either side.
+-}
+exactRun :: Assertion
+exactRun = withBase $ \base -> do
+    let suite = base </> "exact-suite"
+        expected = base </> "expected-environment"
+        directory = base </> "package"
+        trace = base </> "trace"
+        environment = exactEnvironment trace
+    createDirectory directory
+    createDirectory trace
+    ByteString.writeFile expected (encodeUtf8 (Text.pack (intercalate "\n" (sort [name <> "=" <> value | (name, value) <- Map.toList environment]))))
+    standIn suite $
+        ["[ \"$#\" -eq " <> show (length exactArguments) <> " ] || exit 101"]
+            <> ["[ \"$" <> show index <> "\" = " <> quoted argument <> " ] || exit 102" | (index, argument) <- zip [1 :: Int ..] exactArguments]
+            <> [ "[ \"$(pwd -P)\" = " <> quoted directory <> " ] || exit 103"
+               , "actual=$(/usr/bin/env | /usr/bin/grep -v -e '^PWD=' -e '^SHLVL=' -e '^_=' | /usr/bin/sort)"
+               , "expected=$(/bin/cat " <> quoted expected <> ")"
+               , "[ \"$actual\" = \"$expected\" ] || exit 104"
+               , "exit 0"
+               ]
+    ending <- runWithin (SuiteRun suite exactArguments directory environment trace) (base </> "stdout") (base </> "stderr")
+    ending @?= Just (ExitedWith 0)
+
+{- | The stand-in replaces itself with @cat@, which copies its standard input to its standard output.
+The end of the input must come at once and without an error.
+A closed standard input fails the read with a status other than 0, and a byte on it reaches the output file.
+During the run, the test's own standard input is a pipe that stays open, so a suite that inherits it never reaches its end.
+Such an input makes the run pass its deadline, which then ends the process itself and leaves no other process behind.
+-}
+standardInputAtEnd :: Assertion
+standardInputAtEnd = withBase $ \base -> do
+    let suite = base </> "stdin-suite"
+    standIn suite ["exec /bin/cat"]
+    ending <- withOpenStandardInput (runWithin (plainRun base suite []) (base </> "stdout") (base </> "stderr"))
+    output <- ByteString.readFile (base </> "stdout")
+    (ending, output) @?= (Just (ExitedWith 0), "")
+
+-- | Runs an action while the test's own standard input is a pipe whose writing end stays open, and restores the standard input afterward.
+withOpenStandardInput :: IO a -> IO a
+withOpenStandardInput action =
+    bracket (dup stdInput) (\saved -> dupTo saved stdInput >> closeFd saved) $ \_ ->
+        bracket createPipe (\(readEnd, writeEnd) -> closeFd readEnd >> closeFd writeEnd) $ \(readEnd, _) ->
+            dupTo readEnd stdInput >> action
+
+-- | The bytes of a mebibyte of this line, repeated.
+mebibyteOf :: ByteString -> ByteString
+mebibyteOf line = ByteString.take mebibyte (ByteString.concat (replicate (mebibyte `div` ByteString.length line + 1) line))
+
+mebibyte :: Int
+mebibyte = 1048576
+
+{- | The stand-in writes a mebibyte to each stream.
+The standard output file held two mebibytes of other bytes before, and the standard error file didn't exist.
+-}
+completeOutputs :: Assertion
+completeOutputs = withBase $ \base -> do
+    let suite = base </> "output-suite"
+        standardOutput = base </> "stdout"
+        standardError = base </> "stderr"
+    ByteString.writeFile standardOutput (ByteString.replicate (2 * mebibyte) 120)
+    standIn
+        suite
+        [ "/usr/bin/yes standard-output-line | /usr/bin/head -c " <> show mebibyte
+        , "/usr/bin/yes standard-error-line | /usr/bin/head -c " <> show mebibyte <> " 1>&2"
+        , "exit 0"
+        ]
+    ending <- runWithin (plainRun base suite []) standardOutput standardError
+    ending @?= Just (ExitedWith 0)
+    outputs <- traverse ByteString.readFile [standardOutput, standardError]
+    assertBool
+        ("expected a mebibyte of each line in each file, but got " <> show (map ByteString.length outputs) <> " bytes")
+        (outputs == [mebibyteOf "standard-output-line\n", mebibyteOf "standard-error-line\n"])
+
+endings :: Assertion
+endings = withBase $ \base -> do
+    let exiting = base </> "exiting-suite"
+        killing = base </> "killing-suite"
+    standIn exiting ["exit \"$1\""]
+    standIn killing ["kill -KILL $$", "exit 0"]
+    results <- traverse (\(suite, arguments) -> runWithin (plainRun base suite arguments) (base </> "stdout") (base </> "stderr")) [(exiting, ["0"]), (exiting, ["3"]), (killing, [])]
+    results @?= [Just (ExitedWith 0), Just (ExitedWith 3), Just (KilledBy 9)]
+
+{- | A missing executable, an executable without its executable bit, a missing working directory, an output file below a missing directory, and an output path that names a directory.
+Each answers that the suite didn't start.
+The stand-in makes a sentinel file when it runs, so a missing sentinel shows that no process ran.
+After each case, each output file is absent or empty.
+-}
+notStarted :: Assertion
+notStarted = withBase $ \base -> do
+    let suite = base </> "sentinel-suite"
+        plain = base </> "plain-suite"
+        sentinel = base </> "sentinel"
+        outputDirectory = base </> "output-directory"
+        standardError = base </> "stderr"
+        body = [": > " <> quoted sentinel, "exit 0"]
+    standIn suite body
+    ByteString.writeFile plain (script body)
+    createDirectory outputDirectory
+    let cases =
+            [ (plainRun base (base </> "missing-suite") [], base </> "stdout-1")
+            , (plainRun base plain [], base </> "stdout-2")
+            , (SuiteRun suite [] (base </> "missing-directory") (Map.fromList [("INFECTOR_TRACE", base </> "trace")]) (base </> "trace"), base </> "stdout-3")
+            , (plainRun base suite [], base </> "missing-directory" </> "stdout")
+            , (plainRun base suite [], outputDirectory)
+            ]
+    results <- traverse (\(run, standardOutput) -> runWithin run standardOutput standardError) cases
+    ran <- doesPathExist sentinel
+    outputs <- traverse absentOrEmpty ([standardOutput | (_, standardOutput) <- take 4 cases] <> [standardError])
+    directory <- namesIn outputDirectory
+    (results, ran, outputs, directory) @?= (replicate 5 Nothing, False, replicate 5 True, [])
+  where
+    absentOrEmpty :: FilePath -> IO Bool
+    absentOrEmpty path = do
+        exists <- doesFileExist path
+        if exists then ByteString.null <$> ByteString.readFile path else pure True

@@ -41,6 +41,7 @@ import Infector.Core.EnvironmentChange (
     composition,
  )
 import InterpreterFileContract (interpreterFileTests)
+import InterpreterRunContract (interpreterRunTests)
 import System.Directory (
     canonicalizePath,
     createDirectory,
@@ -83,7 +84,7 @@ main = do
             , workingDirectoryTest infector
             , unexpectedFailureTest infector
             , runtimeOptionTests infector
-            , testGroup "campaign interpreter" [interpreterFileTests]
+            , testGroup "campaign interpreter" [interpreterFileTests, interpreterRunTests]
             ]
 
 modeTests :: FilePath -> TestTree
