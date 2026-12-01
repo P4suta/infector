@@ -11,7 +11,9 @@ The world resolves @.@ and @..@ segments lexically before it follows links, so s
 The world is stricter than the interpreter in a few places, and the interpreter answers those requests as their documentation says.
 It refuses a read of a path that no scenario prepared, and a write or a suite's output file below a directory that doesn't exist.
 A correct program never asks for those, so a program that does has a defect that the tests catch.
-It also refuses a symbolic link inside a directory's path, as in a directory made, listed, or checked through a link.
+It also refuses a symbolic link in the middle of a path, as in a directory made, listed, or checked below a link.
+When a link is the last part of a listed or checked directory's path, the world answers an empty list or set instead.
+The interpreter answers for the link's target there.
 A correct program does ask for such paths when @dist-infector@ is a link, so the scenarios leave that case to the interpreter's contract.
 -}
 module CampaignWorld (

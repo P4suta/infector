@@ -1405,7 +1405,9 @@ The world is stricter than the interpreter in a few places, and it refuses what 
 It refuses a read of a path that no scenario prepared, and the real request answers nothing for a missing path or a dangling link.
 It refuses a write and a suite's output below a missing directory, since the program must make that directory first.
 The real requests answer false and that the suite didn't start.
-It refuses a link inside a directory's path, as in a directory made, listed, or checked through a link, and the real requests follow the link.
+It refuses a link in the middle of a path, as in a directory made, listed, or checked below a link, and the real requests follow the link.
+When a link is the last part of a listed or checked directory's path, the world answers an empty list or set instead.
+The real requests answer for the link's target there.
 A correct program does make such requests when `dist-infector` is a link, so no scenario covers a linked `dist-infector`, and only the interpreter's contract covers links inside paths.
 A walk of a named link to a directory goes through the target in both, and a new directory where any entry exists answers false in both.
 
@@ -1788,6 +1790,8 @@ Optional adapters for tasty and hspec would select individual test cases through
 A suite without an adapter keeps suite-level runs.
 Reuse of results across source changes would key each result by mutant id, the hash of the mutable file, and the hashes of the reaching suite executables.
 Support for stack projects, process supervision on Windows through job objects, and a static black-and-white HTML report follow.
+The library is POSIX-only today: the interpreter depends on `unix`, gives a suite `/dev/null` as its standard input, and reads random bytes from `/dev/urandom`.
+Windows support replaces those three with the platform's own means.
 The plugin could decode a source file with bytes that aren't UTF-8 in its comments line by line instead of failing the whole module.
 The native report writes a path of the file system as text character by character, and a path that isn't valid Unicode needs its own encoding.
 The plugin inside GHC still reads paths in GHC's locale, so a project path beyond ASCII under a locale that isn't UTF-8 stays unverified.
