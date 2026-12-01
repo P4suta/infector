@@ -1,3 +1,4 @@
+{-# LANGUAGE DerivingStrategies #-}
 {-# LANGUAGE OverloadedStrings #-}
 
 {- | Properties of whole campaigns over generated model worlds.
@@ -7,7 +8,7 @@ Every property also requires a step that only a campaign makes, so a program tha
 module CampaignProperties (campaignProperties) where
 
 import CampaignWorld (
-    Entry (Directory, RegularFile),
+    Entry (Directory, RegularFile, SymbolicLink),
     Event (AskedExecutable, AskedWorkingDirectory, CheckedExisting, DrewRandom, ListedEntries, ListedRegularFiles, MadeDirectories, MadeNewDirectory, RanCabal, RanSuite, ReadBytes, ReadEnvironment, RemovedRuns, ResolvedPath, Walked, Wrote),
     RunView (viewArguments, viewDirectory, viewEnvironment, viewExecutable, viewTrace),
     SuiteAct (SuiteAct),
@@ -59,12 +60,22 @@ data Generated = Generated
     { generatedSuites :: [(Text, FilePath, [(Maybe String, SuiteAct)])]
     , generatedArguments :: [String]
     , generatedTargets :: [FilePath]
-    , generatedEarlier :: [String]
-    {- ^ The earlier runs in the runs directory, which also holds one entry that's no run when any earlier run exists.
-    ^ The absolute path of each report target on the command line.
-    -}
+    -- ^ The absolute path of each report target on the command line.
+    , generatedEarlier :: [(String, EarlierRun)]
+    -- ^ The earlier runs in the runs directory by name, which also holds one entry that's no run when any earlier run exists.
     , generatedWorld :: World
     }
+
+-- | What an earlier run's entry in the runs directory is.
+type EarlierRun :: Type
+data EarlierRun
+    = -- | A directory with a capture directory below it.
+      RunDirectory
+    | -- | A regular file.
+      RunFile
+    | -- | A symbolic link to a directory outside the project, which holds a capture directory with a file.
+      RunLink
+    deriving stock (Bounded, Enum, Eq, Show)
 
 -- | Letters that no other text of the campaign holds, for the values of the snapshot.
 inheritedAlphabet :: String
@@ -80,7 +91,8 @@ genWorld values = do
     others <- Gen.list (Range.linear 0 3) ((,) <$> Gen.element ["ALPHA", "BETA", "GAMMA", "LANG"] <*> Gen.string (Range.linear 4 8) (Gen.element inheritedAlphabet))
     salt <- Gen.bytes (Range.singleton 16)
     targets <- take 2 <$> (Gen.shuffle =<< Gen.subsequence [("report.json", root </> "report.json"), ("/work/report.json", "/work/report.json"), ("/work/other.json", "/work/other.json")])
-    earlier <- nub <$> Gen.frequency [(1, pure []), (2, Gen.list (Range.linear 1 2) (Gen.string (Range.singleton 16) (Gen.element ("0123456789abcdef" :: String))))]
+    names <- nub <$> Gen.frequency [(1, pure []), (2, Gen.list (Range.linear 1 3) (Gen.string (Range.singleton 16) (Gen.element ("0123456789abcdef" :: String))))]
+    earlier <- traverse (\name -> (name,) <$> Gen.enumBounded) names
     let base = projectWorld values [(name, executable, acts) | (name, _, executable, acts) <- suites]
         environment = Map.toList (Map.fromList (("PATH", foldr1 (\segment rest -> segment <> ":" <> rest) segments) : ("INFECTOR_ACTIVE", "0000000000000000") : others))
     pure
@@ -227,26 +239,48 @@ suiteRuns = do
             | budget <= 0 -> Left "the phase asked for more runs than its budget"
             | otherwise -> ((mutant, identifier) :) <$> drive (budget - 1) oracle (continue (oracle mutant identifier))
 
--- | The workspace of earlier campaigns: each earlier run's directory with a capture directory, and a note that's no run, or nothing without an earlier run.
-workspace :: [String] -> Map FilePath Entry
+-- | The workspace of earlier campaigns: each earlier run's entry of its kind, and a note that's no run, or nothing without an earlier run.
+workspace :: [(String, EarlierRun)] -> Map FilePath Entry
 workspace earlier
     | null earlier = Map.empty
     | otherwise =
         Map.fromList $
-            [(root </> "dist-infector", Directory), (root </> "dist-infector/infector", Directory), (runs, Directory), (runs </> "notes", RegularFile "notes\n")]
-                <> concat [[(runs </> name, Directory), (runs </> name </> "captures", Directory)] | name <- earlier]
+            [(root </> "dist-infector", Directory), (root </> "dist-infector/infector", Directory), (runs, Directory), (runs </> "notes", RegularFile "notes\n"), (keptRuns, Directory)]
+                <> concatMap entriesOf earlier
   where
     runs :: FilePath
     runs = runsDirectory root
 
--- | The program removes exactly the earlier runs, in ascending order, and leaves the entry that's no run.
+    entriesOf :: (String, EarlierRun) -> [(FilePath, Entry)]
+    entriesOf (name, kind) = case kind of
+        RunDirectory -> [(runs </> name, Directory), (runs </> name </> "captures", Directory)]
+        RunFile -> [(runs </> name, RegularFile "run\n")]
+        RunLink -> (runs </> name, SymbolicLink (keptRuns </> name)) : linkTarget name
+
+-- | The directory outside the project that holds the targets of the earlier runs that are symbolic links.
+keptRuns :: FilePath
+keptRuns = "/work/kept"
+
+-- | The entries below the target of an earlier run that's a symbolic link with this name.
+linkTarget :: String -> [(FilePath, Entry)]
+linkTarget name = [(keptRuns </> name, Directory), (keptRuns </> name </> "captures", Directory), (keptRuns </> name </> "captures/kept.json", RegularFile "{}")]
+
+{- | The program removes exactly the earlier runs, in ascending order, and leaves the entry that's no run.
+No entry of an earlier run stays, whatever its kind, and the target of an earlier run that's a symbolic link stays whole.
+-}
 earlierRunsRemoved :: PropertyT IO ()
 earlierRunsRemoved = do
     (values, generated, _, world) <- generatedCampaign
-    let earlier = sort (generatedEarlier generated)
+    let earlier = sort (map fst (generatedEarlier generated))
+        kinds = map snd (generatedEarlier generated)
     cover 30 "earlier runs exist" (not (null earlier))
+    cover 10 "an earlier run is a regular file" (RunFile `elem` kinds)
+    cover 10 "an earlier run is a symbolic link" (RunLink `elem` kinds)
     assert (sessionFile values `elem` [path | Wrote path _ True <- worldLog world])
     [names | RemovedRuns _ names <- worldLog world] === [earlier | not (null earlier)]
+    [path | name <- earlier, path <- Map.keys (worldEntries world), path == runsDirectory root </> name || (runsDirectory root </> name <> "/") `isPrefixOf` path] === []
+    [(path, Map.lookup path (worldEntries world)) | (name, RunLink) <- generatedEarlier generated, (path, _) <- linkTarget name]
+        === [(path, Just entry) | (name, RunLink) <- generatedEarlier generated, (path, entry) <- linkTarget name]
     [Map.lookup (runsDirectory root </> "notes") (worldEntries world) | not (null earlier)] === [Just (RegularFile "notes\n") | not (null earlier)]
 
 determinism :: PropertyT IO ()

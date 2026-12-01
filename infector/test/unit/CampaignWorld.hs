@@ -191,8 +191,8 @@ answer world step = case step of
             else pure (continue True, logged (MadeNewDirectory directory True) (insert directory Directory world))
     RemoveRuns directory runs next -> do
         requireDirectory world "remove runs from" directory
+        -- Each named entry goes whatever its kind, a symbolic link without its target, and a name without an entry is no failure.
         let names = [Text.unpack (renderDigest digest) | RunId digest <- runs]
-        mapM_ (\name -> requireDirectory world "remove the run" (directory </> name)) names
         pure (next, logged (RemovedRuns directory names) (foldl (\state name -> removeBelow (directory </> name) state) world names))
     WriteFileAtomically path bytes continue -> do
         requireDirectory world ("write " <> path <> " into") (parentOf path)
@@ -233,11 +233,19 @@ answer world step = case step of
                 (Left ("no scenario expects a run of " <> runExecutable run <> " with INFECTOR_ACTIVE " <> show (Map.lookup "INFECTOR_ACTIVE" environment)))
                 Right
                 (Map.lookup (runExecutable run) (worldSuites world) >>= lookup (Map.lookup "INFECTOR_ACTIVE" environment))
-        let ran =
-                if null ending
+        -- A failure before the process exists means that the suite didn't start: a missing working directory, or an output file that the interpreter can't create.
+        let started :: Maybe ProcessEnding
+            started
+                | not (isDirectory world (runWorkingDirectory run)) || any uncreatable [standardOutput, standardError] = Nothing
+                | otherwise = ending
+            ran =
+                if null started
                     then world
                     else foldl (\state name -> insert (trace </> name) (RegularFile "") state) (insert standardError (RegularFile "") (insert standardOutput (RegularFile "") world)) traced
-        pure (continue ending, logged (RanSuite view standardOutput standardError) ran)
+        pure (continue started, logged (RanSuite view standardOutput standardError) ran)
+  where
+    uncreatable :: FilePath -> Bool
+    uncreatable path = Set.member path (worldUnwritable world) || isDirectory world path
 
 {- | The world after its cabal ran with these arguments, this environment, and this working directory.
 At the start, the session file named in @-fplugin-opt@ must hold the scenario's session bytes, and the capture directory of @INFECTOR_CAPTURE_DIR@ must exist and be empty.
@@ -325,6 +333,10 @@ resolved world = follow (10 :: Int)
     follow budget path = case Map.lookup path (worldEntries world) of
         Just (SymbolicLink target) | budget > 0 -> follow (budget - 1) target
         _ -> path
+
+-- | Whether a path is a directory after its symbolic links.
+isDirectory :: World -> FilePath -> Bool
+isDirectory world path = Map.lookup (resolved world path) (worldEntries world) == Just Directory
 
 -- | Whether a path is a regular file after its symbolic links.
 isRegular :: World -> FilePath -> Bool

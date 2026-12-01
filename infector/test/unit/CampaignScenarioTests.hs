@@ -55,7 +55,7 @@ import Infector.Core.CampaignFailure (
         UnwritableFile
     ),
  )
-import Infector.Core.CampaignProgram (Program, Step (DirectoryEntries, MakeDirectories, ReadFileBytes, RunCabal, RunSuite), request)
+import Infector.Core.CampaignProgram (Program, Step (DirectoryEntries, MakeDirectories, ReadFileBytes, RemoveRuns, RunCabal, RunSuite), request)
 import Infector.Core.CaptureProtocol (RunId (RunId), cabalEnvironment, saltFromBytes, snapshotOf)
 import Infector.Core.CaptureWrapper (CaptureDecision (WriteCapture), captureName, decideCapture)
 import Infector.Core.CommandLine (UsageError (EmptyValue, MissingOption, MissingValue, NoCommand, RepeatedOption, ReportWithoutPath, UnexpectedArgument, UnitIdNotUnicode, UnknownCommand, UnknownOption, UnknownReportFormat))
@@ -110,6 +110,7 @@ campaignScenarioTests =
             , testCase "refuses a list of a directory that doesn't exist or is a regular file" missingListing
             , testCase "refuses a suite run whose trace directory differs from its INFECTOR_TRACE" mismatchedTrace
             , testCase "refuses a suite run with other arguments or another working directory than its capture" mismatchedRun
+            , testCase "removes no entry for a run without one, and refuses a runs directory that doesn't exist" removalWithoutEntry
             ]
         , testGroup
             "completed campaigns"
@@ -119,6 +120,7 @@ campaignScenarioTests =
             , testCase "ends a campaign without mutants with the status 0 after the baseline alone" noMutant
             , testCase "replays cabal's prepended segment and removed variable in every suite run" replay
             , testCase "removes the earlier run and keeps the session file's path in a second campaign" secondCampaign
+            , testCase "removes an earlier run that is a regular file or a symbolic link, and leaves the link's target" earlierRunsOfAnyKind
             , testCase "writes a report with a relative path below the project root, the working directory" relativeReport
             ]
         , testGroup
@@ -148,6 +150,7 @@ campaignScenarioTests =
             , testCase "counts a manifest that can't be read as one that doesn't decode, which the missing manifests name" unreadableManifest
             , testCase "never follows a symbolic link below the build directory to a manifest" linkedManifest
             , testCase "ends a baseline and a mutant's run that didn't start with the status 5, naming the suite and its executable" suitesThatDidNotStart
+            , testCase "takes a missing working directory and an output file that can't be created as a suite that didn't start" failuresBeforeTheProcess
             , testCase "ends a campaign whose .gitignore or session file can't be written with the status 5 before cabal starts" unwritableWorkspace
             ]
         ]
@@ -226,6 +229,19 @@ reusedTraceDirectory = do
     -- The run of the not-activated mutant leaves its trace directory empty, and the world still refuses the second run there.
     mapM_ (assertRefused "an earlier suite run used" . interpret (layoutWorld values) . twice) [killed, notActivated]
     assertRefused "isn't empty when its suite starts" (interpret (withEntry (trace </> "stray") (Just (RegularFile "")) (layoutWorld values)) stray)
+
+-- | A removal that names a run without an entry succeeds and changes no entry, and a removal from a runs directory that doesn't exist is a refusal.
+removalWithoutEntry :: Assertion
+removalWithoutEntry = do
+    values <- either assertFailure pure fixture
+    let runs = runsDirectory root
+        removal :: Program ()
+        removal = request (RemoveRuns runs [fixtureRun values] ())
+        world = layoutWorld values
+        withRuns = foldr (\path -> withEntry path (Just Directory)) world [root </> "dist-infector", root </> "dist-infector/infector", runs]
+    after <- either assertFailure (pure . snd) (interpret withRuns removal)
+    worldEntries after @?= worldEntries withRuns
+    assertRefused "remove runs from" (interpret world removal)
 
 unknownRead :: Assertion
 unknownRead = do
@@ -324,6 +340,37 @@ secondCampaign = do
     [removal | removal@RemovedRuns{} <- worldLog afterSecond] @?= [RemovedRuns (runsDirectory root) [Text.unpack (renderDigest firstRun)]]
     [path | Wrote path _ _ <- worldLog afterSecond, path == sessionFile values] @?= [sessionFile values]
     Map.member (runDirectoryOf values) (worldEntries afterSecond) @?= False
+
+{- | An earlier run that's a regular file, and one that's a symbolic link to a directory with a file below it.
+The campaign removes both entries and leaves the link's target with everything below it.
+-}
+earlierRunsOfAnyKind :: Assertion
+earlierRunsOfAnyKind = do
+    values <- either assertFailure pure fixture
+    let runs = runsDirectory root
+        target = "/work/kept" :: FilePath
+        entries =
+            [ (root </> "dist-infector", Directory)
+            , (root </> "dist-infector/infector", Directory)
+            , (runs, Directory)
+            , (runs </> fileRun, RegularFile "run\n")
+            , (runs </> linkRun, SymbolicLink target)
+            , (target, Directory)
+            , (target </> "captures", Directory)
+            , (target </> "captures/kept.json", RegularFile "{}")
+            ]
+        world = foldr (\(path, entry) -> withEntry path (Just entry)) (layoutWorld values) entries
+    (outcome, after) <- campaign world arguments
+    outcomeExit outcome @?= ([], UndetectedMutants)
+    [names | RemovedRuns _ names <- worldLog after] @?= [[fileRun, linkRun]]
+    [Map.lookup path (worldEntries after) | path <- [runs </> fileRun, runs </> linkRun, target, target </> "captures", target </> "captures/kept.json"]]
+        @?= [Nothing, Nothing, Just Directory, Just Directory, Just (RegularFile "{}")]
+  where
+    fileRun :: FilePath
+    fileRun = "0123456789abcdef"
+
+    linkRun :: FilePath
+    linkRun = "fedcba9876543210"
 
 -- | A report whose path on the command line is relative, which names a file below the project root.
 relativeReport :: Assertion
@@ -536,6 +583,23 @@ linkedManifest = do
                 $ layoutWorld values
     (outcome, _) <- campaign world arguments
     outcome @?= stopped (MissingManifests ((fixtureOther values, []) :| []) [])
+
+{- | A suite whose working directory doesn't exist, and a baseline whose standard output the interpreter can't create.
+Each run is one that didn't start, which ends the campaign with the status 5, the suite, and its executable.
+-}
+failuresBeforeTheProcess :: Assertion
+failuresBeforeTheProcess = do
+    values <- either assertFailure pure fixture
+    (_, full) <- campaign (layoutWorld values) arguments
+    baselineOutput <- case [standardOutput | RanSuite _ standardOutput _ <- reverse (worldLog full)] of
+        output : _ -> pure output
+        [] -> assertFailure "expected a baseline run"
+    let cases =
+            [ withCabal (\cabal -> cabal{cabalSuites = [(executable, options, root </> "gone") | (executable, options, _) <- cabalSuites cabal]})
+            , \world -> world{worldUnwritable = Set.singleton baselineOutput}
+            ]
+    results <- traverse (\change -> campaign (change (layoutWorld values)) arguments) cases
+    map fst results @?= replicate 2 (stopped (SuiteDidNotStart suiteId suiteExecutable))
 
 -- | A baseline that didn't start, and a run of the survived mutant that didn't start.
 suitesThatDidNotStart :: Assertion

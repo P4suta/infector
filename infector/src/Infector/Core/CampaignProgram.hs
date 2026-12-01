@@ -73,7 +73,9 @@ data Step next
       -}
       ExistingRegularFiles FilePath [FilePath] (Set FilePath -> next)
     | {- | The canonical path of this one existing file, so no answer can lack the path that the program asked about.
-      A failure ends the run.
+      The answer resolves every symbolic link and every @.@ and @..@ of the path.
+      The path must exist after that resolution, and the interpreter checks that itself, since a canonical path alone doesn't show it.
+      A path that doesn't exist and a dangling symbolic link are thus failures, and a failure ends the run.
       -}
       CanonicalPath FilePath (FilePath -> next)
     | -- | The entries of the environment, in the order that the operating system lists them. A failure ends the run.
@@ -89,13 +91,17 @@ data Step next
       Any other failure ends the run.
       -}
       MakeNewDirectory FilePath (Bool -> next)
-    | {- | Remove these runs from this runs directory, each the entry named by the run id's 16 lowercase hexadecimal digits, with everything below it.
+    | {- | Remove these runs from this runs directory, each the entry named by the run id's 16 lowercase hexadecimal digits.
+      The request removes each named entry whatever its kind: a directory with everything below it, a regular file, or a symbolic link itself without its target.
+      A named entry that doesn't exist is no failure, but the runs directory must exist.
       The request can't name a path of the program's choosing elsewhere.
-      It has no answer, so a failure ends the run.
+      It has no answer, so any failure ends the run.
       -}
       RemoveRuns FilePath [RunId] next
     | {- | Write these bytes to the file at this path atomically, and answer whether that worked, which the program decides on.
       Every failure to write answers 'False', a path that names a directory included, and the request then leaves the path unchanged.
+      A write that worked and one that failed both leave no temporary file behind.
+      The written file has the permissions that a plain creation of the file gives under the process's umask, and never the narrower permissions of a temporary file.
       -}
       WriteFileAtomically FilePath ByteString (Bool -> next)
     | {- | Run cabal with exactly these arguments, exactly this environment, and this working directory.
@@ -114,9 +120,12 @@ data Step next
       A failure ends the run.
       -}
       RegularFilesBelow FilePath ([FilePath] -> next)
-    | {- | Run a suite with exactly the run's executable, arguments, working directory, and environment, and with no standard input.
+    | {- | Run a suite with exactly the run's executable, arguments, working directory, and environment, and with a standard input at its end from the start.
       The interpreter creates or truncates the two files, and the suite's standard output goes to the first and its standard error to the second.
       The answer is the process's ending, or nothing when the suite didn't start, which the program decides on.
+      Every failure before the process exists means that the suite didn't start.
+      That covers a missing or non-executable executable, a missing working directory, and an output file that the interpreter can't create.
+      After a suite that didn't start, each output file is absent or empty.
       -}
       RunSuite SuiteRun FilePath FilePath (Maybe ProcessEnding -> next)
     deriving stock (Functor)
