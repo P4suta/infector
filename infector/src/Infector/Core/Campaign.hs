@@ -11,6 +11,7 @@ module Infector.Core.Campaign (
     CabalEnding (..),
     buildOutcome,
     suiteSetups,
+    campaignMutants,
 ) where
 
 import Data.ByteString (ByteString)
@@ -22,7 +23,12 @@ import Infector.Core.BuildPlan (LocalTestSuite)
 import Infector.Core.CampaignFailure (CampaignFailure (CabalDidNotStart, SuiteWithoutCapture))
 import Infector.Core.CaptureFile (CaptureFile, CaptureFileFailure)
 import Infector.Core.CaptureProtocol (Salt, Snapshot)
+import Infector.Core.ManifestFile (ManifestDecodeFailure)
 import Infector.Core.SuiteRun (SuiteSetup)
+import Infector.Protocol.Digest (Digest)
+import Infector.Protocol.Manifest (Manifest, MutantRecord)
+import Infector.Protocol.MutantIdentity (MutantId, SourcePath)
+import Infector.Protocol.Session (Session)
 
 {- | The one package description of the project root, given the names of the root's regular files.
 Exactly one name must end in @.cabal@.
@@ -70,3 +76,23 @@ No failure holds a value of the environment.
 -}
 suiteSetups :: Char -> Salt -> Snapshot -> [LocalTestSuite] -> [(FilePath, Either CaptureFileFailure CaptureFile)] -> Either CampaignFailure (Map Text SuiteSetup)
 suiteSetups _ _ _ _ _ = Left CabalDidNotStart
+
+{- | The mutants of each mutable file.
+The decision takes the session, the current hash of each mutable file, and each manifest file's path with its manifest or its decoding failure.
+
+A manifest is current when it decodes and its session digest is the session's.
+Its source path must also be a mutable file, and its source hash must be that file's current hash.
+The decision ignores every other manifest, so a manifest that doesn't decode never fails a campaign in which every mutable file has a current manifest.
+A mutable file without a current manifest fails with @MissingManifests@.
+That failure names each such file with the manifests that were stale for it and names every manifest that didn't decode, all in ascending order.
+A mutable file without a current hash has no current manifest.
+
+A current manifest with the outcome @internal-error@ fails with @ModuleInternalError@ and the module's detail.
+Current manifests from different builds of the plugin fail with @MixedPluginBuilds@ and their paths in ascending order.
+The current manifests of one file must agree on their outcome, and they then count once, or else they fail with @DisagreeingManifests@.
+The result keys the mutants by their ids: equal records with one id count once, and different records with one id fail with @ConflictingMutantId@.
+
+The result maps each mutable file's source path to its mutants by id, a file without mutants included.
+-}
+campaignMutants :: Session -> Map SourcePath Digest -> [(FilePath, Either ManifestDecodeFailure Manifest)] -> Either CampaignFailure (Map SourcePath (Map MutantId MutantRecord))
+campaignMutants _ _ _ = Left CabalDidNotStart

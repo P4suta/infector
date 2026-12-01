@@ -1,0 +1,275 @@
+{-# LANGUAGE DerivingStrategies #-}
+{-# LANGUAGE OverloadedStrings #-}
+
+{- | The mutants of a campaign from the manifests below the build directory.
+Each reason for a manifest that isn't current has two examples: beside a current manifest, where it's ignored, and alone, where its file has no current manifest.
+-}
+module CampaignMutantsTests (campaignMutantsTests) where
+
+import Data.Bifunctor (first)
+import Data.ByteString (ByteString)
+import Data.Kind (Type)
+import Data.List (sortOn, zip4)
+import Data.List.NonEmpty (NonEmpty ((:|)))
+import Data.Map.Strict (Map)
+import Data.Map.Strict qualified as Map
+import Data.Maybe (listToMaybe)
+import Data.Set qualified as Set
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Data.Text.Encoding (encodeUtf8)
+import Hedgehog (PropertyT, cover, evalEither, evalMaybe, forAll, property, (===))
+import Hedgehog.Gen qualified as Gen
+import Hedgehog.Range qualified as Range
+import Infector.Core.Campaign (campaignMutants)
+import Infector.Core.CampaignFailure (
+    CampaignFailure (ConflictingMutantId, DisagreeingManifests, MissingManifests, MixedPluginBuilds, ModuleInternalError),
+ )
+import Infector.Core.ManifestFile (ManifestDecodeFailure (MalformedJson))
+import Infector.Protocol.Digest (Digest, digestOf)
+import Infector.Protocol.Manifest (
+    Instrumentation (Instrumentation),
+    Manifest (Manifest, manifestModule, manifestOutcome, manifestPlugin, manifestSession, manifestSource, manifestUnit),
+    ModuleOutcome (Instrumented, InternalError),
+    MutantRecord (MutantRecord, mutantDeclarationPath, mutantOccurrences, mutantOperator, mutantOriginal, mutantReplacement, mutantSpan, mutantVariant),
+    PluginIdentity (PluginIdentity),
+    SourceFile (SourceFile),
+    mutantRecordId,
+ )
+import Infector.Protocol.MutantIdentity (MutantId, SourcePath, parseOperatorId, parseSourcePath, sourceSpan)
+import Infector.Protocol.Path (parseAbsolutePath)
+import Infector.Protocol.Session (Session, SessionDigest, encodeSession, session, sessionDigest)
+import Test.Tasty (TestTree, testGroup)
+import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
+import Test.Tasty.Hedgehog (testProperty)
+
+campaignMutantsTests :: TestTree
+campaignMutantsTests =
+    testGroup
+        "campaign mutants"
+        [ testCase "gives each mutable file its mutants by id, a file without mutants included" $ do
+            fixture <- campaign
+            mutants fixture [("/work/build/layout.infector.json", Right (layoutManifest fixture)), ("/work/build/other.infector.json", Right (otherManifest fixture))]
+                @?= Right (expected fixture)
+        , testCase "counts agreeing current manifests of one file once" $ do
+            fixture <- campaign
+            mutants fixture [("/work/build/a/layout.infector.json", Right (layoutManifest fixture)), ("/work/build/b/layout.infector.json", Right (layoutManifest fixture)), ("/work/build/other.infector.json", Right (otherManifest fixture))]
+                @?= Right (expected fixture)
+        , testCase "counts equal records with one id once" $ do
+            fixture <- campaign
+            let doubled = (layoutManifest fixture){manifestOutcome = instrumented [fixtureFirst fixture, fixtureSecond fixture, fixtureFirst fixture]}
+            mutants fixture [("/work/build/layout.infector.json", Right doubled), ("/work/build/other.infector.json", Right (otherManifest fixture))] @?= Right (expected fixture)
+        , testCase "refuses a mutable file without any manifest" $ do
+            fixture <- campaign
+            mutants fixture [("/work/build/layout.infector.json", Right (layoutManifest fixture))] @?= Left (MissingManifests ((fixtureOther fixture, []) :| []) [])
+        , testGroup
+            "manifests that aren't current"
+            [ ignoredBeside "of another session" (\fixture -> (otherManifest fixture){manifestSession = foreignSession})
+            , refusedAlone "of another session" (\fixture -> (otherManifest fixture){manifestSession = foreignSession}) True
+            , ignoredBeside "of a changed source" (\fixture -> (otherManifest fixture){manifestSource = SourceFile (fixtureOther fixture) (digestOf "older")})
+            , refusedAlone "of a changed source" (\fixture -> (otherManifest fixture){manifestSource = SourceFile (fixtureOther fixture) (digestOf "older")}) True
+            , ignoredBeside "of a file that isn't mutable" (\fixture -> (otherManifest fixture){manifestSource = SourceFile (fixtureForeign fixture) (digestOf "other")})
+            , refusedAlone "of a file that isn't mutable" (\fixture -> (otherManifest fixture){manifestSource = SourceFile (fixtureForeign fixture) (digestOf "other")}) False
+            , testCase "ignores a manifest that doesn't decode beside a current manifest of every file" $ do
+                fixture <- campaign
+                mutants fixture (complete fixture <> [("/work/build/broken.infector.json", Left (MalformedJson "cut"))]) @?= Right (expected fixture)
+            , testCase "names a manifest that doesn't decode when a file has no current manifest" $ do
+                fixture <- campaign
+                mutants fixture [("/work/build/layout.infector.json", Right (layoutManifest fixture)), ("/work/build/broken.infector.json", Left (MalformedJson "cut"))]
+                    @?= Left (MissingManifests ((fixtureOther fixture, []) :| []) ["/work/build/broken.infector.json"])
+            , testCase "names a file's manifest as stale when the file has no current hash" $ do
+                fixture <- campaign
+                campaignMutants (fixtureSession fixture) (Map.delete (fixtureOther fixture) (fixtureHashes fixture)) (complete fixture)
+                    `expectingMutants` Left (MissingManifests ((fixtureOther fixture, ["/work/build/other.infector.json"]) :| []) [])
+            ]
+        , testCase "refuses a current manifest of a module on which the plugin failed, with its detail" $ do
+            fixture <- campaign
+            mutants fixture [("/work/build/layout.infector.json", Right (layoutManifest fixture){manifestOutcome = InternalError "panic"}), ("/work/build/other.infector.json", Right (otherManifest fixture))]
+                @?= Left (ModuleInternalError (fixtureLayout fixture) "panic")
+        , testCase "refuses current manifests from different builds of the plugin, naming them all" $ do
+            fixture <- campaign
+            mutants fixture [("/work/build/z/layout.infector.json", Right (layoutManifest fixture)), ("/work/build/a/other.infector.json", Right (otherManifest fixture){manifestPlugin = PluginIdentity "0" (digestOf "other build")})]
+                @?= Left (MixedPluginBuilds ["/work/build/a/other.infector.json", "/work/build/z/layout.infector.json"])
+        , testCase "refuses current manifests of one file that disagree on their outcome" $ do
+            fixture <- campaign
+            let fewer = (layoutManifest fixture){manifestOutcome = instrumented [fixtureFirst fixture]}
+            mutants fixture [("/work/build/b/layout.infector.json", Right (layoutManifest fixture)), ("/work/build/a/layout.infector.json", Right fewer), ("/work/build/other.infector.json", Right (otherManifest fixture))]
+                @?= Left (DisagreeingManifests (fixtureLayout fixture) ["/work/build/a/layout.infector.json", "/work/build/b/layout.infector.json"])
+        , testCase "refuses different records with one id, which differ beside their key" $ do
+            fixture <- campaign
+            let twin = (fixtureFirst fixture){mutantOccurrences = 2}
+            mutants fixture [("/work/build/layout.infector.json", Right (layoutManifest fixture){manifestOutcome = instrumented [fixtureFirst fixture, twin]}), ("/work/build/other.infector.json", Right (otherManifest fixture))]
+                @?= Left (ConflictingMutantId (mutantRecordId (fixtureLayout fixture) (fixtureFirst fixture)))
+        , testProperty "merges the current manifests of generated files and ignores the manifests that aren't current" (property merging)
+        ]
+  where
+    ignoredBeside :: String -> (Fixture -> Manifest) -> TestTree
+    ignoredBeside reason stale =
+        testCase ("ignores a manifest " <> reason <> " beside a current one") $ do
+            fixture <- campaign
+            mutants fixture (complete fixture <> [("/work/build/stale.infector.json", Right (stale fixture))]) @?= Right (expected fixture)
+
+    refusedAlone :: String -> (Fixture -> Manifest) -> Bool -> TestTree
+    refusedAlone reason stale named =
+        testCase ("refuses a file whose only manifest is " <> reason <> (if named then ", naming it as stale" else "")) $ do
+            fixture <- campaign
+            mutants fixture [("/work/build/layout.infector.json", Right (layoutManifest fixture)), ("/work/build/stale.infector.json", Right (stale fixture))]
+                @?= Left (MissingManifests ((fixtureOther fixture, ["/work/build/stale.infector.json" | named]) :| []) [])
+
+-- | The session, its files, their hashes, and the records of one campaign.
+type Fixture :: Type
+data Fixture = Fixture
+    { fixtureSession :: Session
+    , fixtureDigest :: SessionDigest
+    , fixtureLayout :: SourcePath
+    , fixtureOther :: SourcePath
+    , fixtureForeign :: SourcePath
+    , fixtureHashes :: Map SourcePath Digest
+    , fixtureFirst :: MutantRecord
+    , fixtureSecond :: MutantRecord
+    }
+
+-- | A campaign of two mutable files, @src/Layout.hs@ with two mutants and @src/Other.hs@ without any.
+campaign :: IO Fixture
+campaign = do
+    root <- orFail "a root" (parseAbsolutePath "/work/layout")
+    files <- traverse (orFail "a mutable file" . parseAbsolutePath) ["/work/layout/src/Layout.hs", "/work/layout/src/Other.hs"]
+    campaignSession <- either (\rejection -> assertFailure ("expected a session, but got " <> show rejection)) pure (session root (Set.fromList files))
+    layout <- sourcePath "src/Layout.hs"
+    other <- sourcePath "src/Other.hs"
+    notMutable <- sourcePath "src/Foreign.hs"
+    firstRecord <- record 3 1
+    secondRecord <- record 7 1
+    pure
+        Fixture
+            { fixtureSession = campaignSession
+            , fixtureDigest = sessionDigest (encodeSession campaignSession)
+            , fixtureLayout = layout
+            , fixtureOther = other
+            , fixtureForeign = notMutable
+            , fixtureHashes = Map.fromList [(layout, digestOf "layout"), (other, digestOf "other")]
+            , fixtureFirst = firstRecord
+            , fixtureSecond = secondRecord
+            }
+
+-- | The current manifest of @src/Layout.hs@ with its two mutants.
+layoutManifest :: Fixture -> Manifest
+layoutManifest fixture = manifestOf fixture (fixtureLayout fixture) "Layout" (digestOf "layout") (instrumented [fixtureFirst fixture, fixtureSecond fixture])
+
+-- | The current manifest of @src/Other.hs@ without mutants.
+otherManifest :: Fixture -> Manifest
+otherManifest fixture = manifestOf fixture (fixtureOther fixture) "Other" (digestOf "other") (instrumented [])
+
+manifestOf :: Fixture -> SourcePath -> Text -> Digest -> ModuleOutcome -> Manifest
+manifestOf fixture path moduleName hash outcome =
+    Manifest
+        { manifestPlugin = PluginIdentity "0" (digestOf "plugin build")
+        , manifestSession = fixtureDigest fixture
+        , manifestUnit = "layout-0.1.0.0-inplace"
+        , manifestModule = moduleName
+        , manifestSource = SourceFile path hash
+        , manifestOutcome = outcome
+        }
+
+-- | The current manifests of both files.
+complete :: Fixture -> [(FilePath, Either ManifestDecodeFailure Manifest)]
+complete fixture = [("/work/build/layout.infector.json", Right (layoutManifest fixture)), ("/work/build/other.infector.json", Right (otherManifest fixture))]
+
+-- | The mutants of the complete campaign as nested lists.
+expected :: Fixture -> [(SourcePath, [(MutantId, MutantRecord)])]
+expected fixture =
+    [ (fixtureLayout fixture, sortOn fst [(mutantRecordId (fixtureLayout fixture) mutant, mutant) | mutant <- [fixtureFirst fixture, fixtureSecond fixture]])
+    , (fixtureOther fixture, [])
+    ]
+
+-- | The mutants of the fixture's campaign with the fixture's hashes, as nested lists.
+mutants :: Fixture -> [(FilePath, Either ManifestDecodeFailure Manifest)] -> Either CampaignFailure [(SourcePath, [(MutantId, MutantRecord)])]
+mutants fixture = fmap (Map.toList . fmap Map.toList) . campaignMutants (fixtureSession fixture) (fixtureHashes fixture)
+
+expectingMutants :: Either CampaignFailure (Map SourcePath (Map MutantId MutantRecord)) -> Either CampaignFailure [(SourcePath, [(MutantId, MutantRecord)])] -> Assertion
+expectingMutants result expectation = fmap (Map.toList . fmap Map.toList) result @?= expectation
+
+instrumented :: [MutantRecord] -> ModuleOutcome
+instrumented records = Instrumented (Instrumentation records [] [])
+
+-- | A mutant of the operator @+@ on this line with this count of occurrences.
+record :: Int -> Int -> IO MutantRecord
+record line occurrences = do
+    operator <- either (assertFailure . show) pure (parseOperatorId "arithmetic-operator")
+    siteSpan <- either (assertFailure . show) pure (sourceSpan line 5 line 6)
+    pure
+        MutantRecord
+            { mutantOperator = operator
+            , mutantVariant = "plus-to-minus"
+            , mutantSpan = siteSpan
+            , mutantOriginal = "+"
+            , mutantReplacement = "-"
+            , mutantDeclarationPath = "layout" :| []
+            , mutantOccurrences = occurrences
+            }
+
+foreignSession :: SessionDigest
+foreignSession = sessionDigest ("another session" :: ByteString)
+
+sourcePath :: Text -> IO SourcePath
+sourcePath path = either (\rejection -> assertFailure ("expected a source path, but got " <> show rejection)) pure (parseSourcePath path)
+
+orFail :: String -> Maybe a -> IO a
+orFail what = maybe (assertFailure ("expected " <> what)) pure
+
+{- | Generated mutable files, each with up to three equal current manifests and up to three mutants, and manifests that aren't current beside them.
+The result holds every file with exactly its mutants.
+-}
+merging :: PropertyT IO ()
+merging = do
+    count <- forAll (Gen.int (Range.linear 1 4))
+    let names :: [String]
+        names = ["src/M" <> show index <> ".hs" | index <- [0 .. count - 1]]
+    paths <- traverse (evalEither . parseSourcePath . Text.pack) names
+    root <- evalMaybe (parseAbsolutePath "/work/project")
+    absolute <- traverse (evalMaybe . parseAbsolutePath . Text.pack . ("/work/project/" <>)) names
+    campaignSession <- evalEither (session root (Set.fromList absolute))
+    (firstPath, firstName) <- evalMaybe (listToMaybe (zip paths names))
+    perFile <- forAll (Gen.list (Range.singleton count) ((,) <$> Gen.int (Range.linear 1 3) <*> Gen.subsequence [3, 5, 7]))
+    noise <- forAll (Gen.list (Range.linear 0 4) Gen.enumBounded)
+    cover 10 "a file has more than one current manifest" (any ((> 1) . fst) perFile)
+    cover 10 "a manifest isn't current" (not (null noise))
+    records <- traverse (traverse (evalEither . recordAt)) [fileLines | (_, fileLines) <- perFile]
+    let digest :: SessionDigest
+        digest = sessionDigest (encodeSession campaignSession)
+        hashOf :: String -> Digest
+        hashOf = digestOf . encodeUtf8 . Text.pack
+        hashes :: Map SourcePath Digest
+        hashes = Map.fromList [(path, hashOf name) | (path, name) <- zip paths names]
+        manifestFor :: SourcePath -> String -> Digest -> SessionDigest -> [MutantRecord] -> Manifest
+        manifestFor path name hash session' fileRecords =
+            Manifest (PluginIdentity "0" (digestOf "plugin build")) session' "pkg-0-inplace" (Text.pack name) (SourceFile path hash) (instrumented fileRecords)
+        current :: [(FilePath, Either ManifestDecodeFailure Manifest)]
+        current =
+            [ ("/work/project/build/" <> show copy <> "/" <> name <> ".infector.json", Right (manifestFor path name (hashOf name) digest fileRecords))
+            | (path, name, (copies, _), fileRecords) <- zip4 paths names perFile records
+            , copy <- [1 .. copies]
+            ]
+        notCurrent :: [(FilePath, Either ManifestDecodeFailure Manifest)]
+        notCurrent =
+            [ case reason of
+                OfAnotherSession -> ("/work/project/build/stale-" <> show index <> ".infector.json", Right (manifestFor firstPath firstName (hashOf firstName) foreignSession []))
+                OfAnOlderSource -> ("/work/project/build/stale-" <> show index <> ".infector.json", Right (manifestFor firstPath firstName (digestOf "older") digest []))
+                Undecodable -> ("/work/project/build/broken-" <> show index <> ".infector.json", Left (MalformedJson "cut"))
+            | (index, reason) <- zip [0 :: Int ..] noise
+            ]
+    manifests <- forAll (Gen.shuffle (current <> notCurrent))
+    fmap (Map.toList . fmap Map.toList) (campaignMutants campaignSession hashes manifests)
+        === Right [(path, sortOn fst [(mutantRecordId path mutant, mutant) | mutant <- fileRecords]) | (path, fileRecords) <- sortOn fst (zip paths records)]
+
+-- | Why a generated manifest isn't current.
+type Noise :: Type
+data Noise = OfAnotherSession | OfAnOlderSource | Undecodable
+    deriving stock (Bounded, Enum, Eq, Show)
+
+-- | The mutant of the operator @+@ on this line.
+recordAt :: Int -> Either String MutantRecord
+recordAt line = do
+    operator <- first show (parseOperatorId "arithmetic-operator")
+    siteSpan <- first show (sourceSpan line 5 line 6)
+    Right (MutantRecord operator "plus-to-minus" siteSpan "+" "-" ("layout" :| []) 1)
