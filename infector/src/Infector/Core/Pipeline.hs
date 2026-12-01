@@ -33,10 +33,10 @@ import Infector.Core.CabalInvocation (
         requestTestWrapper
     ),
  )
-import Infector.Core.CampaignFailure (CampaignFailure (MutantWithoutStatus, UnexpectedCaptureEntry))
+import Infector.Core.CampaignFailure (CampaignFailure (MutantWithoutStatus, UnexpectedCaptureEntry), campaignExitStatus, renderCampaignFailure)
 import Infector.Core.CaptureWrapper (unnamedFailureMarker)
-import Infector.Core.CommandLine (RunOptions (optionPluginPackageDb, optionPluginUnitId), UsageError)
-import Infector.Core.ExitStatus (ExitStatus (Interrupted))
+import Infector.Core.CommandLine (RunOptions (optionPluginPackageDb, optionPluginUnitId), UsageError, renderUsageError, usageText)
+import Infector.Core.ExitStatus (ExitStatus (UsageError), completedExitStatus)
 import Infector.Core.Result (MutantStatus, Summary)
 import Infector.Core.Workspace (buildDirectory, sessionFilePath)
 import Infector.Protocol.Digest (Digest, parseDigest)
@@ -126,4 +126,7 @@ A campaign failure gives the lines of its rendering and its own exit status.
 A completed campaign gives no line and the status of its counts.
 -}
 outcomeExit :: RunOutcome -> ([Text], ExitStatus)
-outcomeExit _ = ([], Interrupted)
+outcomeExit outcome = case outcome of
+    UsageFailed failure -> (renderUsageError failure : Text.lines usageText, UsageError)
+    CampaignStopped failure -> (Text.lines (renderCampaignFailure failure), campaignExitStatus failure)
+    CampaignCompleted summary -> ([], completedExitStatus summary)
