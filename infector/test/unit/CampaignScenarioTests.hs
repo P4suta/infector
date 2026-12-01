@@ -11,7 +11,7 @@ import CampaignWorld (
     RunView (viewEnvironment, viewExecutable),
     SuiteAct (SuiteAct),
     World (worldCabal, worldEntries, worldEnvironment, worldLog, worldRandom, worldRoot, worldSuites, worldUnwritable),
-    WorldCabal (cabalCaptureExtras, cabalEnding, cabalOutputs, cabalRemoved, cabalSuites),
+    WorldCabal (cabalCaptureExtras, cabalEnding, cabalOutputs, cabalRemoved, cabalSession, cabalSuites),
     interpret,
     (</>),
  )
@@ -72,6 +72,8 @@ import Infector.Protocol.MutantIdentity (MutantId, renderMutantId)
 import Infector.Protocol.Path (parseAbsolutePath)
 import Infector.Protocol.Session (
     SessionRejection (UnrepresentablePath),
+    encodeSession,
+    session,
     sessionDigest,
  )
 import LayoutProject (
@@ -148,7 +150,7 @@ campaignScenarioTests =
             "the project root"
             [ testCase "takes a symbolic link to a package description as the description, and never a directory named like one" rootEntries
             , testCase "ends a campaign whose run directory already exists with the status 5 before cabal starts" existingRunDirectory
-            , testCase "names a mutable source, a capture, and the plan that can't be read, never a missing manifest" unreadableFiles
+            , testCase "names a mutable source, a capture, a failure marker, and the plan that can't be read, a linked source by its canonical path, and never a missing manifest" unreadableFiles
             , testCase "counts a manifest that can't be read as one that doesn't decode, which the missing manifests name" unreadableManifest
             , testCase "never follows a symbolic link below the build directory to a manifest" linkedManifest
             , testCase "ends a baseline and a mutant's run that didn't start with the status 5, naming the suite and its executable" suitesThatDidNotStart
@@ -586,19 +588,28 @@ existingRunDirectory = do
     (outcome, after) <- campaign world arguments
     (outcome, ranCabal after) @?= (stopped (RunDirectoryExists (runDirectoryOf values)), False)
 
-{- | A mutable source, a capture, and the plan whose bytes the interpreter can't read.
+{- | A mutable source, a capture, a failure marker, and the plan whose bytes the interpreter can't read, and a mutable source whose link leads to such a file.
 Each gives the unreadable-file failure with its path, so a file that vanished never looks like a module that the plugin skipped.
 A directory with a capture's name is one such capture.
+The marker's path ends in @.failure@, which marks the file as a failure marker, and the linked source's path is its canonical path.
 -}
 unreadableFiles :: Assertion
 unreadableFiles = do
     values <- either assertFailure pure fixture
     let captures = runDirectoryOf values </> "captures"
         strayCapture = captureName "/work/elsewhere/suite" <> ".json"
-        cases =
+        strayMarker = captureName "/work/elsewhere/suite" <> ".failure"
+        linkedSource = "/work/elsewhere/Other.hs" :: FilePath
+    rootPath <- maybe (assertFailure "expected an absolute root") pure (parseAbsolutePath (Text.pack root))
+    sourcePaths <- traverse (maybe (assertFailure "expected an absolute source") pure . parseAbsolutePath . Text.pack) [root </> "src/Layout.hs", linkedSource]
+    -- Cabal starts with the session of the linked source's canonical path, which the program reads only after the build.
+    linkedSession <- either (assertFailure . show) (pure . encodeSession) (session rootPath (Set.fromList sourcePaths))
+    let cases =
             [ (withEntry (root </> "src/Other.hs") (Just Unreadable), UnreadableFile (root </> "src/Other.hs"))
             , (withCabal (\cabal -> cabal{cabalCaptureExtras = [(strayCapture, Directory)]}), UnreadableFile (captures </> strayCapture))
+            , (withCabal (\cabal -> cabal{cabalCaptureExtras = [(strayMarker, Unreadable)]}), UnreadableFile (captures </> strayMarker))
             , (withOutput "cache/plan.json" (Just Unreadable), UnreadableFile (root </> "dist-infector/cache/plan.json"))
+            , (withCabal (\cabal -> cabal{cabalSession = linkedSession}) . withEntry (root </> "src/Other.hs") (Just (SymbolicLink linkedSource)) . withEntry linkedSource (Just Unreadable), UnreadableFile linkedSource)
             ]
     results <- traverse (\(change, _) -> campaign (change (layoutWorld values)) arguments) cases
     map fst results @?= [stopped failure | (_, failure) <- cases]
