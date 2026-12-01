@@ -40,7 +40,7 @@ import Data.ByteString.Builder qualified as Builder
 import Data.Char (digitToInt, intToDigit, isDigit, ord)
 import Data.Foldable (toList)
 import Data.Kind (Type)
-import Data.List (intercalate)
+import Data.List (intercalate, isPrefixOf)
 import Data.List.NonEmpty (NonEmpty ((:|)), (<|))
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
@@ -168,7 +168,11 @@ newtype Snapshot = Snapshot (Map String String)
 
 -- | The snapshot of these entries, in which the first entry of a repeated name counts and no name starts with @INFECTOR_@.
 snapshotOf :: [(String, String)] -> Snapshot
-snapshotOf entries = Snapshot (Map.fromList entries)
+snapshotOf entries = Snapshot (Map.fromListWith (\_ earlier -> earlier) [entry | entry@(name, _) <- entries, not (isInfectorName name)])
+
+-- | Whether a name belongs to infector, which every name that starts with @INFECTOR_@ does.
+isInfectorName :: String -> Bool
+isInfectorName = isPrefixOf "INFECTOR_"
 
 -- | The variables of a snapshot by their names.
 snapshotVariables :: Snapshot -> Map String String
