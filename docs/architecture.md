@@ -89,7 +89,9 @@ The engine appends every event to a journal, so an interrupted campaign resumes 
 The report stage reads the final results and writes the terminal summary and the requested report files.
 
 In the first campaign, `runCampaign` of `Infector.Core.RunCampaign` holds the whole of `infector run` as one pure program of requests.
-`Infector.Core.CampaignProgram` defines that program: it finishes with its outcome, or it performs one request of the closed type `Step` and continues with the answer.
+`Infector.Core.CampaignProgram` defines that program: it finishes with its result, or it performs one request of the closed type `Step` and continues with the answer.
+The result of `runCampaign` is a `RunOutcome`: a usage error, a campaign failure, or a completed campaign.
+The program builds no line and picks no status, and `outcomeExit` alone turns that ending into the lines for standard error and the exit status.
 The interpreter in the adapter answers each request and decides nothing, since every choice and the order of every step live in the program.
 A request either answers what it couldn't do, such as a file that the interpreter can't read, and the program decides on that answer.
 Or its failure ends the run with the status 5 and the fixed line that `abortLine` gives for the request.
@@ -681,6 +683,7 @@ Any other name in that directory fails the campaign on its own, a wrapper's left
 
 After the one `cabal test` invocation, a failure marker fails the capture with the markers' lines, whatever cabal's status was.
 Otherwise cabal that didn't start fails on its own, and a status other than 0 fails the build.
+A signal that ended cabal is an infrastructure error of its own, the status 5, since cabal then reported no result of the build.
 `dist-infector/cache/plan.json` gives the local test suites, and each needs the one capture whose executable equals its `bin-file`.
 A plan without a local test suite fails the campaign, and so do two suites with one `bin-file`, since one capture can't set up two suites.
 
@@ -688,9 +691,15 @@ The campaign program takes its steps in a fixed order.
 It reads the command line, and a usage error ends the program without a request.
 It reads the root's regular files, its one package description, and its test suites.
 The request for the root's regular files follows symbolic links, as cabal does when it reads a package description, and a directory never counts, not even one named `x.cabal`.
-It asks once which of the component sources' candidate paths exist, decides the mutable sources, resolves their canonical paths, and makes the session.
+It asks once which of the component sources' candidate paths exist, decides the mutable sources, resolves each one's canonical path, and makes the session.
+The root and every canonical path pass through `protocolPath`, the one place where a path from an answer turns into text.
+A path with a lone surrogate fails as a path that isn't Unicode, before a path that isn't absolute.
 It takes the environment's snapshot, 16 random bytes for the salt and the run id, and the path of the running executable.
-It removes the earlier runs and makes the run's directory with a request that answers whether the directory is new.
+An answer of another count than 16 random bytes fails the campaign with that count.
+Every failure that the program can decide from these reads comes before its first write, so a run that can't start leaves the project without `dist-infector`.
+It then makes the workspace's directories, lists the runs directory, and removes the earlier runs if there are any.
+It makes the run's directory with a request that answers whether the directory is new.
+A listed directory must exist, so a trace directory or the capture directory that vanished ends the run and never reads as empty.
 A run directory that already exists fails the campaign, which makes everything below the run's directory new by construction.
 It makes the workspace's other directories and writes the `.gitignore` and the session file, and a failed write names the path.
 It then runs cabal once with the capture's environment and reads the capture directory's entries, the markers' lines, and the build's outcome.
@@ -698,7 +707,8 @@ A marker's line comes from its bytes as UTF-8 with the replacement character for
 It reads the plan, the captures, and the suites' setups.
 The walk below the build directory for the manifests doesn't follow symbolic links.
 A mutable source, a capture, or the plan that the interpreter can't read fails the campaign with its path, and a missing hash never turns into missing manifests.
-A manifest that the interpreter can't read counts like one that doesn't decode, and it's a hint when a mutable file lacks a current manifest.
+A manifest that the interpreter can't read counts like one that doesn't decode, and the campaign takes either as a manifest file without a manifest.
+Such a file is a hint when a mutable file lacks a current manifest.
 After the runs, the program writes the report's bytes to each target, and a report that the interpreter can't write ends a completed campaign with the status 5.
 A report's relative path names a file below the project root, which is the working directory.
 The files below `dist-infector/build` whose names end in `.infector.json` are the manifests.
@@ -970,9 +980,11 @@ Only the active mutant's guard writes during a mutant's run, so its trace direct
 Any other name there fails the campaign as an infrastructure error, since the run then didn't run the campaign's build.
 
 The mutant phase is a pure state machine in `Infector.Core.MutantPhase`.
-`startMutantPhase` takes a map from each mutant id to its reaching suites and gives a `MutantPhase`.
+`startMutantPhase` takes a map from each mutant id to its reaching suites, each suite with a value of the caller's, and gives a `MutantPhase`.
 A step is either `RunNext` or `PhaseComplete`.
-`RunNext` holds the mutant, the suite, and a continuation that takes that run's observation and gives the next step.
+`RunNext` holds the mutant, the suite, the input's value for that pair, and a continuation that takes that run's observation and gives the next step.
+The program gives each suite its setup and its number, which `numberedSuites` counts from 1 in ascending order of the ids, so a run needs no lookup that could miss.
+`baselineReach` likewise gives each mutant its reaching suites with the values that the caller gave beside their baselines.
 `PhaseComplete` holds every mutant's status.
 The mutants follow the ascending order of their ids, and each mutant's suites follow the ascending order of their ids.
 A mutant leaves the phase once `classifyMutant` decides it, so a `killed` verdict in its first suite ends its runs.
@@ -985,7 +997,8 @@ A baseline's output goes to the files beside that directory, and the program the
 Each run that the mutant phase asks for gets a trace directory that the program makes just before it.
 The run's observation comes from its ending and that directory's entries.
 A suite that doesn't start fails the campaign with the suite's id and its executable, for a baseline and for a mutant's run alike.
-It never counts as a failed baseline or as a failed run.
+The requests that start cabal or a suite answer nothing for a process that didn't start, so no ending can stand for it.
+A failed baseline or a failed run thus never covers such a process.
 `endingOfCode` turns the exit code that the process library reports into an ending.
 The code 0 and a positive code are the status, and a negative code is the signal of its absolute value.
 
@@ -1112,13 +1125,16 @@ Seven constructors hold text from the file system.
 That text is the markers' lines, the messages of Cabal-syntax, the plugin's detail, or the JSON parser's message about the plan.
 It can also be a name in a trace directory or in the capture directory.
 Further failures name a plan that doesn't decode, a session that the protocol refuses, an environment without variables, and a run directory that already exists.
+Others name a signal that ended cabal, a path that isn't Unicode or isn't absolute, and an answer of another count than 16 random bytes.
 Others name a file that the interpreter can't read or can't write, and a suite that didn't start from its executable.
 Each failure renders from `infector: ` on and names what failed and which file, suite, or mutant it concerns.
 Every embedded path, source path, suite id, name, marker's line, and detail goes through the one function `inertText` of `Infector.Core.InertText`.
 It replaces each character of Unicode's general categories Cc, Cf, Zl, Zp, Cs, Co, or Cn by an escape that names its code point, such as `<U+0009>` for a tab.
 A field that holds one line by nature, a path, a name, a suite id, or a marker's line, escapes its line feeds like the other characters.
 No embedded text can thus forge a line.
-Only multi-line detail, the plugin's detail and the message of Cabal-syntax, keeps its line feeds, and each of its continuation lines starts with two spaces.
+Only multi-line detail, the plugin's detail and the message of Cabal-syntax, keeps its line feeds.
+The rendering drops the detail's trailing line feeds, each non-empty continuation line starts with two spaces, and an empty one stays empty.
+No line of a rendering thus consists of spaces alone.
 The rendering of an unreadable package description names the first error's line, its column, and its message.
 A usage error's argument goes through the same function with line feeds escaped, so its line stays one line.
 The function takes a `String`, since a path or an argument may hold a lone surrogate, which a `Text` can't hold.
@@ -1317,8 +1333,11 @@ It answers each request from its state, keyed by the request's own arguments.
 A request that it can't answer, such as a read of a path that no scenario put there, fails the test.
 It checks what each request assumes at the moment of the request.
 At the cabal request, the session file named in `-fplugin-opt` must hold the session's bytes, and the capture directory of `INFECTOR_CAPTURE_DIR` must exist and be empty.
-At a suite request, the trace directory of `INFECTOR_TRACE` must exist and be empty, and the directory of each output file must exist.
-A write needs its directory, and a new directory needs its parent.
+At a suite request, the trace directory of `INFECTOR_TRACE` must exist, be empty, and equal the run's own trace directory, and no earlier run may have used it.
+The run's arguments and working directory must equal those that cabal ran the suite with, and the directory of each output file must exist.
+A write needs its directory, and a write onto a directory answers false and leaves the directory unchanged.
+A new directory needs its parent, and a listed directory must exist.
+The world gives a scenario's random bytes unchanged, whatever their count.
 The world's cabal changes the environment that it gets as cabal would, with an added variable, a prepended search-path segment, and a removed variable.
 It calls the real wrapper's decision for each suite with that environment and puts what the decision says into the capture directory.
 It also puts the plan and the manifests, which the scenario builds with the library's own encoders, below the build directory of `--builddir`.
@@ -1530,7 +1549,11 @@ Others cover suites that don't start, failed writes of the workspace, and a rela
 The last ones reach a plan that doesn't decode, a session that the protocol refuses, and an environment without variables.
 Five properties over generated worlds state containment, cabal's environment, the absence of inherited values in writes, the order of the suite runs, and determinism.
 Determinism of one world can't fail, since the program and the world are pure, so its property also requires the same log for the environment in another order.
-Until the implementation lands, 41 of the suite's 544 tests fail, and each is a test that this paragraph names.
+The closed program adds tests for a signal that ended cabal and for the values that the reach and the mutant phase carry.
+Others cover paths and random bytes that the protocol can't use, and reads decided before any write.
+Further tests of the world refuse a reused or disagreeing trace directory, a run unlike its capture, and a list of a missing directory.
+The properties now search every persisted channel for inherited values, take containment's exception from generated report targets, and see earlier runs.
+Until the implementation lands, 51 of the suite's 556 tests fail, and each is a test that this paragraph names.
 Three tests of the world itself pass, and so do two pins.
 The pins hold a repeated unit id that isn't valid Unicode and a failed run that leaves only a foreign name.
 
