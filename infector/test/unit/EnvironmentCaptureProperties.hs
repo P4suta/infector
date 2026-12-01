@@ -10,6 +10,7 @@ Every environment here is synthetic, and no test reads the environment of the pr
 -}
 module EnvironmentCaptureProperties (environmentCaptureProperties) where
 
+import Data.ByteString qualified as ByteString
 import Data.Foldable (toList)
 import Data.Kind (Type)
 import Data.List (intercalate, isPrefixOf)
@@ -17,9 +18,11 @@ import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text qualified as Text
+import Data.Text.Encoding (encodeUtf8)
 import Hedgehog (Gen, LabelName, PropertyT, cover, evalEither, evalMaybe, forAll, property, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
+import Infector.Core.CaptureFile (CaptureFile (CaptureFile), decodeCaptureFile, encodeCaptureFile)
 import Infector.Core.CaptureProtocol (
     Salt,
     cabalEnvironment,
@@ -68,6 +71,14 @@ environmentCaptureProperties =
             observedRemoved observation === Set.fromList (map (nameFingerprint (captureSalt capture)) missing)
             resolution <- evalEither (resolve capture)
             [name | (name, Removed) <- Map.toList (resolvedChanges resolution)] === map Text.pack missing
+        , testProperty "writes no inherited segment into the capture file, whose bytes read back as the capture" $ property $ do
+            capture <- genCaptureWith disjointAlphabet
+            observation <- evalEither (observe capture)
+            let file = CaptureFile (runIdOf (captureSalt capture)) "/work/layout/layout-test" ["--hide-successes"] "/work/layout" observation
+                bytes = encodeCaptureFile file
+                inherited = Set.fromList [segment | value <- Map.elems (captureSnapshot capture), segment <- plainSplit (captureSeparator capture) value, not (null segment)]
+            decodeCaptureFile bytes === Right file
+            [segment | segment <- Set.toList inherited, encodeUtf8 (Text.pack segment) `ByteString.isInfixOf` bytes] === []
         ]
   where
     isAdded :: SearchPathItem -> Bool
@@ -87,15 +98,48 @@ data Capture = Capture
     , captureWrapper :: Map String String
     }
 
+{- | The names and the text that a generated capture draws from.
+The inherited names come with inherited values, and the changes draw new names, new values, and added segments.
+-}
+type Alphabet :: Type
+data Alphabet = Alphabet
+    { inheritedNamePool :: [String]
+    , newNamePool :: [String]
+    , inheritedSegment :: Gen String
+    , addedSegment :: Gen String
+    }
+
+-- | Names and segments that overlap, with repeated segments, the empty segment, and other text.
+mixedAlphabet :: Alphabet
+mixedAlphabet = Alphabet{inheritedNamePool = inheritedNames, newNamePool = newNames, inheritedSegment = genSegment, addedSegment = genSegment}
+
+{- | Inherited segments of uppercase letters from @G@ to @Z@, which no added segment, name, key, digest, or path of the capture file holds.
+A search of the file's bytes for an inherited segment thus finds one exactly when the file holds inherited text.
+Under an inherited variable's name, the capture must never hold that variable's inherited value or one of its segments.
+These disjoint alphabets turn that rule into the search.
+-}
+disjointAlphabet :: Alphabet
+disjointAlphabet =
+    Alphabet
+        { inheritedNamePool = ["path", "home", "data_dirs", "empty", "library_path"]
+        , newNamePool = ["new_first", "new_second", "home"]
+        , inheritedSegment = Gen.frequency [(4, Gen.element ["G", "HJ", "KLM", "QRST"]), (1, pure ""), (1, Gen.string (Range.linear 1 4) (Gen.element ['G' .. 'Z']))]
+        , addedSegment = Gen.frequency [(4, Gen.element ["/x", "/y", "/x/y"]), (1, Gen.string (Range.linear 1 4) (Gen.element (['a' .. 'z'] <> "/._-")))]
+        }
+
+-- | A capture from the mixed alphabet.
+genCapture :: PropertyT IO Capture
+genCapture = genCaptureWith mixedAlphabet
+
 {- | A generated snapshot and a generated sequence of changes of cabal's environment.
 The snapshot often holds repeated segments, empty segments, and the empty value.
 -}
-genCapture :: PropertyT IO Capture
-genCapture = do
+genCaptureWith :: Alphabet -> PropertyT IO Capture
+genCaptureWith alphabet = do
     salt <- evalMaybe . saltFromBytes =<< forAll (Gen.bytes (Range.singleton 16))
     separator <- forAll (Gen.element (":;" :: String))
-    entries <- forAll (Gen.list (Range.linear 0 6) ((,) <$> Gen.element inheritedNames <*> genValue separator))
-    changes <- forAll (Gen.list (Range.linear 1 4) (genChange separator))
+    entries <- forAll (Gen.list (Range.linear 0 6) ((,) <$> Gen.element (inheritedNamePool alphabet) <*> genValue separator (inheritedSegment alphabet)))
+    changes <- forAll (Gen.list (Range.linear 1 4) (genChange separator alphabet))
     let snapshot = snapshotOf entries
         cabal = cabalEnvironment separator salt "/work/captures" snapshot
         wrapper = foldl (flip (applyChange separator)) cabal changes
@@ -141,11 +185,11 @@ data Change
     | AddInfectorVariable String String
     deriving stock (Show)
 
-genChange :: Char -> Gen Change
-genChange separator =
+genChange :: Char -> Alphabet -> Gen Change
+genChange separator alphabet =
     Gen.choice
-        [ AddVariable <$> Gen.element newNames <*> genValue separator
-        , ReplaceValue <$> index <*> genValue separator
+        [ AddVariable <$> Gen.element (newNamePool alphabet) <*> genValue separator (addedSegment alphabet)
+        , ReplaceValue <$> index <*> genValue separator (addedSegment alphabet)
         , PrependSegments <$> index <*> segments
         , AppendSegments <$> index <*> segments
         , InsertSegments <$> index <*> index <*> segments
@@ -153,14 +197,14 @@ genChange separator =
         , ReverseSegments <$> index
         , DuplicateSegment <$> index <*> index
         , RemoveVariable <$> index
-        , AddInfectorVariable <$> Gen.element ["INFECTOR_ACTIVE", "INFECTOR_OTHER"] <*> genValue separator
+        , AddInfectorVariable <$> Gen.element ["INFECTOR_ACTIVE", "INFECTOR_OTHER"] <*> genValue separator (addedSegment alphabet)
         ]
   where
     index :: Gen Int
     index = Gen.int (Range.linear 0 7)
 
     segments :: Gen [String]
-    segments = Gen.list (Range.linear 1 3) genSegment
+    segments = Gen.list (Range.linear 1 3) (addedSegment alphabet)
 
 -- | The labels that the properties cover, one for each constructor of a change.
 changeLabels :: [(LabelName, Change -> Bool)]
@@ -214,8 +258,8 @@ newNames :: [String]
 newNames = ["NEW_FIRST", "NEW_SECOND", "HOME"]
 
 -- | A value of one to four segments at the separator, or the empty value.
-genValue :: Char -> Gen String
-genValue separator = Gen.frequency [(1, pure ""), (5, intercalate [separator] . toList <$> Gen.nonEmpty (Range.linear 1 4) genSegment)]
+genValue :: Char -> Gen String -> Gen String
+genValue separator segment = Gen.frequency [(1, pure ""), (5, intercalate [separator] . toList <$> Gen.nonEmpty (Range.linear 1 4) segment)]
 
 -- | A segment from a small pool, so values often repeat one, or the empty segment, or other text without a separator.
 genSegment :: Gen String
