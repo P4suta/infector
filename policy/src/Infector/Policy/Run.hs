@@ -71,6 +71,8 @@ A missing freeze file reads as an empty file too, and the scanner can't read it,
 The runner takes the first @osv-scanner@ on the tool search path and runs it in the repository root with standard input at its end.
 It gives every run the variable 'databaseVariable', naming the absolute path of 'databaseDirectory' below the repository root.
 It keeps the scanner's standard output for the steps and lets its progress on standard error through to the command's standard error.
+Every run passes @--offline@, with one exception: the exact argument list @--version@.
+That query prints a line and asks nothing of any service, and the scanner refuses @--offline@ beside it.
 -}
 runAdvisoryCommand :: Environment -> IO Report
 runAdvisoryCommand _ = pure (advisoryReport [])

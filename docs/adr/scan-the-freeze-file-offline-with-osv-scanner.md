@@ -12,10 +12,10 @@ The verdict changes whenever an advisory appears, so it can't gate `check`.
 
 ## Decision
 
-`repository-gates advisories` runs `osv-scanner` at the version that `mise.toml` pins, with `--offline` on every scan.
-It refreshes the database below `dist-newstyle` and requires the known advisory in a rejecting fixture.
-It then scans the freeze file and compares the scanned packages with the pins.
-`osv-scanner.toml` ignores `HSEC-2023-0007`, which no release of base fixes, and the lint gate refuses `readFloat` with every parser of the class `Read`.
+`repository-gates advisories` runs the pinned `osv-scanner` with `--offline` on every scan.
+Only the exact query `--version` runs without the flag, since it contacts no service and the scanner refuses the flag there.
+It refreshes the database below `dist-newstyle`, requires a known advisory in a rejecting fixture, scans the freeze file, and compares its packages with the pins.
+`osv-scanner.toml` ignores the unfixed `HSEC-2023-0007`, and the lint gate refuses `readFloat` and every `Read` parser.
 
 ## Alternatives
 
@@ -25,10 +25,10 @@ Grype and Trivy hold no Haskell advisories.
 
 ## Consequences
 
-The scan misses advisories on cabal-install and on system libraries, and it reaches the compiler only through the package `ghc`.
-Its database is only as fresh as the last refresh, which needs the network.
+The scan misses cabal-install and system libraries and reaches the compiler only through the package `ghc`.
+The database is as fresh as the last refresh, which needs the network.
 
 ## Confirmation
 
-The policy suite pins each step with recorded scans, and a stand-in scanner pins `--offline`, the order, and the database's path.
+Recorded scans pin each step, and a stand-in scanner pins `--offline`, the order, and the database's path.
 Reconsider when cabal-audit publishes a release that reads the freeze file.
