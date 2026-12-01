@@ -286,7 +286,8 @@ buildOutputDirectories :: [FilePath]
 buildOutputDirectories = ["dist-newstyle", "dist-infector"]
 
 {- | Whether a path relative to the repository root lies outside the rule about the repository's own package descriptions.
-That holds at or below a fixture root, and inside a directory of build output at any depth.
+That holds at or below a fixture root, inside a directory of build output at any depth, and inside a hidden directory at any depth.
+A hidden directory's name starts with a dot, as for the copies that tools such as git keep, while the current directory @.@ is no hidden directory.
 -}
 outsidePackageRule :: FilePath -> Bool
 outsidePackageRule path = belowFixtureRoot path || any (`elem` buildOutputDirectories) (splitDirectories (normalise path))

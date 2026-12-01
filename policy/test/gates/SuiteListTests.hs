@@ -109,6 +109,10 @@ projectFileTests =
         , testCase "splits the entries at commas and white space, and compares the field's name without regard to case" $
             projectPackageDirectories "Packages: alpha, beta/\n  ./gamma .\n"
                 @?= Right ["alpha", "beta/", "./gamma", "."]
+        , testCase "reads the field packages written in capitals, as cabal does" $
+            projectPackageDirectories "PACKAGES: alpha\n" @?= Right ["alpha"]
+        , testCase "reads a project file that starts with a byte-order mark, as cabal does" $
+            projectPackageDirectories "\xEF\xBB\xBFpackages: alpha\n" @?= Right ["alpha"]
         , testCase "refuses a glob, a package description, an absolute path, and a URL, naming each entry" $
             either sort (const []) (projectPackageDirectories "packages: alpha */ beta/beta.cabal /work/gamma https://example.org/delta.tar.gz\n")
                 @?= sort [UnplainPackageEntry "*/", UnplainPackageEntry "beta/beta.cabal", UnplainPackageEntry "/work/gamma", UnplainPackageEntry "https://example.org/delta.tar.gz"]

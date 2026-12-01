@@ -5,6 +5,7 @@ module Main (main) where
 import CommandTests (commandTests)
 import CommitMessageTests (commitMessageTests)
 import CompilerDiagnosticsTests (compilerDiagnosticsTests)
+import Data.Foldable (for_)
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
@@ -42,7 +43,7 @@ import ReportTests (reportTests)
 import StagedPlanTests (stagedPlanTests)
 import SuiteListTests (suiteListTests)
 import SuiteRunTests (suiteRunTests)
-import System.Directory (createDirectory, createDirectoryIfMissing)
+import System.Directory (createDirectory, createDirectoryIfMissing, createFileLink, removeFile)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath ((</>))
 import Test.Tasty (TestTree, defaultMain, localOption, mkTimeout, testGroup)
@@ -246,20 +247,14 @@ ghcFreeComponentsCases =
         , requiredTool = Nothing
         }
 
-{- | Each fixture is a project with the repository's three packages, which the gate judges by the repository's two lists.
-The accepted ones hold exactly the listed suites, with a fourth package that has no test suite, a description below a fixture root, or imports.
-Their imports include a nested one and two cycles, one of them through the parent directory, and each fixture imports its own @cabal/warnings.project@, which holds no package.
-A deadline of 30 seconds turns an adapter that follows a cycle forever into a failure instead of a hang.
-Each refused one has one defect, and its diagnostic must name the project file, the description, directory, or imported file, and the target or entry.
--}
-
-{- | The rule about the project's package descriptions leaves build output out, at any depth, beside the fixture roots.
-Git ignores every directory named @dist-newstyle@ or @dist-infector@, so this case writes such directories into a copy of an accepted fixture.
+{- | The rule about the project's package descriptions leaves build output and hidden directories out, at any depth, beside the fixture roots.
+Git ignores every directory named @dist-newstyle@ or @dist-infector@, so these cases write such directories into a copy of an accepted fixture.
+A hidden directory, one whose name starts with a dot, holds the copies of tools such as @.git@ and @.stack-work@, which cabal never takes as packages.
 -}
 buildOutputTests :: TestTree
 buildOutputTests =
     testGroup
-        "build output"
+        "build output and hidden directories"
         [ testCase "exempts a path below a fixture root or inside build output at any depth, and nothing else" $
             map
                 outsidePackageRule
@@ -271,21 +266,63 @@ buildOutputTests =
                 , "dist-newstyle-notes/stray.cabal"
                 ]
                 @?= [True, True, True, True, False, False]
-        , testCase "accepts a project whose build output holds package descriptions with test suites" . withScratch $ \scratch -> do
-            environment <- locateEnvironment
-            accepted <- fixture environment listedTestSuites AcceptedFixture "every-suite-in-one-list"
-            let project = scratch </> "project"
-                stray :: Text -> Text
-                stray name = Text.unlines ["cabal-version: 3.12", "name: " <> name, "version: 0", "", "test-suite " <> name <> "-test", "  type: exitcode-stdio-1.0", "  main-is: Main.hs"]
-            copyTree accepted project
-            createDirectoryIfMissing True (project </> "dist-newstyle" </> "src" </> "vendor")
-            createDirectoryIfMissing True (project </> "infector" </> "dist-infector" </> "build" </> "stray")
-            Text.writeFile (project </> "dist-newstyle" </> "src" </> "vendor" </> "vendor.cabal") (stray "vendor")
-            Text.writeFile (project </> "infector" </> "dist-infector" </> "build" </> "stray" </> "stray.cabal") (stray "stray")
-            verdict <- runGate environment listedTestSuites [Target project]
+        , testCase "exempts a path inside a hidden directory at any depth, while the current directory's dot stays no hidden directory" $
+            map
+                outsidePackageRule
+                [ ".git/modules/vendor/vendor.cabal"
+                , "infector/.stack-work/downloaded/stray/stray.cabal"
+                , ".warm-build/build/stray/stray.cabal"
+                , "./tools/scoreboard-tools.cabal"
+                , "tools.d/scoreboard-tools.cabal"
+                ]
+                @?= [True, True, True, False, False]
+        , testCase "accepts a project whose build output holds package descriptions with test suites" $
+            acceptsStrayDescriptions [["dist-newstyle", "src", "vendor"], ["infector", "dist-infector", "build", "stray"]]
+        , testCase "accepts a project whose hidden directories hold package descriptions with test suites" $
+            acceptsStrayDescriptions [[".stack-work", "downloaded", "vendor"], ["infector", ".cache", "stray"]]
+        , testCase "follows an import through a symbolic link, as cabal 3.16 does, and accepts its harmless target" $ do
+            verdict <- linkedImport "program-options\n  ghc-options: -Werror\n"
             verdict @?= Accepted
+        , testCase "refuses the field packages in the target of an import through a symbolic link, naming the imported file" $
+            linkedImport "packages: tools\n" >>= assertFindings ["cabal/warnings.project", "packages"]
         ]
+  where
+    -- The verdict on a copy of an accepted fixture whose import cabal/warnings.project is a symbolic link to a file with this content.
+    linkedImport :: Text -> IO Verdict
+    linkedImport content = withScratch $ \scratch -> do
+        environment <- locateEnvironment
+        accepted <- fixture environment listedTestSuites AcceptedFixture "every-suite-in-one-list"
+        let project = scratch </> "project"
+            imported = project </> "cabal" </> "warnings.project"
+        copyTree accepted project
+        Text.writeFile (project </> "cabal" </> "target.project") content
+        removeFile imported
+        createFileLink "target.project" imported
+        runGate environment listedTestSuites [Target project]
 
+    -- A copy of an accepted fixture with a description that holds a test suite in each of these directories, which the gate must accept.
+    acceptsStrayDescriptions :: [[FilePath]] -> IO ()
+    acceptsStrayDescriptions directories = withScratch $ \scratch -> do
+        environment <- locateEnvironment
+        accepted <- fixture environment listedTestSuites AcceptedFixture "every-suite-in-one-list"
+        let project = scratch </> "project"
+            stray :: Text -> Text
+            stray name = Text.unlines ["cabal-version: 3.12", "name: " <> name, "version: 0", "", "test-suite " <> name <> "-test", "  type: exitcode-stdio-1.0", "  main-is: Main.hs"]
+        copyTree accepted project
+        for_ directories $ \parts -> do
+            let directory = foldl (</>) project parts
+                name = last ("stray" : parts)
+            createDirectoryIfMissing True directory
+            Text.writeFile (directory </> name <> ".cabal") (stray (Text.pack name))
+        verdict <- runGate environment listedTestSuites [Target project]
+        verdict @?= Accepted
+
+{- | Each fixture is a project with the repository's three packages, which the gate judges by the repository's two lists.
+The accepted ones hold exactly the listed suites, with a fourth package that has no test suite, a description below a fixture root, or imports.
+Their imports include a nested one and two cycles, one of them through the parent directory, and each fixture imports its own @cabal/warnings.project@, which holds no package.
+A deadline of 30 seconds turns an adapter that follows a cycle forever into a failure instead of a hang.
+Each refused one has one defect, and its diagnostic must name the project file, the description, directory, or imported file, and the target or entry.
+-}
 listedTestSuitesCases :: FileGateCases
 listedTestSuitesCases =
     FileGateCases

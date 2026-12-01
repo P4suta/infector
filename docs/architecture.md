@@ -1374,6 +1374,10 @@ The gate refuses an import that names a URL, which it can't read, and an importe
 Every package description below the project's directory must lie directly in a package directory that `cabal.project` names.
 The rule never looks below the fixture roots, which the format command and `staged` also exempt.
 Nor does it look into a directory named `dist-newstyle` or `dist-infector` at any depth, since such a directory holds build output.
+A hidden directory, one whose name starts with a dot, stays outside at any depth as well.
+Tools such as git keep copies there, which cabal never takes as packages.
+The gate follows an import through a symbolic link, as cabal 3.16 does.
+Like cabal, it reads the names of fields in any case and a project file that starts with a byte-order mark.
 A test suite that no list names would run nowhere, so the gate refuses the family of defects of a forgotten suite, not just the one forgotten contract suite.
 Two cases stay outside on purpose.
 The gate never reads `cabal.project.local`, which the end-to-end fixtures need, and it can't tell when a benchmark or an executable serves as a test.
