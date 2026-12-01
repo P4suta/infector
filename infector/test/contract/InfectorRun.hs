@@ -1,8 +1,11 @@
+{-# LANGUAGE OverloadedStrings #-}
+
 {- | The one way that the contract suite starts @infector run@ as a whole executable.
 The program derives every path that it writes from its working directory, so a wrong working directory could reach outside the test's own tree.
 The helper refuses a working directory that sits less than two levels below the per-test root.
 It checks the path as given and again after its links.
-The process gets exactly the stated environment, holds the process-wide lock through 'runExactly', and has a deadline.
+The process gets exactly the stated environment, holds the process-wide lock through 'runExactlyFrom', and has a deadline.
+Its standard input is a regular file of the per-test root with a known line, so a cabal that inherited it would read a byte at once.
 -}
 module InfectorRun (
     runInfector,
@@ -10,9 +13,11 @@ module InfectorRun (
 ) where
 
 import Control.Monad (unless)
+import Data.ByteString qualified as ByteString
 import Data.List (stripPrefix)
-import ExactEnvironment (Run, runExactly)
+import ExactEnvironment (Run, runExactlyFrom)
 import System.Directory (canonicalizePath)
+import System.FilePath ((</>))
 import System.Timeout (timeout)
 import Test.Tasty.HUnit (assertFailure)
 
@@ -25,7 +30,9 @@ runInfector infector root workingDirectory arguments environment = do
     canonical <- canonicalizePath workingDirectory
     unless (deepEnough root workingDirectory && deepEnough root canonical) $
         assertFailure "the working directory of infector run must sit at least two levels below the per-test root"
-    timeout (120 * 1000000) (runExactly infector workingDirectory arguments environment)
+    let input = root </> "standard-input"
+    ByteString.writeFile input "infector's own standard input\n"
+    timeout (120 * 1000000) (runExactlyFrom input infector workingDirectory arguments environment)
         >>= maybe (assertFailure "infector run passed its deadline of two minutes") pure
 
 {- | Whether a path sits at least two levels below a root, both absolute and spelled without @.@, @..@, or empty segments.

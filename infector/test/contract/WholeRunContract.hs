@@ -83,7 +83,7 @@ wholeRunTests infector =
             , testCase "counts a suite that died of a signal in a witnessed mutant's run as killing the mutant" (killedBySignal infector)
             , testCase "ends a run whose dist-infector is a regular file with the fixed line of the workspace's directories and the status 5" (workspaceOnFile infector)
             ]
-        , testCase "gives cabal the canonical root, build directory, and wrapper after a start through links, and the first entry of a repeated name" (processState infector)
+        , testCase "gives cabal the canonical root, build directory, and wrapper after a start through links and beside another PWD, and the first entry of a repeated name" (processState infector)
         , testCase "removes the first run's directory in a second run and leaves an entry that's no run" (secondRun infector)
         ]
 
@@ -251,7 +251,8 @@ prepare infector project scenario = do
         , "--test-show-details=direct"
         ]
     ByteString.writeFile (projectExpect project </> "session") sessionBytes
-    writeExpectation project "environment" (intercalate "\n" (sort [name <> "=" <> value | (name, value) <- snapshot]))
+    writeExpectation project "environment" (intercalate "\n" (sort [name <> "=" <> value | (name, value) <- snapshot, name `notElem` ["PWD", "SHLVL", "_"]]))
+    traverse_ (writeExpectation project "pwd") (lookup "PWD" snapshot)
     writeExpectation project "root" directory
     writeExpectation project "runs" (directory </> "dist-infector/infector/runs")
     writeExpectation project "added-value" addedValue
@@ -337,8 +338,12 @@ suiteStandIn project actsFile =
 {- | The cabal stand-in.
 It checks, in order, the environment that it got, its working directory, its arguments, and the session file, with the statuses 201 to 204.
 It then checks the capture directory's place and emptiness, the salt, and the inherited list, with the statuses 205 to 208.
+Last, it reads one byte of its standard input, which must be at its end: a byte gives 209, and a read that fails gives 210.
+Infector's own standard input holds a line, so a cabal that inherited it fails there.
 The check of the environment leaves out the three variables of the capture and the names that the shell or the platform adds on its own.
-It then changes the environment as cabal does and calls the wrapper for each suite in the package's directory, without the names that the shell adds.
+The shell replaces a working-directory variable that names another directory, so the stand-in can't check that value and takes it from an expectation file.
+It then changes the environment as cabal does and calls the wrapper for each suite in the package's directory, without the names that its own shell added.
+The wrapper gets that variable of infector's environment back, as cabal would pass it on.
 Last, it copies the prepared tree below @--builddir@, writes its output if the scenario asks for it, and ends as the scenario says.
 -}
 cabalStandIn :: Project -> [String]
@@ -348,6 +353,8 @@ cabalStandIn project =
     , "[ \"$actual\" = \"$(/bin/cat \"$e/environment\")\" ] || exit 201"
     , "received_path=$PATH"
     , "PATH=/usr/bin:/bin"
+    , "input=$(head -c 1) || exit 210"
+    , "[ -z \"$input\" ] || exit 209"
     , "[ \"$(pwd -P)\" = \"$(cat \"$e/root\")\" ] || exit 202"
     , "printf '%s\\n' \"$@\" | cmp -s - \"$e/arguments\" || exit 203"
     , "builddir= session= wrapper="
@@ -372,7 +379,11 @@ cabalStandIn project =
     , "without_salt="
     , "[ -f \"$e/marker\" ] && without_salt='-u INFECTOR_CAPTURE_SALT'"
     , "while read -r executable options; do"
-    , "  (cd \"$package\" && PATH=$suite_path /usr/bin/env -u _ -u PWD -u OLDPWD -u SHLVL $without_salt \"$wrapper\" \"$executable\" $options)"
+    , "  if [ -f \"$e/pwd\" ]; then"
+    , "    (cd \"$package\" && PATH=$suite_path PWD=\"$(/bin/cat \"$e/pwd\")\" /usr/bin/env -u _ -u OLDPWD -u SHLVL $without_salt \"$wrapper\" \"$executable\" $options)"
+    , "  else"
+    , "    (cd \"$package\" && PATH=$suite_path /usr/bin/env -u _ -u PWD -u OLDPWD -u SHLVL $without_salt \"$wrapper\" \"$executable\" $options)"
+    , "  fi"
     , "done < \"$e/suites\""
     , "mkdir -p \"$builddir\""
     , "cp -R \"$(dirname \"$e\")/prepared/.\" \"$builddir/\""
@@ -626,18 +637,24 @@ workspaceOnFile infector = withProject $ \project -> do
     bytes @?= "file\n"
 
 {- | A start through a symbolic link to the project's directory and through one to the executable, with a name that the environment repeats.
+The environment's working-directory variable names another directory of the per-test root, so a working directory taken from that variable fails the run.
 Cabal gets the canonical root as its working directory and in @--builddir@, the canonical executable in @--test-wrapper@, and the first entry of the repeated name.
+
+A known limit of this platform: the system calls for the working directory and the executable's path already give physical paths here.
+An interpreter that skips the canonicalization of either thus passes the two link cases on macOS, and no test here can fail it.
 -}
 processState :: FilePath -> Assertion
 processState infector = withProject $ \project -> do
     let linkedDirectory = projectRoot project </> "work" </> "linked"
         linkedExecutable = projectRoot project </> "tools" </> "infector"
+        elsewhere = projectRoot project </> "work" </> "elsewhere"
     real <- canonicalizePath infector
     createDirectoryLink (projectDirectory project) linkedDirectory
     createDirectoryIfMissing True (takeDirectory linkedExecutable)
+    createDirectoryIfMissing True elsewhere
     createFileLink real linkedExecutable
     (scenario, statuses) <- standardScenario project
-    let environment = ("REPEATED", "first") : plainEnvironment project <> [("REPEATED", "second")]
+    let environment = ("REPEATED", "first") : ("PWD", elsewhere) : plainEnvironment project <> [("REPEATED", "second")]
     _ <- prepare infector project scenario{scenarioEnvironment = environment}
     run <- runInfector linkedExecutable (projectRoot project) linkedDirectory (campaignArguments project) environment
     completesQuietly (ExitFailure 1) run
