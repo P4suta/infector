@@ -27,7 +27,7 @@ import Infector.Core.CaptureFile (
 import Infector.Core.CaptureProtocol (Salt, cabalEnvironment, inheritedOf, nameFingerprint, renderInherited, runIdOf, saltFromBytes, snapshotOf)
 import Infector.Core.CaptureWrapper (captureName)
 import Infector.Core.EnvironmentChange (
-    Observation (Observation),
+    Observation (Observation, observedChanges),
     ObservedChange (ObservedComposed, ObservedSet),
     SearchPathItem (AddedSegment, InheritedValue),
     composition,
@@ -73,6 +73,7 @@ main = do
                 , failsClosed infector "fails with the inherited list 1;" (Map.insert "INFECTOR_CAPTURE_INHERITED" "1;") "malformed-inherited-list"
                 ]
             , noInheritedValueTests infector
+            , encodingTests infector
             , unwritableDirectoryTest infector
             , workingDirectoryTest infector
             ]
@@ -165,6 +166,36 @@ noInheritedValueTests infector =
 
     foreignList :: String
     foreignList = maybe "" renderInherited (saltFromBytes (ByteString.pack [2 .. 17]) >>= \other -> inheritedOf searchPathSeparator other (snapshotOf snapshotEntries))
+
+{- | Infector decodes its environment, its arguments, and its paths as UTF-8 whatever the locale, and it writes UTF-8.
+The environment of each run lacks the locale variables, which the test names.
+-}
+encodingTests :: FilePath -> TestTree
+encodingTests infector =
+    testGroup
+        "encoding"
+        [ testCase "writes a non-ASCII value that cabal added as that text" . withLayout $ \layout -> do
+            environment <- wrapperEnvironment [] (layoutCaptures layout) (Map.insert "LAYOUT_TITLE" "Élan データ")
+            withoutLocale environment
+            run <- runExactly infector (layoutWork layout) (suiteArguments layout) environment
+            exitsWith ExitSuccess run
+            capture <- readCapture layout (captureName (layoutSuite layout) <> ".json")
+            Map.lookup "LAYOUT_TITLE" (observedChanges (captureObservation capture)) @?= Just (ObservedSet "Élan データ")
+        , testCase "writes a non-ASCII argument and a non-ASCII working directory as that text" . withLayout $ \layout -> do
+            let directory = layoutRoot layout </> "wörk"
+            createDirectory directory
+            environment <- wrapperEnvironment [] (layoutCaptures layout) id
+            withoutLocale environment
+            run <- runExactly infector directory [layoutSuite layout, "--pattern=データ"] environment
+            exitsWith ExitSuccess run
+            capture <- readCapture layout (captureName (layoutSuite layout) <> ".json")
+            (captureArguments capture, captureWorkingDirectory capture) @?= (["--pattern=データ"], Text.pack directory)
+        , failsClosed infector "writes a variable's non-ASCII name intact in its failure line" (Map.insert "ÉTAT" "a\xDCFF") "value-not-unicode ÉTAT"
+        , failsClosed infector "fails with value-not-unicode for a value with a byte that isn't UTF-8" (Map.insert "LAYOUT_BYTES" "a\xDCFF") "value-not-unicode LAYOUT_BYTES"
+        ]
+  where
+    withoutLocale :: [(String, String)] -> Assertion
+    withoutLocale environment = [name | (name, _) <- environment, name `elem` ["LANG", "LC_ALL", "LC_CTYPE"]] @?= []
 
 unwritableDirectoryTest :: FilePath -> TestTree
 unwritableDirectoryTest infector =
