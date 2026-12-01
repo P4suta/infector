@@ -3,7 +3,7 @@
 This document describes the intended design of infector, a mutation testing tool for Haskell projects that build with Cabal.
 The internal library `protocol` of `infector-plugin` and the plugin's plumbing hold working code, the column mapping included.
 The plugin reads its session file, writes a manifest for each mutable module, and switches the arithmetic operator within the scope that its own section describes.
-The `infector` executable still holds only a stub.
+The `infector` executable acts as cabal's test wrapper for a nonempty `INFECTOR_CAPTURE_DIR` and otherwise accepts no command yet.
 The library of `infector` holds the manifest reader and the reader of the build plan with its queries.
 It also holds the two steps that find mutable source files and the arguments of the cabal invocation.
 Beside them it holds the result of a mutant from its runs, the exit status of a completed campaign, and the encoder of the native report.
@@ -756,8 +756,6 @@ infector decodes its environment, its arguments, and its paths as UTF-8 whatever
 A byte that isn't UTF-8 decodes as a lone surrogate, so a changed value or an argument with such a byte fails.
 The inherited list is one environment string, so the operating system's limit for one string bounds its length, and a failure to start cabal is an infrastructure error.
 The pure half of the protocol lives with its tests in `Infector.Core.CaptureProtocol`, `Infector.Core.EnvironmentChange`, `Infector.Core.CaptureFile`, and `Infector.Core.CaptureWrapper`.
-The wrapper's decision, the binding of the inherited list to its run and separator, and the refusal of a changed name of infector are stubs.
-The executable has no wrapper mode yet.
 
 The campaign key covers only the captured changes.
 infector reads a captured `HPCTIXFILE` only as the sign that the build has coverage turned on.
@@ -1169,7 +1167,7 @@ That executable must fail with the killed mutant's id in `INFECTOR_ACTIVE` and p
 ### Planned product verification
 
 The rest of this section describes the verification of the plugin and of the `infector` executable.
-The `protocol` library and the plugin's plumbing hold working code, the plugin switches the arithmetic operator, and the executable still holds only a stub.
+The `protocol` library and the plugin's plumbing hold working code, the plugin switches the arithmetic operator, and the executable holds only the test wrapper.
 The gates already cover the sources of the product packages.
 `mise run check` already runs the fast suite `infector-plugin-test`, which tests the `protocol` library.
 That suite also holds the tests of the column mapping.
@@ -1279,8 +1277,6 @@ The wrapper's decision has an example for each failure with its code and marker 
 Others pin an executable alone, an argument with a space, the first of two salt entries, and each failure's line.
 A property draws inherited segments in letters of their own and one defect of the wrapper's input.
 It finds no inherited segment in a capture, a failure's line, or a marker.
-The tests of the list's binding, of the refusal of a changed name of infector, and of the wrapper's decision fail until their implementation exists.
-They're 32 of the suite's 367 tests.
 
 The contract suite `infector-contract-test` checks the `infector` executable as cabal's test wrapper from outside the process.
 It names the executable in `build-tool-depends` and starts it from its own search path.
