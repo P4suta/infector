@@ -32,7 +32,7 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Infector.Core.CaptureProtocol (RunId (RunId))
-import Infector.Protocol.Digest (renderDigest)
+import Infector.Protocol.Digest (parseDigest, renderDigest)
 import Infector.Protocol.MutantIdentity (MutantId, renderMutantId)
 import Infector.Protocol.Session (SessionDigest, sessionFileName)
 
@@ -87,7 +87,10 @@ An entry belongs to an earlier run when its name is 16 lowercase hexadecimal dig
 The adapter removes them when a run starts, so the current run never belongs to them, and neither does an entry with another name.
 -}
 earlierRuns :: RunId -> [FilePath] -> [FilePath]
-earlierRuns _ _ = ["stub"]
+earlierRuns current entries = Set.toAscList (Set.fromList [entry | entry <- entries, isEarlierRun entry])
+  where
+    isEarlierRun :: FilePath -> Bool
+    isEarlierRun entry = either (const False) ((/= current) . RunId) (parseDigest (Text.pack entry))
 
 -- | The capture directory @captures@ in a run's directory.
 captureDirectory :: FilePath -> FilePath
