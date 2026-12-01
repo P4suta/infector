@@ -20,6 +20,7 @@ module Infector.Core.EnvironmentChange (
     Resolution (..),
     resolveObservation,
     ResolutionFailure (..),
+    unicodeText,
 ) where
 
 import Control.Monad (unless)
