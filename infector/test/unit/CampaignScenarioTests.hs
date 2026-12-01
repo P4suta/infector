@@ -122,6 +122,7 @@ campaignScenarioTests =
             [ testCase "takes a symbolic link to a package description as the description, and never a directory named like one" rootEntries
             , testCase "ends a campaign whose run directory already exists with the status 5 before cabal starts" existingRunDirectory
             , testCase "names a mutable source, a capture, and the plan that can't be read, never a missing manifest" unreadableFiles
+            , testCase "counts a manifest that can't be read as one that doesn't decode, which the missing manifests name" unreadableManifest
             ]
         ]
 
@@ -422,3 +423,10 @@ unreadableFiles = do
             ]
     results <- traverse (\(change, _) -> campaign (change (layoutWorld values)) arguments) cases
     map fst results @?= [stopped failure | (_, failure) <- cases]
+
+-- | The only manifest of @src/Other.hs@ is a file that the interpreter can't read, so the file lacks a current manifest, and that manifest is the hint.
+unreadableManifest :: Assertion
+unreadableManifest = do
+    values <- either assertFailure pure fixture
+    (outcome, _) <- campaign (withOutput "build/layout-0/Other.infector.json" (Just Unreadable) (layoutWorld values)) arguments
+    outcome @?= stopped (MissingManifests ((fixtureOther values, []) :| []) [root </> "dist-infector/build/layout-0/Other.infector.json"])
