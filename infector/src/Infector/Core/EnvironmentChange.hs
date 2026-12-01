@@ -21,6 +21,7 @@ module Infector.Core.EnvironmentChange (
 ) where
 
 import Data.Kind (Type)
+import Data.List (findIndex)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
@@ -56,8 +57,21 @@ The defects never apply together, since an empty list holds no other item and a 
 -}
 composition :: [SearchPathItem] -> Either CompositionDefect Composition
 composition items = case items of
-    first : rest -> Right (Composition (first :| rest))
-    [] -> Right (Composition (InheritedValue :| []))
+    [] -> Left NoItem
+    first : rest
+        | Just position <- findIndex hasNegativeIndex items -> Left (NegativeIndex position)
+        | not (any isInherited items) -> Left NoInheritedItem
+        | otherwise -> Right (Composition (first :| rest))
+  where
+    hasNegativeIndex :: SearchPathItem -> Bool
+    hasNegativeIndex item = case item of
+        InheritedSegment index -> index < 0
+        _ -> False
+
+    isInherited :: SearchPathItem -> Bool
+    isInherited item = case item of
+        AddedSegment _ -> False
+        _ -> True
 
 -- | The items of a composition, in order.
 compositionItems :: Composition -> NonEmpty SearchPathItem
