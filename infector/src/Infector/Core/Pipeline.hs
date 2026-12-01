@@ -27,6 +27,7 @@ import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Text.Encoding (decodeUtf8Lenient)
 import Infector.Core.CabalInvocation (
     CabalTestRequest (
         CabalTestRequest,
@@ -48,6 +49,7 @@ import Infector.Core.CaptureWrapper (unnamedFailureMarker)
 import Infector.Core.CommandLine (RunOptions (optionPluginPackageDb, optionPluginUnitId), UsageError, renderUsageError, usageText)
 import Infector.Core.EnvironmentChange (unicodeText)
 import Infector.Core.ExitStatus (ExitStatus (UsageError), completedExitStatus)
+import Infector.Core.InertText (LineFeeds (EscapeLineFeeds), inertText)
 import Infector.Core.Result (MutantStatus, Summary)
 import Infector.Core.Workspace (buildDirectory, sessionFilePath)
 import Infector.Protocol.Digest (Digest, parseDigest)
@@ -147,7 +149,7 @@ The bytes decode as UTF-8, and each byte that isn't UTF-8 becomes the replacemen
 Only the text before the first line feed counts, and it then goes through @inertText@, so a corrupt marker can't steer a terminal.
 -}
 markerLine :: ByteString -> Text
-markerLine _ = "stub"
+markerLine bytes = inertText EscapeLineFeeds (Text.unpack (Text.takeWhile (/= '\n') (decodeUtf8Lenient bytes)))
 
 {- | A path from an answer as the protocol takes it, the one place where the program turns such a path into text.
 A path with a character that's no Unicode scalar value fails with @PathNotUnicode@, before any other rule, so nothing converts it lossily.
