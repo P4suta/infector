@@ -11,7 +11,6 @@ module Infector.Core.CampaignProgram (
     Step (..),
     request,
     abortLine,
-    Outcome (..),
 ) where
 
 import Control.Monad (ap)
@@ -21,7 +20,6 @@ import Data.Map.Strict (Map)
 import Data.Set (Set)
 import Data.Text (Text)
 import Infector.Core.CaptureProtocol (RunId)
-import Infector.Core.ExitStatus (ExitStatus)
 import Infector.Core.ProcessEnding (ProcessEnding)
 import Infector.Core.SuiteRun (SuiteRun)
 
@@ -123,11 +121,3 @@ Each line starts with @infector: @, names the request's directory or path throug
 -}
 abortLine :: Step next -> Maybe Text
 abortLine _ = Nothing
-
--- | How a run of @infector@ ends: the lines for its standard error, each without its line feed, and its exit status.
-type Outcome :: Type
-data Outcome = Outcome
-    { outcomeLines :: [Text]
-    , outcomeStatus :: ExitStatus
-    }
-    deriving stock (Eq, Show)

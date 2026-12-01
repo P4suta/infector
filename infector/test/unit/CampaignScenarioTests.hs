@@ -52,7 +52,7 @@ import Infector.Core.CampaignFailure (
         UnwritableFile
     ),
  )
-import Infector.Core.CampaignProgram (Outcome (Outcome), Program, Step (MakeDirectories, ReadFileBytes, RunCabal, RunSuite), request)
+import Infector.Core.CampaignProgram (Program, Step (MakeDirectories, ReadFileBytes, RunCabal, RunSuite), request)
 import Infector.Core.CaptureProtocol (RunId (RunId), cabalEnvironment, saltFromBytes, snapshotOf)
 import Infector.Core.CaptureWrapper (CaptureDecision (WriteCapture), captureName, decideCapture)
 import Infector.Core.CommandLine (UsageError (EmptyValue, MissingOption, MissingValue, NoCommand, RepeatedOption, ReportWithoutPath, UnexpectedArgument, UnitIdNotUnicode, UnknownCommand, UnknownOption, UnknownReportFormat))
@@ -142,12 +142,12 @@ campaignScenarioTests =
         ]
 
 -- | The outcome of the program in the world, which fails the test when the world refuses a request.
-campaign :: World -> [String] -> IO (Outcome, World)
+campaign :: World -> [String] -> IO (RunOutcome, World)
 campaign world campaignArguments = either assertFailure pure (interpret world (runCampaign ':' campaignArguments))
 
 -- | The outcome of a campaign that stops with this failure.
-stopped :: CampaignFailure -> Outcome
-stopped = uncurry Outcome . outcomeExit . CampaignStopped
+stopped :: CampaignFailure -> RunOutcome
+stopped = CampaignStopped
 
 withCabal :: (WorldCabal -> WorldCabal) -> World -> World
 withCabal change world = world{worldCabal = change (worldCabal world)}
@@ -210,7 +210,7 @@ mixedCampaign :: Assertion
 mixedCampaign = do
     values <- either assertFailure pure fixture
     (outcome, world) <- campaign (layoutWorld values) arguments
-    outcome @?= Outcome [] UndetectedMutants
+    outcomeExit outcome @?= ([], UndetectedMutants)
     Map.lookup "/work/report.json" (worldEntries world) @?= Just (RegularFile (expectedReport values [(suiteId, suiteExecutable)]))
     [cabalArguments | RanCabal cabalArguments _ _ <- reverse (worldLog world)]
         @?= [cabalTestArguments (CabalTestRequest (root </> "dist-infector") "/work/db" (UnitId "infector-plugin-0-inplace") (sessionFile values) "/work/bin/infector" [])]
@@ -223,14 +223,14 @@ allKilled = do
     values <- either assertFailure pure fixture
     let names = map digits (fixtureIds values)
     (outcome, _) <- campaign (withActs suiteExecutable ((Nothing, SuiteAct names (Just (ExitedWith 0))) : [(Just name, SuiteAct [name] (Just (ExitedWith 1))) | name <- names]) (layoutWorld values)) arguments
-    outcome @?= Outcome [] GatePassed
+    outcomeExit outcome @?= ([], GatePassed)
 
 onlyInconclusive :: Assertion
 onlyInconclusive = do
     values <- either assertFailure pure fixture
     let names = map digits (fixtureIds values)
     (outcome, _) <- campaign (withActs suiteExecutable ((Nothing, SuiteAct names (Just (ExitedWith 0))) : [(Just name, SuiteAct [] (Just (ExitedWith 0))) | name <- names]) (layoutWorld values)) arguments
-    outcome @?= Outcome [] InconclusiveResults
+    outcomeExit outcome @?= ([], InconclusiveResults)
 
 noMutant :: Assertion
 noMutant = do
@@ -239,7 +239,7 @@ noMutant = do
             withActs suiteExecutable [(Nothing, SuiteAct [] (Just (ExitedWith 0)))] $
                 withOutput "build/layout-0/Layout.infector.json" (Just (RegularFile (encodeManifest (manifestOf values (fixtureLayout values) "Layout" layoutSource [])))) (layoutWorld values)
     (outcome, after) <- campaign world arguments
-    outcome @?= Outcome [] GatePassed
+    outcomeExit outcome @?= ([], GatePassed)
     length [() | RanSuite{} <- worldLog after] @?= 1
 
 replay :: Assertion
@@ -269,7 +269,7 @@ relativeReport :: Assertion
 relativeReport = do
     values <- either assertFailure pure fixture
     (outcome, world) <- campaign (layoutWorld values) (take 6 arguments <> ["json=report.json"])
-    outcome @?= Outcome [] UndetectedMutants
+    outcomeExit outcome @?= ([], UndetectedMutants)
     Map.lookup (root </> "report.json") (worldEntries world) @?= Just (RegularFile (expectedReport values [(suiteId, suiteExecutable)]))
 
 twoSuites :: Assertion
@@ -289,7 +289,7 @@ twoSuites = do
             ]
         suiteOf executable = if executable == doctestsExecutable then doctestsId else suiteId
     (outcome, world) <- campaign (twoSuiteWorld values doctestsActs layoutActs) arguments
-    outcome @?= Outcome [] UndetectedMutants
+    outcomeExit outcome @?= ([], UndetectedMutants)
     [ (suiteOf (viewExecutable view), active)
       | RanSuite view _ _ <- reverse (worldLog world)
       , Just active <- [lookup "INFECTOR_ACTIVE" (viewEnvironment view)]
@@ -301,7 +301,7 @@ usageErrors :: Assertion
 usageErrors = do
     values <- either assertFailure pure fixture
     results <- traverse (\(campaignArguments, _) -> campaign (layoutWorld values) campaignArguments) cases
-    [(outcome, worldLog world) | (outcome, world) <- results] @?= [(uncurry Outcome (outcomeExit (UsageFailed failure)), []) | (_, failure) <- cases]
+    [(outcome, worldLog world) | (outcome, world) <- results] @?= [(UsageFailed failure, []) | (_, failure) <- cases]
   where
     complete :: [String]
     complete = ["run", "--plugin-package-db", "/work/db", "--plugin-unit-id", "infector-plugin-0-inplace"]
@@ -418,7 +418,7 @@ rootEntries = do
                 . withEntry "/work/shared" (Just Directory)
                 $ layoutWorld values
     (outcome, _) <- campaign world arguments
-    outcome @?= Outcome [] UndetectedMutants
+    outcomeExit outcome @?= ([], UndetectedMutants)
 
 {- | A world that already holds the directory of the run that its random bytes give.
 The run's directory must be new, which makes everything below it new by construction.

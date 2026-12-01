@@ -28,9 +28,9 @@ import Data.Text.Encoding (encodeUtf8)
 import Hedgehog (Gen, PropertyT, annotate, assert, cover, evalEither, evalMaybe, forAll, forAllWith, property, withTests, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
-import Infector.Core.CampaignProgram (Outcome)
 import Infector.Core.CaptureProtocol (cabalEnvironment, runIdOf, saltFromBytes, snapshotOf)
 import Infector.Core.MutantPhase (MutantPhase (PhaseComplete, RunNext), startMutantPhase)
+import Infector.Core.Pipeline (RunOutcome)
 import Infector.Core.ProcessEnding (ProcessEnding (ExitedWith))
 import Infector.Core.Result (RunEnding (Failed, Passed), RunObservation (RunObservation), Witness (Unwitnessed, Witnessed))
 import Infector.Core.RunCampaign (runCampaign)
@@ -86,7 +86,7 @@ genWorld values = do
         pure ((Nothing, SuiteAct traced (Just (ExitedWith 0))) : runs)
 
 -- | A generated world and the program's outcome and world at its end.
-generatedCampaign :: PropertyT IO (Fixture, Generated, Outcome, World)
+generatedCampaign :: PropertyT IO (Fixture, Generated, RunOutcome, World)
 generatedCampaign = do
     values <- evalEither fixture
     generated <- forAllWith describe (genWorld values)
