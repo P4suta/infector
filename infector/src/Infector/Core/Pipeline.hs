@@ -37,17 +37,22 @@ import Infector.Core.CabalInvocation (
         requestTestWrapper
     ),
  )
-import Infector.Core.CampaignFailure (CampaignFailure (MutantWithoutStatus, PathNotAbsolute, UnexpectedCaptureEntry, UnusableRandomBytes), campaignExitStatus, renderCampaignFailure)
+import Infector.Core.CampaignFailure (
+    CampaignFailure (MutantWithoutStatus, PathNotAbsolute, PathNotUnicode, UnexpectedCaptureEntry, UnusableRandomBytes),
+    campaignExitStatus,
+    renderCampaignFailure,
+ )
 import Infector.Core.CaptureProtocol (Salt)
 import Infector.Core.CaptureWrapper (unnamedFailureMarker)
 import Infector.Core.CommandLine (RunOptions (optionPluginPackageDb, optionPluginUnitId), UsageError, renderUsageError, usageText)
+import Infector.Core.EnvironmentChange (unicodeText)
 import Infector.Core.ExitStatus (ExitStatus (UsageError), completedExitStatus)
 import Infector.Core.Result (MutantStatus, Summary)
 import Infector.Core.Workspace (buildDirectory, sessionFilePath)
 import Infector.Protocol.Digest (Digest, parseDigest)
 import Infector.Protocol.Manifest (MutantRecord)
 import Infector.Protocol.MutantIdentity (MutantId, SourcePath)
-import Infector.Protocol.Path (AbsolutePath)
+import Infector.Protocol.Path (AbsolutePath, parseAbsolutePath)
 import Infector.Protocol.Session (Session, SessionDigest, mutableSourcePath)
 
 -- | The entries of a run's capture directory, each kind in ascending order of the names.
@@ -149,7 +154,9 @@ That character is a lone surrogate, which the file-system encoding gives for eac
 Otherwise a path that doesn't start with @/@ fails with @PathNotAbsolute@.
 -}
 protocolPath :: FilePath -> Either CampaignFailure AbsolutePath
-protocolPath path = Left (PathNotAbsolute path)
+protocolPath path = case unicodeText path of
+    Nothing -> Left (PathNotUnicode path)
+    Just text -> maybe (Left (PathNotAbsolute path)) Right (parseAbsolutePath text)
 
 {- | The salt of the bytes that the request for 16 random bytes answered.
 Another count than 16 fails with @UnusableRandomBytes@ and the count, so the program never improvises a salt.
