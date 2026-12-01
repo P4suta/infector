@@ -27,6 +27,7 @@ import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (catMaybes)
+import Data.Semigroup (sconcat)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -39,6 +40,7 @@ import Infector.Core.CaptureProtocol (
     SegmentFingerprint,
     Snapshot,
     inheritedRecords,
+    joinSegments,
     nameFingerprint,
     runIdOf,
     segmentFingerprint,
@@ -249,20 +251,35 @@ The environment is the snapshot with every set value, every joined composition, 
 When more than one rule fails, the resolution names one of the failures, and which one stays unspecified.
 -}
 resolveObservation :: Char -> Salt -> Snapshot -> RunId -> Observation -> Either ResolutionFailure Resolution
-resolveObservation _ salt snapshot run observation
+resolveObservation separator salt snapshot run observation
     | run /= runIdOf salt = Left StaleCapture
     | otherwise = do
-        resolved <- Map.traverseMaybeWithKey resolveChange (observedChanges observation)
+        resolved <- Map.traverseWithKey resolveChange (observedChanges observation)
         Right
             Resolution
                 { resolvedChanges = fst <$> resolved
-                , resolvedEnvironment = Map.union (Map.fromList [(Text.unpack name, value) | (name, (_, value)) <- Map.toList resolved]) (snapshotVariables snapshot)
+                , resolvedEnvironment = Map.union (Map.fromList [(Text.unpack name, value) | (name, (_, value)) <- Map.toList resolved]) variables
                 }
   where
-    resolveChange :: Text -> ObservedChange -> Either ResolutionFailure (Maybe (VariableChange, String))
-    resolveChange _ change = case change of
-        ObservedSet value -> Right (Just (SetTo value, Text.unpack value))
-        ObservedComposed _ -> Right Nothing
+    variables :: Map String String
+    variables = snapshotVariables snapshot
+
+    resolveChange :: Text -> ObservedChange -> Either ResolutionFailure (VariableChange, String)
+    resolveChange name change = case change of
+        ObservedSet value -> Right (SetTo value, Text.unpack value)
+        ObservedComposed composed -> case Map.lookup (Text.unpack name) variables of
+            Nothing -> Left (ComposedNotInherited name)
+            Just value -> do
+                segments <- traverse (itemSegments (splitSegments separator value)) (compositionItems composed)
+                Right (ComposedOf composed, joinSegments separator (sconcat segments))
+      where
+        itemSegments :: NonEmpty String -> SearchPathItem -> Either ResolutionFailure (NonEmpty String)
+        itemSegments inherited item = case item of
+            AddedSegment segment -> Right (Text.unpack segment :| [])
+            InheritedSegment index -> case drop index (toList inherited) of
+                segment : _ -> Right (segment :| [])
+                [] -> Left (SegmentOutOfRange name index)
+            InheritedValue -> Right inherited
 
 -- | Why the parent can't use a capture, which names at most a variable or a fingerprint and never a value.
 type ResolutionFailure :: Type
