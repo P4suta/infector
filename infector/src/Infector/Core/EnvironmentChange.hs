@@ -22,6 +22,7 @@ module Infector.Core.EnvironmentChange (
     ResolutionFailure (..),
 ) where
 
+import Control.Monad (unless)
 import Data.Foldable (toList)
 import Data.Kind (Type)
 import Data.List (elemIndex, findIndex, isPrefixOf, tails)
@@ -42,6 +43,8 @@ import Infector.Core.CaptureProtocol (
     SegmentFingerprint,
     Snapshot,
     inheritedRecords,
+    inheritedRun,
+    inheritedSeparator,
     joinSegments,
     nameFingerprint,
     runIdOf,
@@ -182,6 +185,8 @@ When more than one variable fails, the observation names one of the failures, an
 -}
 observeEnvironment :: Char -> Salt -> InheritedList -> [(String, String)] -> Either ObservationFailure Observation
 observeEnvironment separator salt inherited entries = do
+    unless (inheritedRun inherited == runIdOf salt) (Left InheritedListOfAnotherRun)
+    unless (inheritedSeparator inherited == separator) (Left InheritedListOfAnotherSeparator)
     changes <- traverse observe (Map.toList wrapper)
     Right
         Observation
