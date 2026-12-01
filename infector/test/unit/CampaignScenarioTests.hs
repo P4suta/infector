@@ -6,7 +6,7 @@ Each scenario runs the real program in a world that checks every request's assum
 module CampaignScenarioTests (campaignScenarioTests) where
 
 import CampaignWorld (
-    Entry (Directory, RegularFile, SymbolicLink),
+    Entry (Directory, RegularFile, SymbolicLink, Unreadable),
     Event (RanCabal, RanSuite, RemovedRuns, Wrote),
     RunView (viewEnvironment, viewExecutable),
     SuiteAct (SuiteAct),
@@ -42,6 +42,7 @@ import Infector.Core.CampaignFailure (
         SuiteWithoutCapture,
         UnexpectedCaptureEntry,
         UnknownTracedMutant,
+        UnreadableFile,
         UnresolvableCapture,
         UnwritableFile
     ),
@@ -120,6 +121,7 @@ campaignScenarioTests =
             "the project root"
             [ testCase "takes a symbolic link to a package description as the description, and never a directory named like one" rootEntries
             , testCase "ends a campaign whose run directory already exists with the status 5 before cabal starts" existingRunDirectory
+            , testCase "names a mutable source, a capture, and the plan that can't be read, never a missing manifest" unreadableFiles
             ]
         ]
 
@@ -403,3 +405,20 @@ existingRunDirectory = do
         world = foldr (\path -> withEntry path (Just Directory)) (layoutWorld values) [root </> "dist-infector", root </> "dist-infector/infector", runs, runDirectoryOf values]
     (outcome, after) <- campaign world arguments
     (outcome, ranCabal after) @?= (stopped (RunDirectoryExists (runDirectoryOf values)), False)
+
+{- | A mutable source, a capture, and the plan whose bytes the interpreter can't read.
+Each gives the unreadable-file failure with its path, so a file that vanished never looks like a module that the plugin skipped.
+A directory with a capture's name is one such capture.
+-}
+unreadableFiles :: Assertion
+unreadableFiles = do
+    values <- either assertFailure pure fixture
+    let captures = runDirectoryOf values </> "captures"
+        strayCapture = captureName "/work/elsewhere/suite" <> ".json"
+        cases =
+            [ (withEntry (root </> "src/Other.hs") (Just Unreadable), UnreadableFile (root </> "src/Other.hs"))
+            , (withCabal (\cabal -> cabal{cabalCaptureExtras = [(strayCapture, Directory)]}), UnreadableFile (captures </> strayCapture))
+            , (withOutput "cache/plan.json" (Just Unreadable), UnreadableFile (root </> "dist-infector/cache/plan.json"))
+            ]
+    results <- traverse (\(change, _) -> campaign (change (layoutWorld values)) arguments) cases
+    map fst results @?= [stopped failure | (_, failure) <- cases]
