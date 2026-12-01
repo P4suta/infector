@@ -18,13 +18,14 @@ module Infector.Core.Campaign (
 
 import Data.ByteString (ByteString)
 import Data.Kind (Type)
+import Data.List (isSuffixOf, sort)
 import Data.List.NonEmpty (NonEmpty)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Set (Set)
 import Data.Text (Text)
 import Infector.Core.BuildPlan (LocalTestSuite)
-import Infector.Core.CampaignFailure (CampaignFailure (CabalDidNotStart, SuiteWithoutCapture))
+import Infector.Core.CampaignFailure (CampaignFailure (AmbiguousPackageDescriptions, CabalDidNotStart, MissingPackageDescription, SuiteWithoutCapture))
 import Infector.Core.CaptureFile (CaptureFile, CaptureFileFailure)
 import Infector.Core.CaptureProtocol (Salt, Snapshot)
 import Infector.Core.ManifestFile (ManifestDecodeFailure)
@@ -41,7 +42,10 @@ Exactly one name must end in @.cabal@.
 No such name fails with @MissingPackageDescription@, and more than one fails with @AmbiguousPackageDescriptions@ and their names in ascending order.
 -}
 packageDescriptionFile :: [FilePath] -> Either CampaignFailure FilePath
-packageDescriptionFile _ = Left CabalDidNotStart
+packageDescriptionFile names = case sort (filter (isSuffixOf ".cabal") names) of
+    [] -> Left MissingPackageDescription
+    [name] -> Right name
+    several -> Left (AmbiguousPackageDescriptions several)
 
 {- | The names of the test suites of the package description at this path with these bytes, in the order of the description.
 A package without a test suite fails with @PackageWithoutTestSuite@ before cabal starts.
