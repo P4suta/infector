@@ -5,6 +5,7 @@ The golden's run id and fingerprints are literal digits, since the byte layout o
 -}
 module CaptureFileTests (captureFileTests) where
 
+import CompositionExamples (genComposition, observedComposed)
 import Control.Monad (when)
 import Data.Aeson (Key, Value (Array, Object), eitherDecodeStrict, encode)
 import Data.Aeson.KeyMap qualified as KeyMap
@@ -26,7 +27,7 @@ import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Infector.Core.CaptureFile (
     CaptureFile (CaptureFile, captureArguments, captureExecutable, captureObservation, captureRun, captureWorkingDirectory),
-    CaptureFileFailure (CompositionWithoutInherited, EmptyComposition, InvalidCaptureDigest, MalformedCaptureJson, MissingCaptureMember, NegativeSegmentIndex, NonCanonicalCapture, SetAndComposed, UnknownCaptureFormat, UnknownItemKind, UnsupportedCaptureFormatNumber, WrongCaptureMemberType),
+    CaptureFileFailure (InvalidCaptureDigest, InvalidComposition, MalformedCaptureJson, MissingCaptureMember, NonCanonicalCapture, SetAndComposed, UnknownCaptureFormat, UnknownItemKind, UnsupportedCaptureFormatNumber, WrongCaptureMemberType),
     JsonType (IntegerType, ObjectType, StringType),
     MemberStep (ArrayElement, MemberKey),
     decodeCaptureFile,
@@ -34,6 +35,7 @@ import Infector.Core.CaptureFile (
  )
 import Infector.Core.CaptureProtocol (NameFingerprint (NameFingerprint), RunId (RunId))
 import Infector.Core.EnvironmentChange (
+    CompositionDefect (NegativeIndex, NoInheritedItem, NoItem),
     Observation (Observation),
     ObservedChange (ObservedComposed, ObservedSet),
     SearchPathItem (AddedSegment, InheritedSegment, InheritedValue),
@@ -64,9 +66,9 @@ captureFileTests =
         , testProperty "encodes the items of a composed variable as the report encodes them under cabal-search-paths" $ property $ do
             capture <- forAll genCapture
             name <- forAll genText
-            items <- forAll (Gen.nonEmpty (Range.linear 1 4) genItem)
-            let composed = capture{captureObservation = Observation (Map.singleton name (ObservedComposed items)) Set.empty}
-                suite = SuiteRecord{suiteExecutable = "/work/layout/layout-test", suiteWorkingDirectory = "/work/layout", suiteEnvironment = Map.singleton name (ComposedOf items)}
+            generated <- forAll genComposition
+            let composed = capture{captureObservation = Observation (Map.singleton name (ObservedComposed generated)) Set.empty}
+                suite = SuiteRecord{suiteExecutable = "/work/layout/layout-test", suiteWorkingDirectory = "/work/layout", suiteEnvironment = Map.singleton name (ComposedOf generated)}
                 report = Report{reportSuites = Map.singleton "layout:test:layout-test" suite, reportFiles = Map.empty}
             fromCapture <- evalMaybe (memberAt ["composed"] =<< decodeValue (encodeCaptureFile composed))
             fromReport <- evalMaybe (memberAt ["cabal-search-paths"] =<< firstSuite =<< decodeValue (encodeReport report))
@@ -79,9 +81,9 @@ captureFileTests =
                 changes =
                     Map.fromList
                         [ ("b-set", ObservedSet "2")
-                        , ("b-composed", ObservedComposed (InheritedValue :| []))
+                        , ("b-composed", observedComposed (InheritedValue :| []))
                         , ("a-set", ObservedSet "1")
-                        , ("A-composed", ObservedComposed (InheritedValue :| []))
+                        , ("A-composed", observedComposed (InheritedValue :| []))
                         , ("B-set", ObservedSet "0")
                         ]
                 bytes = encodeCaptureFile capture{captureObservation = Observation changes (Set.fromList [NameFingerprint high, NameFingerprint low])}
@@ -145,20 +147,7 @@ genCapture = do
             }
   where
     genChange :: Gen ObservedChange
-    genChange = Gen.choice [ObservedSet <$> genText, ObservedComposed . withInherited <$> Gen.nonEmpty (Range.linear 1 4) genItem]
-
-    -- A composition that the wrapper writes holds an inherited item, so one of added items alone gets the inherited value.
-    withInherited :: NonEmpty SearchPathItem -> NonEmpty SearchPathItem
-    withInherited items = if all isAdded items then items <> (InheritedValue :| []) else items
-
-    isAdded :: SearchPathItem -> Bool
-    isAdded item = case item of
-        AddedSegment _ -> True
-        _ -> False
-
--- | An item of a composition, with a nonnegative index.
-genItem :: Gen SearchPathItem
-genItem = Gen.choice [AddedSegment <$> genText, InheritedSegment <$> Gen.int (Range.linear 0 20), pure InheritedValue]
+    genChange = Gen.choice [ObservedSet <$> genText, ObservedComposed <$> genComposition]
 
 -- | A capture with two set variables, two composed variables with all three types of items, and two removed fingerprints, all given out of their order.
 exampleCapture :: IO CaptureFile
@@ -176,9 +165,9 @@ exampleCapture = do
                 Observation
                     ( Map.fromList
                         [ ("layout_datadir", ObservedSet "/work/layout/.")
-                        , ("XDG_DATA_DIRS", ObservedComposed (AddedSegment "/work/layout/share" :| [InheritedSegment 0, InheritedSegment 2]))
+                        , ("XDG_DATA_DIRS", observedComposed (AddedSegment "/work/layout/share" :| [InheritedSegment 0, InheritedSegment 2]))
                         , ("HASKELL_DIST_DIR", ObservedSet "dist-infector/build/aarch64-osx/ghc-9.14.1/layout-0.1.0.0/t/layout-test")
-                        , ("PATH", ObservedComposed (AddedSegment (buildDirectory <> "/x/layout-tool/build/layout-tool") :| [InheritedValue]))
+                        , ("PATH", observedComposed (AddedSegment (buildDirectory <> "/x/layout-tool/build/layout-tool") :| [InheritedValue]))
                         ]
                     )
                     (Set.fromList [NameFingerprint later, NameFingerprint earlier])
@@ -211,7 +200,7 @@ readerTests =
             "\"1f2e3d4c5b6a7980\""
             "\"1f2e\""
             (const (InvalidCaptureDigest [MemberKey "removed", ArrayElement 0]))
-        , refusesEdit "a negative index" "\"index\": 0" "\"index\": -1" (const (NegativeSegmentIndex [MemberKey "composed", MemberKey "XDG_DATA_DIRS", ArrayElement 1, MemberKey "index"]))
+        , refusesEdit "a negative index" "\"index\": 0" "\"index\": -1" (const (InvalidComposition [MemberKey "composed", MemberKey "XDG_DATA_DIRS"] (NegativeIndex 1)))
         , refusesEdit
             "an index that is a string"
             "\"index\": 0"
@@ -222,12 +211,12 @@ readerTests =
             "        \"kind\": \"inherited-segment\",\n        \"index\": 0"
             "        \"kind\": \"copied\",\n        \"index\": 0"
             (const (UnknownItemKind [MemberKey "composed", MemberKey "XDG_DATA_DIRS", ArrayElement 1, MemberKey "kind"] "copied"))
-        , refusesEdit "a composition without an item" pathMember "    \"PATH\": []," (const (EmptyComposition [MemberKey "composed", MemberKey "PATH"]))
+        , refusesEdit "a composition without an item" pathMember "    \"PATH\": []," (const (InvalidComposition [MemberKey "composed", MemberKey "PATH"] NoItem))
         , refusesEdit
             "a composition of added items alone, which the wrapper never writes"
             "        \"kind\": \"inherited-value\""
             "        \"kind\": \"added\",\n        \"segment\": \"/work/layout/other\""
-            (const (CompositionWithoutInherited [MemberKey "composed", MemberKey "PATH"]))
+            (const (InvalidComposition [MemberKey "composed", MemberKey "PATH"] NoInheritedItem))
         , refusesEdit
             "a name that is both set and composed"
             "    \"HASKELL_DIST_DIR\": \"dist-infector/build/aarch64-osx/ghc-9.14.1/layout-0.1.0.0/t/layout-test\","

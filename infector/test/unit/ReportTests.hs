@@ -3,6 +3,7 @@
 -- | The encoder of the native report, compared with a golden file written by hand from the format's rules.
 module ReportTests (reportTests) where
 
+import CompositionExamples (composedOf)
 import Data.Aeson (Key, Value (Array, Object, String), eitherDecodeStrict)
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString (ByteString)
@@ -15,7 +16,7 @@ import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
-import Infector.Core.EnvironmentChange (SearchPathItem (AddedSegment, InheritedSegment, InheritedValue), VariableChange (ComposedOf, Removed, SetTo))
+import Infector.Core.EnvironmentChange (SearchPathItem (AddedSegment, InheritedSegment, InheritedValue), VariableChange (Removed, SetTo))
 import Infector.Core.Report (
     Report (Report, reportFiles, reportSuites),
     ReportedMutant (ReportedMutant),
@@ -70,10 +71,10 @@ orderTests =
                             Map.fromList
                                 [ ("b-environment", SetTo "2")
                                 , ("z-removed", Removed)
-                                , ("b-search-path", ComposedOf (InheritedValue :| []))
+                                , ("b-search-path", composedOf (InheritedValue :| []))
                                 , ("a-environment", SetTo "1")
                                 , ("a-removed", Removed)
-                                , ("A-search-path", ComposedOf (InheritedValue :| []))
+                                , ("A-search-path", composedOf (InheritedValue :| []))
                                 , ("B-environment", SetTo "0")
                                 , ("Y-removed", Removed)
                                 ]
@@ -244,10 +245,10 @@ exampleReport = do
             , suiteEnvironment =
                 Map.fromList
                     [ ("layout_datadir", SetTo "/work/layout/.")
-                    , ("XDG_DATA_DIRS", ComposedOf (AddedSegment "/work/layout/share" :| [InheritedValue]))
+                    , ("XDG_DATA_DIRS", composedOf (AddedSegment "/work/layout/share" :| [InheritedValue]))
                     , ("DYLD_LIBRARY_PATH", Removed)
                     , ("HASKELL_DIST_DIR", SetTo (relativeBuildDirectory <> "/t/layout-test"))
-                    , ("PATH", ComposedOf (AddedSegment (buildDirectory <> "/x/layout-tool/build/layout-tool") :| [InheritedSegment 0, InheritedSegment 2]))
+                    , ("PATH", composedOf (AddedSegment (buildDirectory <> "/x/layout-tool/build/layout-tool") :| [InheritedSegment 0, InheritedSegment 2]))
                     , ("DYLD_INSERT_LIBRARIES", Removed)
                     ]
             }

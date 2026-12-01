@@ -5,6 +5,7 @@ Every environment here is synthetic, and no test reads the environment of the pr
 -}
 module EnvironmentCaptureTests (environmentCaptureTests) where
 
+import CompositionExamples (composedOf, observedComposed)
 import Data.ByteString qualified as ByteString
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Map.Strict qualified as Map
@@ -14,11 +15,11 @@ import Infector.Core.CaptureProtocol (RunId, Salt, inheritedOf, nameFingerprint,
 import Infector.Core.EnvironmentChange (
     Observation (Observation),
     ObservationFailure (NameNotUnicode, ValueNotUnicode),
-    ObservedChange (ObservedComposed, ObservedSet),
+    ObservedChange (ObservedSet),
     Resolution (resolvedChanges, resolvedEnvironment),
     ResolutionFailure (ComposedNotInherited, RemovedNameAlsoChanged, RemovedNameNotUnicode, SegmentOutOfRange, StaleCapture, UnknownRemovedName),
     SearchPathItem (AddedSegment, InheritedSegment, InheritedValue),
-    VariableChange (ComposedOf, Removed, SetTo),
+    VariableChange (Removed, SetTo),
     observeEnvironment,
     resolveObservation,
  )
@@ -46,7 +47,7 @@ environmentCaptureTests =
                 "accepts a lone surrogate in an inherited segment, which the capture names by its place"
                 [("PATH", "a\xD800:/bin")]
                 [("PATH", "/x:a\xD800:/bin")]
-                (Right ([("PATH", ObservedComposed (AddedSegment "/x" :| [InheritedValue]))], []))
+                (Right ([("PATH", observedComposed (AddedSegment "/x" :| [InheritedValue]))], []))
             , observesResult "accepts a removed name with a lone surrogate, which the capture writes as its fingerprint" [("OLD\xD800", "1")] [] (Right ([], ["OLD\xD800"]))
             ]
         , testGroup
@@ -55,12 +56,12 @@ environmentCaptureTests =
                 "writes a segment copied from another variable as added text"
                 [("FIRST", "/copied"), ("SECOND", "/own")]
                 [("FIRST", "/copied"), ("SECOND", "/copied:/own")]
-                (Right ([("SECOND", ObservedComposed (AddedSegment "/copied" :| [InheritedValue]))], []))
+                (Right ([("SECOND", observedComposed (AddedSegment "/copied" :| [InheritedValue]))], []))
             , observesResult
                 "writes inherited text inside a longer new segment as added text"
                 [("PATH", "/inherited:/kept")]
                 [("PATH", "/inherited/longer:/kept")]
-                (Right ([("PATH", ObservedComposed (AddedSegment "/inherited/longer" :| [InheritedSegment 1]))], []))
+                (Right ([("PATH", observedComposed (AddedSegment "/inherited/longer" :| [InheritedSegment 1]))], []))
             ]
         , resolutionTests
         ]
@@ -74,26 +75,26 @@ resolutionTests =
             "applies a set value, a composition, and a removal, and keeps an unchanged variable"
             ':'
             [("PATH", "/a:/b"), ("HOME", "/home/user"), ("OLD", "1")]
-            ([("NEW", ObservedSet "/work/new"), ("PATH", ObservedComposed (AddedSegment "/x" :| [InheritedValue]))], ["OLD"])
-            (Right ([("NEW", SetTo "/work/new"), ("OLD", Removed), ("PATH", ComposedOf (AddedSegment "/x" :| [InheritedValue]))], [("HOME", "/home/user"), ("NEW", "/work/new"), ("PATH", "/x:/a:/b")]))
+            ([("NEW", ObservedSet "/work/new"), ("PATH", observedComposed (AddedSegment "/x" :| [InheritedValue]))], ["OLD"])
+            (Right ([("NEW", SetTo "/work/new"), ("OLD", Removed), ("PATH", composedOf (AddedSegment "/x" :| [InheritedValue]))], [("HOME", "/home/user"), ("NEW", "/work/new"), ("PATH", "/x:/a:/b")]))
         , resolves
             "takes inherited segments by their indexes, in the order of the items"
             ':'
             [("PATH", "/a:/b:/c")]
-            ([("PATH", ObservedComposed (InheritedSegment 2 :| [AddedSegment "/x", InheritedSegment 0]))], [])
-            (Right ([("PATH", ComposedOf (InheritedSegment 2 :| [AddedSegment "/x", InheritedSegment 0]))], [("PATH", "/c:/x:/a")]))
+            ([("PATH", observedComposed (InheritedSegment 2 :| [AddedSegment "/x", InheritedSegment 0]))], [])
+            (Right ([("PATH", composedOf (InheritedSegment 2 :| [AddedSegment "/x", InheritedSegment 0]))], [("PATH", "/c:/x:/a")]))
         , resolves
             "takes every segment of an inherited value with repeated segments"
             ':'
             [("PATH", "a:b:a")]
-            ([("PATH", ObservedComposed (AddedSegment "x" :| [InheritedValue]))], [])
-            (Right ([("PATH", ComposedOf (AddedSegment "x" :| [InheritedValue]))], [("PATH", "x:a:b:a")]))
+            ([("PATH", observedComposed (AddedSegment "x" :| [InheritedValue]))], [])
+            (Right ([("PATH", composedOf (AddedSegment "x" :| [InheritedValue]))], [("PATH", "x:a:b:a")]))
         , resolves
             "takes the one empty segment of an inherited empty value"
             ':'
             [("EMPTY", ""), ("ALSO_EMPTY", "")]
-            ([("EMPTY", ObservedComposed (AddedSegment "a" :| [InheritedValue])), ("ALSO_EMPTY", ObservedComposed (InheritedSegment 0 :| []))], [])
-            (Right ([("ALSO_EMPTY", ComposedOf (InheritedSegment 0 :| [])), ("EMPTY", ComposedOf (AddedSegment "a" :| [InheritedValue]))], [("ALSO_EMPTY", ""), ("EMPTY", "a:")]))
+            ([("EMPTY", observedComposed (AddedSegment "a" :| [InheritedValue])), ("ALSO_EMPTY", observedComposed (InheritedSegment 0 :| []))], [])
+            (Right ([("ALSO_EMPTY", composedOf (InheritedSegment 0 :| [])), ("EMPTY", composedOf (AddedSegment "a" :| [InheritedValue]))], [("ALSO_EMPTY", ""), ("EMPTY", "a:")]))
         , resolves
             "replaces an inherited value with a set value"
             ':'
@@ -105,8 +106,8 @@ resolutionTests =
             "joins the items with the separator that it gets"
             ';'
             [("PATH", "/a:/b;/c")]
-            ([("PATH", ObservedComposed (AddedSegment "/x" :| [InheritedValue]))], [])
-            (Right ([("PATH", ComposedOf (AddedSegment "/x" :| [InheritedValue]))], [("PATH", "/x;/a:/b;/c")]))
+            ([("PATH", observedComposed (AddedSegment "/x" :| [InheritedValue]))], [])
+            (Right ([("PATH", composedOf (AddedSegment "/x" :| [InheritedValue]))], [("PATH", "/x;/a:/b;/c")]))
         , testCase "refuses a capture whose run id belongs to another salt as stale" $ do
             salt <- fixedSalt
             other <- maybe (assertFailure "expected 16 bytes to make a salt") pure (saltFromBytes (ByteString.pack [2 .. 17]))
@@ -123,18 +124,17 @@ resolutionTests =
             "refuses an index past the inherited segments"
             ':'
             [("PATH", "/a:/b")]
-            ([("PATH", ObservedComposed (AddedSegment "/x" :| [InheritedSegment 2]))], [])
+            ([("PATH", observedComposed (AddedSegment "/x" :| [InheritedSegment 2]))], [])
             (Left (SegmentOutOfRange "PATH" 2))
-        , resolves "refuses a negative index" ':' [("PATH", "/a:/b")] ([("PATH", ObservedComposed (InheritedSegment (-1) :| []))], []) (Left (SegmentOutOfRange "PATH" (-1)))
-        , resolves "refuses an index past the one segment of an inherited empty value" ':' [("EMPTY", "")] ([("EMPTY", ObservedComposed (InheritedSegment 1 :| []))], []) (Left (SegmentOutOfRange "EMPTY" 1))
-        , resolves "refuses a composed variable that the snapshot lacks" ':' [("PATH", "/bin")] ([("NEW", ObservedComposed (AddedSegment "/x" :| [InheritedValue]))], []) (Left (ComposedNotInherited "NEW"))
+        , resolves "refuses an index past the one segment of an inherited empty value" ':' [("EMPTY", "")] ([("EMPTY", observedComposed (InheritedSegment 1 :| []))], []) (Left (SegmentOutOfRange "EMPTY" 1))
+        , resolves "refuses a composed variable that the snapshot lacks" ':' [("PATH", "/bin")] ([("NEW", observedComposed (AddedSegment "/x" :| [InheritedValue]))], []) (Left (ComposedNotInherited "NEW"))
         , testCase "refuses a removed name that the same observation also sets, which no wrapper writes" $ do
             salt <- fixedSalt
             resolved ':' salt [("OLD", "1")] (runIdOf salt) (Observation (Map.singleton "OLD" (ObservedSet "2")) (Set.singleton (nameFingerprint salt "OLD")))
                 @?= Left (RemovedNameAlsoChanged (nameFingerprint salt "OLD"))
         , testCase "refuses a removed name that the same observation also composes, which no wrapper writes" $ do
             salt <- fixedSalt
-            resolved ':' salt [("PATH", "/bin")] (runIdOf salt) (Observation (Map.singleton "PATH" (ObservedComposed (AddedSegment "/x" :| [InheritedValue]))) (Set.singleton (nameFingerprint salt "PATH")))
+            resolved ':' salt [("PATH", "/bin")] (runIdOf salt) (Observation (Map.singleton "PATH" (observedComposed (AddedSegment "/x" :| [InheritedValue]))) (Set.singleton (nameFingerprint salt "PATH")))
                 @?= Left (RemovedNameAlsoChanged (nameFingerprint salt "PATH"))
         ]
 
@@ -194,7 +194,7 @@ observationTests =
   where
     composed :: [SearchPathItem] -> ObservedChange
     composed items = case items of
-        item : rest -> ObservedComposed (item :| rest)
+        item : rest -> observedComposed (item :| rest)
         [] -> ObservedSet "an example lists no item"
 
 {- | Expects the observation of the wrapper's entries to hold exactly these changes and no removed name, given the snapshot's entries.

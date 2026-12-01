@@ -20,7 +20,7 @@ import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Infector.Core.CaptureProtocol (RunId (RunId))
-import Infector.Core.EnvironmentChange (Observation (Observation))
+import Infector.Core.EnvironmentChange (CompositionDefect, Observation (Observation))
 import Infector.Core.JsonMembers (JsonType (ArrayType, IntegerType, ObjectType, StringType), MemberStep (ArrayElement, MemberKey))
 import Infector.Protocol.Digest (digestOf)
 import Infector.Protocol.Json (Json (JsonObject), renderJson)
@@ -55,8 +55,8 @@ encodeCaptureFile _ = renderJson (JsonObject [])
 {- | Reads exactly the bytes that 'encodeCaptureFile' writes, since the same executable wrote the file moments earlier.
 It decodes the bytes, validates the value, encodes the value again, and compares the two encodings.
 It validates the format, the format number, every member's JSON type, the digits of the run id and of each fingerprint, and each item's @kind@.
-An index must be nonnegative, and no name may be both set and composed.
-A composition without an item fails with 'EmptyComposition', and one with items that are all added ones fails with 'CompositionWithoutInherited', so the two rules never apply together.
+No name may be both set and composed.
+Each composition must pass the checked constructor 'composition', and its defect fails the reader with 'InvalidComposition' at the composition's path.
 Bytes that differ from the writer's image of their value fail with 'NonCanonicalCapture' at the offset of the first byte that differs.
 That covers another layout, an extra member, a repeated key, members in another order, and an unsorted or repeated entry of @removed@.
 When more than one rule fails, the reader names one of the failures, and which one stays unspecified.
@@ -81,14 +81,10 @@ data CaptureFileFailure
       InvalidCaptureDigest [MemberStep]
     | -- | The item at the end of this path has this unknown kind.
       UnknownItemKind [MemberStep] Text
-    | -- | The index at the end of this path is negative.
-      NegativeSegmentIndex [MemberStep]
-    | -- | The composition at the end of this path holds no item.
-      EmptyComposition [MemberStep]
+    | -- | The items at the end of this path aren't a composition, for this defect.
+      InvalidComposition [MemberStep] CompositionDefect
     | -- | This name is both set and composed.
       SetAndComposed Text
-    | -- | The composition at the end of this path holds only added items, at least one, which the wrapper never writes.
-      CompositionWithoutInherited [MemberStep]
     | {- | The bytes differ from the writer's image of their value at this offset counted from 0.
       When the shorter of the two is a prefix of the other, the offset is its length.
       -}

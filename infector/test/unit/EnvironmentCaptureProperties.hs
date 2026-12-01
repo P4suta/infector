@@ -39,6 +39,7 @@ import Infector.Core.EnvironmentChange (
     Resolution (resolvedChanges, resolvedEnvironment),
     SearchPathItem (AddedSegment),
     VariableChange (Removed),
+    compositionItems,
     observeEnvironment,
     resolveObservation,
  )
@@ -61,7 +62,7 @@ environmentCaptureProperties =
                 written name = Map.member (Text.pack name) changes
                 changed name = Map.lookup name (captureSnapshot capture) /= Map.lookup name (captureWrapper capture)
             [(name, written name) | name <- names] === [(name, changed name) | name <- names]
-            [name | (name, ObservedComposed items) <- Map.toList changes, all isAdded items] === []
+            [name | (name, ObservedComposed items) <- Map.toList changes, all isAdded (compositionItems items)] === []
             [name | (name, ObservedComposed _) <- Map.toList changes, not (Map.member (Text.unpack name) (captureSnapshot capture))] === []
         , testProperty "removes exactly the inherited names that the wrapper's environment lacks, and the resolution deletes exactly those" $ property $ do
             capture <- genCapture

@@ -22,6 +22,7 @@ import Data.Text qualified as Text
 import Infector.Core.EnvironmentChange (
     SearchPathItem (AddedSegment, InheritedSegment, InheritedValue),
     VariableChange (ComposedOf, Removed, SetTo),
+    compositionItems,
  )
 import Infector.Core.ExitStatus (completedExitStatus, exitStatusCode)
 import Infector.Core.Result (MutantStatus, Summary, renderMutantStatus, summarize, summaryCount)
@@ -104,7 +105,7 @@ suiteJson suiteId suite =
         , ("executable", JsonString (Text.pack (suiteExecutable suite)))
         , ("working-directory", JsonString (Text.pack (suiteWorkingDirectory suite)))
         , ("cabal-environment", JsonObject [(name, JsonString value) | (name, SetTo value) <- changes])
-        , ("cabal-search-paths", JsonObject [(name, JsonArray (map itemJson (toList items))) | (name, ComposedOf items) <- changes])
+        , ("cabal-search-paths", JsonObject [(name, JsonArray (map itemJson (toList (compositionItems items)))) | (name, ComposedOf items) <- changes])
         , ("cabal-removed", JsonArray [JsonString name | (name, Removed) <- changes])
         ]
   where

@@ -7,6 +7,10 @@ A variable is thus never both set and composed, and a removed variable never has
 module Infector.Core.EnvironmentChange (
     VariableChange (..),
     SearchPathItem (..),
+    Composition,
+    composition,
+    compositionItems,
+    CompositionDefect (..),
     Observation (..),
     ObservedChange (..),
     observeEnvironment,
@@ -34,9 +38,40 @@ data VariableChange
     | {- | Cabal composed the value from segments of its own and from the inherited value.
       The platform's search-path separator joins the items.
       -}
-      ComposedOf (NonEmpty SearchPathItem)
+      ComposedOf Composition
     | -- | The suite didn't have the inherited variable under cabal.
       Removed
+    deriving stock (Eq, Show)
+
+{- | The items of a composed value: at least one item, at least one inherited item, and no negative index.
+Only 'composition' builds one, so neither the capture file's encoder nor the resolution ever meets another.
+-}
+type Composition :: Type
+newtype Composition = Composition (NonEmpty SearchPathItem)
+    deriving stock (Eq, Show)
+
+{- | A composition of these items, or its defect.
+A composition needs an item, an inherited item among its items, and no negative index.
+The defects never apply together, since an empty list holds no other item and a negative index belongs to an inherited item.
+-}
+composition :: [SearchPathItem] -> Either CompositionDefect Composition
+composition items = case items of
+    first : rest -> Right (Composition (first :| rest))
+    [] -> Right (Composition (InheritedValue :| []))
+
+-- | The items of a composition, in order.
+compositionItems :: Composition -> NonEmpty SearchPathItem
+compositionItems (Composition items) = items
+
+-- | Why items aren't a composition.
+type CompositionDefect :: Type
+data CompositionDefect
+    = -- | The list holds no item.
+      NoItem
+    | -- | Every item is an added segment.
+      NoInheritedItem
+    | -- | The item at this position, counted from 0, is the first with a negative index.
+      NegativeIndex Int
     deriving stock (Eq, Show)
 
 -- | One item of a composed value.
@@ -45,7 +80,7 @@ data SearchPathItem
     = -- | A segment that cabal added.
       AddedSegment Text
     | {- | Segment @k@, counted from 0, of the inherited value split at the separator.
-      An index outside the inherited segments, a negative one included, makes the resolution fail.
+      A composition holds no negative index, and an index past the inherited segments makes the resolution fail.
       -}
       InheritedSegment Int
     | -- | Every segment of the inherited value, in order.
@@ -70,7 +105,7 @@ data ObservedChange
     = -- | The variable's whole value, for a variable that isn't inherited or keeps no inherited segment.
       ObservedSet Text
     | -- | The items of a value that keeps at least one inherited segment.
-      ObservedComposed (NonEmpty SearchPathItem)
+      ObservedComposed Composition
     deriving stock (Eq, Show)
 
 {- | What cabal changed, given the separator, the salt, the inherited list, and the wrapper's own environment.
@@ -94,7 +129,7 @@ A lone surrogate in text that stays off the disk, such as the value of an unchan
 When more than one variable fails, the observation names one of the failures, and which one stays unspecified.
 -}
 observeEnvironment :: Char -> Salt -> InheritedList -> [(String, String)] -> Either ObservationFailure Observation
-observeEnvironment _ _ _ entries = Right (Observation (Map.fromList [(Text.pack name, ObservedComposed (InheritedValue :| [])) | (name, _) <- entries]) Set.empty)
+observeEnvironment _ _ _ entries = Right (Observation (Map.fromList [(Text.pack name, ObservedComposed (Composition (InheritedValue :| []))) | (name, _) <- entries]) Set.empty)
 
 -- | Why the wrapper writes nothing about its environment, which names at most a variable and never a value.
 type ObservationFailure :: Type
@@ -123,7 +158,7 @@ Each removed fingerprint maps back to the name of the snapshot's variable with t
 A removed name that isn't valid Unicode fails, since the report keys its changes by text.
 A removed name that the same observation also sets or composes fails too, since no wrapper writes such an observation.
 'InheritedSegment' @k@ takes segment @k@ of the snapshot's value, and 'InheritedValue' takes all its segments in order.
-An index outside the segments, a negative one included, fails, and so does a composed variable that the snapshot lacks.
+An index past the segments fails, and so does a composed variable that the snapshot lacks.
 The environment is the snapshot with every set value, every joined composition, and every removed name deleted.
 When more than one rule fails, the resolution names one of the failures, and which one stays unspecified.
 -}

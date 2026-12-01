@@ -7,6 +7,7 @@ aeson's objects ignore the order of members, so the order of members has tests o
 -}
 module ReportProperties (reportProperties) where
 
+import CompositionExamples (genComposition)
 import Data.Aeson (Value (Array, Object, String), eitherDecodeStrict, object, (.=))
 import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KeyMap
@@ -23,7 +24,7 @@ import Generators (buildSourcePath, genSourcePath, genText)
 import Hedgehog (Gen, PropertyT, cover, evalEither, evalMaybe, failure, forAll, property, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
-import Infector.Core.EnvironmentChange (SearchPathItem (AddedSegment, InheritedSegment, InheritedValue), VariableChange (ComposedOf, Removed, SetTo))
+import Infector.Core.EnvironmentChange (SearchPathItem (AddedSegment, InheritedSegment, InheritedValue), VariableChange (ComposedOf, Removed, SetTo), compositionItems)
 import Infector.Core.Report (
     Report (Report, reportFiles, reportSuites),
     ReportedMutant (ReportedMutant, reportedRecord, reportedStatus),
@@ -196,11 +197,7 @@ genSuiteRecord = do
             }
   where
     genChange :: Gen VariableChange
-    genChange = Gen.choice [SetTo <$> genText, ComposedOf <$> Gen.nonEmpty (Range.linear 1 4) genItem, pure Removed]
-
-    -- An index may lie outside the inherited segments, since the encoder writes it as given.
-    genItem :: Gen SearchPathItem
-    genItem = Gen.choice [AddedSegment <$> genText, InheritedSegment <$> Gen.int (Range.linearFrom 0 (-3) 20), pure InheritedValue]
+    genChange = Gen.choice [SetTo <$> genText, ComposedOf <$> genComposition, pure Removed]
 
 -- | The JSON value that the report's encoding must hold, from the format's rules.
 expectedValue :: Report -> Value
@@ -229,7 +226,7 @@ suiteValue suiteId suite =
         , "executable" .= Text.pack (suiteExecutable suite)
         , "working-directory" .= Text.pack (suiteWorkingDirectory suite)
         , "cabal-environment" .= object [Key.fromText name .= value | (name, SetTo value) <- changes]
-        , "cabal-search-paths" .= object [Key.fromText name .= map itemValue (toList items) | (name, ComposedOf items) <- changes]
+        , "cabal-search-paths" .= object [Key.fromText name .= map itemValue (toList (compositionItems items)) | (name, ComposedOf items) <- changes]
         , "cabal-removed" .= [name | (name, Removed) <- changes]
         ]
   where
