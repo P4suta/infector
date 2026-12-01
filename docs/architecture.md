@@ -7,7 +7,8 @@ The `infector` executable still holds only a stub.
 The library of `infector` holds the manifest reader and the reader of the build plan with its queries.
 It also holds the two steps that find mutable source files and the arguments of the cabal invocation.
 Beside them it holds the result of a mutant from its runs, the exit status of a completed campaign, and the encoder of the native report.
-It also holds the pure half of capturing a suite's environment, which covers the protocol, the observation and the resolution of cabal's changes, and the capture file.
+It also holds the pure half of capturing a suite's environment.
+That half covers the protocol, the observation and the resolution of cabal's changes, the capture file, and the wrapper's decision.
 Every other product behavior here is a design commitment and not implemented behavior.
 The repository's own gates and the product's end-to-end acceptance test do exist, and the section on verification strategy describes them as implemented.
 The design work read the GHC 9.14.1 and cabal-install 3.16 sources and their official documentation.
@@ -73,7 +74,7 @@ Provisioning then makes sure that a build of the plugin exists for the user's co
 The build stage runs one `cabal test` invocation with compiler flags that load the plugin and with infector itself as the test wrapper.
 GHC compiles every local module with the plugin, and the plugin writes one manifest per instrumented module next to its interface file.
 Cabal then invokes the wrapper once per suite, and the wrapper records the suite's working directory and arguments without running it.
-Of the environment, the wrapper records only the variables that cabal added or changed.
+Of the environment, the wrapper records only what cabal changed: set values, search paths composed from inherited segments, and removed variables.
 The CLI reads Cabal's `plan.json`, collects the manifests from the build directory of each local unit, and checks that every mutable file of a built component has one.
 The record [embed every mutant in one build](adr/embed-every-mutant-in-one-build.md) explains why one build carries every mutant.
 
@@ -692,7 +693,7 @@ The Custom package relinked its shared library on every `cabal test`.
 ### Capturing the test environment
 
 Cabal runs each suite through the wrapper and passes it the suite executable and its arguments.
-When `INFECTOR_CAPTURE_DIR` names a directory, infector checks it before parsing any argument.
+When `INFECTOR_CAPTURE_DIR` is nonempty, infector acts as the wrapper before it parses any argument, and an empty value counts as absent.
 The wrapper's environment holds the user's entire environment, secrets included, so no value of the inherited environment may reach the disk.
 
 Before starting cabal, the parent takes one snapshot of its environment without the names that start with `INFECTOR_`, and the first entry of a repeated name counts.
@@ -704,6 +705,10 @@ The list holds at least one record, since a list without records would make the 
 The parent thus refuses to start cabal for a snapshot without variables.
 A value splits at the platform's search-path separator by plain splitting, so empty segments stay and the empty value has one empty segment.
 A fingerprint is a digest over the salt, its role, and its strings, and the digest reads every character, so no lone surrogate turns into another character before the hash.
+The list also carries the run id of the salt and the separator.
+Its rendering starts with the version 1, the run id, and the separator's code point in decimal, each followed by a semicolon.
+The wrapper's observation fails when the list's run id isn't the salt's or its separator isn't the wrapper's.
+Under a list of another salt every variable would look added, and at another separator a search path's whole inherited value would look set.
 
 The wrapper compares its own environment with the inherited list and skips the names that start with `INFECTOR_`.
 It writes a variable that isn't inherited with its value, and it leaves out an inherited variable whose segment fingerprints equal its record in order.
@@ -724,16 +729,35 @@ The file [`infector/fixtures/capture-files/example.json`](../infector/fixtures/c
 The same executable writes the file moments before the parent reads it, so the parent reads exactly the writer's image of the file's value.
 The reader decodes the file, validates it, encodes the value again, and compares the bytes, and another layout fails at the offset of its first differing byte.
 A composition that the checked type refuses fails the reader with that type's defect.
+A failure of the reader names its place by a path or an offset and holds no string value of the file.
+A corrupted file thus never puts part of a set value into a diagnosis.
 The resolution refuses a removed name that the same observation sets or composes, since no wrapper writes either.
+It also refuses a set or composed name that starts with `INFECTOR_`, since the wrapper skips every such name.
 The run id is a digest of the salt in a role of its own, so the parent refuses a capture of another campaign as stale.
 
+The wrapper's decision is a pure function of the separator, its environment, its arguments, and its working directory.
+The first argument is the suite executable, and the rest are the suite's arguments.
+The salt comes from `INFECTOR_CAPTURE_SALT` and the inherited list from `INFECTOR_CAPTURE_INHERITED`.
+For each of the two, the first entry of a repeated name counts, and an empty value counts as absent.
+On success, the wrapper writes the capture to `<digits>.json` in the capture directory, leaves no other file there, writes nothing to its output streams, and exits with status 0.
+The 16 hexadecimal digits render the protocol's digest of the executable argument's code points in UTF-8, so each suite executable gets a file of its own.
+
 The protocol fails closed.
-When the wrapper refuses the salt or the inherited list, it writes nothing about the environment.
+A failure writes no capture file and exits with status 5.
+It writes the marker `<digits>.failure`, which holds the failure's line and a line feed, and standard error holds `infector: capture failed: ` followed by that line.
+Without any argument, the marker takes the fixed name `missing-suite-executable.failure`.
+The line is a kebab-case code and at most a variable's name, and it never holds a value, an argument, or a path.
+The decision's codes are `missing-salt`, `malformed-salt`, `missing-inherited-list`, `malformed-inherited-list`, `missing-suite-executable`, `argument-not-unicode`, and `working-directory-not-unicode`.
+The observation adds `name-not-unicode`, `value-not-unicode` with the variable's name, `inherited-list-of-another-run`, and `inherited-list-of-another-separator`.
+A capture directory that refuses the file gives `unwritable-capture-directory` on standard error, and no file appears.
+When more than one failure applies, which one the wrapper names stays unspecified.
 Text that goes to the disk must be valid Unicode.
-A set value or an added segment with a lone surrogate also makes the wrapper write nothing about the environment.
-Such a failure names at most the variable.
+infector decodes its environment, its arguments, and its paths as UTF-8 whatever the locale, and it writes UTF-8.
+A byte that isn't UTF-8 decodes as a lone surrogate, so a changed value or an argument with such a byte fails.
 The inherited list is one environment string, so the operating system's limit for one string bounds its length, and a failure to start cabal is an infrastructure error.
-The pure half of the protocol lives with its tests in `Infector.Core.CaptureProtocol`, `Infector.Core.EnvironmentChange`, and `Infector.Core.CaptureFile`, and the wrapper itself is the next work.
+The pure half of the protocol lives with its tests in `Infector.Core.CaptureProtocol`, `Infector.Core.EnvironmentChange`, `Infector.Core.CaptureFile`, and `Infector.Core.CaptureWrapper`.
+The wrapper's decision, the binding of the inherited list to its run and separator, and the refusal of a changed name of infector are stubs.
+The executable has no wrapper mode yet.
 
 The campaign key covers only the captured changes.
 infector reads a captured `HPCTIXFILE` only as the sign that the build has coverage turned on.
@@ -1239,6 +1263,43 @@ Labels require each constructor of a change and each special case of the changed
 The capture file has a golden file, `infector/fixtures/capture-files/example.json`, written by hand with literal digests.
 A round trip, the report's encoding of an item, and the order of its collections complete those tests.
 Each refusal of its reader edits the golden file once, and other layouts of the same value fail at their first differing byte.
+Those refusals include a top-level value that isn't an object, a missing format, a format that isn't a string, and wrong types inside `set` and `composed`.
+They also include an item without a kind, a kind that isn't a string, and the format numbers `1.0` and `1e0`.
+An item that isn't an object at the start of its composition fails at its own path, so a reader that skips items can't pass.
+A property corrupts the bytes inside a set value and finds no character of that value in the reader's failure.
+
+Further tests of the capture's pure half pin the checked composition, the fingerprints' widths, and the binding of the inherited list.
+A property checks that the checked constructor accepts exactly the item lists with an inherited item and no negative index.
+Two examples pin a code point past 16 bits and a length past 8 bits in a fingerprint's input.
+Two more pin the value failure of an added segment after the whole inherited run and in a value without that run.
+Examples pin the run id and the separator of an inherited list, their rendering, and the parser's refusals.
+Others pin the observation's failure for a list of another run or another separator.
+An example pins the resolution's refusal of a set name of infector, and a composed one may fail either way, since the snapshot lacks such a name too.
+The wrapper's decision has an example for each failure with its code and marker name, and one for the success, whose bytes equal the encoding of the expected capture.
+Others pin an executable alone, an argument with a space, the first of two salt entries, and each failure's line.
+A property draws inherited segments in letters of their own and one defect of the wrapper's input.
+It finds no inherited segment in a capture, a failure's line, or a marker.
+The tests of the list's binding, of the refusal of a changed name of infector, and of the wrapper's decision fail until their implementation exists.
+They're 32 of the suite's 367 tests.
+
+The contract suite `infector-contract-test` checks the `infector` executable as cabal's test wrapper from outside the process.
+It names the executable in `build-tool-depends` and starts it from its own search path.
+The `test` task doesn't list the suite yet, so `cabal test infector:test:infector-contract-test` runs it.
+Every process starts through one helper that takes the complete environment.
+That environment is synthetic, built from a synthetic snapshot through cabal's environment and cabal's changes.
+The suite sets its file-system and foreign encodings to UTF-8 with round trips.
+The process library encodes the environment with the first and the arguments with the second.
+Its tests pin the wrapper mode for a nonempty `INFECTOR_CAPTURE_DIR` before any argument counts as an option, and the command-line tool for an empty one.
+They pin the success with its exact capture, empty output streams, one file, and a suite that never runs.
+They pin the failures without the salt and with the inherited list `1;`, each with its marker, its line on standard error, and status 5.
+A group searches every output for a secret value and an inherited segment of the snapshot.
+It covers the success path and each failure path that a black box can reach.
+Further tests pin UTF-8 without a locale, a capture directory that doesn't exist, and the working directory's physical spelling under a symbolic link that `PWD` names.
+On macOS each process gets `__CF_USER_TEXT_ENCODING` with a value of its own, so the success test leaves that variable out of its comparison.
+In a check on macOS, a throwaway executable that set no encoding passed the encoding tests, also under a Latin-1 locale.
+The encoding tests thus bite only where the locale decides the encoding, and Linux stays unverified.
+A working directory that isn't valid Unicode stays out of the suite, since the file system of macOS refuses such a name.
+The executable still exits with status 64 for everything, so 21 of the suite's 22 tests fail, and only the test of the command-line tool passes.
 
 The switch tests of the compile suite check how the plugin switches the arithmetic operator.
 Their fixture programs live under `infector/plugin/fixtures/switch`, and each prints one line per site, so a test compares whole outputs.
@@ -1398,4 +1459,6 @@ Reuse of results across source changes would key each result by mutant id, the h
 Support for stack projects, process supervision on Windows through job objects, and a static black-and-white HTML report follow.
 The plugin could decode a source file with bytes that aren't UTF-8 in its comments line by line instead of failing the whole module.
 The native report writes a path of the file system as text character by character, and a path that isn't valid Unicode needs its own encoding.
+The plugin inside GHC still reads paths in GHC's locale, so a project path beyond ASCII under a locale that isn't UTF-8 stays unverified.
+On a platform whose variable names ignore case, such as Windows, a name that cabal spells differently would look added, and the Windows work decides how the capture compares names.
 Publication on Hackage waits for a separate decision after the release gate passes.
