@@ -1,6 +1,7 @@
 -- | The adapter that discovers targets, runs a gate's tools, and returns the verdict.
 module Infector.Policy.Run (runGate, discover, runSuites) where
 
+import Control.Monad (filterM)
 import Data.ByteString qualified as ByteString
 import Data.Foldable (traverse_)
 import Data.List (sort)
@@ -15,8 +16,9 @@ import Infector.Policy.Gate (
     Invocation (invocationArguments, invocationDirectory, invocationExecutable),
     Outcome (Completed, Unavailable),
     Output (Output),
+    ProjectPackage (ProjectPackage),
     Target (targetPath),
-    Verdict (Accepted, Rejected),
+    Verdict (Rejected),
     assess,
     conclude,
     decide,
@@ -34,7 +36,7 @@ import System.Directory (
     pathIsSymbolicLink,
  )
 import System.Environment (getEnvironment)
-import System.FilePath ((</>))
+import System.FilePath (normalise, takeDirectory, takeExtension, (</>))
 import System.IO (IOMode (WriteMode), hClose, withBinaryFile)
 import System.IO.Temp (withSystemTempDirectory)
 import System.Process (
@@ -65,9 +67,22 @@ runSuites _ targets = pure (SuiteRun BuildWithoutCabal [(target, Nothing) | targ
 runCheck :: Environment -> Check -> IO Verdict
 runCheck environment (RunTool invocation) = assess invocation <$> execute environment invocation
 runCheck environment (DecideFile path decision) = decide path decision <$> ByteString.readFile (repositoryRoot environment </> path)
-runCheck _ DecideProject{} = pure Accepted
+runCheck environment (DecideProject path packagesOf decision) = do
+    bytes <- ByteString.readFile (repositoryRoot environment </> path)
+    diagnostic <- either (pure . Just) (fmap decision . traverse (readPackage environment . normalise . (takeDirectory path </>))) (packagesOf bytes)
+    pure (decide path (const diagnostic) bytes)
 
--- | Lists the files of a target, resolved against the repository root unless absolute.
+{- | The package descriptions directly in a package directory, relative to the repository root unless absolute, in ascending order of their names.
+They're the files whose extension is @.cabal@, and a directory that doesn't exist holds none.
+-}
+readPackage :: Environment -> FilePath -> IO ProjectPackage
+readPackage environment directory = do
+    let location = repositoryRoot environment </> directory
+    exists <- doesDirectoryExist location
+    names <- if exists then filterM (doesFileExist . (location </>)) . sort . filter ((== ".cabal") . takeExtension) =<< listDirectory location else pure []
+    ProjectPackage directory <$> traverse (\name -> (directory </> name,) <$> ByteString.readFile (location </> name)) names
+
+-- | Lists the files of a target, relative to the repository root unless absolute.
 discover :: Environment -> Target -> IO Discovery
 discover environment target = do
     let location = repositoryRoot environment </> targetPath target
@@ -78,7 +93,7 @@ discover environment target = do
         (False, True) -> pure (Present target [targetPath target])
         (False, False) -> pure (Absent target)
 
--- | The files below a directory, relative to it and in a stable order, skipping linked directories so that a link cycle cannot recur.
+-- | The files below a directory, relative to it and in a stable order, skipping linked directories so that a link cycle can't recur.
 filesBelow :: FilePath -> IO [FilePath]
 filesBelow directory = do
     entries <- sort <$> listDirectory directory
