@@ -47,6 +47,7 @@ import Infector.Core.CampaignFailure (
         ModuleInternalError,
         PackageWithoutTestSuite,
         PlanWithoutLocalTestSuite,
+        SharedSuiteExecutable,
         SuiteWithoutCapture,
         SuiteWithoutExecutable,
         UndecodableCapture,
@@ -147,6 +148,11 @@ suiteSetups separator salt snapshot suites files = do
         byExecutable = Map.fromListWith (flip (<>)) [(Text.unpack (captureExecutable capture), [entry]) | entry@(_, capture) <- captures]
     case [(executable, map fst entries) | (executable, entries@(_ : _ : _)) <- Map.toAscList byExecutable] of
         (executable, paths) : _ -> Left (DuplicateCaptures executable paths)
+        [] -> Right ()
+    let suitesByExecutable :: Map FilePath [Text]
+        suitesByExecutable = Map.fromListWith (flip (<>)) [(binFile, [suite]) | LocalTestSuite suite (Just binFile) _ <- sortOn suiteId suites]
+    case [(executable, sharing) | (executable, sharing@(_ : _ : _)) <- Map.toAscList suitesByExecutable] of
+        (executable, sharing) : _ -> Left (SharedSuiteExecutable executable sharing)
         [] -> Right ()
     matched <- traverse (matchedWith byExecutable) (sortOn suiteId suites)
     let executables :: Set FilePath
