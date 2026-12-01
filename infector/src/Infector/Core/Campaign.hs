@@ -17,7 +17,7 @@ module Infector.Core.Campaign (
     campaignReport,
 ) where
 
-import Control.Monad (foldM)
+import Control.Monad (foldM, when)
 import Data.ByteString (ByteString)
 import Data.Kind (Type)
 import Data.List (isPrefixOf, isSuffixOf, nub, sort, sortOn)
@@ -46,6 +46,7 @@ import Infector.Core.CampaignFailure (
         MixedPluginBuilds,
         ModuleInternalError,
         PackageWithoutTestSuite,
+        PlanWithoutLocalTestSuite,
         SuiteWithoutCapture,
         SuiteWithoutExecutable,
         UndecodableCapture,
@@ -140,6 +141,7 @@ No failure holds a value of the environment.
 -}
 suiteSetups :: Char -> Salt -> Snapshot -> [LocalTestSuite] -> [(FilePath, Either CaptureFileFailure CaptureFile)] -> Either CampaignFailure (Map Text SuiteSetup)
 suiteSetups separator salt snapshot suites files = do
+    when (null suites) (Left PlanWithoutLocalTestSuite)
     captures <- traverse decoded (sortOn fst files)
     let byExecutable :: Map FilePath [(FilePath, CaptureFile)]
         byExecutable = Map.fromListWith (flip (<>)) [(Text.unpack (captureExecutable capture), [entry]) | entry@(_, capture) <- captures]
