@@ -148,15 +148,18 @@ test-suite infector-contract-test
   main-is: Main.hs
   other-modules:
     ExactEnvironment
+    InfectorRun
     InterpreterFileContract
     InterpreterProgramContract
     InterpreterRunContract
     InterpreterTree
     ProcessLock
+    WholeRunContract
 
   -- The threaded runtime lets a deadline interrupt the wait for a suite stand-in.
   ghc-options: -threaded
   build-depends:
+    aeson ^>=2.3.3,
     bytestring ^>=0.12.2,
     containers ^>=0.8,
     directory ^>=1.3.10,

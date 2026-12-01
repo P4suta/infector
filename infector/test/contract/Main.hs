@@ -63,6 +63,7 @@ import System.FilePath (searchPathSeparator, (</>))
 import System.IO.Temp (withSystemTempDirectory)
 import Test.Tasty (TestTree, defaultMain, testGroup)
 import Test.Tasty.HUnit (Assertion, assertBool, assertFailure, testCase, testCaseInfo, (@?=))
+import WholeRunContract (wholeRunTests)
 
 {- | Sets the suite's own encodings to UTF-8 with round trips, so a lone surrogate in a string reaches a process as the byte it stands for.
 The process library encodes the environment with the file-system encoding and the arguments with the foreign encoding.
@@ -86,6 +87,7 @@ main = do
             , unexpectedFailureTest infector
             , runtimeOptionTests infector
             , testGroup "campaign interpreter" [interpreterFileTests, interpreterRunTests, interpreterProgramTests]
+            , wholeRunTests infector
             ]
 
 modeTests :: FilePath -> TestTree
@@ -103,13 +105,6 @@ modeTests infector =
             _ <- readCapture layout (captureName (layoutSuite layout) <> ".json")
             work <- entriesOf (layoutWork layout)
             work @?= []
-        , testCase "acts as the command-line tool for an empty INFECTOR_CAPTURE_DIR, which refuses the suite's command as a usage error and creates no file" . withLayout $ \layout -> do
-            before <- treeOf (layoutRoot layout)
-            run <- runWrapper infector layout (Map.insert "INFECTOR_CAPTURE_DIR" "") (suiteArguments layout)
-            exitsWith (ExitFailure 64) run
-            after <- treeOf (layoutRoot layout)
-            after @?= before
-            assertBool "expected no capture failure on standard error" (not ("capture failed" `ByteString.isInfixOf` runStandardError run))
         ]
 
 successTest :: FilePath -> TestTree

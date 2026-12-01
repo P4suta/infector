@@ -1,0 +1,651 @@
+{-# LANGUAGE OverloadedStrings #-}
+
+{- | Whole runs of @infector run@ through the executable, on a simulated project in a fresh temporary tree.
+Each run starts through 'runInfector', the one helper that may start @infector run@.
+
+The test computes what cabal would leave, and a stand-in for each suite sits at the plan's @bin-file@.
+The plan and the manifests take the session's digest and the sources' hashes from the per-test tree through the protocol library.
+A @cabal@ stand-in on the run's search path copies that prepared tree below @--builddir@.
+Before that, it replays the preconditions that the model world checks for cabal, and it calls the real wrapper for each suite in the package's directory.
+It changes the environment as cabal does: it adds a variable, prepends a segment to the search path, and removes a variable.
+The suite stand-ins act by @INFECTOR_ACTIVE@, record each value that they get, and check the replayed environment.
+
+Every stand-in is a @#!/bin/sh@ script, keeps the search path that it got, and uses a fixed one for its own tools.
+It gives its verdict by its exit status alone, and it never writes or prints its environment.
+A check that fails exits with its own status, which the run's standard error then names through infector's failure line.
+The synthetic search path holds only directories of the per-test root, and no system directory.
+Expectation files, which may hold markers, sit outside the project.
+-}
+module WholeRunContract (wholeRunTests) where
+
+import Control.Monad (filterM, unless, when)
+import Data.Aeson (Value, encode, object, (.=))
+import Data.ByteString (ByteString)
+import Data.ByteString qualified as ByteString
+import Data.ByteString.Lazy qualified as Lazy
+import Data.Foldable (traverse_)
+import Data.Kind (Type)
+import Data.List (intercalate, nubBy, sort, sortOn)
+import Data.List.NonEmpty (NonEmpty ((:|)))
+import Data.Map.Strict qualified as Map
+import Data.Set qualified as Set
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Data.Text.Encoding (decodeUtf8Lenient, encodeUtf8)
+import ExactEnvironment (Run (runExitCode, runStandardError, runStandardOutput))
+import Infector.Core.CampaignFailure (CampaignFailure (BaselineFailedIn, BuildFailedWithStatus, CabalDidNotStart, CabalKilledBy, CaptureFailed))
+import Infector.Core.CampaignProgram (Step (MakeDirectories), abortLine)
+import Infector.Core.CommandLine (UsageError (NoCommand))
+import Infector.Core.EnvironmentChange (SearchPathItem (AddedSegment, InheritedValue), VariableChange (ComposedOf, Removed, SetTo), composition)
+import Infector.Core.Pipeline (RunOutcome (CampaignStopped, UsageFailed), outcomeExit, standardErrorBytes)
+import Infector.Core.ProcessEnding (ProcessEnding (ExitedWith))
+import Infector.Core.Report (Report (Report), ReportedMutant (ReportedMutant), SuiteRecord (SuiteRecord), encodeReport)
+import Infector.Core.Result (MutantStatus (Killed, NotActivated, NotReached, Survived))
+import Infector.Protocol.Digest (digestOf)
+import Infector.Protocol.Manifest (
+    Instrumentation (Instrumentation),
+    Manifest (Manifest, manifestModule, manifestOutcome, manifestPlugin, manifestSession, manifestSource, manifestUnit),
+    ModuleOutcome (Instrumented),
+    MutantRecord (MutantRecord),
+    PluginIdentity (PluginIdentity),
+    SourceFile (SourceFile),
+    encodeManifest,
+    mutantRecordId,
+ )
+import Infector.Protocol.MutantIdentity (SourcePath, parseOperatorId, parseSourcePath, renderMutantId, sourceSpan)
+import Infector.Protocol.Path (parseAbsolutePath)
+import Infector.Protocol.Session (encodeSession, session, sessionDigest, sessionFileName)
+import InfectorRun (deepEnough, runInfector)
+import InterpreterTree (expectedBytes)
+import System.Directory (canonicalizePath, createDirectoryIfMissing, createDirectoryLink, createFileLink, doesDirectoryExist, doesFileExist, doesPathExist, getPermissions, listDirectory, pathIsSymbolicLink, setOwnerExecutable, setPermissions)
+import System.Exit (ExitCode (ExitFailure, ExitSuccess))
+import System.FilePath (takeDirectory, (</>))
+import System.IO.Temp (withSystemTempDirectory)
+import Test.Tasty (TestTree, testGroup)
+import Test.Tasty.HUnit (Assertion, assertBool, assertFailure, testCase, (@?=))
+
+wholeRunTests :: FilePath -> TestTree
+wholeRunTests infector =
+    testGroup
+        "whole runs of infector run"
+        [ testCase "refuses a working directory less than two levels below the per-test root, as given or after its links" depthCheck
+        , testCase "acts as the command-line tool for an empty INFECTOR_CAPTURE_DIR and ends an empty command line with the usage error, the usage text, and the status 64, making nothing" (emptyCommandLine infector)
+        , testCase "reports a killed, a survived, and a not-reached mutant with the status 1, the suite's record, and cabal's output on standard error" (oneSuite infector)
+        , testCase "decides not-activated across two suites, never starts the second suite after a kill, and never gives a suite a mutant outside its reach" (twoSuites infector)
+        , testCase "leaves no inherited value or removed value in any file below dist-infector, in the report, or on either stream, and finds cabal's added value" (noLeak infector)
+        , testGroup
+            "failures"
+            [ testCase "ends a build that failed with the status 4" (cabalEnds infector "1" (ExitFailure 4) (BuildFailedWithStatus 1))
+            , testCase "ends a cabal that died of a signal with the status 5" (cabalEnds infector "kill" (ExitFailure 5) (CabalKilledBy 9))
+            , testCase "ends a failure marker beside cabal's status 0 with the status 5" (failureMarker infector)
+            , testCase "ends a run without cabal on the search path with the status 5" (cabalMissing infector)
+            , testCase "ends a failed baseline with the status 3, naming its output files, which hold the suite's output" (failedBaseline infector)
+            , testCase "counts a suite that died of a signal in a witnessed mutant's run as killing the mutant" (killedBySignal infector)
+            , testCase "ends a run whose dist-infector is a regular file with the fixed line of the workspace's directories and the status 5" (workspaceOnFile infector)
+            ]
+        , testCase "gives cabal the canonical root, build directory, and wrapper after a start through links, and the first entry of a repeated name" (processState infector)
+        , testCase "removes the first run's directory in a second run and leaves an entry that's no run" (secondRun infector)
+        ]
+
+-- | The pure check of the working directory's depth, with the cases that it must refuse.
+depthCheck :: Assertion
+depthCheck =
+    [deepEnough "/r" path | path <- ["/r/a/b", "/r/a/b/c", "/r/a", "/r", "/other/a/b", "/r/a/../b", "/r/./a", "/r//a", "/ra/b/c"]]
+        @?= [True, True, False, False, False, False, False, False, False]
+
+-- | The places of one whole run below a fresh temporary root.
+type Project :: Type
+data Project = Project
+    { projectRoot :: FilePath
+    -- ^ The per-test root in its physical spelling.
+    , projectDirectory :: FilePath
+    -- ^ The project, two levels below the root, and the run's working directory.
+    , projectExpect :: FilePath
+    -- ^ The expectation files of the stand-ins, outside the project.
+    , projectPrepared :: FilePath
+    -- ^ The tree that the cabal stand-in copies below @--builddir@.
+    , projectBin :: FilePath
+    -- ^ The directory of the cabal stand-in, first on the run's search path.
+    , projectLogs :: FilePath
+    -- ^ The directory of the suites' logs of @INFECTOR_ACTIVE@.
+    , projectReport :: FilePath
+    }
+
+-- | Runs an action with the places of a fresh tree, made but empty.
+withProject :: (Project -> IO a) -> IO a
+withProject action =
+    withSystemTempDirectory "infector-whole-run" $ \temporary -> do
+        root <- canonicalizePath temporary
+        let project =
+                Project
+                    { projectRoot = root
+                    , projectDirectory = root </> "work" </> "layout"
+                    , projectExpect = root </> "expect"
+                    , projectPrepared = root </> "prepared"
+                    , projectBin = root </> "bin"
+                    , projectLogs = root </> "logs"
+                    , projectReport = root </> "out" </> "report.json"
+                    }
+        traverse_ (createDirectoryIfMissing True) [projectDirectory project </> "src", projectDirectory project </> "test", projectExpect project, projectPrepared project, projectBin project, projectLogs project, takeDirectory (projectReport project)]
+        action project
+
+{- | What one suite of the scenario does: its name and its acts.
+An act takes a value of @INFECTOR_ACTIVE@ or @baseline@, an exit status or the word that makes the suite end by a signal, and the names that it traces.
+-}
+type SuiteActs :: Type
+data SuiteActs = SuiteActs Text [(String, String, [String])]
+
+-- | One whole run's scenario.
+type Scenario :: Type
+data Scenario = Scenario
+    { scenarioSuites :: [SuiteActs]
+    , scenarioMutants :: [MutantRecord]
+    -- ^ The mutants of @src/Layout.hs@ in its manifest.
+    , scenarioCabalEnding :: String
+    -- ^ How the cabal stand-in ends: an exit status, or the word that makes it end by a signal of its own.
+    , scenarioNoise :: Bool
+    -- ^ Whether the cabal stand-in writes a mebibyte to each of its output streams.
+    , scenarioMarker :: Bool
+    -- ^ Whether the cabal stand-in calls the wrapper without the salt, so the wrapper leaves a failure marker.
+    , scenarioEnvironment :: [(String, String)]
+    -- ^ The environment of infector, which may repeat a name.
+    }
+
+-- | The value of the variable that the cabal stand-in adds, which a positive control looks for in the report.
+addedValue :: FilePath
+addedValue = "/work/contract-control-added"
+
+-- | The segment that the cabal stand-in puts in front of the search path.
+addedSegment :: FilePath
+addedSegment = "/work/contract-control-segment"
+
+-- | The variable that the cabal stand-in adds, and the one that it removes.
+addedName, removedName :: String
+addedName = "HASKELL_DIST_DIR"
+removedName = "OLD_SETTING"
+
+-- | The environment of an ordinary run: the stand-in's directory first on the search path, and a variable for cabal to remove.
+plainEnvironment :: Project -> [(String, String)]
+plainEnvironment project =
+    [ ("PATH", projectBin project)
+    , ("HOME", "/work/home")
+    , (removedName, "1")
+    , ("LAYOUT_TITLE", "\201lan")
+    ]
+
+-- | The suite's executable at the plan's @bin-file@.
+suiteExecutable :: Project -> Text -> FilePath
+suiteExecutable project name = projectDirectory project </> "dist-infector/build" </> Text.unpack name </> Text.unpack name
+
+-- | The source of the one mutable module.
+layoutSource :: ByteString
+layoutSource = "module Layout where\n\nadd :: Int -> Int\nadd x = x + 1\n\nsub :: Int -> Int\nsub x = x + 2\n\nmul :: Int -> Int\nmul x = x + 3\n\nneg :: Int -> Int\nneg x = x + 4\n"
+
+layoutPath :: IO SourcePath
+layoutPath = either (assertFailure . show) pure (parseSourcePath "src/Layout.hs")
+
+-- | Four mutants of @src/Layout.hs@, one at each line that adds.
+fourMutants :: IO [MutantRecord]
+fourMutants = do
+    operator <- either (assertFailure . show) pure (parseOperatorId "arithmetic-operator")
+    spans <- traverse (\line -> either (assertFailure . show) pure (sourceSpan line 9 line 10)) [4, 7, 10, 13]
+    pure [MutantRecord operator "plus-to-minus" siteSpan "+" "-" ("add" :| []) 1 | siteSpan <- spans]
+
+-- | The digits of a mutant's id, as a suite traces it and as @INFECTOR_ACTIVE@ names it.
+digitsOf :: SourcePath -> MutantRecord -> String
+digitsOf path record = Text.unpack (renderMutantId (mutantRecordId path record))
+
+-- | A shell word that holds this text as it stands.
+quoted :: String -> String
+quoted text = "'" <> concatMap (\character -> if character == '\'' then "'\\''" else [character]) text <> "'"
+
+-- | Writes an executable shell script with these lines after its first.
+writeScript :: FilePath -> [String] -> IO ()
+writeScript path body = do
+    createDirectoryIfMissing True (takeDirectory path)
+    ByteString.writeFile path (encodeUtf8 (Text.pack (unlines ("#!/bin/sh" : body))))
+    permissions <- getPermissions path
+    setPermissions path (setOwnerExecutable True permissions)
+
+-- | Writes a text file of expectations.
+writeExpectation :: Project -> FilePath -> String -> IO ()
+writeExpectation project name text = ByteString.writeFile (projectExpect project </> name) (encodeUtf8 (Text.pack text))
+
+{- | Prepares the project, the expectation files, the prepared tree, and the stand-ins of a scenario.
+It gives the session's bytes, which the cabal stand-in expects in the session file.
+-}
+prepare :: FilePath -> Project -> Scenario -> IO ByteString
+prepare infector project scenario = do
+    let directory = projectDirectory project
+        names = [name | SuiteActs name _ <- scenarioSuites scenario]
+    ByteString.writeFile (directory </> "layout.cabal") (description names)
+    ByteString.writeFile (directory </> "src" </> "Layout.hs") layoutSource
+    ByteString.writeFile (directory </> "test" </> "Main.hs") "main :: IO ()\nmain = pure ()\n"
+    rootPath <- maybe (assertFailure "expected an absolute project") pure (parseAbsolutePath (Text.pack directory))
+    layoutFile <- maybe (assertFailure "expected an absolute source") pure (parseAbsolutePath (Text.pack (directory </> "src" </> "Layout.hs")))
+    sessionBytes <- either (assertFailure . show) (pure . encodeSession) (session rootPath (Set.singleton layoutFile))
+    wrapper <- canonicalizePath infector
+    path <- layoutPath
+    let digest = sessionDigest sessionBytes
+        sessionFile = directory </> "dist-infector/infector/sessions" </> sessionFileName digest
+        manifest =
+            Manifest
+                { manifestPlugin = PluginIdentity "0" (digestOf "plugin build")
+                , manifestSession = digest
+                , manifestUnit = "layout-0-inplace"
+                , manifestModule = "Layout"
+                , manifestSource = SourceFile path (digestOf layoutSource)
+                , manifestOutcome = Instrumented (Instrumentation (scenarioMutants scenario) [] [])
+                }
+        snapshot = nubBy (\(left, _) (right, _) -> left == right) [entry | entry@(name, _) <- scenarioEnvironment scenario, take 9 name /= "INFECTOR_"]
+    writeExpectation project "arguments" . unlines $
+        [ "test"
+        , "all"
+        , "--builddir=" <> directory </> "dist-infector"
+        , "--ghc-option=-package-db=/work/db"
+        , "--ghc-option=-plugin-package-id=infector-plugin-0-inplace"
+        , "--ghc-option=-fplugin=Infector.Plugin"
+        , "--ghc-option=-fplugin-opt=Infector.Plugin:" <> sessionFile
+        , "--ghc-option=-fplugin-trustworthy"
+        , "--test-wrapper=" <> wrapper
+        , "--test-show-details=direct"
+        ]
+    ByteString.writeFile (projectExpect project </> "session") sessionBytes
+    writeExpectation project "environment" (intercalate "\n" (sort [name <> "=" <> value | (name, value) <- snapshot]))
+    writeExpectation project "root" directory
+    writeExpectation project "runs" (directory </> "dist-infector/infector/runs")
+    writeExpectation project "added-value" addedValue
+    writeExpectation project "added-segment" addedSegment
+    writeExpectation project "ending" (scenarioCabalEnding scenario)
+    writeExpectation project "suites" (unlines [suiteExecutable project name <> " --hide-successes --log=" <> projectLogs project </> Text.unpack name <> ".log" | name <- names])
+    when (scenarioNoise scenario) (writeExpectation project "noise" "")
+    when (scenarioMarker scenario) (writeExpectation project "marker" "")
+    traverse_ (createDirectoryIfMissing True) [projectPrepared project </> "cache", projectPrepared project </> "build" </> "layout-0"]
+    ByteString.writeFile (projectPrepared project </> "cache" </> "plan.json") (plan project names)
+    ByteString.writeFile (projectPrepared project </> "build" </> "layout-0" </> "Layout.infector.json") (encodeManifest manifest)
+    traverse_ (prepareSuite project) (scenarioSuites scenario)
+    writeScript (projectBin project </> "cabal") (cabalStandIn project)
+    pure sessionBytes
+
+-- | The package description with the library of @src/Layout.hs@ and a test suite of each name.
+description :: [Text] -> ByteString
+description names =
+    encodeUtf8 . Text.unlines $
+        ["cabal-version: 3.0", "name: layout", "version: 0", "library", "  exposed-modules: Layout", "  hs-source-dirs: src", "  build-depends: base", "  default-language: Haskell2010"]
+            <> concat [["test-suite " <> name, "  type: exitcode-stdio-1.0", "  main-is: Main.hs", "  hs-source-dirs: test", "  build-depends: base, layout", "  default-language: Haskell2010"] | name <- names]
+
+-- | The plan of the project: the library and each test suite of one local package, each suite with its executable.
+plan :: Project -> [Text] -> ByteString
+plan project names =
+    Lazy.toStrict . encode $
+        object
+            [ "compiler-id" .= ("ghc-9.14.1" :: Text)
+            , "install-plan" .= (unit "layout-0-inplace" "lib" Nothing : [unit ("layout-0-inplace-" <> name) ("test:" <> name) (Just (suiteExecutable project name)) | name <- names] :: [Value])
+            ]
+  where
+    unit :: Text -> Text -> Maybe FilePath -> Value
+    unit identifier component binFile =
+        object $
+            [ "id" .= identifier
+            , "pkg-name" .= ("layout" :: Text)
+            , "type" .= ("configured" :: Text)
+            , "style" .= ("local" :: Text)
+            , "pkg-src" .= object ["type" .= ("local" :: Text), "path" .= (projectDirectory project <> "/.")]
+            , "dist-dir" .= (projectDirectory project </> "dist-infector/build/layout-0")
+            , "component-name" .= component
+            ]
+                <> ["bin-file" .= path | Just path <- [binFile]]
+
+-- | Writes a suite's acts and its stand-in into the prepared tree, at the place that the plan's @bin-file@ names below the build directory.
+prepareSuite :: Project -> SuiteActs -> IO ()
+prepareSuite project (SuiteActs name acts) = do
+    let actsFile = projectExpect project </> "acts-" <> Text.unpack name
+    writeExpectation project ("acts-" <> Text.unpack name) (unlines [unwords (key : status : traced) | (key, status, traced) <- acts])
+    writeScript (projectPrepared project </> "build" </> Text.unpack name </> Text.unpack name) (suiteStandIn project actsFile)
+
+{- | A suite stand-in.
+It checks the replayed environment: the added segment comes first on the search path, the removed variable is absent, and the added variable holds its value.
+Its statuses are 121, 122, and 123 for those checks, and 124 for a run without a log argument.
+It then appends the value of @INFECTOR_ACTIVE@ that it got, or @baseline@, to the log that its @--log@ argument names.
+Last, it traces the names of its act and ends with the act's status, or by a signal of its own.
+-}
+suiteStandIn :: Project -> FilePath -> [String]
+suiteStandIn project actsFile =
+    [ "e=" <> quoted (projectExpect project)
+    , "first=${PATH%%:*}"
+    , "PATH=/usr/bin:/bin"
+    , "[ \"$first\" = \"$(cat \"$e/added-segment\")\" ] || exit 121"
+    , "[ -z \"${" <> removedName <> "+set}\" ] || exit 122"
+    , "[ \"${" <> addedName <> "-}\" = \"$(cat \"$e/added-value\")\" ] || exit 123"
+    , "active=${INFECTOR_ACTIVE-baseline}"
+    , "log="
+    , "for argument in \"$@\"; do case \"$argument\" in --log=*) log=${argument#--log=} ;; esac; done"
+    , "[ -n \"$log\" ] || exit 124"
+    , "printf '%s\\n' \"$active\" >> \"$log\""
+    , "while read -r key status names; do"
+    , "  if [ \"$key\" = \"$active\" ]; then"
+    , "    for name in $names; do : > \"$INFECTOR_TRACE/$name\"; done"
+    , "    printf 'suite output\\n'"
+    , "    printf 'suite errors\\n' 1>&2"
+    , "    [ \"$status\" = kill ] && kill -KILL $$"
+    , "    exit \"$status\""
+    , "  fi"
+    , "done < " <> quoted actsFile
+    , "exit 0"
+    ]
+
+{- | The cabal stand-in.
+It checks, in order, the environment that it got, its working directory, its arguments, and the session file, with the statuses 201 to 204.
+It then checks the capture directory's place and emptiness, the salt, and the inherited list, with the statuses 205 to 208.
+The check of the environment leaves out the three variables of the capture and the names that the shell or the platform adds on its own.
+It then changes the environment as cabal does and calls the wrapper for each suite in the package's directory, without the names that the shell adds.
+Last, it copies the prepared tree below @--builddir@, writes its output if the scenario asks for it, and ends as the scenario says.
+-}
+cabalStandIn :: Project -> [String]
+cabalStandIn project =
+    [ "e=" <> quoted (projectExpect project)
+    , "actual=$(/usr/bin/env | /usr/bin/grep -v -e '^PWD=' -e '^SHLVL=' -e '^_=' -e '^__CF_USER_TEXT_ENCODING=' -e '^INFECTOR_CAPTURE_DIR=' -e '^INFECTOR_CAPTURE_SALT=' -e '^INFECTOR_CAPTURE_INHERITED=' | /usr/bin/sort)"
+    , "[ \"$actual\" = \"$(/bin/cat \"$e/environment\")\" ] || exit 201"
+    , "received_path=$PATH"
+    , "PATH=/usr/bin:/bin"
+    , "[ \"$(pwd -P)\" = \"$(cat \"$e/root\")\" ] || exit 202"
+    , "printf '%s\\n' \"$@\" | cmp -s - \"$e/arguments\" || exit 203"
+    , "builddir= session= wrapper="
+    , "for argument in \"$@\"; do"
+    , "  case \"$argument\" in"
+    , "    --builddir=*) builddir=${argument#--builddir=} ;;"
+    , "    --ghc-option=-fplugin-opt=Infector.Plugin:*) session=${argument#--ghc-option=-fplugin-opt=Infector.Plugin:} ;;"
+    , "    --test-wrapper=*) wrapper=${argument#--test-wrapper=} ;;"
+    , "  esac"
+    , "done"
+    , "cmp -s \"$session\" \"$e/session\" || exit 204"
+    , "captures=$INFECTOR_CAPTURE_DIR"
+    , "case \"$captures\" in \"$(cat \"$e/runs\")\"/????????????????/captures) ;; *) exit 205 ;; esac"
+    , "[ -d \"$captures\" ] && [ -z \"$(ls -A \"$captures\")\" ] || exit 206"
+    , "case \"$INFECTOR_CAPTURE_SALT\" in *[!0-9a-f]*) exit 207 ;; esac"
+    , "[ ${#INFECTOR_CAPTURE_SALT} -eq 32 ] || exit 207"
+    , "[ -n \"${INFECTOR_CAPTURE_INHERITED-}\" ] || exit 208"
+    , "export " <> addedName <> "=\"$(cat \"$e/added-value\")\""
+    , "suite_path=\"$(cat \"$e/added-segment\"):$received_path\""
+    , "unset " <> removedName
+    , "package=$(cat \"$e/root\")"
+    , "without_salt="
+    , "[ -f \"$e/marker\" ] && without_salt='-u INFECTOR_CAPTURE_SALT'"
+    , "while read -r executable options; do"
+    , "  (cd \"$package\" && PATH=$suite_path /usr/bin/env -u _ -u PWD -u OLDPWD -u SHLVL $without_salt \"$wrapper\" \"$executable\" $options)"
+    , "done < \"$e/suites\""
+    , "mkdir -p \"$builddir\""
+    , "cp -R \"$(dirname \"$e\")/prepared/.\" \"$builddir/\""
+    , "if [ -f \"$e/noise\" ]; then"
+    , "  yes cabal-output-line | head -c 1048576"
+    , "  yes cabal-error-line | head -c 1048576 1>&2"
+    , "fi"
+    , "ending=$(cat \"$e/ending\")"
+    , "[ \"$ending\" = kill ] && kill -KILL $$"
+    , "exit \"$ending\""
+    ]
+
+-- | The bytes of a mebibyte of this line, repeated.
+mebibyteOf :: ByteString -> ByteString
+mebibyteOf line = ByteString.take 1048576 (ByteString.concat (replicate (1048576 `div` ByteString.length line + 1) line))
+
+-- | The suite record that the report gives a suite of the project, with cabal's three changes.
+suiteRecord :: Project -> Text -> IO SuiteRecord
+suiteRecord project name = do
+    composed <- either (assertFailure . show) pure (composition [AddedSegment (Text.pack addedSegment), InheritedValue])
+    pure
+        ( SuiteRecord
+            (suiteExecutable project name)
+            (projectDirectory project)
+            ( Map.fromList
+                [ (Text.pack addedName, SetTo (Text.pack addedValue))
+                , (Text.pack removedName, Removed)
+                , ("PATH", ComposedOf composed)
+                ]
+            )
+        )
+
+-- | The command line of a campaign with its report at the project's report path.
+campaignArguments :: Project -> [String]
+campaignArguments project = ["run", "--plugin-package-db", "/work/db", "--plugin-unit-id", "infector-plugin-0-inplace", "--report", "json=" <> projectReport project]
+
+-- | The exit status and standard error of a run, with standard error cut to its last 4000 characters, for a failure message.
+describeEnd :: Run -> String
+describeEnd run = "exit status: " <> show (runExitCode run) <> "\nstandard error, at most its last 4000 characters: " <> show (Text.takeEnd 4000 (decodeUtf8Lenient (runStandardError run)))
+
+-- | Expects the run to end with this status, and describes the run otherwise.
+endsWith :: ExitCode -> Run -> Assertion
+endsWith expected run = unless (runExitCode run == expected) (assertFailure ("expected " <> show expected <> ", but " <> describeEnd run))
+
+-- | An empty command line in a project without a workspace, with an empty @INFECTOR_CAPTURE_DIR@, which leaves infector the command-line tool.
+emptyCommandLine :: FilePath -> Assertion
+emptyCommandLine infector = withProject $ \project -> do
+    run <- runInfector infector (projectRoot project) (projectDirectory project) [] (("INFECTOR_CAPTURE_DIR", "") : plainEnvironment project)
+    endsWith (ExitFailure 64) run
+    (runStandardError run, runStandardOutput run) @?= (standardErrorBytes (fst (outcomeExit (UsageFailed NoCommand))), "")
+    made <- doesPathExist (projectDirectory project </> "dist-infector")
+    assertBool "expected no dist-infector after a usage error" (not made)
+
+{- | One suite, whose baseline traces the killed and the survived mutant, and four mutants of which three are in the manifest.
+The killed mutant fails with its witness, the survived one passes with its witness, and the third never reaches the suite.
+The cabal stand-in writes a mebibyte to each of its output streams, and every byte arrives on infector's standard error.
+-}
+oneSuite :: FilePath -> Assertion
+oneSuite infector = withProject $ \project -> do
+    (scenario, statuses) <- standardScenario project
+    run <- runScenario infector project scenario{scenarioNoise = True}
+    endsWith (ExitFailure 1) run
+    reportIs project ["layout-test"] statuses
+    assertBool ("expected exactly cabal's two mebibytes on standard error, but " <> describeEnd run) (runStandardError run == mebibyteOf "cabal-output-line\n" <> mebibyteOf "cabal-error-line\n")
+    runStandardOutput run @?= ""
+
+{- | The scenario of one suite and three mutants, with the status that each gets.
+The suite's baseline traces the first two, the first fails with its witness, the second passes with its witness, and the third never reaches the suite.
+-}
+standardScenario :: Project -> IO (Scenario, [(MutantRecord, MutantStatus)])
+standardScenario project = do
+    path <- layoutPath
+    mutants <- take 3 <$> fourMutants
+    case mutants of
+        [killed, survived, notReached] ->
+            pure
+                ( Scenario
+                    [ SuiteActs
+                        "layout-test"
+                        [ ("baseline", "0", [digitsOf path killed, digitsOf path survived])
+                        , (digitsOf path killed, "1", [digitsOf path killed])
+                        , (digitsOf path survived, "0", [digitsOf path survived])
+                        ]
+                    ]
+                    mutants
+                    "0"
+                    False
+                    False
+                    (plainEnvironment project)
+                , [(killed, Killed), (survived, Survived), (notReached, NotReached)]
+                )
+        _ -> assertFailure "expected three mutants"
+
+-- | Prepares a scenario and runs infector in the project's directory with the campaign's command line and the scenario's environment.
+runScenario :: FilePath -> Project -> Scenario -> IO Run
+runScenario infector project scenario = do
+    _ <- prepare infector project scenario
+    runInfector infector (projectRoot project) (projectDirectory project) (campaignArguments project) (scenarioEnvironment scenario)
+
+-- | Expects the report of a completed campaign with these suites and these mutants of @src/Layout.hs@ with their statuses.
+reportIs :: Project -> [Text] -> [(MutantRecord, MutantStatus)] -> Assertion
+reportIs project names statuses = do
+    path <- layoutPath
+    records <- traverse (\name -> (,) ("layout:test:" <> name) <$> suiteRecord project name) names
+    report <- expectedBytes (projectReport project)
+    report @?= encodeReport (Report (Map.fromList records) (Map.singleton path [ReportedMutant mutant status | (mutant, status) <- sortOn (mutantRecordId path . fst) statuses]))
+
+-- | The standard error of a run that ends with this campaign failure.
+failureBytes :: CampaignFailure -> ByteString
+failureBytes failure = standardErrorBytes (fst (outcomeExit (CampaignStopped failure)))
+
+-- | The lines of a suite's log of @INFECTOR_ACTIVE@.
+logOf :: Project -> Text -> IO [String]
+logOf project name = lines . Text.unpack . decodeUtf8Lenient <$> expectedBytes (projectLogs project </> Text.unpack name <> ".log")
+
+-- | The entries of the runs directory in ascending order.
+runsEntries :: Project -> IO [FilePath]
+runsEntries project = sort <$> listDirectory (projectDirectory project </> "dist-infector/infector/runs")
+
+{- | Two suites in the order of their ids: @layout-doctests@ and then @layout-test@, with four mutants.
+The killed mutant fails in the first suite, so the second never gets it.
+The survived mutant is outside the first suite's reach, so the first never gets it.
+The first suite witnesses the not-activated mutant and passes, and the second passes without a witness.
+The fourth mutant never reaches a suite.
+-}
+twoSuites :: FilePath -> Assertion
+twoSuites infector = withProject $ \project -> do
+    path <- layoutPath
+    mutants <- fourMutants
+    case mutants of
+        [killed, survived, notReached, notActivated] -> do
+            let digits = digitsOf path
+                doctests = SuiteActs "layout-doctests" [("baseline", "0", [digits killed, digits notActivated]), (digits killed, "1", [digits killed]), (digits notActivated, "0", [digits notActivated])]
+                layoutTest = SuiteActs "layout-test" [("baseline", "0", [digits killed, digits survived, digits notActivated]), (digits killed, "1", [digits killed]), (digits survived, "0", [digits survived]), (digits notActivated, "0", [])]
+            run <- runScenario infector project (Scenario [doctests, layoutTest] mutants "0" False False (plainEnvironment project))
+            endsWith (ExitFailure 1) run
+            reportIs project ["layout-doctests", "layout-test"] [(killed, Killed), (survived, Survived), (notReached, NotReached), (notActivated, NotActivated)]
+            logs <- traverse (logOf project) ["layout-doctests", "layout-test"]
+            logs @?= ["baseline" : sort [digits killed, digits notActivated], "baseline" : sort [digits survived, digits notActivated]]
+            runStandardOutput run @?= ""
+        _ -> assertFailure "expected four mutants"
+
+{- | Markers on three channels of the environment, none of which may leave the parent.
+They're the value of a variable that cabal leaves alone, a segment of the search path that cabal prepends to, and the value of the variable that cabal removes.
+No marker appears in the name or the bytes of any file below @dist-infector@, in the report, or on either stream.
+The positive control: the run has its statuses, and the same search finds the value that cabal added.
+-}
+noLeak :: FilePath -> Assertion
+noLeak infector = withProject $ \project -> do
+    let segment = projectRoot project </> "contract-leak-beta"
+        environment = [("PATH", projectBin project <> ":" <> segment), ("HOME", "/work/home"), ("API_TOKEN", "contract-leak-alpha"), (removedName, "contract-leak-gamma")]
+    createDirectoryIfMissing True segment
+    (scenario, statuses) <- standardScenario project
+    run <- runScenario infector project scenario{scenarioEnvironment = environment}
+    endsWith (ExitFailure 1) run
+    reportIs project ["layout-test"] statuses
+    files <- filesBelow (projectDirectory project </> "dist-infector")
+    regular <- filterM (\file -> (&&) <$> doesFileExist file <*> (not <$> pathIsSymbolicLink file)) files
+    contents <- traverse expectedBytes regular
+    report <- expectedBytes (projectReport project)
+    let channels = map (encodeUtf8 . Text.pack) files <> contents <> [report, runStandardOutput run, runStandardError run]
+        found value = [() | channel <- channels, encodeUtf8 (Text.pack value) `ByteString.isInfixOf` channel]
+    [marker | marker <- ["contract-leak-alpha", "contract-leak-beta", "contract-leak-gamma"], not (null (found marker))] @?= []
+    assertBool "expected the search to find the value that cabal added" (not (null (found addedValue)))
+
+-- | The paths of every entry below a directory at any depth, without following a symbolic link.
+filesBelow :: FilePath -> IO [FilePath]
+filesBelow directory = do
+    names <- listDirectory directory
+    concat
+        <$> traverse
+            ( \name -> do
+                let path = directory </> name
+                link <- pathIsSymbolicLink path
+                isDirectory <- doesDirectoryExist path
+                if link then pure [path] else if isDirectory then (path :) <$> filesBelow path else pure [path]
+            )
+            names
+
+-- | The standard scenario with the cabal stand-in ending this way, which ends infector with this status and this failure alone on standard error.
+cabalEnds :: FilePath -> String -> ExitCode -> CampaignFailure -> Assertion
+cabalEnds infector ending status failure = withProject $ \project -> do
+    (scenario, _) <- standardScenario project
+    run <- runScenario infector project scenario{scenarioCabalEnding = ending}
+    endsWith status run
+    (runStandardError run, runStandardOutput run) @?= (failureBytes failure, "")
+
+-- | The wrapper gets no salt, so it leaves a failure marker and its own line on standard error, and the cabal stand-in still exits with 0.
+failureMarker :: FilePath -> Assertion
+failureMarker infector = withProject $ \project -> do
+    (scenario, _) <- standardScenario project
+    run <- runScenario infector project scenario{scenarioMarker = True}
+    endsWith (ExitFailure 5) run
+    (runStandardError run, runStandardOutput run) @?= ("infector: capture failed: missing-salt\n" <> failureBytes (CaptureFailed ["missing-salt"]), "")
+
+-- | The search path holds one empty directory of the per-test root, so the run reaches no cabal on any machine.
+cabalMissing :: FilePath -> Assertion
+cabalMissing infector = withProject $ \project -> do
+    let empty = projectRoot project </> "empty"
+    createDirectoryIfMissing True empty
+    (scenario, _) <- standardScenario project
+    run <- runScenario infector project scenario{scenarioEnvironment = [("PATH", empty), ("HOME", "/work/home")]}
+    endsWith (ExitFailure 5) run
+    (runStandardError run, runStandardOutput run) @?= (failureBytes CabalDidNotStart, "")
+
+-- | The suite's baseline fails, and the failure names the baseline's two output files, which hold what the suite wrote.
+failedBaseline :: FilePath -> Assertion
+failedBaseline infector = withProject $ \project -> do
+    (scenario, _) <- standardScenario project
+    run <- runScenario infector project scenario{scenarioSuites = [SuiteActs "layout-test" [("baseline", "1", [])]]}
+    entries <- runsEntries project
+    runId <- case entries of
+        [one] -> pure one
+        _ -> assertFailure ("expected one run, but found " <> show (length entries) <> " entries")
+    let baseline = projectDirectory project </> "dist-infector/infector/runs" </> runId </> "baseline"
+    endsWith (ExitFailure 3) run
+    (runStandardError run, runStandardOutput run) @?= (failureBytes (BaselineFailedIn "layout:test:layout-test" (ExitedWith 1) (baseline </> "1.stdout") (baseline </> "1.stderr")), "")
+    outputs <- traverse expectedBytes [baseline </> "1.stdout", baseline </> "1.stderr"]
+    outputs @?= ["suite output\n", "suite errors\n"]
+
+-- | The suite's baseline witnesses the one mutant, and the mutant's run traces it and dies of a signal, which kills the mutant.
+killedBySignal :: FilePath -> Assertion
+killedBySignal infector = withProject $ \project -> do
+    path <- layoutPath
+    mutants <- take 1 <$> fourMutants
+    let traced = map (digitsOf path) mutants
+        acts :: [(String, String, [String])]
+        acts = ("baseline", "0", traced) : [(name, "kill", [name]) | name <- traced]
+    run <- runScenario infector project (Scenario [SuiteActs "layout-test" acts] mutants "0" False False (plainEnvironment project))
+    endsWith ExitSuccess run
+    reportIs project ["layout-test"] [(mutant, Killed) | mutant <- mutants]
+
+-- | A regular file at @dist-infector@, which the workspace's directories can't go below.
+workspaceOnFile :: FilePath -> Assertion
+workspaceOnFile infector = withProject $ \project -> do
+    let directory = projectDirectory project
+    ByteString.writeFile (directory </> "dist-infector") "file\n"
+    (scenario, _) <- standardScenario project
+    run <- runScenario infector project scenario
+    endsWith (ExitFailure 5) run
+    (runStandardError run, runStandardOutput run) @?= (standardErrorBytes [abortLine (MakeDirectories [directory </> "dist-infector/infector/sessions", directory </> "dist-infector/infector/runs"] ())], "")
+    bytes <- expectedBytes (directory </> "dist-infector")
+    bytes @?= "file\n"
+
+{- | A start through a symbolic link to the project's directory and through one to the executable, with a name that the environment repeats.
+Cabal gets the canonical root as its working directory and in @--builddir@, the canonical executable in @--test-wrapper@, and the first entry of the repeated name.
+-}
+processState :: FilePath -> Assertion
+processState infector = withProject $ \project -> do
+    let linkedDirectory = projectRoot project </> "work" </> "linked"
+        linkedExecutable = projectRoot project </> "tools" </> "infector"
+    real <- canonicalizePath infector
+    createDirectoryLink (projectDirectory project) linkedDirectory
+    createDirectoryIfMissing True (takeDirectory linkedExecutable)
+    createFileLink real linkedExecutable
+    (scenario, statuses) <- standardScenario project
+    let environment = ("REPEATED", "first") : plainEnvironment project <> [("REPEATED", "second")]
+    _ <- prepare infector project scenario{scenarioEnvironment = environment}
+    run <- runInfector linkedExecutable (projectRoot project) linkedDirectory (campaignArguments project) environment
+    endsWith (ExitFailure 1) run
+    reportIs project ["layout-test"] statuses
+    runStandardOutput run @?= ""
+
+-- | Two runs in one project, with an entry that's no run beside the first run's directory before the second run.
+secondRun :: FilePath -> Assertion
+secondRun infector = withProject $ \project -> do
+    (scenario, _) <- standardScenario project
+    first <- runScenario infector project scenario
+    endsWith (ExitFailure 1) first
+    afterFirst <- runsEntries project
+    ByteString.writeFile (projectDirectory project </> "dist-infector/infector/runs/notes") "notes\n"
+    second <- runInfector infector (projectRoot project) (projectDirectory project) (campaignArguments project) (scenarioEnvironment scenario)
+    endsWith (ExitFailure 1) second
+    afterSecond <- runsEntries project
+    let runsAfterSecond = filter (/= "notes") afterSecond
+    (length afterFirst, length runsAfterSecond, "notes" `elem` afterSecond, any (`elem` afterFirst) runsAfterSecond) @?= (1, 1, True, False)
