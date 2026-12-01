@@ -1,14 +1,15 @@
 {-# LANGUAGE OverloadedStrings #-}
 
-{- | The acceptance test of one campaign: infector builds a copy of the plain fixture once, runs its suite without an active mutant, runs each reached mutant in a fresh process, and reports one result per mutant.
+{- | The acceptance test of one campaign: infector builds a copy of the plain fixture once and runs its suite without an active mutant.
+It then runs each reached mutant in a fresh process and reports one result per mutant.
 The fixture's library has one plus that its suite detects, one that its suite evaluates without noticing the swap, and one in a function that its suite never calls.
 -}
 module Main (main) where
 
 import CabalShim (CabalInvocation (invocationArguments, invocationDirectory), CabalShim (shimDirectory), installCabalShim, recordedInvocations)
-import CapturedRun (CapturedRun (runExitCode), describeRun, runCaptured)
+import CapturedRun (CapturedRun (runExitCode, runStandardError, runStandardOutput), describeRun, runCaptured)
 import Control.Exception (onException)
-import Control.Monad (unless)
+import Control.Monad (filterM, unless)
 import Data.ByteString qualified as ByteString
 import Data.Char (isDigit)
 import Data.Kind (Type)
@@ -17,7 +18,7 @@ import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Data.Text.Encoding (decodeUtf8Lenient)
+import Data.Text.Encoding (decodeUtf8Lenient, encodeUtf8)
 import FixtureTree (TreeDigest, copyFixture, describeTreeChanges, digestTree)
 import GHC.Stack (HasCallStack)
 import NativeReport (
@@ -47,7 +48,9 @@ import System.Directory (
     doesFileExist,
     findExecutable,
     getCurrentDirectory,
+    listDirectory,
     makeAbsolute,
+    pathIsSymbolicLink,
     removeDirectoryRecursive,
  )
 import System.Environment (getEnvironment)
@@ -67,6 +70,7 @@ main =
             , testCase "leaves every file of the project outside dist-infector unchanged" (leavesProjectUnchanged =<< campaign)
             , testCase "builds the project with exactly one cabal invocation that loads the plugin" (buildsOnce =<< campaign)
             , testCase "names a suite that fails with the killed mutant active and passes without it" (replaysKilledMutant =<< campaign)
+            , testCase "leaves no marker of its environment below dist-infector/infector, in the report, or on either stream, and finds a value that cabal set" (leavesNoMarker =<< campaign)
             ]
 
 -- | One run of infector on a copy of the plain fixture, and what the assertions inspect after it.
@@ -111,8 +115,9 @@ startCampaign = do
             before <- digestTree [instrumentedBuildDirectory] project
             shim <- installCabalShim realCabal scratch
             let environment =
-                    ("PATH", intercalate [searchPathSeparator] (shimDirectory shim : searchPath))
-                        : filter ((/= "PATH") . fst) inherited
+                    ("PATH", intercalate [searchPathSeparator] (shimDirectory shim : searchPath <> [markerSegment]))
+                        : (markerName, markerValue)
+                        : filter ((`notElem` ["PATH", markerName]) . fst) inherited
             run <-
                 runCaptured
                     project
@@ -132,6 +137,15 @@ startCampaign = do
                 <*> digestTree [instrumentedBuildDirectory] project
                 <*> recordedInvocations shim
     runCampaign `onException` removeDirectoryRecursive scratch
+
+-- | A variable that the campaign's environment holds beside the suite's own, whose value no output of the campaign may hold.
+markerName, markerValue :: String
+markerName = "E2E_LEAK_MARKER"
+markerValue = "e2e-leak-marker-value"
+
+-- | A segment at the end of the campaign's search path, which no output of the campaign may hold either.
+markerSegment :: FilePath
+markerSegment = "/work/e2e-leak-marker-segment"
 
 -- | The absolute path of an executable on this suite's search path, which must exist.
 executableOnSearchPath :: String -> String -> IO FilePath
@@ -248,6 +262,44 @@ buildsOnce campaign = do
 
     exactly :: String -> (String, String -> Bool)
     exactly argument = (argument, (== argument))
+
+{- | The marker variable's value and the marker segment of the search path appear in no name and no bytes of a file below @dist-infector/infector@.
+They appear neither in the report nor on either stream.
+The positive control: the same search finds each value that cabal set for the suite, and the capture files below @dist-infector/infector@ hold it.
+-}
+leavesNoMarker :: Campaign -> Assertion
+leavesNoMarker campaign = do
+    report <- reportOf campaign
+    controls <- case reportSuites report of
+        [single] | not (Map.null (suiteCabalEnvironment single)) -> pure (map Text.unpack (Map.elems (suiteCabalEnvironment single)))
+        suites -> failWith campaign ("expected one suite with a value that cabal set, but the report lists " <> show (map suiteId suites))
+    entries <- entriesBelow (campaignProject campaign </> instrumentedBuildDirectory </> "infector")
+    files <- filterM (\path -> (&&) <$> doesFileExist path <*> (not <$> pathIsSymbolicLink path)) entries
+    contents <- traverse ByteString.readFile files
+    reportBytes <- ByteString.readFile (campaignScratch campaign </> "report.json")
+    let run = campaignRun campaign
+        written = map (encodeUtf8 . Text.pack) entries <> contents
+        channels = written <> [reportBytes, encodeUtf8 (runStandardOutput run), encodeUtf8 (runStandardError run)]
+        foundIn :: [ByteString.ByteString] -> String -> Bool
+        foundIn places value = any (ByteString.isInfixOf (encodeUtf8 (Text.pack value))) places
+        leaked = filter (foundIn channels) [markerValue, markerSegment]
+        missing = filter (\value -> not (foundIn channels value && foundIn written value)) controls
+    unless (null leaked) . failWith campaign $ "expected no marker in any output, but found " <> show leaked
+    unless (null missing) . failWith campaign $ "expected the search to find each value that cabal set, below dist-infector/infector too, but it missed " <> show missing
+
+-- | The paths of every entry below a directory at any depth, without following a symbolic link.
+entriesBelow :: FilePath -> IO [FilePath]
+entriesBelow directory = do
+    names <- listDirectory directory
+    concat
+        <$> traverse
+            ( \name -> do
+                let path = directory </> name
+                link <- pathIsSymbolicLink path
+                isDirectory <- doesDirectoryExist path
+                if isDirectory && not link then (path :) <$> entriesBelow path else pure [path]
+            )
+            names
 
 replaysKilledMutant :: Campaign -> Assertion
 replaysKilledMutant campaign = do
