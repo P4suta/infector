@@ -139,6 +139,7 @@ A broken pipe on standard error must not end infector by its signal either.
 Infector never changes the disposition of the broken-pipe signal while a child process can still start.
 It may ignore the signal only for its own final write to standard error.
 That write comes after the program finished and every child ended.
+`main` ignores the signal right before that write and keeps it ignored until infector exits, since no child starts any more.
 A suite and cabal thus start with the disposition that infector itself started with, as under plain `cabal test`.
 The requests form the sequential subset of the first campaign, which runs one process at a time without a deadline.
 Parallel runs and deadlines extend `Step` with the engine's later units.
