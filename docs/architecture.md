@@ -102,6 +102,15 @@ Every request has such a line.
 A fixed line never holds the text of the operating system's error, and an exception that's no failure of input or output escapes to the caller.
 Four requests stay stubs for now: the environment, the working directory, the executable's path, and cabal.
 Each stub reads and changes nothing, the first three give their fixed line, and the request for cabal answers that cabal didn't start.
+The other twelve requests act on the real file system and real processes.
+One shared handler gives a request's fixed line for each `IOException` that the request didn't answer.
+A regular file is what a status that follows symbolic links calls one, so a directory, a dangling link, and a loop of links never count.
+A path leads to no entry when its check fails for a missing entry, a part of the path that's no directory, or a loop of links.
+A directory that a request needs must open as a directory stream, so a missing path and any other entry there give the fixed line.
+The removal of a run takes each entry's own status, follows no link, and never changes a permission.
+An atomic write creates its temporary file with a plain file's permissions in the target's directory, renames it over the target, and removes it after a failed step.
+Random bytes come from `/dev/urandom`.
+A suite's standard input is `/dev/null`, and every failure before its process exists answers that the suite didn't start.
 The core also decides the end of a run, so the executable's `main` decides nothing.
 `interpretedExit` takes the interpreter's result and gives a request's fixed line alone with the status 5, or an outcome's lines and status through `outcomeExit`.
 `standardErrorBytes` writes each line with one line feed in UTF-8.
@@ -1604,7 +1613,8 @@ Scenarios pin earlier runs of any kind, failures before a suite's process, and e
 Others pin an unreadable failure marker and a linked source that the interpreter can't read.
 The generated worlds hold earlier runs that are files and links.
 In `infector-contract-test`, the interpreter's contract covers every file-system request, the suite runs, and whole programs.
-Until the interpreter lands, 12 of the 572 tests of `infector-test` and 19 of the 63 tests of `infector-contract-test` fail.
+With the interpreter in place, all 572 tests of `infector-test` and all 63 tests of `infector-contract-test` pass.
+Before it landed, 12 and 19 of them failed.
 
 The switch tests of the compile suite check how the plugin switches the arithmetic operator.
 Their fixture programs live under `infector/plugin/fixtures/switch`, and each prints one line per site, so a test compares whole outputs.
