@@ -87,7 +87,7 @@ suiteSetupTests =
         , testCase "refuses a capture of another campaign's run, naming its path" $ do
             salt <- fixedSalt
             other <- saltOf [2 .. 17]
-            setups salt [layoutSuite] [("/work/run/captures/a.json", Right (layoutCapture other))] @?= Left (UnresolvableCapture "/work/run/captures/a.json" StaleCapture)
+            setups salt [doctestsSuite] [("/work/run/captures/b.json", Right (doctestsCapture other))] @?= Left (UnresolvableCapture "/work/run/captures/b.json" StaleCapture)
         , testProperty "matches suites and captures in any order, and no failure holds a value of the environment" (property matching)
         ]
 

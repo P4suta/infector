@@ -51,8 +51,9 @@ Each later argument is an option, which starts with @--@.
 An option takes its value after @=@ in the same argument, or else as the next argument, whatever that argument looks like.
 @--plugin-package-db@ and @--plugin-unit-id@ must each appear exactly once.
 @--report@ may appear any number of times, and its value is a format, @=@, and a path, where the one format is @json@.
+An empty value fails with 'EmptyValue' before any other rule for that value, and an unknown option fails with 'UnknownOption' whether a value follows it or not.
 A value of @--report@ without @=@ fails with 'ReportWithoutPath', and an empty path fails with 'EmptyValue'.
-When more than one error applies, the parser names one of them, and which one stays unspecified.
+Apart from those two orders, when more than one error applies, the parser names one of them, and which one stays unspecified.
 -}
 parseCommandLine :: [String] -> Either UsageError Command
 parseCommandLine _ = Left (UnknownCommand "stub")
