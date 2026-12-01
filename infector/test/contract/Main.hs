@@ -78,6 +78,7 @@ main = do
             , encodingTests infector
             , unwritableDirectoryTest infector
             , workingDirectoryTest infector
+            , runtimeOptionTests infector
             ]
 
 modeTests :: FilePath -> TestTree
@@ -262,6 +263,25 @@ unwritableDirectoryTest infector =
         (runStandardError run, runStandardOutput run) @?= ("infector: capture failed: unwritable-capture-directory\n", "")
         after <- treeOf (layoutRoot layout)
         after @?= before
+
+{- | The suite's runtime options belong to the suite, so the runtime of the wrapper reads none of them.
+A `+RTS` section among the arguments reaches the capture as arguments, and a @GHCRTS@ that cabal added reaches it as a set variable.
+-}
+runtimeOptionTests :: FilePath -> TestTree
+runtimeOptionTests infector =
+    testGroup
+        "runtime options of the suite"
+        [ testCase "passes +RTS -N -RTS among the suite's arguments through to the capture" . withLayout $ \layout -> do
+            run <- runWrapper infector layout id [layoutSuite layout, "+RTS", "-N", "-RTS", "--hide-successes"]
+            exitsWith ExitSuccess run
+            capture <- readCapture layout (captureName (layoutSuite layout) <> ".json")
+            captureArguments capture @?= ["+RTS", "-N", "-RTS", "--hide-successes"]
+        , testCase "captures a GHCRTS that cabal added as a set variable and exits with status 0" . withLayout $ \layout -> do
+            run <- runWrapper infector layout (Map.insert "GHCRTS" "-N") (suiteArguments layout)
+            exitsWith ExitSuccess run
+            capture <- readCapture layout (captureName (layoutSuite layout) <> ".json")
+            Map.lookup "GHCRTS" (observedChanges (captureObservation capture)) @?= Just (ObservedSet "-N")
+        ]
 
 workingDirectoryTest :: FilePath -> TestTree
 workingDirectoryTest infector =
