@@ -8,7 +8,6 @@ module Infector.Core.RunCampaign (runCampaign) where
 
 import Control.Monad (ap)
 import Data.ByteString (ByteString)
-import Data.Foldable (traverse_)
 import Data.Kind (Type)
 import Data.List (sort)
 import Data.Map.Strict (Map)
@@ -209,7 +208,11 @@ campaign separator options = do
     reach <- decided (baselineReach (foldMap Map.keysSet mutants) baselines)
     statuses <- mutantPhase run (startMutantPhase reach)
     reported <- decided (reportedFiles mutants statuses)
-    traverse_ (`writeBytes` encodeReport (campaignReport setups reported)) (reportTargets root (optionReports options))
+    let report :: ByteString
+        report = encodeReport (campaignReport setups reported)
+    -- Every target gets its write before the first failed one ends the campaign.
+    writes <- traverse (\target -> writtenFile target <$> ask (WriteFileAtomically target report id)) (reportTargets root (optionReports options))
+    decided (sequence_ writes)
     pure (summarize statuses)
 
 -- | A capture file with its capture or its decoding failure, where a capture file that the interpreter can't read ends the campaign.
