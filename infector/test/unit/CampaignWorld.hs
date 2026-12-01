@@ -5,6 +5,12 @@
 It holds files, directories, the environment, random bytes, the executable's path, a cabal that acts like cabal, suites that act from a table, and a log of every request.
 It answers each request from its arguments and checks what the request assumes at the time of the request.
 A request that the world can't answer, such as a read of a path that no scenario put there, fails the test with a message.
+
+The world is stricter than the interpreter wherever a correct program never goes, so a program that goes there has a defect that the tests catch.
+It refuses a symbolic link inside a directory's path, as in a directory made, listed, or checked through a link.
+It refuses a @..@ in the argument of a canonical path, and a read of a path that no scenario prepared.
+It refuses a write and a suite's output file below a directory that doesn't exist.
+The interpreter answers those requests instead, as their documentation says.
 -}
 module CampaignWorld (
     Entry (..),
