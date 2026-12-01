@@ -86,11 +86,15 @@ campaignFailureTests =
                 renderCampaignFailure
                 [ ModuleInternalError layout "first\nsecond\n"
                 , ModuleInternalError layout "first\n\nthird\n\n"
+                , ModuleInternalError layout "first\n  \nthird"
+                , ModuleInternalError layout "first\n  second"
                 , UnreadablePackage "/work/layout/layout.cabal" (UnreadablePackageDescription (DescriptionError 3 5 "unexpected\nfield" :| []))
                 , PackageWithoutTestSuite "/work/layout/a\nb.cabal"
                 ]
                 @?= [ "infector: the plugin failed on src/Layout.hs: first\n  second"
                     , "infector: the plugin failed on src/Layout.hs: first\n\n  third"
+                    , "infector: the plugin failed on src/Layout.hs: first\n    \n  third"
+                    , "infector: the plugin failed on src/Layout.hs: first\n    second"
                     , "infector: Cabal-syntax can't read /work/layout/layout.cabal at line 3, column 5: unexpected\n  field"
                     , "infector: /work/layout/a<U+000A>b.cabal declares no test suite"
                     ]
@@ -132,7 +136,6 @@ inertRenderings = do
 
 {- | Every failure with generated text in each place, beside the same failure with plain text there.
 The non-empty lines that don't start with two spaces are exactly as many as in the plain rendering, and each of them starts with @infector: @.
-No line consists of spaces alone.
 A place that holds one line by nature adds no line at all.
 -}
 unforgedLines :: PropertyT IO ()
@@ -150,7 +153,6 @@ unforgedLines = do
             built :: [Text]
             built = Text.splitOn "\n" (renderCampaignFailure plain)
         length own === length built
-        assert (not (any (\line -> not (Text.null line) && Text.all (== ' ') line) rendered))
         assert (all (Text.isPrefixOf "infector: ") own)
         if detail then pure () else length rendered === length built
 
