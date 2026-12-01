@@ -132,6 +132,7 @@ campaignScenarioTests =
             , testCase "writes a report with a relative path below the project root, the working directory" relativeReport
             , testCase "takes the sources of the directories ., ./src, and ../shared by their canonical paths" sourceDirectorySpellings
             , testCase "starts every suite and writes the report with the spelling that cabal started the suite with" spelledRuns
+            , testCase "matches a bin-file that links to the executable that cabal started, which no lexical rule can do" linkedBinFile
             , testCase "writes once to two targets of one path after the join with the root, and twice to two paths of one file" samePathTargets
             ]
         , testGroup
@@ -465,6 +466,25 @@ spelledRuns :: Assertion
 spelledRuns = do
     values <- either assertFailure pure fixture
     (outcome, world) <- campaign (layoutWorld values) arguments
+    outcomeExit outcome @?= ([], UndetectedMutants)
+    let executables = [viewExecutable view | RanSuite view _ _ <- worldLog world]
+    (null executables, filter (/= cabalSpelling root suiteExecutable) executables) @?= (False, [])
+    Map.lookup "/work/report.json" (worldEntries world) @?= Just (RegularFile (expectedReport values [(suiteId, suiteExecutable)]))
+
+{- | A plan whose @bin-file@ is a symbolic link to the suite's executable, while cabal starts the executable itself.
+The two paths name one file only through the link, so only a match by canonical path completes the campaign.
+The runs and the report keep cabal's spelling of the executable, and never the link.
+-}
+linkedBinFile :: Assertion
+linkedBinFile = do
+    values <- either assertFailure pure fixture
+    let link :: FilePath
+        link = "/work/links/layout-test"
+        linked =
+            withOutput "cache/plan.json" (Just (RegularFile (planWith [("layout-test", link)])))
+                . withEntry "/work/links" (Just Directory)
+                . withEntry link (Just (SymbolicLink suiteExecutable))
+    (outcome, world) <- campaign (linked (layoutWorld values)) arguments
     outcomeExit outcome @?= ([], UndetectedMutants)
     let executables = [viewExecutable view | RanSuite view _ _ <- worldLog world]
     (null executables, filter (/= cabalSpelling root suiteExecutable) executables) @?= (False, [])

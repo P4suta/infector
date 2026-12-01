@@ -742,7 +742,9 @@ Lexical normalization isn't the rule, since the real cabal starts a suite as the
 A suite's runs and the report keep the capture's spelling, so a suite gets the same first argument as under plain `cabal test`.
 A plan without a local test suite fails the campaign, and so do two suites whose `bin-file` names one file, since one capture can't set up two suites.
 Two captures of one file fail as duplicates, and a capture whose executable names no suite's file fails as one without a suite.
-A capture that doesn't decode and one whose canonical path the interpreter can't resolve fail the campaign as well.
+A capture that doesn't decode and one that doesn't fit the campaign's snapshot fail the campaign as well.
+The request for a canonical path fails for a path that names no entry.
+A `bin-file` or an executable that doesn't exist thus ends the run with that request's fixed line.
 
 The campaign program takes its steps in a fixed order.
 It reads the command line, and a usage error ends the program without a request.
@@ -1428,6 +1430,7 @@ The world resolves `.` and `..` segments lexically before it follows links, so s
 A scenario pins a library with those three source directories, whose canonical paths make the session.
 The world's cabal starts each suite as the real cabal does, spelled with `/./` after the package's directory, and the plan keeps the plain `bin-file`.
 The world counts a suite's run and its acts by the lexical path, and scenarios pin cabal's spelling in every run and in the report.
+A scenario with a `bin-file` that links to the executable pins the match by canonical path, since no lexical rule makes the two paths one.
 The world is stricter than the interpreter in a few places, and it refuses what the interpreter answers there.
 It refuses a read of a path that no scenario prepared, and the real request answers nothing for a missing path or a dangling link.
 It refuses a write and a suite's output below a missing directory, since the program must make that directory first.
