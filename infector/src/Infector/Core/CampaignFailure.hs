@@ -152,13 +152,15 @@ renderCampaignFailure failure = case failure of
     MixedPluginBuilds manifests -> line ("the current manifests come from different builds of the plugin: " <> paths manifests)
     DisagreeingManifests file manifests -> line ("the current manifests of " <> renderSourcePath file <> " disagree: " <> paths manifests)
     ConflictingMutantId mutant -> line ("two different mutants have the id " <> renderMutantId mutant)
-    BaselineFailedIn suite ending _ _ -> line ("the baseline of the suite " <> suite <> " " <> endingText ending)
+    BaselineFailedIn suite ending standardOutput standardError ->
+        line ("the baseline of the suite " <> suite <> " " <> endingText ending <> ", and its output is in " <> Text.pack standardOutput <> " and " <> Text.pack standardError)
     UnknownTracedMutant suite name -> line ("the baseline of the suite " <> suite <> " traced " <> Text.pack name <> ", which is no mutant of the campaign")
-    ForeignTracedName{} -> "stub"
-    UnexpectedCaptureEntry _ -> "stub"
-    MutantWithoutStatus _ -> "stub"
-    SharedSuiteExecutable _ _ -> "stub"
-    PlanWithoutLocalTestSuite -> "stub"
+    ForeignTracedName mutant suite name ->
+        line ("the run of the mutant " <> renderMutantId mutant <> " in the suite " <> suite <> " left " <> Text.pack name <> " in its trace directory, where only the active mutant writes")
+    UnexpectedCaptureEntry name -> line ("the capture directory holds " <> Text.pack name <> ", which is neither a capture nor a failure marker")
+    MutantWithoutStatus mutant -> line ("the mutant phase gave the mutant " <> renderMutantId mutant <> " no status")
+    SharedSuiteExecutable executable suites -> line ("more than one suite has the executable " <> Text.pack executable <> ": " <> Text.intercalate ", " suites)
+    PlanWithoutLocalTestSuite -> line "the build plan holds no local test suite"
   where
     line :: Text -> Text
     line = ("infector: " <>)
