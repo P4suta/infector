@@ -3,11 +3,19 @@
 -- | The encoder of the native report, compared with a golden file written by hand from the format's rules.
 module ReportTests (reportTests) where
 
+import Data.Aeson (Key, Value (Array, Object, String), eitherDecodeStrict)
+import Data.Aeson.KeyMap qualified as KeyMap
+import Data.ByteString (ByteString)
+import Data.ByteString qualified as ByteString
+import Data.Foldable (toList)
+import Data.List (sortOn)
 import Data.List.NonEmpty (NonEmpty ((:|)))
+import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Text.Encoding (encodeUtf8)
 import Infector.Core.Report (
     Report (Report, reportFiles, reportSuites),
     ReportedMutant (ReportedMutant),
@@ -27,8 +35,9 @@ import Infector.Protocol.Manifest (
         mutantSpan,
         mutantVariant
     ),
+    mutantRecordId,
  )
-import Infector.Protocol.MutantIdentity (parseOperatorId, parseSourcePath, sourceSpan)
+import Infector.Protocol.MutantIdentity (parseOperatorId, parseSourcePath, renderMutantId, sourceSpan)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
 import ToolFixtures (readToolFixture)
@@ -41,7 +50,158 @@ reportTests =
             golden <- readToolFixture "reports/example.json"
             report <- exampleReport
             encodeReport report @?= golden
+        , orderTests
+        , emptyTests
         ]
+
+-- | The order of suites, variables, files, and mutants that arrive in another order.
+orderTests :: TestTree
+orderTests =
+    testGroup
+        "order"
+        [ testCase "writes the suites in the ascending order of their ids by code point" $ do
+            let suites :: Map Text SuiteRecord
+                suites = Map.fromList [(suiteId, emptySuite) | suiteId <- ["layout:test:b", "layout:test:a", "Layout:test:a"]]
+            encoded <- decoded Report{reportSuites = suites, reportFiles = Map.empty}
+            textsAt ["suites"] "id" encoded @?= Just ["Layout:test:a", "layout:test:a", "layout:test:b"]
+        , testCase "writes the variables, the composed variables, and the removed names in the ascending order of their names by code point" $ do
+            let suite =
+                    emptySuite
+                        { suiteCabalEnvironment = Map.fromList [("b-environment", "2"), ("a-environment", "1"), ("B-environment", "0")]
+                        , suiteCabalSearchPaths = Map.fromList [("b-search-path", [InheritedValue]), ("A-search-path", [InheritedValue])]
+                        , suiteCabalRemoved = Set.fromList ["z-removed", "a-removed", "Y-removed"]
+                        }
+                bytes = encodeReport Report{reportSuites = Map.singleton "layout:test:layout-test" suite, reportFiles = Map.empty}
+                names :: [ByteString]
+                names = ["\"B-environment\"", "\"a-environment\"", "\"b-environment\"", "\"A-search-path\"", "\"b-search-path\"", "\"Y-removed\"", "\"a-removed\"", "\"z-removed\""]
+            orderOfAppearance names bytes @?= names
+        , testCase "writes the files in the ascending order of their paths by code point, so a file comes before the files of a directory with its name" $ do
+            paths <- traverse (valid . parseSourcePath) ["src/Layout/Internal.hs", "src/Layout.hs", "app/Main.hs", "Setup.hs"]
+            encoded <- decoded Report{reportSuites = Map.empty, reportFiles = Map.fromList [(path, []) | path <- paths]}
+            textsAt ["files"] "path" encoded @?= Just ["Setup.hs", "app/Main.hs", "src/Layout.hs", "src/Layout/Internal.hs"]
+        , testCase "writes a file's mutants in the order of a manifest's mutants, whatever order the list gives" $ do
+            path <- valid (parseSourcePath "src/Layout.hs")
+            ordered <-
+                sequence
+                    [ mutantOf "arithmetic-operator" (1, 1, 1, 2) "a" "+" "-"
+                    , mutantOf "arithmetic-operator" (1, 1, 1, 2) "a" "+" "--"
+                    , mutantOf "arithmetic-operator" (1, 1, 1, 2) "a" "-" "+"
+                    , mutantOf "arithmetic-operator" (1, 1, 1, 3) "a" "+" "-"
+                    , mutantOf "arithmetic-operator" (1, 1, 2, 1) "a" "+" "-"
+                    , mutantOf "arithmetic-operator" (1, 1, 1, 2) "b" "+" "-"
+                    , mutantOf "comparison-boundary" (1, 1, 1, 2) "a" "+" "-"
+                    , mutantOf "arithmetic-operator" (1, 3, 1, 4) "a" "+" "-"
+                    , mutantOf "arithmetic-operator" (2, 1, 2, 2) "a" "+" "-"
+                    ]
+            encoded <- decoded Report{reportSuites = Map.empty, reportFiles = Map.singleton path [ReportedMutant record Killed | record <- reverse ordered]}
+            textsAt ["files", "mutants"] "id" encoded @?= Just [renderMutantId (mutantRecordId path record) | record <- ordered]
+        , testCase "writes a mutant that the list gives twice twice" $ do
+            path <- valid (parseSourcePath "src/Layout.hs")
+            record <- mutant (6, 28, 6, 29) "plus-to-minus" "+" "-"
+            encoded <- decoded Report{reportSuites = Map.empty, reportFiles = Map.singleton path [ReportedMutant record Killed, ReportedMutant record Killed]}
+            fmap length (textsAt ["files", "mutants"] "id" encoded) @?= Just 2
+        ]
+
+-- | Empty collections, and the summary of a report without any mutant, as exact bytes.
+emptyTests :: TestTree
+emptyTests =
+    testGroup
+        "empty"
+        [ testCase "encodes a report without suites and files with empty arrays and a summary of zeros with exit code 0" $
+            encodeReport Report{reportSuites = Map.empty, reportFiles = Map.empty}
+                @?= linesOf
+                    ( [ "{"
+                      , "  \"format\": \"infector-report\","
+                      , "  \"format-number\": 1,"
+                      , "  \"suites\": [],"
+                      ]
+                        <> zeroSummary
+                        <> [ "  \"files\": []"
+                           , "}"
+                           ]
+                    )
+        , testCase "encodes a suite without variables with {}, {}, and [], and a file without mutants with an empty array" $ do
+            path <- valid (parseSourcePath "src/Layout.hs")
+            encodeReport Report{reportSuites = Map.singleton "layout:test:layout-test" emptySuite, reportFiles = Map.singleton path []}
+                @?= linesOf
+                    ( [ "{"
+                      , "  \"format\": \"infector-report\","
+                      , "  \"format-number\": 1,"
+                      , "  \"suites\": ["
+                      , "    {"
+                      , "      \"id\": \"layout:test:layout-test\","
+                      , "      \"executable\": \"/work/layout/layout-test\","
+                      , "      \"working-directory\": \"/work/layout\","
+                      , "      \"cabal-environment\": {},"
+                      , "      \"cabal-search-paths\": {},"
+                      , "      \"cabal-removed\": []"
+                      , "    }"
+                      , "  ],"
+                      ]
+                        <> zeroSummary
+                        <> [ "  \"files\": ["
+                           , "    {"
+                           , "      \"path\": \"src/Layout.hs\","
+                           , "      \"mutants\": []"
+                           , "    }"
+                           , "  ]"
+                           , "}"
+                           ]
+                    )
+        ]
+  where
+    zeroSummary :: [Text]
+    zeroSummary =
+        [ "  \"summary\": {"
+        , "    \"killed\": 0,"
+        , "    \"survived\": 0,"
+        , "    \"not-reached\": 0,"
+        , "    \"not-activated\": 0,"
+        , "    \"timeout\": 0,"
+        , "    \"output-limit\": 0,"
+        , "    \"ignored\": 0,"
+        , "    \"exit-code\": 0"
+        , "  },"
+        ]
+
+    -- The UTF-8 bytes of these lines, each ended by a line feed.
+    linesOf :: [Text] -> ByteString
+    linesOf = encodeUtf8 . Text.unlines
+
+-- | A suite at a fixed path without variables, composed variables, or removed names.
+emptySuite :: SuiteRecord
+emptySuite =
+    SuiteRecord
+        { suiteExecutable = "/work/layout/layout-test"
+        , suiteWorkingDirectory = "/work/layout"
+        , suiteCabalEnvironment = Map.empty
+        , suiteCabalSearchPaths = Map.empty
+        , suiteCabalRemoved = Set.empty
+        }
+
+-- | The report's encoding, parsed as JSON.
+decoded :: Report -> IO Value
+decoded report = either (\problem -> assertFailure ("expected the encoding to parse as JSON, but " <> problem)) pure (eitherDecodeStrict (encodeReport report))
+
+{- | The texts of one member in the objects that a path of array members leads to, in their order.
+Each step of the path names a member that holds an array of objects, and the elements of every array take part.
+-}
+textsAt :: [Key] -> Key -> Value -> Maybe [Text]
+textsAt steps final value = case steps of
+    [] -> case value of
+        Object members -> case KeyMap.lookup final members of
+            Just (String text) -> Just [text]
+            _ -> Nothing
+        _ -> Nothing
+    step : rest -> case value of
+        Object members -> case KeyMap.lookup step members of
+            Just (Array elements) -> concat <$> traverse (textsAt rest final) (toList elements)
+            _ -> Nothing
+        _ -> Nothing
+
+-- | The needles that occur in the bytes, in the order of their first occurrence.
+orderOfAppearance :: [ByteString] -> ByteString -> [ByteString]
+orderOfAppearance needles bytes = map snd (sortOn fst [(ByteString.length before, needle) | needle <- needles, let (before, after) = ByteString.breakSubstring needle bytes, not (ByteString.null after)])
 
 {- | Two suites, one with all three types of search-path items and two removed names, and three files, one of them without mutants.
 The mutants of @src/Layout.hs@ arrive out of their order, and a survived and a not-reached mutant make the exit code 1.
@@ -103,8 +263,12 @@ exampleReport = do
 
 -- | A mutant of the arithmetic operator with this span, variant, original text, and replacement text.
 mutant :: (Int, Int, Int, Int) -> Text -> Text -> Text -> IO MutantRecord
-mutant (startLine, startColumn, endLine, endColumn) variant original replacement = do
-    operator <- valid (parseOperatorId "arithmetic-operator")
+mutant = mutantOf "arithmetic-operator"
+
+-- | A mutant of this operator with this span, variant, original text, and replacement text.
+mutantOf :: Text -> (Int, Int, Int, Int) -> Text -> Text -> Text -> IO MutantRecord
+mutantOf operatorId (startLine, startColumn, endLine, endColumn) variant original replacement = do
+    operator <- valid (parseOperatorId operatorId)
     site <- valid (sourceSpan startLine startColumn endLine endColumn)
     pure
         MutantRecord
