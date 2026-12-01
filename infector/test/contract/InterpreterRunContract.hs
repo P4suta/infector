@@ -42,7 +42,7 @@ interpreterRunTests =
         "suite runs"
         [ testCase "runs with exactly the run's arguments, working directory, and environment" exactRun
         , testCase "gives the suite a standard input at its end from the start" standardInputAtEnd
-        , testCase "creates or truncates both output files and keeps a mebibyte of each stream whole" completeOutputs
+        , testCase "truncates both output files and keeps a mebibyte of each stream whole" completeOutputs
         , testCase "answers the status of a suite that exited with 0 and with 3, and the signal of a suite that killed itself" endings
         , testCase "answers that a suite didn't start for each failure before the process exists, and no process ran" notStarted
         , testCase "ends the suite's process when an exception interrupts the wait, and passes the exception on" interruptedWait
@@ -170,7 +170,7 @@ mebibyte :: Int
 mebibyte = 1048576
 
 {- | The stand-in writes a mebibyte to each stream.
-The standard output file held two mebibytes of other bytes before, and the standard error file didn't exist.
+Both files held two mebibytes of other bytes before, so a write that appends instead of truncating fails.
 -}
 completeOutputs :: Assertion
 completeOutputs = withBase $ \base -> do
@@ -178,6 +178,7 @@ completeOutputs = withBase $ \base -> do
         standardOutput = base </> "stdout"
         standardError = base </> "stderr"
     ByteString.writeFile standardOutput (ByteString.replicate (2 * mebibyte) 120)
+    ByteString.writeFile standardError (ByteString.replicate (2 * mebibyte) 121)
     standIn
         suite
         [ "/usr/bin/yes standard-output-line | /usr/bin/head -c " <> show mebibyte

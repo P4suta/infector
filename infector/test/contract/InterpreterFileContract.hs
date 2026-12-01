@@ -29,6 +29,7 @@ import System.Directory (
     createFileLink,
     doesDirectoryExist,
     doesFileExist,
+    pathIsSymbolicLink,
  )
 import System.FilePath ((</>))
 import System.Posix.Files (createLink)
@@ -45,7 +46,7 @@ interpreterFileTests =
             , testCase "gives the exact bytes of a file and of a link to it" readExactBytes
             , testCaseInfo "gives nothing for a missing path, a dangling link, a directory, and a file without read permission" readNothing
             , testCase "gives the subset of the paths as given that name regular files, unreadable ones included, links followed, and paths that lead nowhere left out" existingRegularFiles
-            , testCase "resolves symbolic links and .. to the canonical path of an existing file" canonicalPath
+            , testCase "resolves symbolic links and .. to the canonical path of an existing entry, a directory included" canonicalPath
             , testCase "gives the asked count of random bytes, and two answers of 16 bytes differ" randomBytes
             , testCase "lists the names of a directory without . and .., whatever each entry is" directoryEntries
             , testCase "walks every depth, a named link to a directory through its target, follows no link below, lists an unreadable file, and gives nothing for a path that leads nowhere or to a regular file" regularFilesBelow
@@ -57,6 +58,7 @@ interpreterFileTests =
             , testCase "removes exactly the named runs of any kind, a link without its target, and a missing run is no failure" removeRuns
             , testCase "writes the exact bytes, replaces an existing file, and leaves no other entry" writeExactBytes
             , testCase "replaces a file by a rename, so a hard link to the old file keeps the old bytes" writeByRename
+            , testCase "replaces a symbolic link at the path by the written file and leaves the link's target" writeOverLink
             , testCase "answers false for a missing parent and a directory, leaves the directory, and leaves no other entry" writeFailures
             , testCase "gives a written file the permission bits of a plainly created file beside it" writePermissions
             ]
@@ -126,6 +128,8 @@ canonicalPath = withBase $ \base -> do
     createFileLink (base </> "real" </> "File.hs") (base </> "linked-file")
     paths <- traverse (\path -> answer (CanonicalPath path id)) [base </> "linked-directory" </> "File.hs", base </> "linked-directory" </> ".." </> "real" </> "File.hs", base </> "linked-file"]
     paths @?= replicate 3 (base </> "real" </> "File.hs")
+    directory <- answer (CanonicalPath (base </> "linked-directory") id)
+    directory @?= base </> "real"
 
 randomBytes :: Assertion
 randomBytes = do
@@ -244,6 +248,21 @@ writeByRename = withBase $ \base -> do
     old <- expectedBytes link
     (written, current, old) @?= (True, "new\n", "old\n")
 
+-- | A symbolic link at the written path, which the write replaces by a regular file with the bytes, while the link's target keeps its own bytes.
+writeOverLink :: Assertion
+writeOverLink = withBase $ \base -> do
+    let path = base </> "written" </> "report.json"
+        target = base </> "elsewhere" </> "real.json"
+    createDirectory (base </> "written")
+    createDirectory (base </> "elsewhere")
+    ByteString.writeFile target "target\n"
+    createFileLink target path
+    written <- answer (WriteFileAtomically path "new\n" id)
+    link <- pathIsSymbolicLink path
+    bytes <- expectedBytes path
+    kept <- expectedBytes target
+    (written, link, bytes, kept) @?= (True, False, "new\n", "target\n")
+
 {- | A path below a missing parent, and a path that names a directory with a file in it.
 Each answers false, the directory keeps its file, and no other entry appears in the tree.
 -}
@@ -271,7 +290,10 @@ writePermissions = withBase $ \base -> do
     (written, writtenBits) @?= (True, plainBits)
 
 {- | One case for each request with a fixed line that reads or changes the file system, in which the interpreter can't answer it.
-A directory below a walk that the interpreter can't list needs a missing read permission, which only a user other than the superuser can see.
+Three cases need a missing permission, which only a user other than the superuser can see.
+A walk meets a directory below it that the process may not list.
+A check of the source files meets a candidate below a directory that the process may not search, and a missing permission never means that nothing is there.
+A removal meets a run with a read-only directory that holds a file, and the directory's permission bits stay as they were.
 -}
 abortLines :: IO String
 abortLines = withBase $ \base -> do
@@ -291,10 +313,20 @@ abortLines = withBase $ \base -> do
     abortsWithItsLine (DirectoryEntries (base </> "regular") id)
     root <- superuser
     if root
-        then pure "the superuser lists any directory, so the case of a walk below an unreadable directory didn't run"
+        then pure "the superuser reads, searches, and changes any directory, so the three cases of a missing permission didn't run"
         else do
             let walked = base </> "walked"
+                runs = base </> "runs"
+                locked = runs </> "0000000000000002" </> "locked"
             createDirectoryIfMissing True (walked </> "closed")
             ByteString.writeFile (walked </> "closed" </> "file") "file\n"
             withMode (walked </> "closed") 0o000 (abortsWithItsLine (RegularFilesBelow walked id))
-            pure "the case of a walk below an unreadable directory ran"
+            createDirectoryIfMissing True (base </> "unsearchable")
+            ByteString.writeFile (base </> "unsearchable" </> "A.hs") "module A where\n"
+            withMode (base </> "unsearchable") 0o600 (abortsWithItsLine (ExistingRegularFiles base ["unsearchable/A.hs"] id))
+            (lockedRun, _) <- runNamed "0000000000000002"
+            createDirectoryIfMissing True locked
+            ByteString.writeFile (locked </> "file") "file\n"
+            bits <- withMode locked 0o555 (abortsWithItsLine (RemoveRuns runs [lockedRun] ()) >> expectedMode locked)
+            bits @?= 0o555
+            pure "the three cases of a missing permission ran"

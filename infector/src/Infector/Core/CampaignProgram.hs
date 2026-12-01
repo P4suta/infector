@@ -76,10 +76,11 @@ data Step next
     | {- | Which of these paths, relative to this directory, name regular files, following symbolic links.
       The answer holds a subset of the paths as given.
       A candidate that leads nowhere stays out: a missing component, a component that's no directory, and a loop of links all mean that nothing is there.
-      The directory must exist: a directory that doesn't exist is a failure, and a failure ends the run.
+      The directory must exist, and the process must be able to read it: any other directory is a failure, and a failure ends the run.
+      A candidate below a directory that the process may not search is a failure too, since a missing permission never means that nothing is there.
       -}
       ExistingRegularFiles FilePath [FilePath] (Set FilePath -> next)
-    | {- | The canonical path of this one existing file, so no answer can lack the path that the program asked about.
+    | {- | The canonical path of this one existing entry of any kind, a directory included, so no answer can lack the path that the program asked about.
       The answer resolves every symbolic link and every @.@ and @..@ of the path.
       The path must exist after that resolution, and the interpreter checks that itself, since a canonical path alone doesn't show it.
       A path that doesn't exist and a dangling symbolic link are thus failures, and a failure ends the run.
@@ -108,14 +109,16 @@ data Step next
       MakeNewDirectory FilePath (Bool -> next)
     | {- | Remove these runs from this runs directory, each the entry named by the run id's 16 lowercase hexadecimal digits.
       The request removes each named entry whatever its kind: a directory with everything below it, a regular file, or a symbolic link itself without its target.
-      A named entry that doesn't exist is no failure, but the runs directory must exist.
+      A named entry that doesn't exist is no failure, but the runs directory must exist, and the process must be able to read it.
+      The request changes no permission, so an entry that it can't remove is a failure.
       The request can't name a path of the program's choosing elsewhere.
       It has no answer, so any failure ends the run.
       -}
       RemoveRuns FilePath [RunId] next
     | {- | Write these bytes to the file at this path atomically, and answer whether that worked, which the program decides on.
       Every failure to write answers 'False', a path that names a directory included, and the request then leaves the path unchanged.
-      A write that worked and one that failed both leave no temporary file behind.
+      A write that worked and one that failed both leave no temporary file behind, and the temporary file sits in the target's directory.
+      A symbolic link at the path gets replaced by the written file, and the link's target keeps its bytes.
       The written file has the permissions that a plain creation of the file gives under the process's umask, and never the narrower permissions of a temporary file.
       -}
       WriteFileAtomically FilePath ByteString (Bool -> next)
