@@ -276,13 +276,14 @@ unexpectedFailureTest :: FilePath -> TestTree
 unexpectedFailureTest infector =
     testCase "fails with status 5 and unexpected-failure alone when its working directory is gone, and writes nothing else" . withLayout $ \layout -> do
         let gone = layoutRoot layout </> "gone"
+        before <- treeOf (layoutRoot layout)
         createDirectory gone
         environment <- wrapperEnvironment [] (layoutCaptures layout) id
         run <- runExactly "/bin/sh" gone (["-c", "/bin/rmdir \"$1\" && shift && exec \"$@\"", "remove-and-exec", gone, infector] <> suiteArguments layout) environment
         exitsWith (ExitFailure 5) run
         (runStandardError run, runStandardOutput run) @?= ("infector: capture failed: unexpected-failure\n", "")
-        entries <- entriesOf (layoutCaptures layout)
-        entries @?= []
+        after <- treeOf (layoutRoot layout)
+        after @?= before
 
 {- | The suite's runtime options belong to the suite, so the runtime of the wrapper reads none of them.
 A `+RTS` section among the arguments reaches the capture as arguments, and a @GHCRTS@ that cabal added reaches it as a set variable.
