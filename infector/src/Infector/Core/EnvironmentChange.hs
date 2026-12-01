@@ -157,6 +157,10 @@ data ObservedChange
 
 {- | What cabal changed, given the separator, the salt, the inherited list, and the wrapper's own environment.
 
+The inherited list must belong to the salt and the separator.
+A list whose run id isn't the salt's fails with 'InheritedListOfAnotherRun', and a list at another separator fails with 'InheritedListOfAnotherSeparator'.
+Either failure writes nothing of the environment.
+
 The first entry of a repeated name counts, and a name that starts with @INFECTOR_@ stays out.
 The observation sets a name that isn't inherited to its value.
 An inherited name whose segment fingerprints equal its record stays out, since cabal didn't change it.
@@ -241,6 +245,10 @@ data ObservationFailure
       NameNotUnicode
     | -- | The value of this variable, or one of its added segments, holds a lone surrogate.
       ValueNotUnicode Text
+    | -- | The inherited list carries the run id of another salt, under which every inherited variable would look added.
+      InheritedListOfAnotherRun
+    | -- | The inherited list split its values at another separator, at which the segments of a search path would stop matching.
+      InheritedListOfAnotherSeparator
     deriving stock (Eq, Show)
 
 {- | A suite's environment and its changes, which the parent resolves from a capture.

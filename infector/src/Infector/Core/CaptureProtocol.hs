@@ -25,6 +25,8 @@ module Infector.Core.CaptureProtocol (
     InheritedList,
     inheritedListOf,
     inheritedRecords,
+    inheritedRun,
+    inheritedSeparator,
     inheritedOf,
     renderInherited,
     parseInherited,
@@ -182,16 +184,19 @@ snapshotVariables (Snapshot variables) = variables
 
 {- | For each variable of a snapshot, its name fingerprint and the fingerprints of its value's segments in order.
 It holds at least one record, since a list without records would make the wrapper treat every variable as added and write its whole environment.
-Only 'inheritedListOf' builds one, and 'inheritedRecords' gives its records.
+It also carries the run id of the salt that made its fingerprints and the separator that split its values.
+The observation compares both with its own.
+A list of another salt would make every variable look added, and a list of another separator would make the segments of a search path stop matching.
+Only 'inheritedListOf' builds one, and 'inheritedRecords', 'inheritedRun', and 'inheritedSeparator' give its parts.
 It derives no 'Eq', since a derived 'Eq' over a map of nonempty lists makes GHC 9.14.1 warn of a missed specialisation.
 -}
 type InheritedList :: Type
 newtype InheritedList = InheritedList (Map NameFingerprint (NonEmpty SegmentFingerprint))
     deriving stock (Show)
 
--- | The inherited list of these records, and nothing for no record.
-inheritedListOf :: Map NameFingerprint (NonEmpty SegmentFingerprint) -> Maybe InheritedList
-inheritedListOf records
+-- | The inherited list of these records under the salt of this run id and at this separator, and nothing for no record.
+inheritedListOf :: RunId -> Char -> Map NameFingerprint (NonEmpty SegmentFingerprint) -> Maybe InheritedList
+inheritedListOf _ _ records
     | Map.null records = Nothing
     | otherwise = Just (InheritedList records)
 
@@ -199,10 +204,20 @@ inheritedListOf records
 inheritedRecords :: InheritedList -> Map NameFingerprint (NonEmpty SegmentFingerprint)
 inheritedRecords (InheritedList records) = records
 
--- | The inherited list of a snapshot, with segments at this separator, and nothing for a snapshot without variables.
+-- | The run id of the salt that made the fingerprints of an inherited list.
+inheritedRun :: InheritedList -> RunId
+inheritedRun _ = RunId (digestOf ByteString.empty)
+
+-- | The separator at which an inherited list split the values of its variables.
+inheritedSeparator :: InheritedList -> Char
+inheritedSeparator _ = '\NUL'
+
+-- | The inherited list of a snapshot under the run id of this salt, with segments at this separator, and nothing for a snapshot without variables.
 inheritedOf :: Char -> Salt -> Snapshot -> Maybe InheritedList
 inheritedOf separator salt (Snapshot variables) =
     inheritedListOf
+        (runIdOf salt)
+        separator
         ( Map.fromList
             [ (nameFingerprint salt name, segmentFingerprint salt name <$> splitSegments separator value)
             | (name, value) <- Map.toList variables
@@ -210,7 +225,9 @@ inheritedOf separator salt (Snapshot variables) =
         )
 
 {- | The inherited list as one environment string.
-It starts with the version 1 and a semicolon, so it's never empty.
+It starts with three fields, each followed by a semicolon.
+The fields are the version 1, the run id as 16 lowercase hexadecimal digits, and the separator's code point in decimal without a leading zero.
+A colon thus gives the field @58@.
 It continues with one record per variable in the ascending order of the name fingerprints, separated by commas.
 A record is the name fingerprint, an equals sign, and the segment fingerprints in order, separated by full stops, each fingerprint as 16 lowercase hexadecimal digits.
 The operating system's limit for one environment string bounds the string's length.
@@ -233,6 +250,8 @@ digitsOf :: Digest -> String
 digitsOf = Text.unpack . renderDigest
 
 {- | Reads exactly the strings that 'renderInherited' writes and refuses every other string, the empty one included.
+It refuses a missing run id or separator and a run id that isn't 16 lowercase hexadecimal digits.
+It refuses a code point with a leading zero, a sign, or a value past U+10FFFF.
 It refuses a list without a record, records out of their ascending order, a repeated name fingerprint, and a record without a segment.
 It refuses a fingerprint of another length, a digit that isn't lowercase hexadecimal, and any byte after the last record.
 -}
@@ -242,7 +261,7 @@ parseInherited text = maybe (Left MalformedInheritedList) Right $ do
     records <- traverse parseRecord (toList (splitSegments ',' body))
     let names = map fst records
     guard (and (zipWith (<) names (drop 1 names)))
-    inheritedListOf (Map.fromList records)
+    inheritedListOf (RunId (digestOf ByteString.empty)) '\NUL' (Map.fromList records)
   where
     parseRecord :: String -> Maybe (NameFingerprint, NonEmpty SegmentFingerprint)
     parseRecord record = case break (== '=') record of

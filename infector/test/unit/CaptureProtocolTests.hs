@@ -29,6 +29,8 @@ import Infector.Core.CaptureProtocol (
     inheritedListOf,
     inheritedOf,
     inheritedRecords,
+    inheritedRun,
+    inheritedSeparator,
     joinSegments,
     nameFingerprint,
     parseInherited,
@@ -42,7 +44,7 @@ import Infector.Core.CaptureProtocol (
     snapshotVariables,
     splitSegments,
  )
-import Infector.Protocol.Digest (Digest, digestOf, renderDigest)
+import Infector.Protocol.Digest (Digest, digestOf, parseDigest, renderDigest)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
@@ -144,8 +146,14 @@ inheritedListTests =
             [isJust (inheritedOf ':' salt (snapshotOf entries)) | entries <- [[], [("PATH", "/bin")]]] @?= [False, True]
         , testCase "builds a list of at least one record and nothing of none" $ do
             let one = Map.singleton (NameFingerprint (digestOf "name")) (SegmentFingerprint (digestOf "segment") :| [])
-            [isJust (inheritedListOf records) | records <- [Map.empty, one]] @?= [False, True]
-        , testCase "renders one record per variable in the ascending order of the name fingerprints, with the segment fingerprints in order" $ do
+            [isJust (inheritedListOf (RunId (digestOf "run")) ':' records) | records <- [Map.empty, one]] @?= [False, True]
+        , testCase "carries the run id and the separator that it gets" $ do
+            let one = Map.singleton (NameFingerprint (digestOf "name")) (SegmentFingerprint (digestOf "segment") :| [])
+            boundTo <$> inheritedListOf (RunId (digestOf "run")) ';' one @?= Just (RunId (digestOf "run"), ';')
+        , testCase "carries the run id of the salt and the separator of a snapshot's list" $ do
+            salt <- saltOf [1 .. 16]
+            boundTo <$> inheritedOf ';' salt (snapshotOf [("PATH", "/a;/b")]) @?= Just (runIdOf salt, ';')
+        , testCase "renders the run id, the separator, and one record per variable in the ascending order of the name fingerprints" $ do
             salt <- saltOf [1 .. 16]
             let variables :: [(String, String)]
                 variables = [("PATH", "/a::/b"), ("HOME", "/work/home"), ("EMPTY", "")]
@@ -153,15 +161,30 @@ inheritedListTests =
                 record (name, value) = (hex (nameDigest salt name), [hex (segmentDigest salt name segment) | segment <- plainSplit ':' value])
                 records :: [(String, [String])]
                 records = sortOn fst (map record variables)
+                RunId run = runIdOf salt
             renderInherited <$> inheritedOf ':' salt (snapshotOf variables)
-                @?= Just ("1;" <> intercalate "," [name <> "=" <> intercalate "." segments | (name, segments) <- records])
+                @?= Just ("1;" <> hex run <> ";58;" <> intercalate "," [name <> "=" <> intercalate "." segments | (name, segments) <- records])
+        , testCase "renders the separator's code point in decimal without a leading zero" $ do
+            salt <- saltOf [1 .. 16]
+            let RunId run = runIdOf salt
+                rendered separator = renderInherited <$> inheritedOf separator salt (snapshotOf [("PATH", "/a")])
+                expected decimal = "1;" <> hex run <> ";" <> decimal <> ";" <> hex (nameDigest salt "PATH") <> "=" <> hex (segmentDigest salt "PATH" "/a")
+            [rendered separator | separator <- ";\NUL\x2028\x10FFFF"] @?= map (Just . expected) ["59", "0", "8232", "1114111"]
+        , testCase "reads a literal list with its run id, its separator, and its record" $ do
+            run <- literalDigest run16
+            name <- literalDigest low
+            segment <- literalDigest high
+            fmap (\list -> (boundTo list, inheritedEntries list)) (parseInherited (bound <> oneRecord))
+                @?= Right ((RunId run, ':'), [(NameFingerprint name, SegmentFingerprint segment :| [])])
         , testCase "gives a variable with the empty value one segment fingerprint" $ do
             salt <- saltOf [1 .. 16]
             inheritedEntries <$> inheritedOf ':' salt (snapshotOf [("EMPTY", "")]) @?= Just [(nameFingerprint salt "EMPTY", segmentFingerprint salt "EMPTY" "" :| [])]
-        , testProperty "reads every rendered list as that list" $ property $ do
+        , testProperty "reads every rendered list as that list, with its run id and its separator" $ property $ do
+            run <- forAll (RunId <$> genDigest)
+            separator <- forAll Gen.unicodeAll
             records <- forAll (Gen.map (Range.linear 1 5) ((,) . NameFingerprint <$> genDigest <*> Gen.nonEmpty (Range.linear 1 4) (SegmentFingerprint <$> genDigest)))
-            list <- evalMaybe (inheritedListOf records)
-            fmap inheritedEntries (parseInherited (renderInherited list)) === Right (Map.toList records)
+            list <- evalMaybe (inheritedListOf run separator records)
+            fmap (\parsed -> (boundTo parsed, inheritedEntries parsed)) (parseInherited (renderInherited list)) === Right ((run, separator), Map.toList records)
         , testCase "refuses the empty string and every malformed one" $
             [(text, inheritedEntries <$> parseInherited text) | text <- malformed]
                 @?= [(text, Left MalformedInheritedList) | text <- malformed]
@@ -174,21 +197,46 @@ inheritedListTests =
         , "2;"
         , " 1;"
         , "1;"
-        , "1;,"
-        , "1;" <> low
-        , "1;" <> low <> "="
-        , "1;" <> low <> "=" <> high <> "."
-        , "1;" <> low <> "=" <> high <> ","
-        , "1;" <> low <> "=." <> high
-        , "1;" <> map toUpper ('a' : drop 1 low) <> "=" <> high
-        , "1;" <> drop 1 low <> "=" <> high
-        , "1;" <> high <> "=" <> low <> "," <> low <> "=" <> high
-        , "1;" <> low <> "=" <> high <> "," <> low <> "=" <> high
-        , "1;" <> low <> "0=" <> high
-        , "1;" <> low <> "=" <> map toUpper high
-        , "1;" <> low <> "=" <> high <> "\n"
-        , "1;" <> low <> "=" <> high <> " "
+        , "1;" <> low <> "=" <> high
+        , "1;" <> run16 <> ";"
+        , "1;" <> run16 <> ";58"
+        , "1;" <> run16 <> ";58;"
+        , "1;;58;" <> oneRecord
+        , "1;" <> drop 1 run16 <> ";58;" <> oneRecord
+        , "1;" <> map toUpper run16 <> ";58;" <> oneRecord
+        , "1;" <> run16 <> ";;" <> oneRecord
+        , "1;" <> run16 <> ";058;" <> oneRecord
+        , "1;" <> run16 <> ";+58;" <> oneRecord
+        , "1;" <> run16 <> ";5a;" <> oneRecord
+        , "1;" <> run16 <> ";1114112;" <> oneRecord
+        , "1;" <> run16 <> ";18446744073709551674;" <> oneRecord
+        , "1;" <> run16 <> ";58;58;" <> oneRecord
+        , "2;" <> run16 <> ";58;" <> oneRecord
+        , bound <> ","
+        , bound <> low
+        , bound <> low <> "="
+        , bound <> low <> "=" <> high <> "."
+        , bound <> low <> "=" <> high <> ","
+        , bound <> low <> "=." <> high
+        , bound <> map toUpper ('a' : drop 1 low) <> "=" <> high
+        , bound <> drop 1 low <> "=" <> high
+        , bound <> high <> "=" <> low <> "," <> low <> "=" <> high
+        , bound <> low <> "=" <> high <> "," <> low <> "=" <> high
+        , bound <> low <> "0=" <> high
+        , bound <> low <> "=" <> map toUpper high
+        , bound <> low <> "=" <> high <> "\n"
+        , bound <> low <> "=" <> high <> " "
         ]
+
+    -- The three fields before the records of a well-formed list.
+    bound :: String
+    bound = "1;" <> run16 <> ";58;"
+
+    oneRecord :: String
+    oneRecord = low <> "=" <> high
+
+    run16 :: String
+    run16 = "0123456789abcdef"
 
     low :: String
     low = "0000000000000001"
@@ -196,12 +244,19 @@ inheritedListTests =
     high :: String
     high = "00000000000000ff"
 
+    literalDigest :: String -> IO Digest
+    literalDigest digits = either (\rejection -> assertFailure ("expected a digest, but got " <> show rejection)) pure (parseDigest (Text.pack digits))
+
     hex :: Digest -> String
     hex = Text.unpack . renderDigest
 
 -- | The digest of generated bytes.
 genDigest :: Gen Digest
 genDigest = digestOf <$> Gen.bytes (Range.linear 0 8)
+
+-- | The run id and the separator that an inherited list carries.
+boundTo :: InheritedList -> (RunId, Char)
+boundTo list = (inheritedRun list, inheritedSeparator list)
 
 -- | The records of an inherited list in their order.
 inheritedEntries :: InheritedList -> [(NameFingerprint, NonEmpty SegmentFingerprint)]

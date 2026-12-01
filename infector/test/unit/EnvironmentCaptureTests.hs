@@ -16,7 +16,7 @@ import Infector.Core.CaptureProtocol (RunId, Salt, inheritedOf, nameFingerprint,
 import Infector.Core.EnvironmentChange (
     CompositionDefect (NegativeIndex, NoInheritedItem, NoItem),
     Observation (Observation),
-    ObservationFailure (NameNotUnicode, ValueNotUnicode),
+    ObservationFailure (InheritedListOfAnotherRun, InheritedListOfAnotherSeparator, NameNotUnicode, ValueNotUnicode),
     ObservedChange (ObservedSet),
     Resolution (resolvedChanges, resolvedEnvironment),
     ResolutionFailure (ComposedNotInherited, InfectorNameChanged, RemovedNameAlsoChanged, RemovedNameNotUnicode, SegmentOutOfRange, StaleCapture, UnknownRemovedName),
@@ -37,6 +37,18 @@ environmentCaptureTests =
         [ testCase "accepts a composition with an inherited item and nonnegative indexes, and refuses every other list with its defect" $
             [(items, toList . compositionItems <$> composition items) | (items, _) <- compositions] @?= compositions
         , observationTests
+        , testGroup
+            "inherited list of another campaign"
+            [ testCase "refuses a list under another salt's run id, under which every variable would look added" $ do
+                salt <- fixedSalt
+                other <- maybe (assertFailure "expected 16 bytes to make a salt") pure (saltFromBytes (ByteString.pack [2 .. 17]))
+                inherited <- maybe (assertFailure "expected an inherited list") pure (inheritedOf ':' other (snapshotOf [("PATH", "/bin"), ("HOME", "/work/home")]))
+                observeEnvironment ':' salt inherited [("PATH", "/x:/bin"), ("HOME", "/work/home")] @?= Left InheritedListOfAnotherRun
+            , testCase "refuses a list at another separator, at which the segments of a search path would stop matching" $ do
+                salt <- fixedSalt
+                inherited <- maybe (assertFailure "expected an inherited list") pure (inheritedOf ';' salt (snapshotOf [("PATH", "/a:/b")]))
+                observeEnvironment ':' salt inherited [("PATH", "/x:/a:/b")] @?= Left InheritedListOfAnotherSeparator
+            ]
         , testGroup
             "removal"
             [ observesResult "removes an inherited name that the wrapper's environment lacks, as its name fingerprint" [("OLD", "1"), ("PATH", "/bin")] [("PATH", "/bin")] (Right ([], ["OLD"]))
