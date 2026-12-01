@@ -26,6 +26,7 @@ library
     Infector.Core.ExitStatus
     Infector.Core.ManifestFile
     Infector.Core.MutableSources
+    Infector.Core.MutantPhase
     Infector.Core.ProcessEnding
     Infector.Core.Report
     Infector.Core.Result
@@ -104,6 +105,7 @@ test-suite infector-test
     ManifestFileProperties
     ManifestFileTests
     MutableSourcesTests
+    MutantPhaseTests
     ReportProperties
     ReportTests
     ResultTests
