@@ -82,7 +82,8 @@ import Infector.Protocol.MutantIdentity (MutantId, SourcePath, parseMutantId)
 import Infector.Protocol.Session (Session, SessionDigest, encodeSession, mutableSourcePath, sessionDigest, sessionMutableFiles)
 
 {- | The one package description of the project root, given the names of the root's regular files.
-Exactly one name must end in @.cabal@.
+Exactly one name must end in @.cabal@ and start with a character other than @.@.
+cabal 3.16 finds no package in a name that starts with @.@, such as @.cabal@ itself, so such a name never counts.
 No such name fails with @MissingPackageDescription@, and more than one fails with @AmbiguousPackageDescriptions@ and their names in ascending order.
 -}
 packageDescriptionFile :: [FilePath] -> Either CampaignFailure FilePath

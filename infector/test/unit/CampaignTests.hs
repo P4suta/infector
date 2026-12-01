@@ -28,6 +28,9 @@ campaignTests =
                 packageDescriptionFile ["README.md", "cabal.project", "layout.cabal.orig"] @?= Left MissingPackageDescription
             , testCase "refuses a root with several .cabal files, naming them in ascending order" $
                 packageDescriptionFile ["b.cabal", "README.md", "a.cabal"] @?= Left (AmbiguousPackageDescriptions ["a.cabal", "b.cabal"])
+            , testCase "ignores a name that starts with a dot, as cabal does, a file named exactly .cabal included" $
+                [packageDescriptionFile names | names <- [[".cabal"], [".layout.cabal"], [".cabal", "layout.cabal"], ["layout.cabal", ".layout.cabal"]]]
+                    @?= [Left MissingPackageDescription, Left MissingPackageDescription, Right "layout.cabal", Right "layout.cabal"]
             , testCase "names the test suites of a description in its order" $
                 testSuiteNames withSuites @?= Right ["layout-test", "doctests"]
             , testCase "names no test suite of a description with a library, an executable, and a benchmark alone" $
