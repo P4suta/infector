@@ -91,7 +91,9 @@ data Step next
       It has no answer, so a failure ends the run.
       -}
       RemoveRuns FilePath [RunId] next
-    | -- | Write these bytes to the file at this path atomically, and answer whether that worked, which the program decides on.
+    | {- | Write these bytes to the file at this path atomically, and answer whether that worked, which the program decides on.
+      Every failure to write answers 'False', a path that names a directory included, and the request then leaves the path unchanged.
+      -}
       WriteFileAtomically FilePath ByteString (Bool -> next)
     | {- | Run cabal with exactly these arguments, exactly this environment, and this working directory.
       The interpreter gives cabal no standard input and sends both of cabal's output streams to infector's standard error.

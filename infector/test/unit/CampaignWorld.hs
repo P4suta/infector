@@ -196,7 +196,7 @@ answer world step = case step of
         pure (next, logged (RemovedRuns directory names) (foldl (\state name -> removeBelow (directory </> name) state) world names))
     WriteFileAtomically path bytes continue -> do
         requireDirectory world ("write " <> path <> " into") (parentOf path)
-        if Set.member path (worldUnwritable world)
+        if Set.member path (worldUnwritable world) || Map.lookup path (worldEntries world) == Just Directory
             then pure (continue False, logged (Wrote path bytes False) world)
             else pure (continue True, logged (Wrote path bytes True) (insert path (RegularFile bytes) world))
     RunCabal arguments environment directory continue -> do

@@ -129,6 +129,7 @@ campaignScenarioTests =
             , testCase "ends a missing, a stale, and an internal-error manifest with the status 5" manifestFailures
             , testCase "ends a failed baseline with 3 and its output files, and a foreign traced name with 5" runFailures
             , testCase "ends a completed campaign whose report can't be written with the status 5" unwritableReport
+            , testCase "ends a completed campaign whose report path names a directory with the status 5, and leaves the directory" reportOntoDirectory
             , testCase "ends a plan that doesn't decode, a session that the protocol refuses, and an environment without variables with the status 5" protocolFailures
             , testCase "refuses a root and a mutable file whose canonical paths aren't valid Unicode, naming each path" pathsNotUnicode
             , testCase "asks for 16 random bytes and refuses an answer of another count with that count" randomBytes
@@ -425,6 +426,13 @@ unwritableReport = do
     (outcome, world) <- campaign ((layoutWorld values){worldUnwritable = Set.singleton "/work/report.json"}) arguments
     outcome @?= stopped (UnwritableFile "/work/report.json")
     length [() | RanSuite{} <- worldLog world] @?= 4
+
+-- | A report path that names an existing directory, which the write leaves unchanged.
+reportOntoDirectory :: Assertion
+reportOntoDirectory = do
+    values <- either assertFailure pure fixture
+    (outcome, world) <- campaign (withEntry "/work/report.json" (Just Directory) (layoutWorld values)) arguments
+    (outcome, Map.lookup "/work/report.json" (worldEntries world)) @?= (stopped (UnwritableFile "/work/report.json"), Just Directory)
 
 {- | A root whose package description is a symbolic link to a file elsewhere, beside a directory named like a package description.
 The request for the root's regular files follows the link, as cabal does, and never lists the directory.
