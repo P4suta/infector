@@ -27,7 +27,6 @@ import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
-import Data.Text qualified as Text
 import Infector.Core.CaptureProtocol (NameFingerprint (NameFingerprint), RunId (RunId))
 import Infector.Core.EnvironmentChange (
     Composition,
@@ -120,7 +119,7 @@ When more than one rule fails, the reader names one of the failures, and which o
 -}
 decodeCaptureFile :: ByteString -> Either CaptureFileFailure CaptureFile
 decodeCaptureFile bytes = do
-    value <- first (MalformedCaptureJson . Text.pack) (eitherDecodeStrict bytes)
+    value <- first (const MalformedCaptureJson) (eitherDecodeStrict bytes)
     capture <- first captureFailure (objectOf captureMembers value)
     let encoded = encodeCaptureFile capture
     if bytes == encoded
@@ -143,7 +142,7 @@ captureFailure (Fault path defect) = case defect of
 captureMembers :: Object -> Either CaptureFault CaptureFile
 captureMembers members = do
     format <- member "format" string members
-    unless (format == captureFormat) (Left (formatFault (const (UnknownCaptureFormat format))))
+    unless (format == captureFormat) (Left (formatFault (const UnknownCaptureFormat)))
     number <- member "format-number" integer members
     unless (number == captureFormatNumber) (Left (formatFault (const (UnsupportedCaptureFormatNumber number))))
     CaptureFile
@@ -181,7 +180,7 @@ searchPathItem = objectOf itemMembers
         "added" -> Right (fmap AddedSegment . member "segment" string)
         "inherited-segment" -> Right (fmap InheritedSegment . member "index" integer)
         "inherited-value" -> Right (const (Right InheritedValue))
-        _ -> Left (formatFault (`UnknownItemKind` kind))
+        _ -> Left (formatFault UnknownItemKind)
 
 -- | Reads every member of an object with this reader, in the ascending order of the keys.
 entries :: forall a. (Value -> Either CaptureFault a) -> Object -> Either CaptureFault [(Text, a)]
@@ -194,23 +193,26 @@ entries readValue members = traverse entry (KeyMap.toAscList members)
 digest :: Value -> Either CaptureFault Digest
 digest = string >=> either (const (Left (formatFault InvalidCaptureDigest))) Right . parseDigest
 
--- | Why bytes aren't a capture file.
+{- | Why bytes aren't a capture file.
+A failure names its place by a path of keys and indexes or by an offset, and it holds no string value of the file.
+A corrupted file thus never puts part of a set value into a diagnosis.
+-}
 type CaptureFileFailure :: Type
 data CaptureFileFailure
-    = -- | The bytes aren't JSON, with the parser's message.
-      MalformedCaptureJson Text
+    = -- | The bytes aren't JSON, and the failure drops the parser's message, which quotes the bytes after the error.
+      MalformedCaptureJson
     | -- | The member at the end of this path is missing.
       MissingCaptureMember [MemberStep]
     | -- | The member at the end of this path has another JSON type than this one.
       WrongCaptureMemberType [MemberStep] JsonType
-    | -- | The format isn't @infector-capture@ but this text.
-      UnknownCaptureFormat Text
+    | -- | The format isn't @infector-capture@.
+      UnknownCaptureFormat
     | -- | The format number isn't 1 but this number.
       UnsupportedCaptureFormatNumber Int
     | -- | The run id or a fingerprint at the end of this path isn't 16 lowercase hexadecimal digits.
       InvalidCaptureDigest [MemberStep]
-    | -- | The item at the end of this path has this unknown kind.
-      UnknownItemKind [MemberStep] Text
+    | -- | The item at the end of this path has an unknown kind.
+      UnknownItemKind [MemberStep]
     | -- | The items at the end of this path aren't a composition, for this defect.
       InvalidComposition [MemberStep] CompositionDefect
     | -- | This name is both set and composed.

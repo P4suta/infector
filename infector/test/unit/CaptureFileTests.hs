@@ -22,7 +22,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8, encodeUtf8)
 import Generators (genText)
-import Hedgehog (Gen, evalMaybe, forAll, property, (===))
+import Hedgehog (Gen, evalEither, evalIO, evalMaybe, forAll, property, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Infector.Core.CaptureFile (
@@ -36,7 +36,7 @@ import Infector.Core.CaptureFile (
 import Infector.Core.CaptureProtocol (NameFingerprint (NameFingerprint), RunId (RunId))
 import Infector.Core.EnvironmentChange (
     CompositionDefect (NegativeIndex, NoInheritedItem, NoItem),
-    Observation (Observation),
+    Observation (Observation, observedChanges),
     ObservedChange (ObservedComposed, ObservedSet),
     SearchPathItem (AddedSegment, InheritedSegment, InheritedValue),
     VariableChange (ComposedOf),
@@ -185,15 +185,24 @@ readerTests =
         "reader"
         [ testCase "refuses bytes that aren't JSON" $ do
             golden <- readToolFixture "capture-files/example.json"
-            case decodeCaptureFile (ByteString.take (ByteString.length golden `div` 2) golden) of
-                Left (MalformedCaptureJson _) -> pure ()
-                result -> assertFailure ("expected malformed JSON with any message, but got " <> show result)
+            decodeCaptureFile (ByteString.take (ByteString.length golden `div` 2) golden) @?= Left MalformedCaptureJson
+        , testProperty "holds no character of a set value in the failure for bytes corrupted inside that value" $ property $ do
+            capture <- evalIO exampleCapture
+            value <- forAll (Gen.text (Range.linear 4 24) (Gen.element secretCharacters))
+            let observation = captureObservation capture
+                bytes = encodeCaptureFile capture{captureObservation = observation{observedChanges = Map.insert "layout_datadir" (ObservedSet value) (observedChanges observation)}}
+                start = ByteString.length (fst (ByteString.breakSubstring (encodeUtf8 ("\"" <> value <> "\"")) bytes)) + 1
+            offset <- forAll (Gen.int (Range.constant 0 (Text.length value)))
+            corruption <- forAll (Gen.element [Just "\"", Just "\SOH", Just "\\q", Nothing])
+            let (before, after) = ByteString.splitAt (start + offset) bytes
+            found <- evalEither (either Right Left (decodeCaptureFile (maybe before (\inserted -> before <> inserted <> after) corruption)))
+            filter (`elem` secretCharacters) (show found) === ""
         , testCase "refuses a top-level value that isn't an object, also an array that holds the golden capture" $ do
             golden <- readToolFixture "capture-files/example.json"
             [decodeCaptureFile bytes | bytes <- ["[]\n", "\"infector-capture\"\n", "[\n" <> golden <> "]\n"]] @?= replicate 3 (Left (WrongCaptureMemberType [] ObjectType))
         , refusesEdit "a capture without its format" "  \"format\": \"infector-capture\",\n" "" (const (MissingCaptureMember [MemberKey "format"]))
         , refusesEdit "a format that isn't a string" "\"format\": \"infector-capture\"" "\"format\": 1" (const (WrongCaptureMemberType [MemberKey "format"] StringType))
-        , refusesEdit "another format" "\"format\": \"infector-capture\"" "\"format\": \"infector-report\"" (const (UnknownCaptureFormat "infector-report"))
+        , refusesEdit "another format" "\"format\": \"infector-capture\"" "\"format\": \"infector-report\"" (const UnknownCaptureFormat)
         , refusesEdit "another format number" "\"format-number\": 1," "\"format-number\": 2," (const (UnsupportedCaptureFormatNumber 2))
         , refusesEdit "a format number that is a string" "\"format-number\": 1," "\"format-number\": \"1\"," (const (WrongCaptureMemberType [MemberKey "format-number"] IntegerType))
         , refusesEdit "the format number 1.0 at the byte after its integer part" "\"format-number\": 1," "\"format-number\": 1.0," (NonCanonicalCapture . (+ 18) . offsetOf "\"format-number\": 1,")
@@ -219,7 +228,7 @@ readerTests =
             "an item of an unknown kind beside an inherited item"
             "        \"kind\": \"inherited-segment\",\n        \"index\": 0"
             "        \"kind\": \"copied\",\n        \"index\": 0"
-            (const (UnknownItemKind [MemberKey "composed", MemberKey "XDG_DATA_DIRS", ArrayElement 1, MemberKey "kind"] "copied"))
+            (const (UnknownItemKind [MemberKey "composed", MemberKey "XDG_DATA_DIRS", ArrayElement 1, MemberKey "kind"]))
         , refusesEdit
             "an added item without its segment"
             "        \"kind\": \"added\",\n        \"segment\": \"/work/layout/share\""
@@ -330,6 +339,10 @@ refusesEdit description original replacement failure =
         let text = decodeUtf8 golden
         when (Text.count original text /= 1) (assertFailure ("expected one occurrence of the edited text in the golden file: " <> show original))
         decodeCaptureFile (encodeUtf8 (Text.replace original replacement text)) @?= Left (failure golden)
+
+-- | Characters that no key, path, or offset of the example capture holds, so a failure's 'show' holds one only when it quotes the file.
+secretCharacters :: String
+secretCharacters = "~^|"
 
 -- | The offset of the first occurrence of a text in the golden's bytes.
 offsetOf :: ByteString -> ByteString -> Int
