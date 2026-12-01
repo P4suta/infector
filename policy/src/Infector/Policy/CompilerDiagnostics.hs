@@ -12,12 +12,16 @@ module Infector.Policy.CompilerDiagnostics (
     buildOutputDiagnostic,
 ) where
 
+import Data.Char (isDigit, isSpace)
 import Data.Foldable (toList)
 import Data.Kind (Type)
+import Data.List (sortOn)
 import Data.List.NonEmpty (nonEmpty)
+import Data.Maybe (mapMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Infector.Policy.Gate (Diagnostic (Diagnostic), Output (Output))
+import Text.Read (readMaybe)
 
 -- | The word of a diagnostic's header.
 type Severity :: Type
@@ -50,13 +54,105 @@ Every other line, such as cabal's progress, a line of the linker, or cabal's own
 The location may follow other text on the line, since the parallel jobs of a build can print into each other's lines.
 -}
 compilerDiagnostics :: Text -> [CompilerDiagnostic]
-compilerDiagnostics _ = []
+compilerDiagnostics = concatMap lineDiagnostics . Text.lines
+
+-- | The headers on one line in the order of their places.
+lineDiagnostics :: Text -> [CompilerDiagnostic]
+lineDiagnostics line =
+    mapMaybe
+        snd
+        ( sortOn
+            fst
+            [ (Text.length before, header severity before rest)
+            | (marker, severity) <- [(": error:", CompilerError), (": warning:", CompilerWarning)]
+            , (before, found) <- Text.breakOnAll marker line
+            , let rest = Text.drop (Text.length marker) found
+            ]
+        )
+
+{- | The header whose location ends this text, with the word and the rest of the line after the marker.
+The location is one of GHC's placeholders, or else the last word, which must be a Haskell source file with no span or with a span.
+-}
+header :: Severity -> Text -> Text -> Maybe CompilerDiagnostic
+header severity before rest = case [placeholder | placeholder <- placeholders, placeholder `Text.isSuffixOf` before] of
+    placeholder : _ -> Just (CompilerDiagnostic placeholder Nothing severity flags)
+    [] -> do
+        let (file, afterFile) = Text.breakOn ":" (Text.takeWhileEnd (not . isSpace) before)
+        if any (`Text.isSuffixOf` file) haskellExtensions && file `notElem` haskellExtensions
+            then (\firstLine -> CompilerDiagnostic file firstLine severity flags) <$> spanLine afterFile
+            else Nothing
+  where
+    flags :: [Text]
+    flags = headerFlags rest
+
+-- | GHC's placeholders for the location of a diagnostic without a file.
+placeholders :: [Text]
+placeholders = ["<no location info>", "on the commandline"]
+
+haskellExtensions :: [Text]
+haskellExtensions = [".hs", ".lhs", ".hsig", ".lhsig", ".hs-boot", ".lhs-boot"]
+
+{- | The diagnostic's line from the text that follows the file, which is empty or a colon and a span, or nothing when it's neither.
+A span is a line and a column, a line and two columns, or two pairs of a line and a column in parentheses.
+-}
+spanLine :: Text -> Maybe (Maybe Int)
+spanLine afterFile
+    | Text.null afterFile = Just Nothing
+    | otherwise = case Text.splitOn ":" (Text.drop 1 afterFile) of
+        [lineText, columns] | number lineText && (number columns || columnRange columns) -> Just (readNumber lineText)
+        [pairs] -> case Text.splitOn ")-(" pairs of
+            [start, end] | Just startPair <- Text.stripPrefix "(" start, Just endPair <- Text.stripSuffix ")" end, pair startPair, pair endPair -> Just (readNumber (Text.takeWhile (/= ',') startPair))
+            _ -> Nothing
+        _ -> Nothing
+  where
+    number :: Text -> Bool
+    number text = not (Text.null text) && Text.all isDigit text
+
+    columnRange :: Text -> Bool
+    columnRange columns = case Text.splitOn "-" columns of
+        [first, lastColumn] -> number first && number lastColumn
+        _ -> False
+
+    pair :: Text -> Bool
+    pair text = case Text.splitOn "," text of
+        [first, second] -> number first && number second
+        _ -> False
+
+    readNumber :: Text -> Maybe Int
+    readNumber = readMaybe . Text.unpack
+
+-- | The flags after the header's word: the bracket after an optional bracket with a code such as @[GHC-40910]@, split at its commas.
+headerFlags :: Text -> [Text]
+headerFlags rest = case bracketed (Text.stripStart rest) of
+    Just (code, after) | "GHC-" `Text.isPrefixOf` code -> maybe [] (flagsOf . fst) (bracketed (Text.stripStart after))
+    Just (flags, _) -> flagsOf flags
+    Nothing -> []
+  where
+    bracketed :: Text -> Maybe (Text, Text)
+    bracketed text = do
+        inside <- Text.stripPrefix "[" text
+        let (content, after) = Text.breakOn "]" inside
+        (content,) <$> Text.stripPrefix "]" after
+
+    flagsOf :: Text -> [Text]
+    flagsOf = filter (not . Text.null) . map Text.strip . Text.splitOn ","
 
 {- | One line that names the diagnostic's file, its line when it has one, its word, and its flags.
 A diagnostic without a flag says so.
 -}
 renderCompilerDiagnostic :: CompilerDiagnostic -> Text
-renderCompilerDiagnostic _ = ""
+renderCompilerDiagnostic (CompilerDiagnostic location firstLine severity flags) =
+    location <> maybe "" (\lineNumber -> ":" <> Text.pack (show lineNumber)) firstLine <> ": " <> word <> flagText
+  where
+    word :: Text
+    word = case severity of
+        CompilerError -> "error"
+        CompilerWarning -> "warning"
+
+    flagText :: Text
+    flagText = case flags of
+        [] -> " without a flag"
+        _ -> " [" <> Text.intercalate ", " flags <> "]"
 
 -- | The diagnostic of a build whose standard output or standard error holds a diagnostic of the compiler, with one line for each, or nothing.
 buildOutputDiagnostic :: Output -> Maybe Diagnostic
