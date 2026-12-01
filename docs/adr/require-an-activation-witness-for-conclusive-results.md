@@ -14,9 +14,8 @@ The decisive constraint: every conclusive result rests on observed activation.
 ## Decision
 
 The true guard writes a witness file.
-`killed` needs a failing run with a witness, and `survived` a passing run with one in every reaching suite.
-A failing run without a witness isn't `killed`, and the suite chain continues.
-No witness at all yields the inconclusive `not activated`.
+A run without a witness, passing or failing, is the inconclusive `not activated`, and the suite chain continues.
+One failing run with a witness makes a mutant `killed`, and `survived` needs a passing run with one in every reaching suite.
 
 ## Alternatives
 
