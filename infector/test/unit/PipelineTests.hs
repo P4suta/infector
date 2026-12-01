@@ -17,11 +17,11 @@ import Hedgehog.Range qualified as Range
 import InertTextTests (steers)
 import Infector.Core.BuildPlan (UnitId (UnitId))
 import Infector.Core.CabalInvocation (CabalTestRequest (CabalTestRequest, requestBuildDirectory, requestExtraArguments, requestPluginPackageDb, requestPluginUnitId, requestSessionFile, requestTestWrapper))
-import Infector.Core.CampaignFailure (CampaignFailure (BuildFailedWithStatus, MissingManifests, ModuleInternalError, MutantWithoutStatus, UnexpectedCaptureEntry, UnreadableFile))
+import Infector.Core.CampaignFailure (CampaignFailure (BuildFailedWithStatus, MissingManifests, ModuleInternalError, MutantWithoutStatus, PathNotAbsolute, PathNotUnicode, UnexpectedCaptureEntry, UnreadableFile))
 import Infector.Core.CaptureWrapper (unnamedFailureMarker)
 import Infector.Core.CommandLine (ReportRequest (JsonReport), RunOptions (RunOptions), UsageError (UnknownCommand), usageText)
 import Infector.Core.ExitStatus (ExitStatus (BuildFailed, GatePassed, InconclusiveResults, InfrastructureError, UndetectedMutants, UsageError))
-import Infector.Core.Pipeline (CaptureEntries (CaptureEntries), RunOutcome (CampaignCompleted, CampaignStopped, UsageFailed), cabalRequest, captureEntries, currentHashes, markerLine, outcomeExit, reportedFiles)
+import Infector.Core.Pipeline (CaptureEntries (CaptureEntries), RunOutcome (CampaignCompleted, CampaignStopped, UsageFailed), cabalRequest, captureEntries, currentHashes, markerLine, outcomeExit, protocolPath, reportedFiles)
 import Infector.Core.ProcessEnding (ProcessEnding (ExitedWith, KilledBy), endingOfCode)
 import Infector.Core.Result (MutantStatus (Killed, Survived, Timeout), summarize)
 import Infector.Protocol.Digest (digestOf)
@@ -44,6 +44,14 @@ pipelineTests =
             , testProperty "reads every code as the status or the signal" $ property $ do
                 code <- forAll (Gen.int (Range.linearFrom 0 (-64) 255))
                 endingOfCode code === (if code < 0 then KilledBy (negate code) else ExitedWith code)
+            ]
+        , testGroup
+            "protocol paths"
+            [ testCase "takes an absolute path in Unicode, refuses a path that isn't Unicode before one that isn't absolute, and converts nothing lossily" $ do
+                layout <- orFail (parseAbsolutePath "/work/layout")
+                lineFeed <- orFail (parseAbsolutePath "/work/a\nb")
+                map protocolPath ["/work/layout", "work/layout", "/work/a\xDCFFb", "work/a\xDC80", "/work/a\nb"]
+                    @?= [Right layout, Left (PathNotAbsolute "work/layout"), Left (PathNotUnicode "/work/a\xDCFFb"), Left (PathNotUnicode "work/a\xDC80"), Right lineFeed]
             ]
         , testGroup
             "failure markers"

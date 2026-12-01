@@ -10,7 +10,7 @@ import CampaignWorld (
     Event (RanCabal, RanSuite, RemovedRuns, Wrote),
     RunView (viewEnvironment, viewExecutable),
     SuiteAct (SuiteAct),
-    World (worldCabal, worldEntries, worldEnvironment, worldLog, worldSuites, worldUnwritable),
+    World (worldCabal, worldEntries, worldEnvironment, worldLog, worldRoot, worldSuites, worldUnwritable),
     WorldCabal (cabalCaptureExtras, cabalEnding, cabalOutputs, cabalRemoved, cabalSuites),
     interpret,
     (</>),
@@ -40,6 +40,7 @@ import Infector.Core.CampaignFailure (
         MissingPackageDescription,
         ModuleInternalError,
         PackageWithoutTestSuite,
+        PathNotUnicode,
         RefusedSession,
         RunDirectoryExists,
         SuiteDidNotStart,
@@ -128,6 +129,7 @@ campaignScenarioTests =
             , testCase "ends a failed baseline with 3 and its output files, and a foreign traced name with 5" runFailures
             , testCase "ends a completed campaign whose report can't be written with the status 5" unwritableReport
             , testCase "ends a plan that doesn't decode, a session that the protocol refuses, and an environment without variables with the status 5" protocolFailures
+            , testCase "refuses a root and a mutable file whose canonical paths aren't valid Unicode, naming each path" pathsNotUnicode
             ]
         , testGroup
             "the project root"
@@ -506,3 +508,28 @@ protocolFailures = do
             ]
     results <- traverse (\(changed, _, _) -> campaign changed arguments) cases
     [(outcome, ranCabal after) | (outcome, after) <- results] @?= [(stopped failure, cabal) | (_, failure, cabal) <- cases]
+
+{- | A root whose canonical path holds a lone surrogate, and a mutable file whose symbolic link leads to such a path.
+Each fails with the path as given, and nothing converts the path lossily.
+-}
+pathsNotUnicode :: Assertion
+pathsNotUnicode = do
+    values <- either assertFailure pure fixture
+    let strangeRoot = "/work/lay\xDCFFout" :: FilePath
+        strangeSource = root </> "src/Ot\xDC80her.hs"
+        world = layoutWorld values
+        cases =
+            [ (relocated strangeRoot world, PathNotUnicode strangeRoot)
+            , (withEntry (root </> "src/Other.hs") (Just (SymbolicLink strangeSource)) (withEntry strangeSource (Just (RegularFile otherSource)) world), PathNotUnicode strangeSource)
+            ]
+    results <- traverse (\(changed, _) -> campaign changed arguments) cases
+    map fst results @?= [stopped failure | (_, failure) <- cases]
+
+-- | The world with its project below another root, which every entry below the old root follows.
+relocated :: FilePath -> World -> World
+relocated newRoot world = world{worldRoot = newRoot, worldEntries = Map.mapKeys moved (worldEntries world)}
+  where
+    moved :: FilePath -> FilePath
+    moved path
+        | root `isPrefixOf` path = newRoot <> drop (length root) path
+        | otherwise = path

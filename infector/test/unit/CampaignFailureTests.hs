@@ -31,6 +31,8 @@ import Infector.Core.CampaignFailure (
         ModuleInternalError,
         MutantWithoutStatus,
         PackageWithoutTestSuite,
+        PathNotAbsolute,
+        PathNotUnicode,
         PlanWithoutLocalTestSuite,
         RefusedSession,
         RunDirectoryExists,
@@ -190,6 +192,8 @@ pathFailures layout mutant =
     , UnwritableFile
     , SuiteDidNotStart "layout:test:layout-test"
     , RunDirectoryExists
+    , PathNotUnicode
+    , PathNotAbsolute
     ]
 
 -- | Each failure with a suite id or a marker's line in one place.
@@ -255,6 +259,8 @@ expectedStatus failure = case failure of
     SuiteDidNotStart _ _ -> InfrastructureError
     RunDirectoryExists _ -> InfrastructureError
     CabalKilledBy _ -> InfrastructureError
+    PathNotUnicode _ -> InfrastructureError
+    PathNotAbsolute _ -> InfrastructureError
 
 -- | One example of each failure, two of a failed baseline, with its rendering.
 examples :: IO [(CampaignFailure, Text)]
@@ -273,6 +279,8 @@ examples = do
         , (CabalDidNotStart, "infector: cabal didn't start")
         , (BuildFailedWithStatus 1, "infector: the build failed with status 1")
         , (CabalKilledBy 9, "infector: cabal died of signal 9")
+        , (PathNotUnicode "/work/a\xDCFFb", "infector: the path /work/a<U+DCFF>b isn't valid Unicode")
+        , (PathNotAbsolute "work/a\nb", "infector: the path work/a<U+000A>b isn't absolute")
         , (UndecodableCapture "/work/run/captures/a.json" MalformedCaptureJson, "infector: the capture file /work/run/captures/a.json doesn't decode")
         , (UnresolvableCapture "/work/run/captures/a.json" StaleCapture, "infector: the capture file /work/run/captures/a.json doesn't fit the campaign's snapshot")
         , (SuiteWithoutExecutable "layout:test:layout-test", "infector: the build plan gives the suite layout:test:layout-test no executable")

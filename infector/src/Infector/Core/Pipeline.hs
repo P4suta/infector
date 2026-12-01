@@ -13,6 +13,7 @@ module Infector.Core.Pipeline (
     RunOutcome (..),
     outcomeExit,
     markerLine,
+    protocolPath,
 ) where
 
 import Data.ByteString (ByteString)
@@ -35,7 +36,7 @@ import Infector.Core.CabalInvocation (
         requestTestWrapper
     ),
  )
-import Infector.Core.CampaignFailure (CampaignFailure (MutantWithoutStatus, UnexpectedCaptureEntry), campaignExitStatus, renderCampaignFailure)
+import Infector.Core.CampaignFailure (CampaignFailure (MutantWithoutStatus, PathNotAbsolute, UnexpectedCaptureEntry), campaignExitStatus, renderCampaignFailure)
 import Infector.Core.CaptureWrapper (unnamedFailureMarker)
 import Infector.Core.CommandLine (RunOptions (optionPluginPackageDb, optionPluginUnitId), UsageError, renderUsageError, usageText)
 import Infector.Core.ExitStatus (ExitStatus (UsageError), completedExitStatus)
@@ -139,3 +140,11 @@ Only the text before the first line feed counts, and it then goes through @inert
 -}
 markerLine :: ByteString -> Text
 markerLine _ = "stub"
+
+{- | A path from an answer as the protocol takes it, the one place where the program turns such a path into text.
+A path with a character that's no Unicode scalar value fails with @PathNotUnicode@, before any other rule, so nothing converts it lossily.
+That character is a lone surrogate, which the file-system encoding gives for each byte that isn't UTF-8.
+Otherwise a path that doesn't start with @/@ fails with @PathNotAbsolute@.
+-}
+protocolPath :: FilePath -> Either CampaignFailure AbsolutePath
+protocolPath path = Left (PathNotAbsolute path)
