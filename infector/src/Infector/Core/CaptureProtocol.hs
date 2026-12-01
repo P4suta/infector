@@ -44,8 +44,9 @@ import Data.List (intercalate, isPrefixOf)
 import Data.List.NonEmpty (NonEmpty ((:|)), (<|))
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
+import Data.Text qualified as Text
 import Data.Word (Word8)
-import Infector.Protocol.Digest (Digest, digestOf)
+import Infector.Protocol.Digest (Digest, digestOf, renderDigest)
 
 -- | The 16 random bytes that salt every fingerprint of one campaign.
 type Salt :: Type
@@ -214,7 +215,21 @@ A record is the name fingerprint, an equals sign, and the segment fingerprints i
 The operating system's limit for one environment string bounds the string's length.
 -}
 renderInherited :: InheritedList -> String
-renderInherited _ = ""
+renderInherited (InheritedList records) =
+    inheritedVersion
+        <> intercalate
+            ","
+            [ digitsOf name <> "=" <> intercalate "." [digitsOf segment | SegmentFingerprint segment <- toList segments]
+            | (NameFingerprint name, segments) <- Map.toAscList records
+            ]
+
+-- | The version and the semicolon at the start of every rendered inherited list.
+inheritedVersion :: String
+inheritedVersion = "1;"
+
+-- | The 16 lowercase hexadecimal digits of a digest.
+digitsOf :: Digest -> String
+digitsOf = Text.unpack . renderDigest
 
 {- | Reads exactly the strings that 'renderInherited' writes and refuses every other string, the empty one included.
 It refuses a list without a record, records out of their ascending order, a repeated name fingerprint, and a record without a segment.
