@@ -23,7 +23,7 @@ import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text qualified as Text
-import Infector.Core.BuildPlan (UnitId (UnitId))
+import Infector.Core.BuildPlan (UnitId (UnitId), decodeBuildPlan)
 import Infector.Core.CabalInvocation (CabalTestRequest (CabalTestRequest), cabalTestArguments)
 import Infector.Core.Campaign (CabalEnding (CabalExited, CabalNotStarted), requireTestSuites)
 import Infector.Core.CampaignFailure (
@@ -33,14 +33,17 @@ import Infector.Core.CampaignFailure (
         BuildFailedWithStatus,
         CabalDidNotStart,
         CaptureFailed,
+        EnvironmentWithoutVariables,
         ForeignTracedName,
         MissingManifests,
         MissingPackageDescription,
         ModuleInternalError,
         PackageWithoutTestSuite,
+        RefusedSession,
         RunDirectoryExists,
         SuiteDidNotStart,
         SuiteWithoutCapture,
+        UndecodablePlan,
         UnexpectedCaptureEntry,
         UnknownTracedMutant,
         UnreadableFile,
@@ -62,7 +65,11 @@ import Infector.Core.Workspace (BaselineOutputPaths (BaselineOutputPaths), basel
 import Infector.Protocol.Digest (renderDigest)
 import Infector.Protocol.Manifest (Manifest (manifestOutcome, manifestSession), ModuleOutcome (InternalError), encodeManifest)
 import Infector.Protocol.MutantIdentity (MutantId, renderMutantId)
-import Infector.Protocol.Session (sessionDigest)
+import Infector.Protocol.Path (parseAbsolutePath)
+import Infector.Protocol.Session (
+    SessionRejection (UnrepresentablePath),
+    sessionDigest,
+ )
 import LayoutProject (
     Fixture (fixtureIds, fixtureLayout, fixtureOther, fixtureRecords, fixtureRun, fixtureSession),
     actsOf,
@@ -118,6 +125,7 @@ campaignScenarioTests =
             , testCase "ends a missing, a stale, and an internal-error manifest with the status 5" manifestFailures
             , testCase "ends a failed baseline with 3 and its output files, and a foreign traced name with 5" runFailures
             , testCase "ends a completed campaign whose report can't be written with the status 5" unwritableReport
+            , testCase "ends a plan that doesn't decode, a session that the protocol refuses, and an environment without variables with the status 5" protocolFailures
             ]
         , testGroup
             "the project root"
@@ -466,3 +474,22 @@ unwritableWorkspace = do
     let paths = [root </> "dist-infector/.gitignore", sessionFile values]
     results <- traverse (\path -> campaign ((layoutWorld values){worldUnwritable = Set.singleton path}) arguments) paths
     [(outcome, ranCabal world) | (outcome, world) <- results] @?= [(stopped (UnwritableFile path), False) | path <- paths]
+
+{- | A plan that doesn't decode, a mutable source whose canonical path holds a carriage return, and an environment of infector's names alone.
+The plan fails after the build, and the session and the environment fail before cabal starts.
+-}
+protocolFailures :: Assertion
+protocolFailures = do
+    values <- either assertFailure pure fixture
+    let linked = root </> "src/Ot\rher.hs"
+        plan = root </> "dist-infector/cache/plan.json"
+    unrepresentable <- maybe (assertFailure "expected an absolute path") pure (parseAbsolutePath (Text.pack linked))
+    decodeFailure <- either pure (const (assertFailure "expected a plan that doesn't decode")) (decodeBuildPlan "{")
+    let world = layoutWorld values
+        cases =
+            [ (withOutput "cache/plan.json" (Just (RegularFile "{")) world, UndecodablePlan plan decodeFailure, True)
+            , (withEntry (root </> "src/Other.hs") (Just (SymbolicLink linked)) (withEntry linked (Just (RegularFile otherSource)) world), RefusedSession (UnrepresentablePath unrepresentable), False)
+            , (world{worldEnvironment = [("INFECTOR_ACTIVE", "0000000000000000")]}, EnvironmentWithoutVariables, False)
+            ]
+    results <- traverse (\(changed, _, _) -> campaign changed arguments) cases
+    [(outcome, ranCabal after) | (outcome, after) <- results] @?= [(stopped failure, cabal) | (_, failure, cabal) <- cases]
