@@ -28,6 +28,10 @@ data Command
       Format
     | -- | Runs the gate for commit messages over this message file, which git passes to the hook for commit messages.
       CommitMessage FilePath
+    | -- | Builds what the fast suites need and runs each fast suite, keeping going after a failing suite.
+      Test
+    | -- | Builds what the slow suites need and runs each slow suite, keeping going after a failing suite.
+      EndToEnd
     deriving stock (Eq, Show)
 
 -- | Why the developer command refuses to run, which it reports with the usage text and exit status 64.
@@ -68,6 +72,8 @@ commandName Check = "check"
 commandName (Staged _) = "staged"
 commandName Format = "format"
 commandName (CommitMessage _) = "commit-message"
+commandName Test = "test"
+commandName EndToEnd = "e2e"
 
 -- | The synopsis of every command, printed to standard error with a usage failure.
 usageText :: Text

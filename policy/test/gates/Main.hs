@@ -40,6 +40,7 @@ import Infector.Policy.Run (runGate)
 import ReportTests (reportTests)
 import StagedPlanTests (stagedPlanTests)
 import SuiteListTests (suiteListTests)
+import SuiteRunTests (suiteRunTests)
 import System.Directory (createDirectory)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath ((</>))
@@ -60,6 +61,7 @@ main =
             , ghcFreeComponentsTests
             , fileGateTests listedTestSuites listedTestSuitesCases
             , suiteListTests
+            , suiteRunTests
             , warningsRefusalTests
             , fileGateTests workflowSyntax workflowSyntaxCases
             , fileGateTests workflowSecurity workflowSecurityCases

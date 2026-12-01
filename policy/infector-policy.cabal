@@ -34,6 +34,7 @@ library
     Infector.Policy.Report
     Infector.Policy.Run
     Infector.Policy.Staged
+    Infector.Policy.SuiteRun
     Infector.Policy.Suites
 
   build-depends:
@@ -69,6 +70,7 @@ test-suite gates
     ReportTests
     StagedPlanTests
     SuiteListTests
+    SuiteRunTests
 
   build-depends: bytestring ^>=0.12.2
 

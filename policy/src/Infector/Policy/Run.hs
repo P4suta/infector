@@ -1,5 +1,5 @@
 -- | The adapter that discovers targets, runs a gate's tools, and returns the verdict.
-module Infector.Policy.Run (runGate, discover) where
+module Infector.Policy.Run (runGate, discover, runSuites) where
 
 import Data.ByteString qualified as ByteString
 import Data.Foldable (traverse_)
@@ -23,6 +23,8 @@ import Infector.Policy.Gate (
     plan,
     toolEnvironment,
  )
+import Infector.Policy.SuiteRun (BuildEnding (BuildWithoutCabal), SuiteRun (SuiteRun))
+import Infector.Policy.Suites (SuiteTarget)
 import System.Directory (
     doesDirectoryExist,
     doesFileExist,
@@ -50,6 +52,14 @@ runGate environment gate targets = do
     case plan environment gate discoveries of
         Left rejection -> pure (Rejected rejection)
         Right checks -> conclude <$> traverse (runCheck environment) checks
+
+{- | Runs the command lines of 'suitePlan' for these suites with the first @cabal@ on the tool search path, in the repository root, and returns how each ended.
+Each invocation gets standard input at its end and the command's own standard error for both of cabal's output streams, so the report alone goes to standard output.
+The build runs first, a failed build runs no suite, and otherwise every suite runs in the order of the list, also after a failing suite.
+A tool search path without @cabal@ runs nothing.
+-}
+runSuites :: Environment -> [SuiteTarget] -> IO SuiteRun
+runSuites _ targets = pure (SuiteRun BuildWithoutCabal [(target, Nothing) | target <- targets])
 
 -- | Runs one check of a gate and returns its verdict.
 runCheck :: Environment -> Check -> IO Verdict

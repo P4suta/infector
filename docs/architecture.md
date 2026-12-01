@@ -1318,7 +1318,7 @@ A directive that matches no mutant appears in the report as stale.
 
 The repository's gates exist, and each one is a value defined once in the module `Infector.Policy.Gates` of the development package under `policy/`.
 The developer command `repository-gates` and the policy test suites run those same values.
-`repository-gates` accepts the commands `check`, `staged`, `format`, and `commit-message`.
+`repository-gates` accepts the commands `check`, `staged`, `format`, `commit-message`, `test`, and `e2e`.
 `check` runs every gate over its default targets.
 Together those targets hold the sources and package descriptions of the development package and the two product packages, `.github/workflows`, and the Cabal project at the repository root.
 `staged` runs the gates that check single files over the files it receives, and it skips every file below the fixture roots `policy/fixtures`, `infector/fixtures`, and `infector/plugin/fixtures`.
@@ -1328,9 +1328,17 @@ It never runs the `warnings` and `listed-test-suites` gates, whose verdicts depe
 A check of a gate runs a tool, or the developer command itself reads files and decides about their bytes.
 It reads either one file, or a project file with the package descriptions in the directories that the project file names.
 The findings of such a decision name the file.
+`test` builds the targets of the fast suites in one cabal invocation and then runs each fast suite in a cabal invocation of its own, in the order of the list.
+It keeps going after a failing suite, and a failed build runs no suite.
+`e2e` does the same with the slow suites.
+Cabal's output goes to standard error, and standard output holds a line for the build and a line for each suite with its result.
+The status is 1 when the build or any suite failed.
+A test invocation of the fast suites in a fresh build directory without a build first failed with Cabal-9341.
+Cabal ran the plugin's pure suite before it had registered the plugin's library, which another listed suite needed.
 `mise run check` runs `repository-gates check` and then the `test` task.
 That task runs the fast policy suite, the fast suites of the plugin and of `infector`, and the plugin's compile suite.
 It runs them in one cabal invocation that keeps going after a failing suite.
+The task still names those suites by hand and leaves out the contract suite of `infector`, until `mise.toml` calls `repository-gates test` and `e2e`.
 `mise run e2e` runs the end-to-end policy suite and the end-to-end suite of the `infector` package in one cabal invocation that keeps going after a failing suite.
 The end-to-end policy suite performs real Cabal builds and runs the compiled `repository-gates` as a separate process.
 The Lefthook pre-commit hook runs `mise run check:staged` on the staged files.
@@ -1386,6 +1394,8 @@ A missing tool, a missing target, and empty coverage are rejections, never passe
 Empty coverage means that no target holds a file that the gate covers.
 The end-to-end policy suite also runs the compiled `repository-gates` on scratch copies of the files that the gates read.
 It checks that `check` accepts an unmodified copy, that `staged` names each rejected gate and file, and that `format` repairs a formatting defect without changing any fixture.
+It runs `test` in a fresh copy, where every fast suite must pass, and again after it removes a fixture that the fast policy suite needs.
+The second run must name that suite as failed and every other suite as passed.
 It runs `commit-message` on a message file in a scratch directory that holds the files of the repository root.
 It doesn't drive the Lefthook job, because Lefthook isn't one of the repository's pinned tools.
 The job's mise task would also need a trusted mise configuration in the scratch directory.

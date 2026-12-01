@@ -34,7 +34,9 @@ import Infector.Policy.Gate (
 import Infector.Policy.Gates (commitMessage, fixtureRoots, formatCabal, formatHaskell, gates, warnings)
 import Infector.Policy.Report (GateResult (Ran), Report (reportStandardOutput), nothingToCheck, reportResults)
 import Infector.Policy.Run (runGate)
-import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, findExecutable, listDirectory)
+import Infector.Policy.SuiteRun (BuildEnding (BuildEnded), SuiteRun (SuiteRun), suiteRunReport)
+import Infector.Policy.Suites (SuiteTarget (SuiteTarget), fastSuites, renderSuiteTarget)
+import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, findExecutable, listDirectory, removeDirectoryRecursive)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath ((</>))
 import System.IO (IOMode (WriteMode), hClose, withBinaryFile)
@@ -155,6 +157,20 @@ main =
                     assertExit (ExitFailure 64) run
                     assertStream StandardOutput "" run
                     assertContains StandardError [Text.pack packageDescription, usageText] run
+                , testCase "test builds a fresh copy, runs every fast suite, names each, and keeps going after a failing suite" . withScratch $ \scratch -> do
+                    repository <- scratchRepository scratch
+                    passing <- runRepositoryGates repository ["test"]
+                    assertExit ExitSuccess passing
+                    assertContains StandardOutput ("build: passed" : [renderSuiteTarget suite <> ": passed" | suite <- fastSuites]) passing
+                    assertStream StandardOutput (reportStandardOutput (suiteRunReport (SuiteRun (BuildEnded ExitSuccess) [(suite, Just ExitSuccess) | suite <- fastSuites]))) passing
+                    removeDirectoryRecursive (repository </> lintFixture)
+                    failing <- runRepositoryGates repository ["test"]
+                    assertExit (ExitFailure 1) failing
+                    assertContains StandardOutput [renderSuiteTarget policySuite <> ": failed with status 1"] failing
+                    assertStream
+                        StandardOutput
+                        (reportStandardOutput (suiteRunReport (SuiteRun (BuildEnded ExitSuccess) [(suite, Just (if suite == policySuite then ExitFailure 1 else ExitSuccess)) | suite <- fastSuites])))
+                        failing
                 , testCase "an unknown command exits with status 64 and the usage text" . withScratch $ \scratch -> do
                     repository <- scratchRepository scratch
                     run <- runRepositoryGates repository ["verify"]
@@ -228,6 +244,16 @@ packageDescription = "policy" </> "infector-policy.cabal"
 
 defectiveFixture :: FilePath
 defectiveFixture = "policy" </> "fixtures" </> "format-haskell" </> "rejected" </> "irregular-spacing" </> "Scoreboard.hs"
+
+{- | An accepted fixture that the fast policy suite needs, so a copy without it fails that suite alone, without a rebuild.
+The scratch copy is fresh, so the first run of @test@ there also pins that its build comes before any suite, which cabal needs.
+-}
+lintFixture :: FilePath
+lintFixture = "policy" </> "fixtures" </> "lint" </> "accepted" </> "concat-map"
+
+-- | The fast policy suite, which fails in a copy without the fixture of the lint gate.
+policySuite :: SuiteTarget
+policySuite = SuiteTarget "infector-policy" "gates"
 
 removedSource :: FilePath
 removedSource = "policy" </> "src" </> "Infector" </> "Policy" </> "Removed.hs"
