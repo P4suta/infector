@@ -140,6 +140,9 @@ captureWrapperTests =
             , testCase "renders the code alone for a variable whose name holds a control character, so the line never breaks" $
                 [(name, renderWrapperFailure (ObservationFailed (ValueNotUnicode name)), failureMarkerContent (ObservationFailed (ValueNotUnicode name))) | name <- controlNames]
                     @?= [(name, "value-not-unicode", "value-not-unicode\n") | name <- controlNames]
+            , testCase "renders the code alone for a name with a format, separator, private-use, or unassigned character, so the line never reorders" $
+                [(name, renderWrapperFailure (ObservationFailed (ValueNotUnicode name)), failureMarkerContent (ObservationFailed (ValueNotUnicode name))) | name <- unsafeNames]
+                    @?= [(name, "value-not-unicode", "value-not-unicode\n") | name <- unsafeNames]
             , testCase "names a capture by the digits of the executable's code points in UTF-8, lone surrogates included" $
                 map captureName [layoutExecutable, layoutExecutable <> "\xDCFF"] @?= [layoutDigits, "ad4132ee554e06d3"]
             ]
@@ -149,6 +152,13 @@ captureWrapperTests =
     -- Names with a line feed, a tab, a carriage return, a NUL, a delete, and a C1 control character.
     controlNames :: [Text]
     controlNames = ["BAD\nNAME", "TAB\tNAME", "RETURN\rNAME", "\NULNAME", "DELETE\DELNAME", "NEXT\x85NAME"]
+
+    {- One name for each other category that leaves the code alone.
+    The category Cf comes twice, as a left-to-right mark and a right-to-left override, and Zl, Zp, Co, and Cn follow.
+    A text can't hold a lone surrogate, the category Cs, so no name here holds one.
+    -}
+    unsafeNames :: [Text]
+    unsafeNames = ["MARK\x200ENAME", "OVERRIDE\x202ENAME", "LINE\x2028NAME", "PARAGRAPH\x2029NAME", "PRIVATE\xE000NAME", "UNASSIGNED\x0378NAME"]
 
     renderings :: [(WrapperFailure, Text)]
     renderings =

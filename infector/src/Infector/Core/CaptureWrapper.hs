@@ -141,7 +141,9 @@ data WrapperFailure
     deriving stock (Eq, Show)
 
 {- | The failure's one line: a kebab-case code, and for a value failure a space and the variable's name.
-A name that holds a control character, any character of Unicode's general category Cc, leaves the code alone, so the line never breaks.
+The line holds the name only when no character of the name is in Unicode's general categories Cc, Cf, Zl, Zp, Cs, Co, or Cn.
+Otherwise the line is the code alone.
+A control character, a line or paragraph separator, or a bidirectional control in a name thus never breaks or reorders the line.
 The codes are @missing-salt@, @malformed-salt@, @missing-inherited-list@, @malformed-inherited-list@, @missing-suite-executable@, @argument-not-unicode@, and @working-directory-not-unicode@.
 The observation's failures give @name-not-unicode@, @value-not-unicode@, @inherited-list-of-another-run@, and @inherited-list-of-another-separator@.
 The adapter's own failures give @unwritable-capture-directory@ and @unexpected-failure@.
