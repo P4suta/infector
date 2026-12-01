@@ -16,12 +16,14 @@ module Infector.Core.Campaign (
     campaignReport,
 ) where
 
+import Control.Monad (foldM)
 import Data.ByteString (ByteString)
 import Data.Kind (Type)
 import Data.List (isSuffixOf, sort, sortOn)
 import Data.List.NonEmpty (NonEmpty, nonEmpty)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
+import Data.Maybe (mapMaybe)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -34,7 +36,9 @@ import Infector.Core.CampaignFailure (
         CabalDidNotStart,
         CaptureFailed,
         CaptureWithoutSuite,
+        ConflictingMutantId,
         DuplicateCaptures,
+        MissingManifests,
         MissingPackageDescription,
         PackageWithoutTestSuite,
         SuiteWithoutCapture,
@@ -59,9 +63,16 @@ import Infector.Core.SuiteRun (
     SuiteSetup (SuiteSetup, setupArguments, setupChanges, setupEnvironment, setupExecutable, setupWorkingDirectory),
  )
 import Infector.Protocol.Digest (Digest)
-import Infector.Protocol.Manifest (Manifest, MutantRecord)
+import Infector.Protocol.Manifest (
+    Instrumentation (instrumentationMutants),
+    Manifest (manifestOutcome, manifestSession, manifestSource),
+    ModuleOutcome (Instrumented, InternalError),
+    MutantRecord,
+    SourceFile (sourceFileHash, sourceFilePath),
+    mutantRecordId,
+ )
 import Infector.Protocol.MutantIdentity (MutantId, SourcePath)
-import Infector.Protocol.Session (Session)
+import Infector.Protocol.Session (Session, SessionDigest, encodeSession, mutableSourcePath, sessionDigest, sessionMutableFiles)
 
 {- | The one package description of the project root, given the names of the root's regular files.
 Exactly one name must end in @.cabal@.
@@ -174,9 +185,48 @@ The current manifests of one file must agree on their outcome, and they then cou
 The result keys the mutants by their ids: equal records with one id count once, and different records with one id fail with @ConflictingMutantId@.
 
 The result maps each mutable file's source path to its mutants by id, a file without mutants included.
+One map keyed by id over all files holds every record with its file, so two different records with one id conflict also when they come from two files.
+Only a collision of the 64-bit digest can give two files one id, and that case takes the same code as the tested case of one file.
 -}
 campaignMutants :: Session -> Map SourcePath Digest -> [(FilePath, Either ManifestDecodeFailure Manifest)] -> Either CampaignFailure (Map SourcePath (Map MutantId MutantRecord))
-campaignMutants _ _ _ = Left CabalDidNotStart
+campaignMutants campaignSession hashes files = do
+    case nonEmpty [(file, sort (Map.findWithDefault [] file stale)) | file <- Set.toAscList mutable, file `Map.notMember` current] of
+        Just missing -> Left (MissingManifests missing (sort [path | (path, Left _) <- files]))
+        Nothing -> Right ()
+    byId <- foldM withRecord Map.empty [(mutantRecordId file record, (file, record)) | (file, entries) <- Map.toAscList current, record <- concatMap (recordsOf . snd) entries]
+    Right (Map.union (Map.fromListWith Map.union [(file, Map.singleton mutant record) | (mutant, (file, record)) <- Map.toList byId]) (Map.fromSet (const Map.empty) mutable))
+  where
+    digest :: SessionDigest
+    digest = sessionDigest (encodeSession campaignSession)
+
+    mutable :: Set SourcePath
+    mutable = Set.fromList (mapMaybe (mutableSourcePath campaignSession) (Set.toList (sessionMutableFiles campaignSession)))
+
+    -- The decoded manifests of mutable files by their source paths, each with its path.
+    decoded :: [(SourcePath, (FilePath, Manifest))]
+    decoded = [(sourceFilePath (manifestSource manifest), (path, manifest)) | (path, Right manifest) <- files, sourceFilePath (manifestSource manifest) `Set.member` mutable]
+
+    isCurrent :: Manifest -> Bool
+    isCurrent manifest = manifestSession manifest == digest && Map.lookup (sourceFilePath (manifestSource manifest)) hashes == Just (sourceFileHash (manifestSource manifest))
+
+    current :: Map SourcePath [(FilePath, Manifest)]
+    current = Map.fromListWith (<>) [(file, [entry]) | (file, entry@(_, manifest)) <- decoded, isCurrent manifest]
+
+    stale :: Map SourcePath [FilePath]
+    stale = Map.fromListWith (<>) [(file, [path]) | (file, (path, manifest)) <- decoded, not (isCurrent manifest)]
+
+    recordsOf :: Manifest -> [MutantRecord]
+    recordsOf manifest = case manifestOutcome manifest of
+        Instrumented instrumentation -> instrumentationMutants instrumentation
+        InternalError _ -> []
+
+    -- Adds a record with its file under its id, where an equal entry counts once and a different one conflicts.
+    withRecord :: Map MutantId (SourcePath, MutantRecord) -> (MutantId, (SourcePath, MutantRecord)) -> Either CampaignFailure (Map MutantId (SourcePath, MutantRecord))
+    withRecord byId (mutant, entry) = case Map.lookup mutant byId of
+        Nothing -> Right (Map.insert mutant entry byId)
+        Just existing
+            | existing == entry -> Right byId
+            | otherwise -> Left (ConflictingMutantId mutant)
 
 {- | The suites that reached each mutant in the baseline, given the campaign's mutant ids and each suite's baseline run by the suite's id.
 A run comes as how its process ended and the names in its trace directory.
