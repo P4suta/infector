@@ -28,10 +28,11 @@ import Infector.Core.BuildPlan (LocalTestSuite)
 import Infector.Core.CampaignFailure (
     CampaignFailure (
         AmbiguousPackageDescriptions,
+        BuildFailedWithStatus,
         CabalDidNotStart,
+        CaptureFailed,
         MissingPackageDescription,
         PackageWithoutTestSuite,
-        SuiteWithoutCapture,
         UnreadablePackage
     ),
  )
@@ -81,7 +82,12 @@ Otherwise cabal that didn't start fails with @CabalDidNotStart@, and a status ot
 Otherwise the campaign goes on.
 -}
 buildOutcome :: CabalEnding -> [Text] -> Either CampaignFailure ()
-buildOutcome _ _ = Left (SuiteWithoutCapture "stub")
+buildOutcome ending markerLines
+    | not (null markerLines) = Left (CaptureFailed (sort markerLines))
+    | otherwise = case ending of
+        CabalNotStarted -> Left CabalDidNotStart
+        CabalExited 0 -> Right ()
+        CabalExited status -> Left (BuildFailedWithStatus status)
 
 {- | Each local test suite with its capture.
 The decision takes the separator, the salt, the snapshot, the plan's local test suites, and each capture file's path with its capture or its decoding failure.
