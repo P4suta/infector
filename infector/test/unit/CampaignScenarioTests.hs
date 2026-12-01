@@ -18,7 +18,7 @@ import CampaignWorld (
 import Control.Monad (void)
 import Data.ByteString qualified as ByteString
 import Data.Either (fromLeft, fromRight)
-import Data.List (isInfixOf, isPrefixOf, sortOn)
+import Data.List (isInfixOf, isPrefixOf, sort, sortOn)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
@@ -55,7 +55,7 @@ import Infector.Core.CampaignFailure (
         UnwritableFile
     ),
  )
-import Infector.Core.CampaignProgram (Program, Step (DirectoryEntries, MakeDirectories, ReadFileBytes, RemoveRuns, RunCabal, RunSuite), request)
+import Infector.Core.CampaignProgram (Program, Step (DirectoryEntries, MakeDirectories, ReadFileBytes, RegularFilesBelow, RemoveRuns, RunCabal, RunSuite), request)
 import Infector.Core.CaptureProtocol (RunId (RunId), cabalEnvironment, saltFromBytes, snapshotOf)
 import Infector.Core.CaptureWrapper (CaptureDecision (WriteCapture), captureName, decideCapture)
 import Infector.Core.CommandLine (UsageError (EmptyValue, MissingOption, MissingValue, NoCommand, RepeatedOption, ReportWithoutPath, UnexpectedArgument, UnitIdNotUnicode, UnknownCommand, UnknownOption, UnknownReportFormat))
@@ -113,6 +113,7 @@ campaignScenarioTests =
             , testCase "refuses a suite run whose trace directory differs from its INFECTOR_TRACE" mismatchedTrace
             , testCase "refuses a suite run with other arguments or another working directory than its capture" mismatchedRun
             , testCase "removes no entry for a run without one, and refuses a runs directory that doesn't exist" removalWithoutEntry
+            , testCase "walks a link to a directory through its target and follows no link below it" linkedWalk
             ]
         , testGroup
             "completed campaigns"
@@ -246,6 +247,29 @@ removalWithoutEntry = do
     after <- either assertFailure (pure . snd) (interpret withRuns removal)
     worldEntries after @?= worldEntries withRuns
     assertRefused "remove runs from" (interpret world removal)
+
+{- | A walk of a link to a directory with four entries below it.
+They're a file, a file in a subdirectory, a link to a file, and a link to another directory with a file.
+The walk gives the two files through the link's path and nothing through the links below it.
+-}
+linkedWalk :: Assertion
+linkedWalk = do
+    values <- either assertFailure pure fixture
+    let entries :: [(FilePath, Entry)]
+        entries =
+            [ ("/work/real", Directory)
+            , ("/work/real/a.json", RegularFile "a")
+            , ("/work/real/sub", Directory)
+            , ("/work/real/sub/b.json", RegularFile "b")
+            , ("/work/real/sub/linked.json", SymbolicLink "/work/real/a.json")
+            , ("/work/real/elsewhere", SymbolicLink "/work/other")
+            , ("/work/other", Directory)
+            , ("/work/other/c.json", RegularFile "c")
+            , ("/work/link", SymbolicLink "/work/real")
+            ]
+        world = foldr (\(path, entry) -> withEntry path (Just entry)) (layoutWorld values) entries
+    walked <- either assertFailure (pure . fst) (interpret world (request (RegularFilesBelow "/work/link" id)))
+    sort walked @?= ["/work/link/a.json", "/work/link/sub/b.json"]
 
 unknownRead :: Assertion
 unknownRead = do

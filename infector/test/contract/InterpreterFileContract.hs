@@ -49,7 +49,7 @@ interpreterFileTests =
             , testCase "resolves symbolic links and .. to the canonical path of an existing file" canonicalPath
             , testCase "gives the asked count of random bytes, and two answers of 16 bytes differ" randomBytes
             , testCase "lists the names of a directory without . and .., whatever each entry is" directoryEntries
-            , testCase "walks every depth without following links, lists an unreadable file, and gives nothing for a missing directory or a regular file" regularFilesBelow
+            , testCase "walks every depth, a named link to a directory through its target, follows no link below, lists an unreadable file, and gives nothing for a missing directory or a regular file" regularFilesBelow
             ]
         , testGroup
             "changes"
@@ -158,6 +158,9 @@ regularFilesBelow = withBase $ \base -> do
     ByteString.writeFile (walked </> "x" </> "closed.json") "closed\n"
     paths <- withMode (walked </> "x" </> "closed.json") 0o000 (answer (RegularFilesBelow walked id))
     sort paths @?= [walked </> "a.json", walked </> "x/.hidden", walked </> "x/closed.json", walked </> "x/y/b.json"]
+    createDirectoryLink walked (base </> "walked-link")
+    throughLink <- answer (RegularFilesBelow (base </> "walked-link") id)
+    sort throughLink @?= [base </> "walked-link" </> below | below <- ["a.json", "x/.hidden", "x/closed.json", "x/y/b.json"]]
     others <- traverse (\path -> answer (RegularFilesBelow path id)) [base </> "missing", base </> "regular"]
     others @?= [[], []]
 

@@ -208,10 +208,12 @@ answer world step = case step of
         requireDirectory world "list the entries of" directory
         pure (continue (map snd (children world directory)), logged (ListedEntries directory) world)
     RegularFilesBelow directory continue ->
-        pure
-            ( continue [path | (path, entry) <- Map.toList (worldEntries world), (directory <> "/") `isPrefixOf` path, entry == Unreadable || isFile entry]
-            , logged (Walked directory) world
-            )
+        -- The named directory resolves like any path, and the walk follows no link below it.
+        let target = resolved world directory
+         in pure
+                ( continue [directory <> drop (length target) path | (path, entry) <- Map.toList (worldEntries world), (target <> "/") `isPrefixOf` path, entry == Unreadable || isFile entry]
+                , logged (Walked directory) world
+                )
     RunSuite run standardOutput standardError continue -> do
         let environment = runEnvironment run
             view = RunView (runExecutable run) (runArguments run) (runWorkingDirectory run) (Map.toList environment) (runTraceDirectory run)

@@ -118,7 +118,8 @@ data Step next
       -}
       DirectoryEntries FilePath ([FilePath] -> next)
     | {- | The paths of the regular files below this directory at any depth, each as this directory, a @/@, and the path below it, in any order.
-      The walk doesn't follow symbolic links, so it never enters a link to a directory and never lists a link to a file.
+      The request resolves the directory that it names like any path, so it walks a link to a directory through the link's target.
+      The walk follows no symbolic link below that directory, so it never enters a link to a directory there and never lists a link to a file.
       A path that doesn't exist or names no directory gives the empty list.
       A directory below it that the interpreter can't list is a failure, and a failure ends the run.
       -}
