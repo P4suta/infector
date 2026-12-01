@@ -1,0 +1,232 @@
+{-# LANGUAGE OverloadedStrings #-}
+
+{- | The contract of the infector executable as cabal's test wrapper, seen from outside the process.
+Every run starts the executable through 'runExactly' with a synthetic environment, which comes from a synthetic snapshot through cabal's environment and cabal's changes.
+The suite never passes its own environment to a process and never prints one of its values.
+Temporary directories come from the system at run time, and every other path is a synthetic path under @/work@.
+-}
+module Main (main) where
+
+import Control.Monad (when)
+import Data.ByteString qualified as ByteString
+import Data.Foldable (traverse_)
+import Data.Kind (Type)
+import Data.List (sort)
+import Data.Map.Strict (Map)
+import Data.Map.Strict qualified as Map
+import Data.Set qualified as Set
+import Data.Text qualified as Text
+import Data.Text.Encoding (encodeUtf8)
+import ExactEnvironment (Run (runExitCode, runStandardError, runStandardOutput), describeRun, runExactly)
+import GHC.IO.Encoding (mkTextEncoding, setFileSystemEncoding, setForeignEncoding)
+import Infector.Core.CaptureFile (
+    CaptureFile (CaptureFile, captureArguments, captureExecutable, captureObservation, captureRun, captureWorkingDirectory),
+    decodeCaptureFile,
+ )
+import Infector.Core.CaptureProtocol (Salt, cabalEnvironment, nameFingerprint, runIdOf, saltFromBytes, snapshotOf)
+import Infector.Core.CaptureWrapper (captureName)
+import Infector.Core.EnvironmentChange (
+    Observation (Observation),
+    ObservedChange (ObservedComposed, ObservedSet),
+    SearchPathItem (AddedSegment, InheritedValue),
+    composition,
+ )
+import System.Directory (
+    canonicalizePath,
+    createDirectory,
+    createDirectoryLink,
+    doesDirectoryExist,
+    doesFileExist,
+    findExecutable,
+    getPermissions,
+    listDirectory,
+    makeAbsolute,
+    pathIsSymbolicLink,
+    removeFile,
+    setOwnerExecutable,
+    setPermissions,
+ )
+import System.Exit (ExitCode (ExitFailure, ExitSuccess), die)
+import System.FilePath (searchPathSeparator, (</>))
+import System.IO.Temp (withSystemTempDirectory)
+import Test.Tasty (TestTree, defaultMain, testGroup)
+import Test.Tasty.HUnit (Assertion, assertBool, assertFailure, testCase, (@?=))
+
+{- | Sets the suite's own encodings to UTF-8 with round trips, so a lone surrogate in a string reaches a process as the byte it stands for.
+The process library encodes the environment with the file-system encoding and the arguments with the foreign encoding.
+-}
+main :: IO ()
+main = do
+    encoding <- mkTextEncoding "UTF-8//ROUNDTRIP"
+    setFileSystemEncoding encoding
+    setForeignEncoding encoding
+    infector <- findExecutable "infector" >>= maybe (die "infector is not on the search path, but cabal puts it there because the suite names it in build-tool-depends") makeAbsolute
+    defaultMain $
+        testGroup
+            "infector as cabal's test wrapper"
+            [ modeTests infector
+            , successTest infector
+            , workingDirectoryTest infector
+            ]
+
+modeTests :: FilePath -> TestTree
+modeTests infector =
+    testGroup
+        "mode"
+        [ testCase "acts as the wrapper for a nonempty INFECTOR_CAPTURE_DIR before it reads any argument as an option" . withLayout $ \layout -> do
+            run <- runWrapper infector layout id ["--help", "--version"]
+            exitsWith ExitSuccess run
+            capture <- readCapture layout (captureName "--help" <> ".json")
+            (captureExecutable capture, captureArguments capture, runStandardOutput run) @?= ("--help", ["--version"], "")
+        , testCase "acts as the command-line tool for an empty INFECTOR_CAPTURE_DIR, which refuses the suite's command as a usage error and creates no file" . withLayout $ \layout -> do
+            before <- treeOf (layoutRoot layout)
+            run <- runWrapper infector layout (Map.insert "INFECTOR_CAPTURE_DIR" "") (suiteArguments layout)
+            exitsWith (ExitFailure 64) run
+            after <- treeOf (layoutRoot layout)
+            after @?= before
+            assertBool "expected no capture failure on standard error" (not ("capture failed" `ByteString.isInfixOf` runStandardError run))
+        ]
+
+successTest :: FilePath -> TestTree
+successTest infector =
+    testCase "writes exactly one capture of the command, the working directory, and the observation, writes nothing to its streams, and never runs the suite" . withLayout $ \layout -> do
+        standIn <- runExactly (layoutSuite layout) (layoutRoot layout) [] []
+        exitsWith ExitSuccess standIn
+        made <- doesFileExist (layoutSentinel layout)
+        assertBool "expected the stand-in suite to create its sentinel when it runs" made
+        removeFile (layoutSentinel layout)
+        run <- runWrapper infector layout id (suiteArguments layout)
+        exitsWith ExitSuccess run
+        expected <- expectedCapture layout
+        capture <- readCapture layout (captureName (layoutSuite layout) <> ".json")
+        capture @?= expected
+        (runStandardOutput run, runStandardError run) @?= ("", "")
+        ran <- doesFileExist (layoutSentinel layout)
+        assertBool "expected the wrapper not to run the suite, but the suite's sentinel exists" (not ran)
+
+workingDirectoryTest :: FilePath -> TestTree
+workingDirectoryTest infector =
+    testCase "writes the working directory in its physical spelling when the wrapper starts in a symbolic link that PWD names" . withLayout $ \layout -> do
+        let link = layoutRoot layout </> "link"
+        createDirectoryLink (layoutWork layout) link
+        environment <- wrapperEnvironment [("PWD", link)] (layoutCaptures layout) id
+        run <- runExactly infector link (suiteArguments layout) environment
+        exitsWith ExitSuccess run
+        capture <- readCapture layout (captureName (layoutSuite layout) <> ".json")
+        captureWorkingDirectory capture @?= Text.pack (layoutWork layout)
+
+-- | The places of one test under a fresh temporary root.
+type Layout :: Type
+data Layout = Layout
+    { layoutRoot :: FilePath
+    -- ^ The root in its physical spelling.
+    , layoutCaptures :: FilePath
+    -- ^ The capture directory, which starts empty.
+    , layoutWork :: FilePath
+    -- ^ The directory where the wrapper starts.
+    , layoutSuite :: FilePath
+    -- ^ A stand-in suite executable, which creates the sentinel when it runs.
+    , layoutSentinel :: FilePath
+    }
+
+{- | Runs an action in a fresh layout under a temporary root from the system.
+The stand-in suite is a shell script that needs no variable, since a run of it gets the empty environment.
+-}
+withLayout :: (Layout -> IO a) -> IO a
+withLayout action =
+    withSystemTempDirectory "infector-contract" $ \temporary -> do
+        root <- canonicalizePath temporary
+        let layout = Layout{layoutRoot = root, layoutCaptures = root </> "captures", layoutWork = root </> "work", layoutSuite = root </> "suite" </> "layout-test", layoutSentinel = root </> "sentinel"}
+        traverse_ createDirectory [layoutCaptures layout, layoutWork layout, root </> "suite"]
+        ByteString.writeFile (layoutSuite layout) (encodeUtf8 (Text.pack ("#!/bin/sh\n: > '" <> layoutSentinel layout <> "'\n")))
+        permissions <- getPermissions (layoutSuite layout)
+        setPermissions (layoutSuite layout) (setOwnerExecutable True permissions)
+        action layout
+
+-- | The value of the snapshot's secret variable, which must never leave the parent.
+secretValue :: String
+secretValue = "contract-secret-value"
+
+-- | A segment of two inherited search paths, which must never leave the parent either.
+inheritedSegment :: String
+inheritedSegment = "contract-inherited-segment"
+
+-- | The parent's synthetic environment.
+snapshotEntries :: [(String, String)]
+snapshotEntries =
+    [ ("PATH", "/work/bin" <> [searchPathSeparator] <> "/work/" <> inheritedSegment)
+    , ("HOME", "/work/home")
+    , ("API_TOKEN", secretValue)
+    , ("XDG_DATA_DIRS", "/work/share" <> [searchPathSeparator] <> "/work/" <> inheritedSegment <> "/share")
+    , ("OLD_SETTING", "1")
+    ]
+
+campaignSalt :: IO Salt
+campaignSalt = maybe (assertFailure "expected 16 bytes to make a salt") pure (saltFromBytes (ByteString.pack [1 .. 16]))
+
+{- | The wrapper's environment: cabal's environment of the snapshot with these extra entries and this capture directory, after cabal's own changes and then this edit.
+Cabal adds @HASKELL_DIST_DIR@, prepends a segment to @PATH@, and removes @OLD_SETTING@.
+-}
+wrapperEnvironment :: [(String, String)] -> FilePath -> (Map String String -> Map String String) -> IO [(String, String)]
+wrapperEnvironment extra captures edit = do
+    salt <- campaignSalt
+    cabal <- either (\problem -> assertFailure ("expected cabal's environment, but got " <> show problem)) pure (cabalEnvironment searchPathSeparator salt captures (snapshotOf (snapshotEntries <> extra)))
+    pure (Map.toList (edit (Map.insert "HASKELL_DIST_DIR" "/work/layout/dist" (Map.adjust (("/work/layout/bin" <> [searchPathSeparator]) <>) "PATH" (Map.delete "OLD_SETTING" cabal)))))
+
+-- | A run of infector in the layout's working directory, with these arguments, under the wrapper's environment after this edit.
+runWrapper :: FilePath -> Layout -> (Map String String -> Map String String) -> [String] -> IO Run
+runWrapper infector layout edit arguments = do
+    environment <- wrapperEnvironment [] (layoutCaptures layout) edit
+    runExactly infector (layoutWork layout) arguments environment
+
+-- | The stand-in suite's command as cabal would pass it to the wrapper.
+suiteArguments :: Layout -> [String]
+suiteArguments layout = [layoutSuite layout, "--hide-successes", "--pattern=/layout/"]
+
+-- | The capture of the suite's command under the wrapper's environment without an edit, stated in full.
+expectedCapture :: Layout -> IO CaptureFile
+expectedCapture layout = do
+    salt <- campaignSalt
+    path <- either (\defect -> assertFailure ("expected a composition, but got " <> show defect)) pure (composition [AddedSegment "/work/layout/bin", InheritedValue])
+    pure
+        CaptureFile
+            { captureRun = runIdOf salt
+            , captureExecutable = Text.pack (layoutSuite layout)
+            , captureArguments = ["--hide-successes", "--pattern=/layout/"]
+            , captureWorkingDirectory = Text.pack (layoutWork layout)
+            , captureObservation =
+                Observation
+                    (Map.fromList [("HASKELL_DIST_DIR", ObservedSet "/work/layout/dist"), ("PATH", ObservedComposed path)])
+                    (Set.singleton (nameFingerprint salt "OLD_SETTING"))
+            }
+
+-- | Expects the run to end with this status, and describes the run otherwise.
+exitsWith :: ExitCode -> Run -> Assertion
+exitsWith expected run = when (runExitCode run /= expected) (assertFailure ("expected " <> show expected <> ", but the run ended this way:\n" <> describeRun run))
+
+-- | Reads the one file of the capture directory, which must have this name and hold a capture.
+readCapture :: Layout -> FilePath -> IO CaptureFile
+readCapture layout name = do
+    entries <- entriesOf (layoutCaptures layout)
+    entries @?= [name]
+    bytes <- ByteString.readFile (layoutCaptures layout </> name)
+    either (\problem -> assertFailure ("expected a capture, but got " <> show problem)) pure (decodeCaptureFile bytes)
+
+-- | The names in a directory in their order.
+entriesOf :: FilePath -> IO [FilePath]
+entriesOf directory = sort <$> listDirectory directory
+
+-- | Every path under a directory, relative to it, in order, without following a symbolic link.
+treeOf :: FilePath -> IO [FilePath]
+treeOf root = below ""
+  where
+    below :: FilePath -> IO [FilePath]
+    below relative = do
+        names <- entriesOf (root </> relative)
+        concat <$> traverse (\name -> ((relative </> name) :) <$> descend (relative </> name)) names
+
+    descend :: FilePath -> IO [FilePath]
+    descend relative = do
+        link <- pathIsSymbolicLink (root </> relative)
+        directory <- doesDirectoryExist (root </> relative)
+        if directory && not link then below relative else pure []
