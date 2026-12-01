@@ -312,6 +312,9 @@ It checks the replayed environment: the added segment comes first on the search 
 Its statuses are 121, 122, and 123 for those checks, and 124 for a run without a log argument.
 Before it writes anything, it checks that the trace directory and the log lie inside the per-test root, without a @..@ segment.
 A trace directory elsewhere gives 125, and a log elsewhere gives 126, so a defect of the core stays inside the root.
+It then checks by behaviour that it started with the default disposition of the broken-pipe signal, and it gives 120 otherwise.
+A writer into a pipe whose reader has gone must die of the signal, status 141, instead of getting a write error.
+The writer stops once its reader does, so the check can't hang, and it records the status in a file inside the per-test root.
 It then appends the value of @INFECTOR_ACTIVE@ that it got, or @baseline@, to the log that its @--log@ argument names.
 Last, it traces the names of its act and ends with the act's status, or by a signal of its own.
 -}
@@ -330,6 +333,9 @@ suiteStandIn project actsFile =
     , "root=$(cat \"$e/per-test-root\")"
     , "case \"${INFECTOR_TRACE-}\" in *'/..'*) exit 125 ;; \"$root\"/*) ;; *) exit 125 ;; esac"
     , "case \"$log\" in *'/..'*) exit 126 ;; \"$root\"/*) ;; *) exit 126 ;; esac"
+    , "probe=\"$root/broken-pipe-probe.$$\""
+    , "( yes; echo \"$?\" > \"$probe\" ) | head -c 1 > /dev/null"
+    , "[ \"$(cat \"$probe\")\" = 141 ] || exit 120"
     , "printf '%s\\n' \"$active\" >> \"$log\""
     , "while read -r key status names; do"
     , "  if [ \"$key\" = \"$active\" ]; then"
@@ -347,6 +353,7 @@ suiteStandIn project actsFile =
 It first checks the environment that it got, with the status 201.
 Second, it reads one byte of its standard input, which must be at its end: a byte gives 209, and a read that fails gives 210.
 Infector's own standard input holds a line, so a cabal that inherited it fails there.
+Third, it checks by behaviour that it started with the default disposition of the broken-pipe signal, as the suite stand-in does, and gives 211 otherwise.
 It then checks its working directory, its arguments, and the session file, with the statuses 202 to 204.
 Last, it checks the capture directory's place and emptiness, the salt, and the inherited list, with the statuses 205 to 208.
 The check of the environment leaves out the three variables of the capture and the names that the shell or the platform adds on its own.
@@ -364,6 +371,9 @@ cabalStandIn project =
     , "PATH=/usr/bin:/bin"
     , "input=$(head -c 1) || exit 210"
     , "[ -z \"$input\" ] || exit 209"
+    , "probe=\"$(dirname \"$e\")/cabal-broken-pipe-probe.$$\""
+    , "( yes; echo \"$?\" > \"$probe\" ) | head -c 1 > /dev/null"
+    , "[ \"$(cat \"$probe\")\" = 141 ] || exit 211"
     , "[ \"$(pwd -P)\" = \"$(cat \"$e/root\")\" ] || exit 202"
     , "printf '%s\\n' \"$@\" | cmp -s - \"$e/arguments\" || exit 203"
     , "builddir= session= wrapper="

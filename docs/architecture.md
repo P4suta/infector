@@ -136,6 +136,10 @@ Infector's exit status never depends on whether a write to its standard error wo
 `main` drops a failed write of the lines, and the status stands.
 A broken standard error thus never turns a usage error or a failure into the status 1 of undetected mutants.
 A broken pipe on standard error must not end infector by its signal either.
+Infector never changes the disposition of the broken-pipe signal while a child process can still start.
+It may ignore the signal only for its own final write to standard error.
+That write comes after the program finished and every child ended.
+A suite and cabal thus start with the disposition that infector itself started with, as under plain `cabal test`.
 The requests form the sequential subset of the first campaign, which runs one process at a time without a deadline.
 Parallel runs and deadlines extend `Step` with the engine's later units.
 

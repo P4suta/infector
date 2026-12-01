@@ -6,6 +6,8 @@ Each helper refuses a working directory that sits less than two levels below the
 It checks the path as given and again after its links.
 Both helpers make the same check, and the process gets exactly the stated environment, holds the process-wide lock, and has a deadline.
 Its standard input is a regular file of the per-test root with a known line, so a cabal that inherited it would read a byte at once.
+The helpers start infector with the default disposition of the broken-pipe signal, and the whole runs rely on that.
+Their stand-ins check that disposition, and a usage error into a broken pipe ended infector by that signal on macOS, which shows the default there.
 -}
 module InfectorRun (
     runInfector,
