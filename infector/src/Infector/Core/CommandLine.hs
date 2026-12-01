@@ -19,7 +19,7 @@ import Data.List (isPrefixOf)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Infector.Core.BuildPlan (UnitId (UnitId))
-import Infector.Core.CaptureWrapper (unsafeInLine)
+import Infector.Core.InertText (steersTerminal)
 
 -- | What the command line asks @infector@ to do.
 type Command :: Type
@@ -177,7 +177,7 @@ renderUsageError failure = case failure of
     -- The error's line, which names the argument unless a character of it could break the line.
     naming :: Text -> String -> Text
     naming what argument
-        | any unsafeInLine argument = "infector: " <> what
+        | any steersTerminal argument = "infector: " <> what
         | otherwise = "infector: " <> what <> ": " <> Text.pack argument
 
 -- | The usage of @infector@, which names the command and each of its options.

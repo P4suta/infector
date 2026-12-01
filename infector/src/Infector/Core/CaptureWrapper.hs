@@ -11,7 +11,6 @@ module Infector.Core.CaptureWrapper (
     decideCapture,
     WrapperFailure (..),
     renderWrapperFailure,
-    unsafeInLine,
     failureMarkerContent,
     captureName,
     unnamedFailureMarker,
@@ -21,11 +20,7 @@ import Data.Bifunctor (first)
 import Data.Bits (shiftR, (.&.), (.|.))
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
-import Data.Char (
-    GeneralCategory (Control, Format, LineSeparator, NotAssigned, ParagraphSeparator, PrivateUse, Surrogate),
-    generalCategory,
-    ord,
- )
+import Data.Char (ord)
 import Data.Kind (Type)
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -41,6 +36,7 @@ import Infector.Core.EnvironmentChange (
     observeEnvironment,
     unicodeText,
  )
+import Infector.Core.InertText (steersTerminal)
 import Infector.Protocol.Digest (digestOf, renderDigest)
 
 {- | The capture directory that selects the wrapper mode, given the environment's entries as the operating system lists them.
@@ -164,18 +160,12 @@ renderWrapperFailure failure = case failure of
     WorkingDirectoryNotUnicode -> "working-directory-not-unicode"
     ObservationFailed NameNotUnicode -> "name-not-unicode"
     ObservationFailed (ValueNotUnicode name)
-        | Text.any unsafeInLine name -> "value-not-unicode"
+        | Text.any steersTerminal name -> "value-not-unicode"
         | otherwise -> "value-not-unicode " <> name
     ObservationFailed InheritedListOfAnotherRun -> "inherited-list-of-another-run"
     ObservationFailed InheritedListOfAnotherSeparator -> "inherited-list-of-another-separator"
     UnwritableCaptureDirectory -> "unwritable-capture-directory"
     UnexpectedFailure -> "unexpected-failure"
-
-{- | Whether a character keeps a name or an argument out of a one-line message: its general category is Cc, Cf, Zl, Zp, Cs, Co, or Cn.
-Such a character could break the line, reorder it, or show as nothing.
--}
-unsafeInLine :: Char -> Bool
-unsafeInLine character = generalCategory character `elem` [Control, Format, LineSeparator, ParagraphSeparator, Surrogate, PrivateUse, NotAssigned]
 
 -- | The content of a failure marker: the failure's line and one line feed, in UTF-8.
 failureMarkerContent :: WrapperFailure -> ByteString
