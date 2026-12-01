@@ -21,6 +21,7 @@ import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
+import Data.ByteString qualified as ByteString
 import Data.Kind (Type)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
@@ -120,7 +121,11 @@ When more than one rule fails, the reader names one of the failures, and which o
 decodeCaptureFile :: ByteString -> Either CaptureFileFailure CaptureFile
 decodeCaptureFile bytes = do
     value <- first (MalformedCaptureJson . Text.pack) (eitherDecodeStrict bytes)
-    first captureFailure (objectOf captureMembers value)
+    capture <- first captureFailure (objectOf captureMembers value)
+    let encoded = encodeCaptureFile capture
+    if bytes == encoded
+        then Right capture
+        else Left (NonCanonicalCapture (length (takeWhile id (ByteString.zipWith (==) bytes encoded))))
 
 {- | A value of a capture file at fault at the end of a path from the top-level object.
 Its defect gives the failure for the path at fault.
