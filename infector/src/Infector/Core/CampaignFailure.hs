@@ -21,7 +21,7 @@ import Data.List.NonEmpty (NonEmpty)
 import Data.Text (Text)
 import Infector.Core.CaptureFile (CaptureFileFailure)
 import Infector.Core.EnvironmentChange (ResolutionFailure)
-import Infector.Core.ExitStatus (ExitStatus (UsageError))
+import Infector.Core.ExitStatus (ExitStatus (BaselineFailed, BuildFailed, InfrastructureError))
 import Infector.Core.MutableSources (PackageDescriptionFailure)
 import Infector.Core.SuiteRun (ProcessEnding)
 import Infector.Protocol.MutantIdentity (MutantId, SourcePath)
@@ -77,7 +77,27 @@ data CampaignFailure
 A failed build gives @BuildFailed@, a failed baseline gives @BaselineFailed@, and every other failure gives @InfrastructureError@.
 -}
 campaignExitStatus :: CampaignFailure -> ExitStatus
-campaignExitStatus _ = UsageError
+campaignExitStatus failure = case failure of
+    BuildFailedWithStatus _ -> BuildFailed
+    BaselineFailedIn _ _ -> BaselineFailed
+    MissingPackageDescription -> InfrastructureError
+    AmbiguousPackageDescriptions _ -> InfrastructureError
+    UnreadablePackage _ _ -> InfrastructureError
+    PackageWithoutTestSuite _ -> InfrastructureError
+    CaptureFailed _ -> InfrastructureError
+    CabalDidNotStart -> InfrastructureError
+    UndecodableCapture _ _ -> InfrastructureError
+    UnresolvableCapture _ _ -> InfrastructureError
+    SuiteWithoutExecutable _ -> InfrastructureError
+    SuiteWithoutCapture _ -> InfrastructureError
+    CaptureWithoutSuite _ -> InfrastructureError
+    DuplicateCaptures _ _ -> InfrastructureError
+    MissingManifests _ _ -> InfrastructureError
+    ModuleInternalError _ _ -> InfrastructureError
+    MixedPluginBuilds _ -> InfrastructureError
+    DisagreeingManifests _ _ -> InfrastructureError
+    ConflictingMutantId _ -> InfrastructureError
+    UnknownTracedMutant _ _ -> InfrastructureError
 
 {- | The failure as text that starts with @infector: @ and names what failed and which file, suite, or mutant it concerns.
 Missing manifests give one line for the files and then one line for each stale or undecodable manifest, and every other failure gives one line.
