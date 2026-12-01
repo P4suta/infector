@@ -15,7 +15,7 @@ module Infector.Adapter.CampaignInterpreter (
     interpret,
 ) where
 
-import Control.Exception (IOException, try, tryJust)
+import Control.Exception (IOException, bracketOnError, try, tryJust)
 import Control.Monad (guard)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
@@ -43,7 +43,9 @@ import Infector.Core.CampaignProgram (
     ),
     abortLine,
  )
-import System.Directory (createDirectory, createDirectoryIfMissing, listDirectory)
+import System.Directory (createDirectory, createDirectoryIfMissing, listDirectory, removeFile, renameFile)
+import System.FilePath (takeDirectory, takeFileName)
+import System.IO (hClose, openBinaryTempFileWithDefaultPermissions)
 import System.IO.Error (isAlreadyExistsError)
 
 {- | The answer to one request, or the request's fixed line when the interpreter can't answer it.
@@ -62,7 +64,7 @@ perform step = case step of
     MakeDirectories directories next -> answered (next <$ traverse_ (createDirectoryIfMissing True) directories)
     MakeNewDirectory directory continue -> answered (continue <$> newDirectory directory)
     RemoveRuns{} -> pure aborted
-    WriteFileAtomically _ _ continue -> pure (Right (continue False))
+    WriteFileAtomically path bytes continue -> answered (continue <$> writeAtomically path bytes)
     RunCabal _ _ _ continue -> pure (Right (continue Nothing))
     DirectoryEntries directory continue -> answered (continue <$> listDirectory directory)
     RegularFilesBelow{} -> pure aborted
@@ -86,6 +88,21 @@ interpret program = case program of
 -- | The bytes of the file at this path, or nothing for every failure to read them, a missing path, a dangling link, and a directory included.
 fileBytes :: FilePath -> IO (Maybe ByteString)
 fileBytes path = either (\(_ :: IOException) -> Nothing) Just <$> try (ByteString.readFile path)
+
+{- | Writes the bytes to a temporary file in the target's directory and renames it over the target, and answers whether that worked.
+The temporary file has the permissions of a plain creation under the umask, and its name starts with a full stop and ends with @.tmp@.
+A failed step removes it.
+Every failure answers 'False' and leaves the target unchanged, a target that names a directory included.
+-}
+writeAtomically :: FilePath -> ByteString -> IO Bool
+writeAtomically path bytes =
+    either (\(_ :: IOException) -> False) (const True)
+        <$> try
+            ( bracketOnError
+                (openBinaryTempFileWithDefaultPermissions (takeDirectory path) ("." <> takeFileName path <> ".tmp"))
+                (\(temporary, handle) -> hClose handle >> removeFile temporary)
+                (\(temporary, handle) -> ByteString.hPut handle bytes >> hClose handle >> renameFile temporary path)
+            )
 
 -- | Makes this one directory and answers 'True', or answers 'False' and changes nothing when any entry already exists at the path.
 newDirectory :: FilePath -> IO Bool
