@@ -6,6 +6,7 @@ The plugin reads its session file, writes a manifest for each mutable module, an
 The `infector` executable still holds only a stub.
 The library of `infector` holds the manifest reader and the reader of the build plan with its queries.
 It also holds the two steps that find mutable source files and the arguments of the cabal invocation.
+Beside them it holds the result of a mutant from its runs, the exit status of a completed campaign, and the encoder of the native report.
 Every other product behavior here is a design commitment and not implemented behavior.
 The repository's own gates and the product's end-to-end acceptance test do exist, and the section on verification strategy describes them as implemented.
 The design work read the GHC 9.14.1 and cabal-install 3.16 sources and their official documentation.
@@ -1191,8 +1192,6 @@ A property parses the encodings of generated reports with aeson and compares the
 Another compares each mutant's key members with the manifest's encoding place by place, and a third ties the summary's keys to the rendered statuses.
 A fourth checks that each member of a suite's environment lists exactly the names whose change that member holds.
 Examples pin the order of suites, variables, files, and mutants, and the exact encodings of empty collections and of a report without mutants.
-Until `renderMutantStatus`, `classifyMutant`, `summarize`, `exitStatusCode`, `completedExitStatus`, and `encodeReport` follow these rules, 56 tests of `infector-test` fail.
-Of those, 33 test the result model, 11 test the exit status, and 12 test the native report.
 
 The switch tests of the compile suite check how the plugin switches the arithmetic operator.
 Their fixture programs live under `infector/plugin/fixtures/switch`, and each prints one line per site, so a test compares whole outputs.
