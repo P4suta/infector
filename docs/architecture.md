@@ -916,12 +916,23 @@ When suites disagree about one mutant, the result follows the precedence `killed
 A failing run without a witness doesn't count as `killed`, and the chain continues with the next suite.
 The record [require an activation witness for conclusive results](adr/require-an-activation-witness-for-conclusive-results.md) explains the witness rule.
 
+A run has a witness when the trace directory held the mutant's file after the run in which the mutant was active.
+The verdict of one run follows its ending and its witness.
+A failed run with a witness is `killed`, a run that timed out is `timeout`, and a run beyond the output cap is `output limit`, whatever the witness.
+A passed or failed run without a witness is `not activated`, and a passed run with a witness is `survived`.
+One `killed` verdict decides the mutant, also while another reaching suite has no run yet.
+Otherwise a reaching suite without a run leaves the mutant undecided, and the classification names exactly the suites without a run, in ascending order.
+A `timeout` in one suite beside a missing run in another thus stays undecided.
+Once every reaching suite has its run, the precedence decides.
+`Infector.Core.Result` holds this classification as a pure function, which never gives `ignored` and gives `not reached` only without a reaching suite.
+
 The score is the number of `killed` mutants divided by the sum of `killed`, `survived`, and `not reached`.
 The score over reached mutants divides `killed` by the sum of `killed` and `survived`.
 A zero denominator yields the value `no data` and never a sentinel number.
 
-The exit status summarizes the campaign.
+The exit status summarizes the campaign, and the statuses form one closed set that `Infector.Core.ExitStatus` names.
 Status 0 means that the campaign completed, the gate passed, and nothing remained inconclusive.
+A completed campaign without mutants exits with status 0, and so does a campaign of `killed` and `ignored` mutants alone.
 Status 1 means that the campaign completed with `survived` or `not reached` mutants present, or with a score below `--min-score`.
 Status 2 means that the campaign completed and the definitive results pass, but inconclusive results remain.
 Status 3 means that the baseline failed or proved unstable, and status 4 means that the instrumented build failed.
@@ -941,48 +952,26 @@ The top-level object carries `format` with the value `infector-report`, `format-
 Each element of `suites` describes one test suite, and its `id` is the suite's Cabal target, such as `layout:test:layout-test`.
 Its `executable` is the absolute path of the suite executable, and its `working-directory` is the directory where cabal ran the suite.
 Its `cabal-environment` object maps each variable that cabal added or changed to its value, so a user can run the suite outside cabal.
+Cabal composes the value of some variables from segments of its own and from the inherited value.
+The suite's `cabal-search-paths` object maps each such variable to the array of its value's items, and it's `{}` when cabal composed no variable.
+An item is an object whose `kind` is `added` beside the added `segment`, `inherited-segment` beside the `index` of a segment of the inherited value counted from 0, or `inherited-value` alone for every inherited segment in order.
+The platform's search-path separator joins the items.
+The suite's `cabal-removed` array names the inherited variables that the suite didn't have under cabal, and it's `[]` when there are none.
+On macOS, a `#!/bin/sh` hop in front of cabal strips the `DYLD_*` variables, so a user who runs the suite outside cabal unsets those names.
+The array holds names only and never the value of an inherited variable.
+Suites follow their ids, and the names in each object and in `cabal-removed` follow their ascending order.
 
 The `summary` object has the counters `killed`, `survived`, `not-reached`, `not-activated`, `timeout`, `output-limit`, and `ignored`, and the campaign's exit status in `exit-code`.
+The encoder derives the counters and the exit code from the statuses of the listed mutants, so a caller can't give a summary that disagrees with them.
 Each element of `files` names a mutable source file by its `path` relative to the project root and lists its `mutants`.
+Files follow their paths, a file without mutants stays listed with an empty array, and mutants follow the order of a manifest's mutants.
 A mutant carries its `id`, `operator`, `variant`, `span`, `original`, `replacement`, and `status`.
 The `variant` distinguishes the replacements that one operator offers at one site.
 The `span` object holds `start-line`, `start-column`, `end-line`, and `end-column`, which count from 1 as GHC reports them, with the end column one past the last character.
 The `status` names one of the seven results as `killed`, `survived`, `not-reached`, `not-activated`, `timeout`, `output-limit`, or `ignored`.
 
-```json
-{
-  "format": "infector-report",
-  "format-number": 1,
-  "suites": [
-    {
-      "id": "layout:test:layout-test",
-      "executable": "/work/layout/dist-infector/build/aarch64-osx/ghc-9.14.1/layout-0.1.0.0/t/layout-test/build/layout-test/layout-test",
-      "working-directory": "/work/layout",
-      "cabal-environment": {
-        "HASKELL_DIST_DIR": "dist-infector/build/aarch64-osx/ghc-9.14.1/layout-0.1.0.0/t/layout-test",
-        "layout_datadir": "/work/layout/."
-      }
-    }
-  ],
-  "summary": {"killed": 1, "survived": 0, "not-reached": 0, "not-activated": 0, "timeout": 0, "output-limit": 0, "ignored": 0, "exit-code": 0},
-  "files": [
-    {
-      "path": "src/Layout.hs",
-      "mutants": [
-        {
-          "id": "3f2a9c41d07be865",
-          "operator": "arithmetic-operator",
-          "variant": "plus-to-minus",
-          "span": {"start-line": 6, "start-column": 28, "end-line": 6, "end-column": 29},
-          "original": "+",
-          "replacement": "-",
-          "status": "killed"
-        }
-      ]
-    }
-  ]
-}
-```
+The file [`infector/fixtures/reports/example.json`](../infector/fixtures/reports/example.json) shows a whole report with two suites and three files.
+A test keeps that file equal to the encoder's output for the example report that the test builds.
 
 The Stryker report follows `mutation-testing-report-schema` with schema version `"2"`.
 That schema defines the statuses `Killed`, `Survived`, `NoCoverage`, `CompileError`, `RuntimeError`, `Timeout`, `Ignored`, and `Pending`.
@@ -1183,6 +1172,23 @@ It pins the search of the directories first and the order of `.hs` before `.lhs`
 Further tests pin the main files of a branch, a nested branch included, and the decision of a main file by existence first and then by its suffix.
 Others pin a signature that only a branch lists, one path for a module that two components list, and a directory's spelling in its paths.
 The arguments of the cabal invocation have one exact vector and two properties over generated paths with spaces and characters beyond ASCII.
+Pins cover a main file's suffix as the end of its `main-is`, and the empty `dist-dir` as the relative path without components.
+
+The same suite holds the tests of the result model, the exit status, and the native report.
+Eight examples pin the verdict of each pair of a run's ending and witness.
+Examples pin each pair of the precedence with the stronger verdict on either suite, a mutant without a reaching suite, and a killing run beside a missing run.
+Others pin the undecided result with exactly the suites without a run, in ascending order.
+Properties over generated runs state when a mutant is `killed`, `survived`, or undecided, and that a decided result never changes when a missing run arrives.
+Another property states that the result is `not reached` exactly without a reaching suite and never `ignored`.
+Each property requires a share of its interesting cases with `cover`.
+Two properties pin the counters of the summary.
+A table pins the code of each exit status, and examples and a property pin the status of a completed campaign.
+The encoder of the native report must reproduce the golden file `infector/fixtures/reports/example.json`, which the tests wrote by hand from the format's rules.
+A property parses the encodings of generated reports with aeson and compares them with an oracle that builds the expected value from the report's fields.
+Another compares each mutant's key members with the manifest's encoding place by place, and a third ties the summary's keys to the rendered statuses.
+Examples pin the order of suites, variables, files, and mutants, and the exact encodings of empty collections and of a report without mutants.
+Until `renderMutantStatus`, `classifyMutant`, `summarize`, `exitStatusCode`, `completedExitStatus`, and `encodeReport` follow these rules, 55 tests of `infector-test` fail.
+Of those, 33 test the result model, 11 test the exit status, and 11 test the native report.
 
 The switch tests of the compile suite check how the plugin switches the arithmetic operator.
 Their fixture programs live under `infector/plugin/fixtures/switch`, and each prints one line per site, so a test compares whole outputs.
@@ -1341,4 +1347,5 @@ A suite without an adapter keeps suite-level runs.
 Reuse of results across source changes would key each result by mutant id, the hash of the mutable file, and the hashes of the reaching suite executables.
 Support for stack projects, process supervision on Windows through job objects, and a static black-and-white HTML report follow.
 The plugin could decode a source file with bytes that aren't UTF-8 in its comments line by line instead of failing the whole module.
+The native report writes a path of the file system as text character by character, and a path that isn't valid Unicode needs its own encoding.
 Publication on Hackage waits for a separate decision after the release gate passes.
