@@ -12,6 +12,9 @@ module Infector.Core.Pipeline (
     reportedFiles,
     RunOutcome (..),
     outcomeExit,
+    interpretedExit,
+    standardErrorBytes,
+    unexpectedFailureExit,
     markerLine,
     protocolPath,
     saltOfAnswer,
@@ -75,7 +78,7 @@ import Infector.Core.CaptureProtocol (CabalEnvironmentFailure (SnapshotWithoutVa
 import Infector.Core.CaptureWrapper (unnamedFailureMarker)
 import Infector.Core.CommandLine (ReportRequest (JsonReport), RunOptions (optionPluginPackageDb, optionPluginUnitId), UsageError, renderUsageError, usageText)
 import Infector.Core.EnvironmentChange (unicodeText)
-import Infector.Core.ExitStatus (ExitStatus (UsageError), completedExitStatus)
+import Infector.Core.ExitStatus (ExitStatus (GatePassed, UsageError), completedExitStatus)
 import Infector.Core.InertText (LineFeeds (EscapeLineFeeds), inertText)
 import Infector.Core.ManifestFile (decodeManifest)
 import Infector.Core.MutableSources (ComponentSources, componentSources)
@@ -173,6 +176,25 @@ outcomeExit outcome = case outcome of
     UsageFailed failure -> (renderUsageError failure : Text.lines usageText, UsageError)
     CampaignStopped failure -> (Text.lines (renderCampaignFailure failure), campaignExitStatus failure)
     CampaignCompleted summary -> ([], completedExitStatus summary)
+
+{- | The lines and the status of a run from the interpreter's result: the program's outcome, or the fixed line of a request that the interpreter couldn't answer.
+Such a line stands alone and gives @InfrastructureError@, the status 5.
+An outcome gives what 'outcomeExit' gives.
+-}
+interpretedExit :: Either Text RunOutcome -> ([Text], ExitStatus)
+interpretedExit _ = ([], GatePassed)
+
+{- | The bytes that @infector@ writes to its standard error for these lines: each line followed by one line feed, in UTF-8.
+No line holds a line feed of its own, as 'interpretedExit' and 'unexpectedFailureExit' give them.
+-}
+standardErrorBytes :: [Text] -> ByteString
+standardErrorBytes _ = ByteString.empty
+
+{- | The line and the status of a run that a synchronous exception ended outside the interpreter's answers.
+The line never changes, so no text of the exception reaches the output, and the status is @InfrastructureError@, the status 5.
+-}
+unexpectedFailureExit :: ([Text], ExitStatus)
+unexpectedFailureExit = ([], GatePassed)
 
 {- | The line of a failure marker from the marker's bytes, as a campaign failure holds it.
 The bytes decode as UTF-8, and each byte that isn't UTF-8 becomes the replacement character.

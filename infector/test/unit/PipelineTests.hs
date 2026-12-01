@@ -19,11 +19,12 @@ import InertTextTests (steers)
 import Infector.Core.BuildPlan (UnitId (UnitId))
 import Infector.Core.CabalInvocation (CabalTestRequest (CabalTestRequest, requestBuildDirectory, requestExtraArguments, requestPluginPackageDb, requestPluginUnitId, requestSessionFile, requestTestWrapper))
 import Infector.Core.CampaignFailure (CampaignFailure (BuildFailedWithStatus, MissingManifests, ModuleInternalError, MutantWithoutStatus, PathNotAbsolute, PathNotUnicode, UnexpectedCaptureEntry, UnreadableFile, UnusableRandomBytes))
+import Infector.Core.CampaignProgram (Step (RandomBytes), abortLine)
 import Infector.Core.CaptureProtocol (renderSalt, saltFromBytes)
 import Infector.Core.CaptureWrapper (unnamedFailureMarker)
 import Infector.Core.CommandLine (ReportRequest (JsonReport), RunOptions (RunOptions), UsageError (UnknownCommand), usageText)
-import Infector.Core.ExitStatus (ExitStatus (BuildFailed, GatePassed, InconclusiveResults, InfrastructureError, UndetectedMutants, UsageError))
-import Infector.Core.Pipeline (CaptureEntries (CaptureEntries), RunOutcome (CampaignCompleted, CampaignStopped, UsageFailed), cabalRequest, captureEntries, currentHashes, markerLine, outcomeExit, protocolPath, reportTargets, reportedFiles, saltOfAnswer)
+import Infector.Core.ExitStatus (ExitStatus (BuildFailed, GatePassed, InconclusiveResults, InfrastructureError, UndetectedMutants, UsageError), exitStatusCode)
+import Infector.Core.Pipeline (CaptureEntries (CaptureEntries), RunOutcome (CampaignCompleted, CampaignStopped, UsageFailed), cabalRequest, captureEntries, currentHashes, interpretedExit, markerLine, outcomeExit, protocolPath, reportTargets, reportedFiles, saltOfAnswer, standardErrorBytes, unexpectedFailureExit)
 import Infector.Core.ProcessEnding (ProcessEnding (ExitedWith, KilledBy), endingOfCode)
 import Infector.Core.Result (MutantStatus (Killed, Survived, Timeout), summarize)
 import Infector.Protocol.Digest (digestOf)
@@ -154,6 +155,25 @@ pipelineTests =
             , testCase "writes no line for a completed campaign and exits with the status of its counts" $
                 [outcomeExit (CampaignCompleted (summarize statuses)) | statuses <- [[], [Killed, Survived], [Killed, Timeout]]]
                     @?= [([], GatePassed), ([], UndetectedMutants), ([], InconclusiveResults)]
+            , testCase "ends a request that the interpreter couldn't answer with its one line and the status 5" $ do
+                line <- maybe (assertFailure "expected the fixed line of a request for random bytes") pure (abortLine (RandomBytes 16 id))
+                interpretedExit (Left line) @?= (["infector: can't get random bytes"], InfrastructureError)
+                exitStatusCode InfrastructureError @?= 5
+            , testCase "ends a program's outcome as outcomeExit ends it" $ do
+                layout <- either (assertFailure . show) pure (parseSourcePath "src/Layout.hs")
+                let outcomes = [UsageFailed (UnknownCommand "build"), CampaignStopped (ModuleInternalError layout "first\nsecond"), CampaignCompleted (summarize [Killed, Survived])]
+                map (interpretedExit . Right) outcomes @?= map outcomeExit outcomes
+                interpretedExit (Right (CampaignStopped (ModuleInternalError layout "first\nsecond"))) @?= (["infector: the plugin failed on src/Layout.hs: first", "  second"], InfrastructureError)
+            , testCase "writes each line with one line feed in UTF-8, an empty line and a non-ASCII line included" $
+                [standardErrorBytes lines' | lines' <- [[], ["infector: a", "", "infector: Élan データ"]]]
+                    @?= ["", "infector: a\n\ninfector: \xC3\x89lan \xE3\x83\x87\xE3\x83\xBC\xE3\x82\xBF\n"]
+            , testCase "writes a multi-line campaign failure as one line feed after each of its lines" $ do
+                layout <- either (assertFailure . show) pure (parseSourcePath "src/Layout.hs")
+                standardErrorBytes (fst (interpretedExit (Right (CampaignStopped (ModuleInternalError layout "first\nsecond\n")))))
+                    @?= "infector: the plugin failed on src/Layout.hs: first\n  second\n"
+            , testCase "ends a synchronous exception outside the answers with a fixed line, no text of the exception, and the status 5" $ do
+                unexpectedFailureExit @?= (["infector: unexpected failure"], InfrastructureError)
+                standardErrorBytes (fst unexpectedFailureExit) @?= "infector: unexpected failure\n"
             ]
         ]
   where
