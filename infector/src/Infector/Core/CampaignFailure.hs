@@ -186,7 +186,7 @@ renderCampaignFailure failure = case failure of
     CabalDidNotStart -> line "cabal didn't start"
     BuildFailedWithStatus status -> line ("the build failed with status " <> number status)
     UndecodableCapture path _ -> line ("the capture file " <> inert path <> " doesn't decode")
-    CaptureWithRelativeExecutable _ _ -> line "the capture file"
+    CaptureWithRelativeExecutable path executable -> line ("the capture file " <> inert path <> " names the executable " <> inertOf executable <> ", which isn't an absolute path")
     UnresolvableCapture path _ -> line ("the capture file " <> inert path <> " doesn't fit the campaign's snapshot")
     SuiteWithoutExecutable suite -> line ("the build plan gives the suite " <> inertOf suite <> " no executable")
     SuiteWithoutCapture suite -> line ("no capture names the executable of the suite " <> inertOf suite)
