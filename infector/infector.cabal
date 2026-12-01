@@ -18,6 +18,7 @@ library
     Infector.Core.CabalInvocation
     Infector.Core.Campaign
     Infector.Core.CampaignFailure
+    Infector.Core.CampaignProgram
     Infector.Core.CaptureFile
     Infector.Core.CaptureProtocol
     Infector.Core.CaptureWrapper
@@ -91,6 +92,7 @@ test-suite infector-test
     CabalInvocationTests
     CampaignFailureTests
     CampaignMutantsTests
+    CampaignProgramTests
     CampaignReportTests
     CampaignTests
     CaptureFileTests

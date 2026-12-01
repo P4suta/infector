@@ -1,0 +1,132 @@
+{-# LANGUAGE DerivingStrategies #-}
+{-# LANGUAGE RoleAnnotations #-}
+
+{- | The whole of @infector run@ as one pure program of effect requests.
+A program either finishes with its result or performs one request and continues with the request's answer.
+The interpreter in the adapter answers each request and decides nothing: every choice and the order of every step live in the program.
+The requests form the sequential subset of the first campaign, which runs one process at a time without a deadline.
+-}
+module Infector.Core.CampaignProgram (
+    Program (..),
+    Step (..),
+    request,
+    abortLine,
+    Outcome (..),
+) where
+
+import Control.Monad (ap)
+import Data.ByteString (ByteString)
+import Data.Kind (Type)
+import Data.Map.Strict (Map)
+import Data.Set (Set)
+import Data.Text (Text)
+import Infector.Core.Campaign (CabalEnding)
+import Infector.Core.CaptureProtocol (RunId)
+import Infector.Core.ExitStatus (ExitStatus)
+import Infector.Core.ProcessEnding (ProcessEnding)
+import Infector.Core.SuiteRun (SuiteRun)
+
+{- | A program that finishes with a value of this type.
+It has no 'Show' instance, since a program that performs a request holds the continuation.
+-}
+type Program :: Type -> Type
+
+type role Program representational
+data Program a
+    = -- | The program finished with this value.
+      Finish a
+    | -- | The program performs this request, whose continuation gives the rest of the program.
+      Perform (Step (Program a))
+    deriving stock (Functor)
+
+instance Applicative Program where
+    pure = Finish
+    (<*>) = ap
+
+instance Monad Program where
+    program >>= continue = case program of
+        Finish value -> continue value
+        Perform step -> Perform (fmap (>>= continue) step)
+
+{- | One request of a program, with what it needs and the continuation that takes its answer.
+
+A request answers what it can't do in one of two ways, which each constructor names.
+Either the answer itself says so, and the program decides what follows.
+Or the interpreter ends the run with the status 5 and the fixed line that 'abortLine' gives for the request.
+-}
+type Step :: Type -> Type
+
+type role Step representational
+data Step next
+    = -- | The canonical path of the working directory, which is the project root. A failure ends the run.
+      CanonicalWorkingDirectory (FilePath -> next)
+    | {- | The names of the regular files directly in this directory, in any order.
+      It follows symbolic links, as cabal does when it reads a package description, so a link to a regular file counts.
+      A directory never counts, not even one named @x.cabal@. A failure ends the run.
+      -}
+      RegularFilesIn FilePath ([FilePath] -> next)
+    | -- | The bytes of the file at this path, or nothing when the interpreter can't read them, which the program decides on.
+      ReadFileBytes FilePath (Maybe ByteString -> next)
+    | {- | Which of these paths, relative to this directory, name regular files, following symbolic links.
+      The answer holds a subset of the paths as given.
+      A failure ends the run.
+      -}
+      ExistingRegularFiles FilePath [FilePath] (Set FilePath -> next)
+    | -- | The canonical path of each of these existing files, keyed by the path as given. A failure ends the run.
+      CanonicalPaths [FilePath] (Map FilePath FilePath -> next)
+    | -- | The entries of the environment, in the order that the operating system lists them. A failure ends the run.
+      EnvironmentEntries ([(String, String)] -> next)
+    | -- | This many random bytes from the operating system's source of randomness. A failure ends the run.
+      RandomBytes Int (ByteString -> next)
+    | -- | The absolute path of the running @infector@ executable. A failure ends the run.
+      ExecutablePath (FilePath -> next)
+    | -- | Make these directories with their parents, where an existing directory is no failure. A failure ends the run.
+      MakeDirectories [FilePath] next
+    | {- | Make this one directory, whose parent exists, and answer whether the directory is new.
+      A directory that already exists gives the answer 'False', which the program decides on.
+      Any other failure ends the run.
+      -}
+      MakeNewDirectory FilePath (Bool -> next)
+    | {- | Remove these runs from this runs directory, each the entry named by the run id's 16 lowercase hexadecimal digits, with everything below it.
+      The request can't name a path of the program's choosing elsewhere.
+      It has no answer, so a failure ends the run.
+      -}
+      RemoveRuns FilePath [RunId] next
+    | -- | Write these bytes to the file at this path atomically, and answer whether that worked, which the program decides on.
+      WriteFileAtomically FilePath ByteString (Bool -> next)
+    | {- | Run cabal with exactly these arguments, exactly this environment, and this working directory, with no standard input.
+      The answer is cabal's status, or that cabal didn't start, which the program decides on.
+      -}
+      RunCabal [String] (Map String String) FilePath (CabalEnding -> next)
+    | -- | The names of the entries directly in this directory, in any order, and the empty list for a directory that doesn't exist. A failure ends the run.
+      DirectoryEntries FilePath ([FilePath] -> next)
+    | {- | The paths of the regular files below this directory at any depth, each as this directory, a @/@, and the path below it, in any order.
+      The walk doesn't follow symbolic links.
+      A directory that doesn't exist gives the empty list.
+      A failure ends the run.
+      -}
+      RegularFilesBelow FilePath ([FilePath] -> next)
+    | {- | Run a suite as the run says, with its standard output to the first file and its standard error to the second.
+      The answer is the process's ending, or that it didn't start, which the program decides on.
+      -}
+      RunSuite SuiteRun FilePath FilePath (ProcessEnding -> next)
+    deriving stock (Functor)
+
+-- | The program that performs one request and finishes with its answer.
+request :: Step a -> Program a
+request step = Perform (fmap Finish step)
+
+{- | The line that the interpreter prints when it can't answer this request, and then ends the run with the status 5.
+A request whose answer says what it couldn't do gives nothing, since the program decides on that answer.
+Each line starts with @infector: @, names the request's directory or path through @inertText@, and holds no value of the environment.
+-}
+abortLine :: Step next -> Maybe Text
+abortLine _ = Nothing
+
+-- | How a run of @infector@ ends: the lines for its standard error, each without its line feed, and its exit status.
+type Outcome :: Type
+data Outcome = Outcome
+    { outcomeLines :: [Text]
+    , outcomeStatus :: ExitStatus
+    }
+    deriving stock (Eq, Show)
