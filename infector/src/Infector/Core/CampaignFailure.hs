@@ -29,7 +29,7 @@ import Infector.Core.CaptureFile (CaptureFileFailure)
 import Infector.Core.CaptureProtocol (saltLength)
 import Infector.Core.EnvironmentChange (ResolutionFailure)
 import Infector.Core.ExitStatus (ExitStatus (BaselineFailed, BuildFailed, InfrastructureError))
-import Infector.Core.InertText (LineFeeds (KeepLineFeeds), inertText)
+import Infector.Core.InertText (LineFeeds (EscapeLineFeeds, KeepLineFeeds), inertText)
 import Infector.Core.MutableSources (DescriptionError (DescriptionError), PackageDescriptionFailure (UnreadablePackageDescription))
 import Infector.Core.ProcessEnding (ProcessEnding (ExitedWith, KilledBy))
 import Infector.Protocol.MutantIdentity (MutantId, SourcePath, renderMutantId, renderSourcePath)
@@ -220,16 +220,23 @@ renderCampaignFailure failure = case failure of
     line :: Text -> Text
     line = ("infector: " <>)
 
-    -- Detail that may span lines, such as the plugin's detail or a message of Cabal-syntax.
+    {- Detail that may span lines, such as the plugin's detail or a message of Cabal-syntax, which keeps its line feeds.
+    Its trailing line feeds go, and each non-empty continuation line starts with two spaces, so no line of the detail starts like a line of a rendering.
+    -}
     detail :: Text -> Text
-    detail = inertOf
+    detail text = Text.intercalate "\n" (zipWith ($) (id : repeat indented) (Text.lines (Text.dropWhileEnd (== '\n') (inertText KeepLineFeeds (Text.unpack text)))))
+
+    indented :: Text -> Text
+    indented continuation
+        | Text.null continuation = continuation
+        | otherwise = "  " <> continuation
 
     absolute :: AbsolutePath -> Text
     absolute = inertOf . renderAbsolutePath
 
-    -- Embedded text from outside infector, which keeps its line feeds and nothing else that could steer a terminal.
+    -- Embedded text from outside infector in a field of one line, which escapes its line feeds like everything else that could steer a terminal.
     inert :: String -> Text
-    inert = inertText KeepLineFeeds
+    inert = inertText EscapeLineFeeds
 
     inertOf :: Text -> Text
     inertOf = inert . Text.unpack
