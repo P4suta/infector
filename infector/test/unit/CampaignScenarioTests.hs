@@ -127,6 +127,7 @@ campaignScenarioTests =
             , testCase "counts a manifest that can't be read as one that doesn't decode, which the missing manifests name" unreadableManifest
             , testCase "never follows a symbolic link below the build directory to a manifest" linkedManifest
             , testCase "ends a baseline and a mutant's run that didn't start with the status 5, naming the suite and its executable" suitesThatDidNotStart
+            , testCase "ends a campaign whose .gitignore or session file can't be written with the status 5 before cabal starts" unwritableWorkspace
             ]
         ]
 
@@ -457,3 +458,11 @@ suitesThatDidNotStart = do
         cases = [withActs suiteExecutable [(Nothing, SuiteAct [] DidNotStart)], withActs suiteExecutable notStarted]
     results <- traverse (\change -> campaign (change (layoutWorld values)) arguments) cases
     map fst results @?= replicate 2 (stopped (SuiteDidNotStart suiteId suiteExecutable))
+
+-- | A @.gitignore@ and a session file that the interpreter can't write, each named in its failure before cabal starts.
+unwritableWorkspace :: Assertion
+unwritableWorkspace = do
+    values <- either assertFailure pure fixture
+    let paths = [root </> "dist-infector/.gitignore", sessionFile values]
+    results <- traverse (\path -> campaign ((layoutWorld values){worldUnwritable = Set.singleton path}) arguments) paths
+    [(outcome, ranCabal world) | (outcome, world) <- results] @?= [(stopped (UnwritableFile path), False) | path <- paths]
