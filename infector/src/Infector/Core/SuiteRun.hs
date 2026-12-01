@@ -17,10 +17,11 @@ import Data.Kind (Type)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
+import Data.Text qualified as Text
 import Infector.Core.CaptureProtocol (isInfectorName)
 import Infector.Core.EnvironmentChange (VariableChange)
 import Infector.Core.Result (RunEnding (TimedOut), RunObservation (RunObservation), Witness (Unwitnessed))
-import Infector.Protocol.MutantIdentity (MutantId)
+import Infector.Protocol.MutantIdentity (MutantId, renderMutantId)
 
 -- | How a process ended.
 type ProcessEnding :: Type
@@ -77,11 +78,10 @@ baselineRun setup trace =
 The environment is the one of the baseline run plus @INFECTOR_ACTIVE@ with the mutant's id in 16 lowercase hexadecimal digits.
 -}
 mutantRun :: SuiteSetup -> FilePath -> MutantId -> SuiteRun
-mutantRun _ _ _ = stubRun
-
--- | A run that no rule gives.
-stubRun :: SuiteRun
-stubRun = SuiteRun "stub" [] "stub" (Map.singleton "STUB" "stub") "stub"
+mutantRun setup trace mutant = baseline{runEnvironment = Map.insert "INFECTOR_ACTIVE" (Text.unpack (renderMutantId mutant)) (runEnvironment baseline)}
+  where
+    baseline :: SuiteRun
+    baseline = baselineRun setup trace
 
 {- | What a finished run of a mutant shows, from how its process ended and the names in its trace directory.
 The run passed for the status 0 and failed for any other status or a signal.
