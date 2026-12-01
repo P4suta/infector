@@ -18,6 +18,7 @@ module Infector.Core.Pipeline (
 ) where
 
 import Data.ByteString (ByteString)
+import Data.ByteString qualified as ByteString
 import Data.Either (isRight)
 import Data.Kind (Type)
 import Data.List (sort)
@@ -42,7 +43,7 @@ import Infector.Core.CampaignFailure (
     campaignExitStatus,
     renderCampaignFailure,
  )
-import Infector.Core.CaptureProtocol (Salt)
+import Infector.Core.CaptureProtocol (Salt, saltFromBytes)
 import Infector.Core.CaptureWrapper (unnamedFailureMarker)
 import Infector.Core.CommandLine (RunOptions (optionPluginPackageDb, optionPluginUnitId), UsageError, renderUsageError, usageText)
 import Infector.Core.EnvironmentChange (unicodeText)
@@ -162,4 +163,4 @@ protocolPath path = case unicodeText path of
 Another count than 16 fails with @UnusableRandomBytes@ and the count, so the program never improvises a salt.
 -}
 saltOfAnswer :: ByteString -> Either CampaignFailure Salt
-saltOfAnswer _ = Left (UnusableRandomBytes 0)
+saltOfAnswer bytes = maybe (Left (UnusableRandomBytes (ByteString.length bytes))) Right (saltFromBytes bytes)
