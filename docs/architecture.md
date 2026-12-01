@@ -692,17 +692,41 @@ The Custom package relinked its shared library on every `cabal test`.
 
 Cabal runs each suite through the wrapper and passes it the suite executable and its arguments.
 When `INFECTOR_CAPTURE_DIR` names a directory, infector checks it before parsing any argument.
-The wrapper's environment holds the user's entire environment, secrets included, so the inherited environment never touches the disk.
+The wrapper's environment holds the user's entire environment, secrets included, so no value of the inherited environment may reach the disk.
 
-Before starting cabal, the CLI puts a fresh random salt into the environment of the cabal process.
-Beside the salt it puts the list of salted fingerprints of its own environment entries, one fingerprint for each `NAME=VALUE` entry.
-The wrapper fingerprints each of its own entries with the same salt and keeps only the entries whose fingerprint isn't in that list.
-Apart from the variables that infector itself added for the capture, those entries are exactly the variables that cabal added or changed.
-The wrapper writes them, the working directory, and the argument vector to a file in `INFECTOR_CAPTURE_DIR` and exits with status 0 without running the suite.
-It writes nothing else, so no raw capture exists to delete.
+Before starting cabal, the parent takes one snapshot of its environment without the names that start with `INFECTOR_`, and the first entry of a repeated name counts.
+The same snapshot serves the fingerprints and the later replay of each suite.
+The parent starts cabal with the snapshot and three more variables.
+`INFECTOR_CAPTURE_DIR` holds the capture directory, and `INFECTOR_CAPTURE_SALT` holds a fresh random salt of 16 bytes as 32 lowercase hexadecimal digits.
+`INFECTOR_CAPTURE_INHERITED` holds the inherited list, which gives each variable of the snapshot as the fingerprint of its name and the fingerprints of its value's segments in order.
+A value splits at the platform's search-path separator by plain splitting, so empty segments stay and the empty value has one empty segment.
+A fingerprint is a digest over the salt, its role, and its strings, and the digest reads every character, so no lone surrogate turns into another character before the hash.
 
-Those variables are the `<pkg>_datadir` variable of every local package, `HASKELL_DIST_DIR`, `HPCTIXFILE` under coverage, and the directories that cabal added to `PATH`.
-The campaign key covers only that difference.
+The wrapper compares its own environment with the inherited list and skips the names that start with `INFECTOR_`.
+It writes a variable that isn't inherited with its value, and it leaves out an inherited variable whose segments all match.
+For an inherited variable with other segments, it writes the items of the new value.
+The whole inherited value counts as one item where it occurs as one run, another inherited segment counts by its index, and every other segment counts as added text.
+When the items hold no inherited one, the wrapper writes the whole new value instead.
+The wrapper writes an inherited variable that its environment lacks as the fingerprint of its name, since it can't know the name.
+The parent maps that fingerprint back to the name through its snapshot.
+A `#!/bin/sh` hop in front of cabal, such as the acceptance test's cabal stand-in, strips `DYLD_LIBRARY_PATH` and `DYLD_INSERT_LIBRARIES` on macOS and adds `_`, `PWD`, and `SHLVL`.
+The capture thus names no fixed list of variables, and a user who runs a suite outside cabal unsets the names that the report lists in `cabal-removed`.
+
+Under an inherited variable's name, the capture never holds that variable's inherited value or one of its segments.
+Two limits stay: a segment that cabal copied from another variable counts as added text, and so does inherited text inside a longer new segment.
+The wrapper writes the run id, the executable, the arguments, the working directory, and its observation to one file in `INFECTOR_CAPTURE_DIR`, and it exits with status 0 without running the suite.
+The file [`infector/fixtures/capture-files/example.json`](../infector/fixtures/capture-files/example.json) shows the format `infector-capture`.
+The run id is a digest of the salt in a role of its own, so the parent refuses a capture of another campaign as stale.
+
+The protocol fails closed.
+When the wrapper refuses the salt or the inherited list, it writes nothing about the environment.
+Text that goes to the disk must be valid Unicode.
+A set value or an added segment with a lone surrogate also makes the wrapper write nothing about the environment.
+Such a failure names at most the variable.
+The inherited list is one environment string, so the operating system's limit for one string bounds its length, and a failure to start cabal is an infrastructure error.
+The pure half of the protocol exists as stubs with their tests in `Infector.Core.CaptureProtocol`, `Infector.Core.EnvironmentChange`, and `Infector.Core.CaptureFile`, and the wrapper itself is the next work.
+
+The campaign key covers only the captured changes.
 infector reads a captured `HPCTIXFILE` only as the sign that the build has coverage turned on.
 The per-run value that process supervision sets always wins, so no run ever writes to the captured path.
 
@@ -727,7 +751,7 @@ A `cabal build` with the identical wrapper flag avoided that reconfigure and did
 One `cabal test` invocation builds and captures, and every other invocation on the build directory carries the identical wrapper flag.
 
 When no capture appears, the CLI derives the environment from `plan.json` and the `.cabal` files, and the report states that it did so.
-The derivation reproduces the same variables, `<pkg>_datadir` for every local package, `HASKELL_DIST_DIR`, `HPCTIXFILE` under coverage, and the additions to `PATH`.
+The derivation reproduces the variables that experiment 4 observed, `<pkg>_datadir` for every local package, `HASKELL_DIST_DIR`, `HPCTIXFILE` under coverage, and the additions to `PATH`.
 The source shows that a `Setup` script that uses a Cabal library older than 3.0 drops the wrapper flag, which is one known cause.
 
 ### Reading the build plan
@@ -1192,6 +1216,19 @@ A property parses the encodings of generated reports with aeson and compares the
 Another compares each mutant's key members with the manifest's encoding place by place, and a third ties the summary's keys to the rendered statuses.
 A fourth checks that each member of a suite's environment lists exactly the names whose change that member holds.
 Examples pin the order of suites, variables, files, and mutants, and the exact encodings of empty collections and of a report without mutants.
+
+The same suite holds the tests of the capture's pure half, and every environment in them is synthetic.
+They pin the salt's bytes and its strict parser and the run id's own role.
+They pin fingerprints that depend on the salt, the role, and every character, also a lone surrogate.
+They pin the plain splitting into segments, the snapshot without names of infector, the inherited list with its strict parser, and the three variables of cabal's environment.
+Examples pin the observation around repeated and empty segments, removal by fingerprint, the refusal of a lone surrogate bound for the disk, and both limits of the per-name rule.
+Others pin the resolution and each of its refusals.
+Properties run the whole path over generated snapshots and generated changes of cabal and check fidelity, the shape of the observation, and removal.
+A further property draws inherited segments from an alphabet that no other text of the capture file uses and finds none of them in the file's bytes.
+The capture file has a golden file, `infector/fixtures/capture-files/example.json`, written by hand with literal digests.
+A round trip, the report's encoding of an item, the order of its collections, and each refusal of its reader complete those tests.
+Throwaway correct versions of the three modules passed every one of them, so each property meets its `cover` too.
+Until the protocol, the observation, the resolution, and the file follow these rules, 93 tests of `infector-test` fail.
 
 The switch tests of the compile suite check how the plugin switches the arithmetic operator.
 Their fixture programs live under `infector/plugin/fixtures/switch`, and each prints one line per site, so a test compares whole outputs.
