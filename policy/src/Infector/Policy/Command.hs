@@ -57,6 +57,8 @@ parseCommand [] = Left MissingCommand
 parseCommand (word : arguments) = case word of
     "check" -> withNothingAfter Check arguments
     "format" -> withNothingAfter Format arguments
+    "test" -> withNothingAfter Test arguments
+    "e2e" -> withNothingAfter EndToEnd arguments
     "staged" -> maybe (Left MissingStagedFiles) (Right . Staged) (nonEmpty arguments)
     "commit-message" -> case arguments of
         [] -> Left MissingCommitMessageFile
@@ -89,6 +91,8 @@ usageText =
         , "  format          rewrite the default targets of every gate whose defects a tool repairs"
         , "  commit-message FILE"
         , "                  check the commit message in FILE, which git passes to the hook for commit messages"
+        , "  test            build the fast suites and run each of them, also after a failing one"
+        , "  e2e             build the slow suites and run each of them, also after a failing one"
         ]
 
 -- | The files whose presence identifies the current directory as the repository root.
