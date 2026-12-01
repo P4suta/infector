@@ -15,11 +15,13 @@ module Infector.Adapter.CampaignInterpreter (
     interpret,
 ) where
 
-import Control.Exception (IOException, bracketOnError, try, tryJust)
+import Control.Exception (IOException, bracket, bracketOnError, try, tryJust)
 import Control.Monad (filterM, guard)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Foldable (traverse_)
+import Data.Set (Set)
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Foreign.C.Error (Errno (Errno), eLOOP, eNOTDIR)
 import GHC.IO.Exception (IOException (ioe_errno))
@@ -49,6 +51,7 @@ import System.Directory (createDirectory, createDirectoryIfMissing, listDirector
 import System.FilePath (takeDirectory, takeFileName, (</>))
 import System.IO (hClose, openBinaryTempFileWithDefaultPermissions)
 import System.IO.Error (isAlreadyExistsError, isDoesNotExistError)
+import System.Posix.Directory (closeDirStream, openDirStream)
 import System.Posix.Files (getFileStatus, isRegularFile)
 
 {- | The answer to one request, or the request's fixed line when the interpreter can't answer it.
@@ -59,7 +62,7 @@ perform step = case step of
     CanonicalWorkingDirectory _ -> pure aborted
     RegularFilesIn directory continue -> answered (continue <$> (filterM (isRegularPath . (directory </>)) =<< listDirectory directory))
     ReadFileBytes path continue -> answered (continue <$> fileBytes path)
-    ExistingRegularFiles{} -> pure aborted
+    ExistingRegularFiles directory candidates continue -> answered (continue <$> existingRegularFiles directory candidates)
     CanonicalPath{} -> pure aborted
     EnvironmentEntries _ -> pure aborted
     RandomBytes{} -> pure aborted
@@ -87,6 +90,18 @@ interpret :: Program a -> IO (Either Text a)
 interpret program = case program of
     Finish value -> pure (Right value)
     Perform step -> perform step >>= either (pure . Left) interpret
+
+{- | The candidates, relative to this directory, that lead to regular files after their symbolic links, each as given.
+The directory must exist, so a missing directory or another entry in its place reaches the caller as a failure.
+-}
+existingRegularFiles :: FilePath -> [FilePath] -> IO (Set FilePath)
+existingRegularFiles directory candidates = do
+    requireDirectory directory
+    Set.fromList <$> filterM (isRegularPath . (directory </>)) candidates
+
+-- | Fails unless the path leads to a directory, since opening a directory's stream fails for a missing path and for any other entry.
+requireDirectory :: FilePath -> IO ()
+requireDirectory directory = bracket (openDirStream directory) closeDirStream (const (pure ()))
 
 {- | Whether the path leads to a regular file after its symbolic links, a file without read permission included.
 A path that leads to no entry leads to no regular file, and any other failure of the check reaches the caller.
