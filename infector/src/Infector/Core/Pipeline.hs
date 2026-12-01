@@ -9,6 +9,7 @@ module Infector.Core.Pipeline (
     captureEntries,
     cabalRequest,
     currentHashes,
+    reportedFiles,
 ) where
 
 import Data.Kind (Type)
@@ -18,8 +19,10 @@ import Infector.Core.BuildPlan (UnitId (UnitId))
 import Infector.Core.CabalInvocation (CabalTestRequest (CabalTestRequest))
 import Infector.Core.CampaignFailure (CampaignFailure (CabalDidNotStart))
 import Infector.Core.CommandLine (RunOptions)
+import Infector.Core.Result (MutantStatus)
 import Infector.Protocol.Digest (Digest, digestOf)
-import Infector.Protocol.MutantIdentity (SourcePath, parseSourcePath)
+import Infector.Protocol.Manifest (MutantRecord)
+import Infector.Protocol.MutantIdentity (MutantId, SourcePath, parseSourcePath)
 import Infector.Protocol.Path (AbsolutePath)
 import Infector.Protocol.Session (Session, SessionDigest)
 
@@ -53,3 +56,11 @@ A mutable file without a digest has no entry, and a digest of a path that isn't 
 -}
 currentHashes :: Session -> Map AbsolutePath Digest -> Map SourcePath Digest
 currentHashes _ _ = either (const Map.empty) (\path -> Map.singleton path (digestOf "stub")) (parseSourcePath "stub")
+
+{- | Each mutable file's mutants with their statuses, the input of the report, given the campaign's mutants and the mutant phase's statuses.
+Every file stays, a file without mutants included, and each file's mutants follow the ascending order of their ids.
+A mutant without a status fails with @MutantWithoutStatus@, which names the first such mutant in ascending order of the ids.
+A status of an id that isn't a mutant of the campaign stays out.
+-}
+reportedFiles :: Map SourcePath (Map MutantId MutantRecord) -> Map MutantId MutantStatus -> Either CampaignFailure (Map SourcePath [(MutantRecord, MutantStatus)])
+reportedFiles _ _ = Left CabalDidNotStart

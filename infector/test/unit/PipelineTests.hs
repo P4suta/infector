@@ -3,16 +3,21 @@
 -- | The decisions that the adapter of @infector run@ would otherwise make on its own.
 module PipelineTests (pipelineTests) where
 
+import Data.List (sortOn)
+import Data.List.NonEmpty (NonEmpty ((:|)))
+import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Infector.Core.BuildPlan (UnitId (UnitId))
 import Infector.Core.CabalInvocation (CabalTestRequest (CabalTestRequest, requestBuildDirectory, requestExtraArguments, requestPluginPackageDb, requestPluginUnitId, requestSessionFile, requestTestWrapper))
-import Infector.Core.CampaignFailure (CampaignFailure (UnexpectedCaptureEntry))
+import Infector.Core.CampaignFailure (CampaignFailure (MutantWithoutStatus, UnexpectedCaptureEntry))
 import Infector.Core.CaptureWrapper (unnamedFailureMarker)
 import Infector.Core.CommandLine (ReportRequest (JsonReport), RunOptions (RunOptions))
-import Infector.Core.Pipeline (CaptureEntries (CaptureEntries), cabalRequest, captureEntries, currentHashes)
+import Infector.Core.Pipeline (CaptureEntries (CaptureEntries), cabalRequest, captureEntries, currentHashes, reportedFiles)
+import Infector.Core.Result (MutantStatus (Killed, Survived))
 import Infector.Protocol.Digest (digestOf)
-import Infector.Protocol.MutantIdentity (parseSourcePath)
+import Infector.Protocol.Manifest (MutantRecord (MutantRecord), mutantRecordId)
+import Infector.Protocol.MutantIdentity (MutantId, SourcePath, parseOperatorId, parseSourcePath, sourceSpan)
 import Infector.Protocol.Path (parseAbsolutePath)
 import Infector.Protocol.Session (session, sessionDigest, sessionFileName)
 import Test.Tasty (TestTree, testGroup)
@@ -55,10 +60,37 @@ pipelineTests =
             layoutSource <- either (assertFailure . show) pure (parseSourcePath "src/Layout.hs")
             [Map.toList (currentHashes campaignSession digests) | digests <- [Map.fromList [(layout, digestOf "layout"), (foreignFile, digestOf "foreign")], Map.empty]]
                 @?= [[(layoutSource, digestOf "layout")], []]
+        , testGroup
+            "report's input"
+            [ testCase "gives each file its mutants with their statuses in ascending order of their ids, a file without mutants included" $ do
+                (layout, other, first, second) <- twoMutants
+                let firstId = mutantRecordId layout first
+                    secondId = mutantRecordId layout second
+                    stranger = mutantRecordId other first
+                fmap Map.toList (reportedFiles (campaign layout other first second) (Map.fromList [(secondId, Survived), (firstId, Killed), (stranger, Killed)]))
+                    @?= Right [(layout, sortOn (mutantRecordId layout . fst) [(first, Killed), (second, Survived)]), (other, [])]
+            , testCase "fails for a mutant without a status, naming the first in ascending order of the ids" $ do
+                (layout, other, first, second) <- twoMutants
+                let missing = min (mutantRecordId layout first) (mutantRecordId layout second)
+                fmap Map.toList (reportedFiles (campaign layout other first second) Map.empty) @?= Left (MutantWithoutStatus missing)
+            ]
         ]
   where
     orFail :: Maybe a -> IO a
     orFail = maybe (assertFailure "expected an absolute path") pure
+
+    -- Two mutable files: one with two mutants, and one without any.
+    twoMutants :: IO (SourcePath, SourcePath, MutantRecord, MutantRecord)
+    twoMutants = do
+        layout <- either (assertFailure . show) pure (parseSourcePath "src/Layout.hs")
+        other <- either (assertFailure . show) pure (parseSourcePath "src/Other.hs")
+        operator <- either (assertFailure . show) pure (parseOperatorId "arithmetic-operator")
+        firstSpan <- either (assertFailure . show) pure (sourceSpan 3 5 3 6)
+        secondSpan <- either (assertFailure . show) pure (sourceSpan 7 5 7 6)
+        pure (layout, other, MutantRecord operator "plus-to-minus" firstSpan "+" "-" ("layout" :| []) 1, MutantRecord operator "plus-to-minus" secondSpan "+" "-" ("layout" :| []) 1)
+
+    campaign :: SourcePath -> SourcePath -> MutantRecord -> MutantRecord -> Map SourcePath (Map MutantId MutantRecord)
+    campaign layout other first second = Map.fromList [(layout, Map.fromList [(mutantRecordId layout record, record) | record <- [first, second]]), (other, Map.empty)]
 
     strays :: [FilePath]
     strays = ["0123456789ABCDEF.json", "0123456789abcde.json", "0123456789abcdef.JSON", "0123456789abcdef.failure.tmp", "missing-salt.failure", "0123456789abcdef"]
