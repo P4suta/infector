@@ -1,4 +1,5 @@
 {-# LANGUAGE DerivingStrategies #-}
+{-# LANGUAGE OverloadedStrings #-}
 
 {- | The native JSON report of a campaign: its suites, how to run each of them outside cabal, and the result of every mutant.
 The encoder derives the summary and the exit code from the mutants, so a report never disagrees with itself.
@@ -15,7 +16,9 @@ import Data.Kind (Type)
 import Data.Map.Strict (Map)
 import Data.Text (Text)
 import Infector.Core.EnvironmentChange (VariableChange)
-import Infector.Core.Result (MutantStatus)
+import Infector.Core.ExitStatus (completedExitStatus, exitStatusCode)
+import Infector.Core.Result (MutantStatus, Summary, renderMutantStatus, summarize, summaryCount)
+import Infector.Protocol.Json (Json (JsonArray, JsonNumber, JsonObject, JsonString), renderJson)
 import Infector.Protocol.Manifest (MutantRecord)
 import Infector.Protocol.MutantIdentity (SourcePath)
 
@@ -76,4 +79,22 @@ Ids, names, and paths compare by code point.
 A path of the file system becomes text character by character, and a path that isn't valid Unicode is later work.
 -}
 encodeReport :: Report -> ByteString
-encodeReport _ = mempty
+encodeReport report =
+    renderJson $
+        JsonObject
+            [ ("format", JsonString "infector-report")
+            , ("format-number", JsonNumber 1)
+            , ("suites", JsonArray [])
+            , ("summary", summaryJson (foldMap (map reportedStatus) (reportFiles report)))
+            , ("files", JsonArray [])
+            ]
+
+-- | The counters of the statuses, in the order of 'MutantStatus', and the exit code of a completed campaign with those statuses.
+summaryJson :: [MutantStatus] -> Json
+summaryJson statuses =
+    JsonObject $
+        [(renderMutantStatus status, JsonNumber (summaryCount status summary)) | status <- [minBound .. maxBound]]
+            <> [("exit-code", JsonNumber (exitStatusCode (completedExitStatus summary)))]
+  where
+    summary :: Summary
+    summary = summarize statuses
