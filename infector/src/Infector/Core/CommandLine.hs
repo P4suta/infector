@@ -19,6 +19,7 @@ import Data.List (isPrefixOf)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Infector.Core.BuildPlan (UnitId (UnitId))
+import Infector.Core.EnvironmentChange (unicodeText)
 import Infector.Core.InertText (LineFeeds (EscapeLineFeeds), inertText)
 
 -- | What the command line asks @infector@ to do.
@@ -109,11 +110,15 @@ runOptions :: [(RunOption, String)] -> Either UsageError RunOptions
 runOptions values =
     RunOptions
         <$> exactlyOnce PluginPackageDb
-        <*> (UnitId . Text.pack <$> exactlyOnce PluginUnitId)
+        <*> (unitIdOf =<< exactlyOnce PluginUnitId)
         <*> traverse reportRequest (valuesOf Report)
   where
     valuesOf :: RunOption -> [String]
     valuesOf option = [value | (each, value) <- values, each == option]
+
+    -- A unit id is text, so a value with a lone surrogate has none.
+    unitIdOf :: String -> Either UsageError UnitId
+    unitIdOf value = maybe (Left UnitIdNotUnicode) (Right . UnitId) (unicodeText value)
 
     exactlyOnce :: RunOption -> Either UsageError String
     exactlyOnce option = case valuesOf option of
@@ -172,7 +177,7 @@ renderUsageError failure = case failure of
     UnknownReportFormat value -> naming "report format other than json" value
     ReportWithoutPath value -> naming "report without a path" value
     UnexpectedArgument argument -> naming "argument that isn't an option" argument
-    UnitIdNotUnicode -> "stub"
+    UnitIdNotUnicode -> "infector: the value of " <> Text.pack (optionName PluginUnitId) <> " isn't valid Unicode"
   where
     -- The error's line, which names the argument as inert text on the one line.
     naming :: Text -> String -> Text
