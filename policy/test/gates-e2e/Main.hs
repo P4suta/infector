@@ -66,6 +66,9 @@ main =
                 , testCase "accepts annotated" . withScratch $ \scratch -> do
                     verdict <- build RepositoryWarnings AcceptedFixture "annotated" scratch
                     verdict @?= Accepted
+                , testCase "accepts missed-specialisation-under-the-policy, since the policy excludes the warning that it would print with status 0" . withScratch $ \scratch -> do
+                    verdict <- build RepositoryWarnings AcceptedFixture "missed-specialisation-under-the-policy" scratch
+                    verdict @?= Accepted
                 , testCase "takes its warning selection from cabal/warnings.project alone" . withScratch $ \scratch -> do
                     verdict <- build CompilerDefaults RejectedFixture "missing-signature" scratch
                     verdict @?= Accepted

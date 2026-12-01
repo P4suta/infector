@@ -1376,7 +1376,8 @@ A test suite that no list names would run nowhere, so the gate refuses the famil
 Two cases stay outside on purpose.
 The gate never reads `cabal.project.local`, which the end-to-end fixtures need, and it can't tell when a benchmark or an executable serves as a test.
 `warnings` builds the Cabal project at the repository root and refuses any build failure.
-The project policy in `cabal/warnings.project` turns on every GHC warning except four and makes each one an error, so a warning fails that build.
+The project policy in `cabal/warnings.project` turns on every GHC warning except five and makes each one an error, so a warning fails that build.
+Two of the five are the missed specialisations, since only a dependency can add the pragma that they ask for.
 The gate also refuses a build that exits with status 0 and prints a diagnostic of the compiler.
 GHC 9.14.1 prints a missed specialisation as an error under `-Werror` and still exits with status 0.
 Such a diagnostic is a header with `: error:` or `: warning:` after the last word of the text before it, a Haskell source file with no span or a span.

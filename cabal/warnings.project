@@ -7,3 +7,5 @@ program-options
     -Wno-unsafe
     -- Only a dependency can add the INLINABLE pragma that this warning asks for.
     -Wno-all-missed-specialisations
+    -- The same holds for a specialisation of an INLINABLE import, and GHC 9.14.1 exits with status 0 after this error.
+    -Wno-missed-specialisations

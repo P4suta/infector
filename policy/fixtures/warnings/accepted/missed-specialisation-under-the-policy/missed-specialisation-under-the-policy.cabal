@@ -1,0 +1,12 @@
+cabal-version: 3.12
+name: missed-specialisation-under-the-policy
+version: 0
+build-type: Simple
+
+library
+  exposed-modules: Lookup
+  build-depends:
+    base,
+    containers,
+
+  default-language: GHC2021
