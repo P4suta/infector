@@ -650,17 +650,31 @@ The record [drive the user build with compiler flags alone](adr/drive-the-user-b
 
 The first implementation of `infector run` covers one package in the project root, runs each baseline once, has no deadline, and starts one run at a time.
 `Infector.Core.Campaign` and `Infector.Core.Workspace` hold its decisions as pure functions.
-The root is the working directory, and exactly one of its regular files has a name that ends in `.cabal`.
+The root is the working directory, and exactly one of its regular files has a name that ends in `.cabal` and doesn't start with a dot.
+A probe of cabal-install 3.16.1.0 found no package in a root with only `.cabal` or only `.layout.cabal`.
+Beside `dotpkg.cabal`, a file named `.cabal` changed nothing, and cabal built `dotpkg` alone, so a name that starts with a dot never counts.
 That package must declare a test suite, which the campaign checks before cabal starts.
 `dist-infector` gets a `.gitignore` that holds `*` and a line feed.
 The session file goes below `dist-infector/infector/sessions`, and each run gets a fresh directory below `dist-infector/infector/runs`, named by its run id.
 The adapter removes the directories of earlier runs, which are the other entries of `runs` named by 16 lowercase hexadecimal digits.
 A run's directory holds the capture directory, a trace directory for each suite's baseline, and the trace and output files of each mutant run.
+A baseline's standard output and standard error go to `baseline/<number>.stdout` and `baseline/<number>.stderr`.
+They sit beside the baseline's trace directory and never inside it, since every name in a trace directory counts as a traced mutant.
 The suites there have numbers from 1 in the ascending order of their ids.
+
+`Infector.Core.Pipeline` holds the decisions that the adapter of `infector run` would otherwise make on its own.
+The one cabal request comes from the run options, the project root, the session digest, and the path of the infector executable.
+Its build directory and session file come from the workspace, the plugin's package database and unit id come from the options, and the executable is the test wrapper.
+The request passes no extra argument.
+The capture directory is fresh, and only wrappers write there.
+A capture's name is 16 lowercase hexadecimal digits and `.json`.
+A failure marker's name is the same digits and `.failure`, or the fixed name `missing-suite-executable.failure`.
+Any other name in that directory fails the campaign on its own, a wrapper's leftover temporary file included.
 
 After the one `cabal test` invocation, a failure marker fails the capture with the markers' lines, whatever cabal's status was.
 Otherwise cabal that didn't start fails on its own, and a status other than 0 fails the build.
 `dist-infector/cache/plan.json` gives the local test suites, and each needs the one capture whose executable equals its `bin-file`.
+A plan without a local test suite fails the campaign, and so do two suites with one `bin-file`, since one capture can't set up two suites.
 The files below `dist-infector/build` whose names end in `.infector.json` are the manifests.
 A manifest is current when it decodes and its session digest, source path, and source hash fit the campaign, and the campaign ignores every other manifest.
 Every mutable file needs a current manifest, and current manifests must agree on the plugin's build and, for one file, on their outcome.
@@ -920,10 +934,32 @@ Thin adapters under `Infector.Adapter` perform the effects on files, the clock, 
 The ports cover the build, the project, manifests, traces, processes, timers, the journal, version control, sources, and the report sink.
 
 The first campaign runs each suite's baseline once with `INFECTOR_TRACE`, and the names in each trace directory give every mutant's reaching suites.
-A baseline that doesn't exit with status 0 fails the campaign, and so does a traced name that isn't the id of a mutant of the campaign.
+A baseline that doesn't exit with status 0 fails the campaign, and the failure names its output files.
+A traced name that isn't the id of a mutant of the campaign fails the campaign too.
+Every suite's ending counts before any traced name, so a failed baseline wins over an unknown name in another suite.
 Each mutant then runs in its reaching suites one at a time until `classifyMutant` decides.
 A run gets the suite's resolved environment without any name that starts with `INFECTOR_`, plus `INFECTOR_TRACE` and, for a mutant, `INFECTOR_ACTIVE`.
 It passes with status 0 and fails with any other status or a signal, and it has a witness exactly when its trace directory holds the mutant's id.
+Only the active mutant's guard writes during a mutant's run, so its trace directory holds nothing or exactly that id.
+Any other name there fails the campaign as an infrastructure error, since the run then didn't run the campaign's build.
+
+The mutant phase is a pure state machine in `Infector.Core.MutantPhase`.
+`startMutantPhase` takes the mutants in the given order, each with its reaching suites, and gives a `MutantPhase`.
+A step is either `RunNext` or `PhaseComplete`.
+`RunNext` holds the mutant, the suite, and a continuation that takes that run's observation and gives the next step.
+`PhaseComplete` holds every mutant's status.
+The mutants follow the given order, a repeated id counts only at its first place, and each mutant's suites follow the ascending order of their ids.
+A mutant leaves the phase once `classifyMutant` decides it, so a `killed` verdict in its first suite ends its runs.
+A mutant without a reaching suite ends `not reached` without a run.
+The phase never asks for a run outside the reach or for one pair of a mutant and a suite twice.
+The adapter only starts the run that a step names and feeds the observation to the continuation.
+The adapter decides no mutant's order either, so the order that it passes in fixes the order of the runs.
+
+The pipeline's other decisions sit around that phase.
+`currentHashes` keys each mutable file's digest by its source path for `campaignMutants`, and a file without a digest has no entry.
+`reportedFiles` joins the campaign's mutants with the phase's statuses for the report, and a mutant without a status fails the campaign.
+`outcomeExit` turns how a run of `infector` ended into the lines for standard error and the exit status.
+A usage error gives its line and then the usage text, a campaign failure gives the lines of its rendering, and a completed campaign gives no line.
 The first campaign has no deadline, so a mutant that never terminates keeps the whole run waiting forever.
 Its runs get no `TMPDIR` or `HPCTIXFILE` of their own yet, which the section on process supervision plans for every run.
 `Infector.Core.SuiteRun` holds a run as a value.
@@ -1038,8 +1074,19 @@ Status 5 means an infrastructure error, status 64 a usage error, and status 130 
 Every way the first campaign can fail before it has results is one constructor of `Infector.Core.CampaignFailure`.
 A failed build exits with status 4, a failed baseline with status 3, and every other such failure with status 5.
 No constructor holds a value of the environment.
-Four constructors hold text read from a file: the markers' lines, the messages of Cabal-syntax, the plugin's detail, and a name in a trace directory.
+Six constructors hold text from the file system.
+That text is the markers' lines, the messages of Cabal-syntax, the plugin's detail, or a name in a trace directory or the capture directory.
 Each failure renders from `infector: ` on and names what failed and which file, suite, or mutant it concerns.
+Every embedded path, suite id, name, marker's line, and detail goes through the one function `inertText` of `Infector.Core.InertText`.
+It replaces each character of Unicode's general categories Cc, Cf, Zl, Zp, Cs, Co, or Cn by an escape that names its code point, such as `<U+0009>` for a tab.
+A rendering of a campaign failure keeps the line feeds of embedded text, such as those of a plugin's detail.
+A usage error's argument goes through the same function with line feeds escaped, so its line stays one line.
+The function takes a `String`, since a path or an argument may hold a lone surrogate, which a `Text` can't hold.
+A value of `--plugin-unit-id` that isn't valid Unicode is a usage error of its own, which holds no value and names the option alone.
+
+The adapter can't decide a mutant's result.
+The mutant phase gives it a run to start and a continuation, and only `classifyMutant` inside the phase turns observations into statuses.
+The adapter reaches `PhaseComplete` only by feeding an observation to each step's continuation, so every status comes from the runs that the phase asked for.
 The first campaign's report takes each suite's executable, working directory, and changes from its capture, and never its resolved environment.
 
 ## Reports
@@ -1378,6 +1425,27 @@ Each reason that a manifest isn't current has an example beside a current manife
 A property merges repeated current manifests beside manifests that aren't current.
 The baseline's reach has examples and a property over generated traces, and a run's environment has a property that keeps no other name of infector.
 Examples pin the report and every path of the workspace, and a property keeps the current run and every other name out of the earlier runs.
+
+Further tests in `infector-test` pin the mutant phase, the pipeline's decisions, and inert text, and the decisions behind them are stubs so far.
+The mutant phase has five examples.
+They cover no mutant, one mutant with one suite, a `killed` verdict in the first of three suites, a mutant without a reaching suite, and the order of runs.
+A property drives the phase over generated reaches and observations and compares its runs and statuses with a model and with `classifyMutant`.
+It requires a mutant that leaves before its last suite, a mutant without a reaching suite, and a mutant that survives in more than one suite.
+Examples pin the observation of a mutant's run with another name in its trace directory, the entries of the capture directory, the cabal request, and the current hashes.
+Others pin the report's input with a mutant without a status, the baseline's output files, and the lines and status at the end of a run.
+The inert text has an example for each escaped category and a property that compares every escape with a model of the format over generated text.
+A property renders every campaign failure that embeds text with generated text in each such place.
+That rendering must hold no steering character but a line feed and must equal the rendering of text that the function already escaped.
+A property of the same form covers every usage error with an argument, and an example writes an argument with a line feed as one line.
+Examples pin the rules for a package description named with a leading dot and for two suites with one `bin-file`.
+The rules for a plan without a local test suite and for a unit id that isn't valid Unicode have examples as well.
+The exit status and the rendering of each new failure join the two tables of campaign failures.
+Until the implementation lands, 37 of the suite's 502 tests fail, and each is a test that this paragraph names.
+
+Six further tests passed on arrival, and a temporary break of the code under test made each of them fail.
+They pin an unknown option followed by a separate value, a bare `--`, and both files of a campaign without current manifests.
+They also pin a failed baseline over an earlier suite's unknown traced name and paths that aren't valid Unicode kept as given.
+The sixth takes a noncharacter as the wrapper's unassigned example.
 
 The switch tests of the compile suite check how the plugin switches the arithmetic operator.
 Their fixture programs live under `infector/plugin/fixtures/switch`, and each prints one line per site, so a test compares whole outputs.

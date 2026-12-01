@@ -5,11 +5,12 @@
 Each failure has an exit status and a rendering.
 No constructor holds a value of the environment.
 Constructors hold paths, suite ids, mutant ids, source paths, statuses, and the failures of other modules.
-Five of them hold text read from a file, which never comes from the environment.
+Six of them hold text from the file system, which never comes from the environment.
 'CaptureFailed' holds the lines of the wrapper's failure markers, which hold a code and at most a variable's name.
 'UnreadablePackage' holds the messages of Cabal-syntax about the package description.
 'ModuleInternalError' holds the plugin's detail from a manifest.
 'UnknownTracedMutant' and 'ForeignTracedName' hold the name of a file in a trace directory.
+'UnexpectedCaptureEntry' holds the name of a file in the capture directory.
 -}
 module Infector.Core.CampaignFailure (
     CampaignFailure (..),
