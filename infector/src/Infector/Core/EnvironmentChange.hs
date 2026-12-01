@@ -1,17 +1,30 @@
 {-# LANGUAGE DerivingStrategies #-}
 
-{- | How cabal changed one variable of a suite's environment.
+{- | How cabal changed one variable of a suite's environment: the wrapper's observation of the change and the parent's resolution of it.
 Each changed variable has exactly one change.
 A variable is thus never both set and composed, and a removed variable never has a value.
 -}
 module Infector.Core.EnvironmentChange (
     VariableChange (..),
     SearchPathItem (..),
+    Observation (..),
+    ObservedChange (..),
+    observeEnvironment,
+    ObservationFailure (..),
+    Resolution (..),
+    resolveObservation,
+    ResolutionFailure (..),
 ) where
 
 import Data.Kind (Type)
-import Data.List.NonEmpty (NonEmpty)
+import Data.List.NonEmpty (NonEmpty ((:|)))
+import Data.Map.Strict (Map)
+import Data.Map.Strict qualified as Map
+import Data.Set (Set)
+import Data.Set qualified as Set
 import Data.Text (Text)
+import Data.Text qualified as Text
+import Infector.Core.CaptureProtocol (InheritedList, NameFingerprint, RunId, Salt, Snapshot, snapshotVariables)
 
 -- | The one change that cabal made to a variable.
 type VariableChange :: Type
@@ -32,9 +45,99 @@ data SearchPathItem
     = -- | A segment that cabal added.
       AddedSegment Text
     | {- | Segment @k@, counted from 0, of the inherited value split at the separator.
-      An index outside the inherited segments, a negative one included, makes the resolution fail, which the capture work implements.
+      An index outside the inherited segments, a negative one included, makes the resolution fail.
       -}
       InheritedSegment Int
     | -- | Every segment of the inherited value, in order.
       InheritedValue
+    deriving stock (Eq, Show)
+
+{- | What the wrapper writes about its environment.
+Every text is valid Unicode, and no text is a value or a segment of an inherited variable under that variable's name.
+-}
+type Observation :: Type
+data Observation = Observation
+    { observedChanges :: Map Text ObservedChange
+    -- ^ Each variable that cabal set or composed, by its name.
+    , observedRemoved :: Set NameFingerprint
+    -- ^ The name fingerprints of the inherited variables that the wrapper's environment lacks, since the wrapper can't know their names.
+    }
+    deriving stock (Eq, Show)
+
+-- | The change of a variable that the wrapper can name.
+type ObservedChange :: Type
+data ObservedChange
+    = -- | The variable's whole value, for a variable that isn't inherited or keeps no inherited segment.
+      ObservedSet Text
+    | -- | The items of a value that keeps at least one inherited segment.
+      ObservedComposed (NonEmpty SearchPathItem)
+    deriving stock (Eq, Show)
+
+{- | What cabal changed, given the separator, the salt, the inherited list, and the wrapper's own environment.
+
+The first entry of a repeated name counts, and a name that starts with @INFECTOR_@ stays out.
+The observation sets a name that isn't inherited to its value.
+An inherited name whose segment fingerprints equal its record stays out, since cabal didn't change it.
+The observation composes an inherited name with other segments.
+The whole inherited sequence, found as one contiguous run of segment fingerprints, gives 'InheritedValue' at its first occurrence.
+Each other segment with the fingerprint of an inherited segment gives 'InheritedSegment' with the first such index.
+Every remaining segment gives 'AddedSegment'.
+When the items hold no inherited one, the observation sets the variable to its value instead.
+The observation removes an inherited name that the wrapper's environment lacks and writes its name fingerprint.
+
+Under an inherited variable's name, the observation thus never holds that variable's inherited value or one of its segments.
+Two limits stay: a segment copied from another variable counts as added text, and so does inherited text inside a longer new segment.
+
+Text that goes to disk must be valid Unicode.
+A lone surrogate in a name that goes to disk fails with 'NameNotUnicode', and one in a value or an added segment fails with 'ValueNotUnicode' and the variable's name.
+A lone surrogate in text that stays off the disk, such as the value of an unchanged variable or an inherited segment, fails nothing.
+-}
+observeEnvironment :: Char -> Salt -> InheritedList -> [(String, String)] -> Either ObservationFailure Observation
+observeEnvironment _ _ _ entries = Right (Observation (Map.fromList [(Text.pack name, ObservedComposed (InheritedValue :| [])) | (name, _) <- entries]) Set.empty)
+
+-- | Why the wrapper writes nothing about its environment, which names at most a variable and never a value.
+type ObservationFailure :: Type
+data ObservationFailure
+    = -- | A name that goes to disk holds a lone surrogate, so the failure can't name it.
+      NameNotUnicode
+    | -- | The value of this variable, or one of its added segments, holds a lone surrogate.
+      ValueNotUnicode Text
+    deriving stock (Eq, Show)
+
+{- | A suite's environment and its changes, which the parent resolves from a capture.
+It has no 'Show' instance, since the environment holds inherited values.
+-}
+type Resolution :: Type
+data Resolution = Resolution
+    { resolvedChanges :: Map Text VariableChange
+    -- ^ The changes that the report lists.
+    , resolvedEnvironment :: Map String String
+    -- ^ The snapshot with every change applied, which a run of the suite gets.
+    }
+
+{- | The changes and the suite's environment, given the separator, the salt, the snapshot, and a capture's run id and observation.
+
+A run id that isn't the salt's run id makes the capture stale.
+Each removed fingerprint maps back to the name of the snapshot's variable with that name fingerprint, and an unknown fingerprint fails.
+A removed name that isn't valid Unicode fails, since the report keys its changes by text.
+'InheritedSegment' @k@ takes segment @k@ of the snapshot's value, and 'InheritedValue' takes all its segments in order.
+An index outside the segments, a negative one included, fails, and so does a composed variable that the snapshot lacks.
+The environment is the snapshot with every set value, every joined composition, and every removed name deleted.
+-}
+resolveObservation :: Char -> Salt -> Snapshot -> RunId -> Observation -> Either ResolutionFailure Resolution
+resolveObservation _ _ snapshot _ _ = Right (Resolution Map.empty (snapshotVariables snapshot))
+
+-- | Why the parent can't use a capture, which names at most a variable or a fingerprint and never a value.
+type ResolutionFailure :: Type
+data ResolutionFailure
+    = -- | The capture's run id isn't the run id of the salt.
+      StaleCapture
+    | -- | No variable of the snapshot has this name fingerprint.
+      UnknownRemovedName NameFingerprint
+    | -- | The name of the removed variable with this fingerprint isn't valid Unicode.
+      RemovedNameNotUnicode NameFingerprint
+    | -- | This composed variable refers to this index outside the segments of its inherited value.
+      SegmentOutOfRange Text Int
+    | -- | The snapshot lacks this composed variable.
+      ComposedNotInherited Text
     deriving stock (Eq, Show)

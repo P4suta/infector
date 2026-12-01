@@ -71,6 +71,7 @@ test-suite infector-test
     CabalInvocationTests
     CaptureProtocolTests
     EncodingEdits
+    EnvironmentCaptureTests
     ExitStatusTests
     FixedSeed
     Generators
