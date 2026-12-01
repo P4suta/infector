@@ -31,7 +31,7 @@ import System.Directory (
     doesFileExist,
  )
 import System.FilePath ((</>))
-import System.Posix.Files (fileMode, getFileStatus)
+import System.Posix.Files (createLink, fileMode, getFileStatus)
 import System.Posix.Types (FileMode)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, assertBool, testCase, testCaseInfo, (@?=))
@@ -57,6 +57,7 @@ interpreterFileTests =
             , testCase "answers whether a directory is new, true for a new one and false for any existing entry, a regular file included" makeNewDirectory
             , testCase "removes exactly the named runs of any kind, a link without its target, and a missing run is no failure" removeRuns
             , testCase "writes the exact bytes, replaces an existing file, and leaves no other entry" writeExactBytes
+            , testCase "replaces a file by a rename, so a hard link to the old file keeps the old bytes" writeByRename
             , testCase "answers false for a missing parent and a directory, leaves the directory, and leaves no other entry" writeFailures
             , testCase "gives a written file the permission bits of a plainly created file beside it" writePermissions
             ]
@@ -223,6 +224,22 @@ writeExactBytes = withBase $ \base -> do
     second <- ByteString.readFile path
     names <- namesIn directory
     (new, first, replaced, second, names) @?= (True, exactBytes, True, "short\n", ["report.json"])
+
+{- | A hard link in another directory to the old file, made before the write.
+A write that puts a new file in place by a rename leaves the link with the old bytes, and a write into the old file changes both.
+-}
+writeByRename :: Assertion
+writeByRename = withBase $ \base -> do
+    let path = base </> "written" </> "report.json"
+        link = base </> "links" </> "old-report.json"
+    createDirectory (base </> "written")
+    createDirectory (base </> "links")
+    ByteString.writeFile path "old\n"
+    createLink path link
+    written <- answer (WriteFileAtomically path "new\n" id)
+    current <- ByteString.readFile path
+    old <- ByteString.readFile link
+    (written, current, old) @?= (True, "new\n", "old\n")
 
 {- | A path below a missing parent, and a path that names a directory with a file in it.
 Each answers false, the directory keeps its file, and no other entry appears in the tree.
