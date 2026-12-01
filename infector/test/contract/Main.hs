@@ -174,7 +174,8 @@ listOfAnotherRun :: String
 listOfAnotherRun = maybe "" renderInherited (saltFromBytes (ByteString.pack [2 .. 17]) >>= \other -> inheritedOf searchPathSeparator other (snapshotOf snapshotEntries))
 
 {- | No output holds a value of the snapshot's secret variable or a segment of its search paths.
-That holds on the success path and on every failure path that a black box can reach.
+That holds on the success path and on every failure path that the wrapper's environment and arguments reach.
+The test of an unexpected failure checks its own outputs whole.
 The outputs are the names and the contents of every file under the test's temporary root and both output streams.
 The working directory also stays empty.
 A working directory that isn't valid Unicode stays out, since the test's file system may refuse such a name.
@@ -194,6 +195,7 @@ noInheritedValueTests infector =
         , leaves "with an argument that isn't UTF-8" (const id) (\layout -> [layoutSuite layout, "--pattern=\xDCFF"]) (ExitFailure 5) marker
         , leaves "with a changed name that isn't UTF-8" (const (Map.insert "NEW\xDCFF" "1")) suiteArguments (ExitFailure 5) marker
         , leaves "with a changed search path that isn't UTF-8 beside its inherited segments" (const (Map.adjust ('\xDCFF' :) "PATH")) suiteArguments (ExitFailure 5) marker
+        , leaves "with a changed value that isn't UTF-8 under a name with a line feed" (const (Map.insert "BAD\nNAME" ("\xDCFF" <> secretValue))) suiteArguments (ExitFailure 5) marker
         , leaves "with a capture directory that doesn't exist" (\layout -> Map.insert "INFECTOR_CAPTURE_DIR" (layoutRoot layout </> "missing")) suiteArguments (ExitFailure 5) (const Nothing)
         ]
   where
