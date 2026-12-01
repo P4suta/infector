@@ -22,7 +22,7 @@ module Infector.Adapter.CampaignInterpreter (
     interpret,
 ) where
 
-import Control.Exception (IOException, bracket, bracketOnError, try, tryJust)
+import Control.Exception (IOException, bracket, bracketOnError, onException, try, tryJust)
 import Control.Monad (filterM, guard)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
@@ -67,7 +67,7 @@ import System.IO (Handle, IOMode (ReadMode, WriteMode), hClose, openBinaryTempFi
 import System.IO.Error (isAlreadyExistsError, isDoesNotExistError)
 import System.Posix.Directory (closeDirStream, openDirStream)
 import System.Posix.Files (FileStatus, getFileStatus, getSymbolicLinkStatus, isDirectory, isRegularFile)
-import System.Process (CreateProcess (close_fds, cwd, env, std_err, std_in, std_out), ProcessHandle, StdStream (UseHandle), createProcess, proc, waitForProcess)
+import System.Process (CreateProcess (close_fds, cwd, env, std_err, std_in, std_out), ProcessHandle, StdStream (UseHandle), createProcess, proc, terminateProcess, waitForProcess)
 
 {- | The answer to one request, or the request's fixed line when the interpreter can't answer it.
 Each request's own handling gives the answers that its documentation names, and one wrapper turns any other @IOException@ into the fixed line.
@@ -189,7 +189,13 @@ A missing executable and a missing working directory both make the start fail.
 A failure while the interpreter waits for the process reaches the caller.
 -}
 childEnding :: IO (Maybe ProcessHandle) -> IO (Maybe ProcessEnding)
-childEnding start = try start >>= either (\(_ :: IOException) -> pure Nothing) (traverse (fmap (endingOfCode . exitCodeNumber) . waitForProcess))
+childEnding start = try start >>= either (\(_ :: IOException) -> pure Nothing) (traverse reapedEnding)
+
+{- | The ending of a started child process.
+An exception that interrupts the wait terminates the process and waits for it again, so no zombie remains, and then goes on.
+-}
+reapedEnding :: ProcessHandle -> IO ProcessEnding
+reapedEnding process = endingOfCode . exitCodeNumber <$> (waitForProcess process `onException` (terminateProcess process >> waitForProcess process))
 
 {- | Starts a child process with these two handles as its standard output and standard error.
 Its standard input is @/dev/null@, at its end from the start, and it gets no descriptor of infector apart from its three standard streams.
