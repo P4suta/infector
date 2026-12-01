@@ -944,7 +944,8 @@ The terminal output shows, for each surviving mutant, the source line, the origi
 The native JSON report carries a format number and full provenance.
 Provenance covers tool versions, the source identity, the selection, runner bounds, suites and their baselines, and every run of every mutant.
 
-The first implementation of the native report writes the subset that the following paragraphs describe, and the end-to-end acceptance test reads exactly that subset.
+The first implementation of the native report writes the subset that the following paragraphs describe.
+The end-to-end acceptance test reads every member of that subset apart from `cabal-search-paths` and `cabal-removed`.
 Later fields join the subset without renaming or retyping any field in it, and a reader ignores every field that it doesn't name.
 The keys use kebab-case, so the summary names each result's counter exactly as the result's status.
 
@@ -1183,7 +1184,8 @@ Another property states that the result is `not reached` exactly without a reach
 Each property requires a share of its interesting cases with `cover`.
 Two properties pin the counters of the summary.
 A table pins the code of each exit status, and examples and a property pin the status of a completed campaign.
-The encoder of the native report must reproduce the golden file `infector/fixtures/reports/example.json`, which the tests wrote by hand from the format's rules.
+The encoder of the native report must reproduce the golden file `infector/fixtures/reports/example.json`.
+A person wrote that file by hand from the format's rules, and `md5` over the netstrings of each key gave the ids.
 A property parses the encodings of generated reports with aeson and compares them with an oracle that builds the expected value from the report's fields.
 Another compares each mutant's key members with the manifest's encoding place by place, and a third ties the summary's keys to the rendered statuses.
 Examples pin the order of suites, variables, files, and mutants, and the exact encodings of empty collections and of a report without mutants.
