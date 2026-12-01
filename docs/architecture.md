@@ -134,7 +134,7 @@ Otherwise it passes the arguments to `runCampaign` with the platform's search-pa
 `interpretedExit` and `standardErrorBytes` then give the bytes for standard error and the exit status.
 A synchronous exception that escapes ends the run through `unexpectedFailureExit`.
 Nothing ever goes to standard output.
-Infector's exit status never depends on whether a write to its standard error works.
+In the command-line mode, infector's exit status never depends on whether a write to its standard error works.
 `main` drops a failed write of the lines, and the status stands.
 A broken standard error thus never turns a usage error or a failure into the status 1 of undetected mutants.
 A broken pipe on standard error must not end infector by its signal either.
@@ -143,6 +143,8 @@ It may ignore the signal only for its own final write to standard error.
 That write comes after the program finished and every child ended.
 `main` ignores the signal right before that write and keeps it ignored until infector exits, since no child starts any more.
 A suite and cabal thus start with the disposition that infector itself started with, as under plain `cabal test`.
+These rules of standard error hold for the command-line mode alone.
+In wrapper mode, a broken standard error stays one of the three known cases that end with another status.
 The requests form the sequential subset of the first campaign, which runs one process at a time without a deadline.
 Parallel runs and deadlines extend `Step` with the engine's later units.
 
@@ -734,8 +736,13 @@ Any other name in that directory fails the campaign on its own, a wrapper's left
 After the one `cabal test` invocation, a failure marker fails the capture with the markers' lines, whatever cabal's status was.
 Otherwise cabal that didn't start fails on its own, and a status other than 0 fails the build.
 A signal that ended cabal is an infrastructure error of its own, the status 5, since cabal then reported no result of the build.
-`dist-infector/cache/plan.json` gives the local test suites, and each needs the one capture whose executable equals its `bin-file`.
-A plan without a local test suite fails the campaign, and so do two suites with one `bin-file`, since one capture can't set up two suites.
+`dist-infector/cache/plan.json` gives the local test suites, and each needs the one capture whose executable names the same file as its `bin-file`.
+The program asks for the canonical path of each suite's `bin-file` and of each decoded capture's executable, and the decision compares those canonical paths.
+Lexical normalization isn't the rule, since the real cabal starts a suite as the package's directory, `/./`, and the rest, while `bin-file` holds no `/./`.
+A suite's runs and the report keep the capture's spelling, so a suite gets the same first argument as under plain `cabal test`.
+A plan without a local test suite fails the campaign, and so do two suites whose `bin-file` names one file, since one capture can't set up two suites.
+Two captures of one file fail as duplicates, and a capture whose executable names no suite's file fails as one without a suite.
+A capture that doesn't decode and one whose canonical path the interpreter can't resolve fail the campaign as well.
 
 The campaign program takes its steps in a fixed order.
 It reads the command line, and a usage error ends the program without a request.
@@ -905,10 +912,12 @@ With wrapper exit status 0, cabal printed `Test suite <name>: PASS` and exited w
 With a nonzero wrapper status, cabal reported the suite as failed and exited with status 1.
 The wrapper ran in the package directory with its physical spelling.
 Its arguments were the absolute path of the suite executable, equal to `bin-file`, followed by the `--test-option` values in order.
+In the verifier's gate with cabal 3.16, that path was the package's directory, `/./`, and the rest, while `bin-file` named the same file without `/./`.
 
 In experiment 4, cabal set `<pkg>_datadir` to `<package directory>/.` for every local package of the project, not only the suite's own, and `HASKELL_DIST_DIR` to the unit's `dist-dir`.
 It set `HPCTIXFILE` to `<dist-dir>/hpc/vanilla/tix/<suite>.tix` only under coverage, and it put the `bin` directories of `build-tool-depends` executables in front of `PATH`.
 It set no library path variable, because the suites linked Haskell libraries statically.
+In the verifier's gate, cabal set `HASKELL_DIST_DIR` to a relative path and `<pkg>_datadir` to `<package directory>/.`, changed no search path, and removed no variable.
 A variable set for the cabal process, such as `INFECTOR_CAPTURE_DIR`, reached the wrapper unchanged.
 The captured executable, run with the captured directory and environment, passed a test that reads data files, and without `<pkg>_datadir` that test failed.
 Under `--enable-coverage`, a wrapper that didn't run the suite still made cabal report a pass without a coverage error.
@@ -1417,6 +1426,8 @@ A hard link to the old file shows that an atomic write replaces the file by a re
 
 The world resolves `.` and `..` segments lexically before it follows links, so source directories such as `.`, `./src`, and `../shared` work in it as on a real file system.
 A scenario pins a library with those three source directories, whose canonical paths make the session.
+The world's cabal starts each suite as the real cabal does, spelled with `/./` after the package's directory, and the plan keeps the plain `bin-file`.
+The world counts a suite's run and its acts by the lexical path, and scenarios pin cabal's spelling in every run and in the report.
 The world is stricter than the interpreter in a few places, and it refuses what the interpreter answers there.
 It refuses a read of a path that no scenario prepared, and the real request answers nothing for a missing path or a dangling link.
 It refuses a write and a suite's output below a missing directory, since the program must make that directory first.
@@ -1455,6 +1466,8 @@ What the whole runs can't check stays open.
 No whole run pins the descriptors or the interrupted wait of cabal, only those of a suite inside the interpreter's contract.
 Cabal starts and waits through the suite's own helper, so the suite's pins cover that code for cabal as well.
 A working directory and an executable path that skip canonicalization pass the whole runs on macOS, since the system calls there already give the physical path.
+In the verifier's gate, the real cabal changed no search path.
+A search path composed from an added segment and the inherited value thus reaches the real wrapper only through the cabal stand-in of the whole runs.
 
 Further plans give the tests with real processes the run with real cabal under a synthetic environment and the acceptance test.
 The acceptance test also searches its campaign's outputs for a marker variable and a marker segment of the search path, with a positive control.
@@ -1631,6 +1644,8 @@ A property renders every campaign failure that embeds text with generated text i
 That rendering must hold no steering character but a line feed and must equal the rendering of text that the function already escaped.
 A property of the same form covers every usage error with an argument, and an example writes an argument with a line feed as one line.
 Examples pin the rules for a package description named with a leading dot and for two suites with one `bin-file`.
+Others pin a capture spelled with `/./`, two captures and two suites that spell one file differently, and the order of the decoded captures.
+A property generates both spellings of each capture.
 The rules for a plan without a local test suite and for a unit id that isn't valid Unicode have examples as well.
 The exit status and the rendering of each new failure join the two tables of campaign failures.
 

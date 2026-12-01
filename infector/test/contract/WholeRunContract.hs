@@ -473,7 +473,7 @@ emptyCommandLine infector = withProject $ \project -> do
     assertBool "expected no dist-infector after a usage error" (not made)
 
 {- | An empty command line, whose usage error infector can't write, since its standard error is a pipe without a reader.
-Infector's exit status never depends on whether a write to its standard error works, so the run still ends with 64.
+In the command-line mode, infector's exit status never depends on whether a write to its standard error works, so the run still ends with 64.
 The run never reaches cabal, so nothing else writes to the broken stream.
 -}
 brokenStandardError :: FilePath -> Assertion
