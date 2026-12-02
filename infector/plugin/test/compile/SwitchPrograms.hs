@@ -17,8 +17,11 @@ module SwitchPrograms (
     laziness,
     absorbed,
     collision,
+    preprocessed,
     earlySite,
     movedPlus,
+    keptSite,
+    preprocessedPluses,
     Variant (..),
     Occurrence (..),
     operatorAt,
@@ -237,6 +240,17 @@ collision =
         { programDirectory = "fixtures/switch/collision"
         , programModules = ["Collision.hs", "Displaced.hs", "Main.hs"]
         , programBaseline = ["early: 3", "later: 7", "front: 11", "after: 15", "shifted: 7"]
+        }
+
+{- | A program whose modules under the C preprocessor lose every mutant, beside a module without the preprocessor that keeps its own.
+One preprocessed module has nothing to expand, and the other expands a macro before a plus sign of the same length, so the sign keeps its column.
+-}
+preprocessed :: Program
+preprocessed =
+    Program
+        { programDirectory = "fixtures/switch/preprocessed"
+        , programModules = ["Kept.hs", "Macro.hs", "Main.hs", "NoMacro.hs"]
+        , programBaseline = ["sum: 3", "plus one: 5", "shifted: 5", "kept: 7"]
         }
 
 -- | The two variants of the operator @arithmetic-operator@.
@@ -514,6 +528,23 @@ GHC reports it at the string's sign, so the text at its span is the operator whi
 movedPlus :: Occurrence
 movedPlus = operatorAt "Displaced.hs" PlusToMinus 3 17
 
+-- | The accepted site of 'preprocessed', in the module without the C preprocessor.
+keptSite :: Site
+keptSite = Site "the plus sign of the module without the C preprocessor" PlusToMinus (operatorAt "Kept.hs" PlusToMinus 4 15) ("addTo" :| []) [(3, "kept: -1")]
+
+-- | The plus signs of 'preprocessed' in the modules under the C preprocessor, the operator of a right section among them.
+preprocessedPluses :: [Occurrence]
+preprocessedPluses = [operatorAt "Macro.hs" PlusToMinus 7 15, operatorAt "NoMacro.hs" PlusToMinus 5 15, operatorAt "NoMacro.hs" PlusToMinus 8 12]
+
+{- | The candidates that the manifest of each module of 'preprocessed' under the C preprocessor lists as rejected, with the module's file.
+Each has the text @+@ at its span as its original and no replacement, also the right section's sign.
+-}
+preprocessedCandidates :: [(FilePath, [IO RejectedCandidate])]
+preprocessedCandidates =
+    [ (file, [rejectedCandidate PlusToMinus occurrence "+" Nothing SpanTextMismatch "preprocessed" | occurrence <- preprocessedPluses, occurrenceFile occurrence == file])
+    | file <- ["Macro.hs", "NoMacro.hs"]
+    ]
+
 {- | The candidates that the manifest of each module of the programs with moved occurrences lists as rejected, with the module's file.
 A moved plus sign has the span of the occurrence in whose place GHC reports it, the text @+@ there as its original, and no replacement.
 -}
@@ -557,6 +588,7 @@ sweptPrograms =
     , everyModule laziness [ignoringSite, dividedSite] []
     , everyModule absorbed [absorbedSite] []
     , everyModule collision [earlySite, afterSite] displacedCandidates
+    , everyModule preprocessed [keptSite] preprocessedCandidates
     ]
   where
     everyModule :: Program -> [Site] -> [(FilePath, [IO RejectedCandidate])] -> SweptProgram
@@ -579,6 +611,7 @@ namedOccurrences =
     , (laziness, map siteOccurrence [ignoringSite, dividedSite])
     , (absorbed, [siteOccurrence absorbedSite])
     , (collision, map siteOccurrence [earlySite, afterSite] <> [movedPlus])
+    , (preprocessed, siteOccurrence keptSite : preprocessedPluses)
     ]
 
 -- | The lines that the program prints when the site's mutant is active.

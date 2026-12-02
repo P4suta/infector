@@ -17,8 +17,11 @@ import SwitchPrograms (
     activeLines,
     collision,
     earlySite,
+    keptSite,
     movedPlus,
     mutantIdFor,
+    preprocessed,
+    preprocessedPluses,
  )
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertEqual, testCase, (@?=))
@@ -28,7 +31,7 @@ positionTests harness =
     testGroup
         "positions"
         [ behaviourTest harness program occurrences control optimisation
-        | (program, occurrences, control) <- [(collision, [movedPlus], earlySite)]
+        | (program, occurrences, control) <- [(collision, [movedPlus], earlySite), (preprocessed, preprocessedPluses, keptSite)]
         , optimisation <- [minBound .. maxBound]
         ]
 
