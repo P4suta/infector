@@ -117,7 +117,13 @@ cabalGild mode environment descriptions =
     | description <- toList descriptions
     ]
 
--- | HLint with the repository configuration over Haskell sources.
+{- | HLint with the repository configuration over Haskell sources, in two runs.
+The first run reports every hint of the configuration.
+The second runs with @--show@ and only the hints @Avoid restricted function@ and @Avoid restricted module@, so a suppression in a source can't hide a restriction.
+An ignore comment, an ignore pragma, or a module annotation in a source hides a restriction from the first run of HLint 3.10.
+The second run reports it all the same.
+The closed form that @guarded-ignores@ holds @.hlint.yaml@ to leaves those two hints as the only ones that a restriction gives.
+-}
 lint :: Gate
 lint =
     Gate
@@ -135,7 +141,10 @@ lint =
         , gateRepairInvocations = Nothing
         }
 
--- | Refuses effect imports and effectful functions in modules under an @Infector/Core/@ directory, whose names start with @Infector.Core.@.
+{- | Refuses effect imports and effectful functions in modules under an @Infector/Core/@ directory, the modules of the core.
+It runs HLint twice with @policy/core-purity.yaml@, as @lint@ does with its own configuration.
+The first run also reports a parse error, which the second run doesn't report.
+-}
 corePurity :: Gate
 corePurity =
     Gate

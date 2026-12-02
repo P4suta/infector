@@ -28,10 +28,12 @@ import Harness (
     withScratch,
  )
 import Infector.Policy.Gate (
-    Environment (toolSearchPath),
+    Check (RunTool),
+    Environment (repositoryRoot, toolSearchPath),
     Executable (Executable),
-    Gate (gateName, gateRepairInvocations),
+    Gate (gateChecks, gateName, gateRepairInvocations),
     GateName (gateNameText),
+    Invocation (invocationArguments),
     Outcome (Completed, Unavailable),
     Output (Output),
     Rejection (EmptyCoverage, MissingTarget, MissingTool),
@@ -80,7 +82,35 @@ main =
             , stagedPlanTests
             , reportTests
             , repairTests
+            , restrictionRunTests
             ]
+
+{- | The command lines of @lint@ and @core-purity@: a run with every hint of the configuration, and a run of the restriction hints alone with @--show@.
+The second run reports a restriction that a source suppresses, and the end-to-end suite runs both with the real HLint.
+-}
+restrictionRunTests :: TestTree
+restrictionRunTests =
+    testGroup
+        "restriction-only runs"
+        [ testCase "lint runs HLint with every hint, and then with the two restriction hints alone, shown where a source suppresses them" $ do
+            environment <- locateEnvironment
+            let hints = "--hint=" <> repositoryRoot environment </> ".hlint.yaml"
+            map toolArguments (gateChecks lint environment ("A.hs" :| ["B.hs"]))
+                @?= [Just [hints, "--", "A.hs", "B.hs"], Just ([hints] <> restrictionFlags <> ["--", "A.hs", "B.hs"])]
+        , testCase "core-purity does the same over the core modules alone, with its own configuration" $ do
+            environment <- locateEnvironment
+            let hints = "--hint=" <> repositoryRoot environment </> "policy" </> "core-purity.yaml"
+                core = "infector" </> "src" </> "Infector" </> "Core" </> "Score.hs"
+            map toolArguments (gateChecks corePurity environment (core :| ["infector" </> "src" </> "Infector" </> "Adapter" </> "Store.hs"]))
+                @?= [Just [hints, "--", core], Just ([hints] <> restrictionFlags <> ["--", core])]
+        ]
+  where
+    restrictionFlags :: [String]
+    restrictionFlags = ["--show", "--only=Avoid restricted function", "--only=Avoid restricted module"]
+
+    toolArguments :: Check -> Maybe [String]
+    toolArguments (RunTool invocation) = Just (invocationArguments invocation)
+    toolArguments _ = Nothing
 
 repairTests :: TestTree
 repairTests =

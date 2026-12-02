@@ -33,7 +33,7 @@ import Infector.Policy.Gate (
     Target (Target),
     Verdict (Accepted),
  )
-import Infector.Policy.Gates (commitMessage, fixtureRoots, formatCabal, formatHaskell, gates, warnings)
+import Infector.Policy.Gates (commitMessage, corePurity, fixtureRoots, formatCabal, formatHaskell, gates, lint, warnings)
 import Infector.Policy.GuardedIgnores (GuardRule (RestrictedFunction, RestrictedModule), GuardedIgnore (guardRules), guardedAdvisories)
 import Infector.Policy.Report (GateResult (Ran), Report (reportStandardOutput), nothingToCheck, reportResults)
 import Infector.Policy.Run (runGate)
@@ -303,7 +303,33 @@ main =
                     counts <- guardHints scratch (repositoryRoot environment </> ".hlint.yaml")
                     counts @?= [(rule, 1) | advisory <- guardedAdvisories, rule <- guardRules advisory]
                 ]
+            , testGroup
+                "suppressed restrictions"
+                [ rejectsWith lint "suppressed-by-comment" ["Setting.hs", "readMaybe"]
+                , rejectsWith lint "suppressed-by-pragma" ["Setting.hs", "readMaybe"]
+                , rejectsWith lint "suppressed-by-annotation" ["Setting.hs", "readMaybe"]
+                , acceptsWith lint "bracket-hint-only"
+                , rejectsWith corePurity "suppressed-effect-import" ["ConsoleReport.hs", "System.IO"]
+                , rejectsWith corePurity "parse-error" ["Total.hs", "Parse error"]
+                ]
             ]
+
+-- | A case that runs a gate with the real tool over one of its rejecting fixtures and expects findings with these fragments.
+rejectsWith :: Gate -> FilePath -> [Text] -> TestTree
+rejectsWith gate name fragments =
+    testCase (Text.unpack (gateNameText (gateName gate)) <> " rejects " <> name <> " and names it") $ do
+        environment <- locateEnvironment
+        directory <- fixture environment gate RejectedFixture name
+        runGate environment gate [Target directory] >>= assertFindings fragments
+
+-- | A case that runs a gate with the real tool over one of its accepting fixtures and expects it to accept.
+acceptsWith :: Gate -> FilePath -> TestTree
+acceptsWith gate name =
+    testCase (Text.unpack (gateNameText (gateName gate)) <> " accepts " <> name) $ do
+        environment <- locateEnvironment
+        directory <- fixture environment gate AcceptedFixture name
+        verdict <- runGate environment gate [Target directory]
+        assertBool ("expected an acceptance, got " <> show verdict) (verdict == Accepted)
 
 {- | The number of restriction hints that HLint reports with this configuration for each guard of 'guardedAdvisories', in the list's order.
 Each guard gets a probe module of its own in the scratch directory, so a count belongs to that guard alone.

@@ -1354,7 +1354,10 @@ The record [write project automation in Haskell](adr/write-project-automation-in
 
 `repository-gates check` runs ten gates in a fixed order.
 `format-haskell` refuses a Haskell source that Fourmolu would reformat under `fourmolu.yaml`, and `format-cabal` refuses a package description that cabal-gild would lay out differently.
-`lint` refuses any HLint finding under `.hlint.yaml`.
+`lint` refuses any HLint finding under `.hlint.yaml`, and it runs HLint twice over the same files.
+The second run passes `--show` and only the hints `Avoid restricted function` and `Avoid restricted module`, so a suppression in a source can't hide a restriction.
+With HLint 3.10, an ignore comment, an ignore pragma, and a module annotation each hide a restriction from the first run, and the second run reports it.
+A source whose only hint is one that HLint ignores by default, such as a redundant bracket, passes both runs.
 Besides HLint's default hints, the file refuses by name `Numeric.readFloat`, `numberToRational`, the module `Text.Read.Lex`, and the parsers of base that go through the class `Read`.
 Those parsers are the functions and methods of `Text.Read`, such as `read`, `readMaybe`, and `readListPrec`, and the forms `readsPrec1`, `readPrec1`, `readsPrec2`, and `readPrec2` of `Data.Functor.Classes`.
 HLint can't see the type that a parser reads, so the rule names the whole family, and `Data.Text.Read` parses numbers instead.
@@ -1362,7 +1365,9 @@ The rule acts on the files with the extension `.hs` below the default targets of
 The fixtures stay outside it, and so would a literate source, a source of a preprocessor, or a `Setup.hs` beside a package description, none of which exists today.
 A parser outside base that goes through `Read`, such as `auto` of a command line library, stays outside the rule as well.
 A function of base that parses through `Read` without one of the names stays outside it too.
-`core-purity` applies the rules in `policy/core-purity.yaml` to modules under an `Infector/Core/` directory.
+`core-purity` applies the rules in `policy/core-purity.yaml` to modules under an `Infector/Core/` directory, in the same two runs.
+Only the first run reports a parse error, so the gate keeps it.
+The two restriction hints are the only ones that today's `policy/core-purity.yaml` gives, though no gate holds that file to a closed form.
 It refuses imports of effect modules such as `System.IO`, `Data.IORef`, and `Control.Exception`, and uses of `Prelude` IO actions such as `putStrLn` and `readFile`.
 Outside the fixtures, the rule checks the library of `infector` below `infector/src`, whose first such module is `Infector.Core.ManifestFile`.
 `ghc-free-components` reads the package descriptions of `infector` and `infector-plugin` with Cabal-syntax and decides about their direct dependencies.
@@ -1474,6 +1479,8 @@ Every run must pass `--offline`, the runs must come in order, and the database m
 The suite gives the command a synthetic value of the database's variable, which the adapter must replace.
 No record thus shows a value of the environment that runs the suite.
 Without a pin, or with another version on the search path, nothing may run after the query of the version.
+Fixtures that hide a restriction behind each of the three forms of suppression must fail `lint` with the real HLint, and a source with a redundant bracket alone must pass it.
+A core module with a suppressed effect import and one with a parse error must fail `core-purity`.
 A positive control runs the real HLint with the repository's `.hlint.yaml` over one probe module for each guard of the closed list of ignored advisories.
 Each probe uses one guarded function, qualified in every second probe, or imports one guarded module.
 HLint must report exactly one restriction hint of the guard's kind for each probe.
