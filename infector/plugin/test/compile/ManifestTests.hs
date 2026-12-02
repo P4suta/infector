@@ -1,11 +1,14 @@
 {-# LANGUAGE OverloadedStrings #-}
 
--- | The manifest that the plugin writes for a mutable module, and only for one.
+-- | The manifest that the plugin writes for a mutable module, and only for one, and the mutants that it lists whatever the unit.
 module ManifestTests (manifestTests) where
 
+import Data.ByteString (ByteString)
+import Data.ByteString qualified as ByteString
+import Data.ByteString.Char8 qualified as Char8
 import Data.List (sort)
 import Harness.Session (CompileRequest (requestPlugin), Harness, Optimisation (O0), PluginUse (WithoutPlugin), compile)
-import Harness.Workspace (Workspace (workspaceOutput), withWorkspace)
+import Harness.Workspace (Workspace (workspaceOutput, workspaceUnitId), withWorkspace)
 import Outcomes (assertCompiled)
 import PluginSessions (
     assertOnlyManifest,
@@ -18,6 +21,8 @@ import PluginSessions (
     withPlugin,
     writeSession,
  )
+import SwitchBuilds (buildInstrumented)
+import SwitchPrograms (activation, activationSites)
 import System.Directory (doesFileExist)
 import System.FilePath (makeRelative)
 import Test.Tasty (TestTree, testGroup)
@@ -27,7 +32,7 @@ manifestTests :: Harness -> TestTree
 manifestTests harness =
     testGroup
         "manifest"
-        ([mutableModuleTest harness optimisation | optimisation <- [minBound .. maxBound]] <> [atomicWriteTest harness])
+        ([mutableModuleTest harness optimisation | optimisation <- [minBound .. maxBound]] <> [atomicWriteTest harness, unitIndependenceTest harness])
 
 {- | Two modules compile, and only the one in the session's mutable set gets a manifest.
 The other module's interface file proves that the session compiled it.
@@ -61,3 +66,39 @@ atomicWriteTest harness =
   where
     relativeFilesBelow :: FilePath -> IO [FilePath]
     relativeFilesBelow directory = map (makeRelative directory) <$> filesBelow directory
+
+{- | The activation program compiles in two workspaces with other unit ids, with the module of its six sites mutable.
+Each manifest names its own workspace's unit, and the two manifests list the same mutants, ids included, byte for byte.
+The test compares the two written manifests with each other.
+An id that depends on the unit thus fails it, even where the expected manifest of each workspace would hold that id too.
+-}
+unitIndependenceTest :: Harness -> TestTree
+unitIndependenceTest harness =
+    testCase "lists the same mutants, ids included, byte for byte, for one program compiled in two units" . withWorkspace $ \first -> withWorkspace $ \second -> do
+        assertBool "the two workspaces share a unit id" (workspaceUnitId first /= workspaceUnitId second)
+        one <- writtenManifest first
+        other <- writtenManifest second
+        memberLines "unit" one @?= [unitLine first]
+        memberLines "unit" other @?= [unitLine second]
+        length (filter ("\"id\": " `ByteString.isInfixOf`) (memberLines "mutants" one)) @?= length activationSites
+        memberLines "mutants" other @?= memberLines "mutants" one
+  where
+    writtenManifest :: Workspace -> IO ByteString
+    writtenManifest workspace = do
+        (result, _) <- buildInstrumented harness workspace O0 activation ["Arithmetic.hs"]
+        interface <- interfaceOf result "Arithmetic"
+        ByteString.readFile (interface <> manifestSuffix)
+
+    unitLine :: Workspace -> ByteString
+    unitLine workspace = "  \"unit\": \"" <> Char8.pack (workspaceUnitId workspace) <> "\","
+
+{- | The lines of the manifest's top-level member with this key, from the key's own line to the line before the next top-level key.
+A top-level key stands two spaces deep, and every line inside a member's value stands deeper or closes the value.
+-}
+memberLines :: ByteString -> ByteString -> [ByteString]
+memberLines key manifest = case break (opening `ByteString.isPrefixOf`) (Char8.lines manifest) of
+    (_, keyLine : rest) -> keyLine : takeWhile (not . ("  \"" `ByteString.isPrefixOf`)) rest
+    (_, []) -> []
+  where
+    opening :: ByteString
+    opening = "  \"" <> key <> "\": "
