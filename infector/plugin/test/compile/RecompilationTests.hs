@@ -2,6 +2,8 @@
 GHC asks for the answer without naming a module.
 A later session reuses the output directory, the unit id, and the copy of the forms program of an earlier session, at @-O0@.
 A helper records each module whose type checking finishes, and it answers 'purePlugin', since a helper with GHC's default answer makes every module recompile.
+The tests don't claim that a later session removes the manifest of a module that left the mutable set.
+Such a manifest stays on disk, and the command-line tool ignores it, as it ignores every manifest that isn't current.
 -}
 module RecompilationTests (recompilationTests) where
 
@@ -21,13 +23,13 @@ import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Infector.Plugin (plugin)
 import Outcomes (assertCompiled)
-import PluginSessions (SessionFile, assertOnlyManifests, manifestsBelow)
+import PluginSessions (SessionFile (sessionPath), assertOnlyManifests, manifestsBelow)
 import SwitchBuilds (expectedModuleManifest, instrumentedRequest, programSession)
 import SwitchPrograms (ExpectedModule, Program (programDirectory, programModules), SweptProgram (sweptModules, sweptProgram), forms, sweptPrograms)
 import System.Directory (getModificationTime)
 import System.FilePath (dropExtension)
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (Assertion, testCase, (@?=))
+import Test.Tasty.HUnit (Assertion, assertBool, testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
 
 recompilationTests :: Harness -> TestTree
@@ -37,6 +39,7 @@ recompilationTests harness =
         [ testProperty "answers MaybeRecompile with the same fingerprint for the same option" sameOption
         , testProperty "answers MaybeRecompile with different fingerprints for different options" differentOptions
         , testCase "type-checks no module in a later session with the same sources and session file, and every manifest keeps its bytes and time" (unchangedSession harness)
+        , testCase "type-checks every module in a later session whose session file names another mutable set, and the manifests show that session" (otherMutableSet harness)
         ]
 
 sameOption :: Property
@@ -88,6 +91,23 @@ unchangedSession harness = withWorkspace $ \workspace -> do
     later @?= []
     after <- manifestStates workspace
     after @?= before
+
+{- | The first session makes @Forms.hs@ mutable alone, and the later session's file names every module.
+That file's name thus holds another digest, and so does the option that the plugin gets.
+The later session type-checks every module.
+Its manifests are those of the expected records under its own session, the modules outside the first set included.
+-}
+otherMutableSet :: Harness -> Assertion
+otherMutableSet harness = withWorkspace $ \workspace -> do
+    program <- formsCopy workspace
+    alone <- programSession workspace program ["Forms.hs"]
+    (_, first) <- typeChecking (compile harness) workspace program alone
+    first @?= everyModule
+    every <- programSession workspace program (programModules program)
+    assertBool "the two session files share a path" (sessionPath alone /= sessionPath every)
+    (result, later) <- typeChecking (compileAgain harness) workspace program every
+    later @?= everyModule
+    assertOnlyManifests workspace result =<< traverse (expectedModuleManifest workspace every program) formsModules
 
 -- | A copy of the forms program in the workspace, which a test may change.
 formsCopy :: Workspace -> IO Program
