@@ -47,10 +47,7 @@ A column inside a tab's expansion, a column beyond the end of its line, and a li
 -}
 spanText :: SourceText -> SourceSpan -> Maybe Text
 spanText (SourceText textLines) site = do
-    first <- Seq.lookup (spanStartLine site - 1) textLines
-    final <- Seq.lookup (spanEndLine site - 1) textLines
-    start <- offsetOfColumn first (spanStartColumn site)
-    end <- offsetOfColumn final (spanEndColumn site)
+    (first, start, final, end) <- spanBounds textLines site
     pure $
         if spanStartLine site == spanEndLine site
             then Text.take (end - start) (Text.drop start first)
@@ -77,7 +74,25 @@ A source whose bytes began with a byte order mark gives a result without it, sin
 An empty span whose stated original is empty inserts the replacement at its position.
 -}
 patchSpan :: SourceText -> SourceSpan -> Text -> Text -> Either PatchRefusal Text
-patchSpan _ _ _ _ = Left SpanOutsideSource
+patchSpan source@(SourceText textLines) site original replacement =
+    case (spanText source site, spanBounds textLines site) of
+        (Just covered, Just (first, start, final, end))
+            | covered == original ->
+                Right . Text.intercalate (Text.singleton '\n') $
+                    toList (Seq.take (spanStartLine site - 1) textLines)
+                        <> [Text.take start first <> replacement <> Text.drop end final]
+                        <> toList (Seq.drop (spanEndLine site) textLines)
+            | otherwise -> Left (OriginalDiffers covered)
+        _ -> Left SpanOutsideSource
+
+-- | The span's first line with the number of code points before the start, and its last line with the number of code points before the end.
+spanBounds :: Seq Text -> SourceSpan -> Maybe (Text, Int, Text, Int)
+spanBounds textLines site = do
+    first <- Seq.lookup (spanStartLine site - 1) textLines
+    final <- Seq.lookup (spanEndLine site - 1) textLines
+    start <- offsetOfColumn first (spanStartColumn site)
+    end <- offsetOfColumn final (spanEndColumn site)
+    pure (first, start, final, end)
 
 {- | The number of code points before the position at this column of a line without its line feed.
 The position after the line's last code point belongs to the line feed that ends the line or to the end of the text.
