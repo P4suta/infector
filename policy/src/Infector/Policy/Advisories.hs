@@ -142,24 +142,31 @@ If a later version refuses this order as well, the query fails, and so does the 
 The query scans nothing, so it names no configuration.
 -}
 versionInvocation :: ScannerInvocation
-versionInvocation = ScannerInvocation PinStep []
+versionInvocation = ScannerInvocation PinStep ["--version", "--offline"]
 
 {- | The refresh of the database: a scan of the rejecting fixture with @--download-offline-databases@.
 The download asks for the ecosystem's whole database alone and names no package of the project.
 Every scan runs as @scan source --offline --config /dev/null@, with JSON output, every package in it, and the freeze file's parser named in @--lockfile@.
 -}
 refreshInvocation :: ScannerInvocation
-refreshInvocation = ScannerInvocation RefreshStep []
+refreshInvocation = ScannerInvocation RefreshStep (scanArguments ["--download-offline-databases"] controlFreezeFile)
 
 {- | The control: the same scan of the rejecting fixture with the refreshed database, without the download.
 The fixture's directory holds an @osv-scanner.toml@ that ignores 'controlAdvisory', so every control shows that the empty configuration replaces it.
 -}
 controlInvocation :: ScannerInvocation
-controlInvocation = ScannerInvocation ControlStep []
+controlInvocation = ScannerInvocation ControlStep (scanArguments [] controlFreezeFile)
 
 -- | The scan of the repository's freeze file with the empty configuration, so the policy list alone decides which findings to ignore.
 scanInvocation :: ScannerInvocation
-scanInvocation = ScannerInvocation ScanStep []
+scanInvocation = ScannerInvocation ScanStep (scanArguments [] repositoryFreezeFile)
+
+-- | The arguments of an offline scan of this freeze file with the empty configuration, with these further arguments after the configuration.
+scanArguments :: [String] -> FilePath -> [String]
+scanArguments further freezeFile =
+    ["scan", "source", "--offline", "--config", emptyConfiguration]
+        <> further
+        <> ["--format", "json", "--all-packages", "--lockfile", "cabal.project.freeze:" <> freezeFile]
 
 {- | The version that @mise.toml@ pins for the scanner, or the reason why it pins none.
 The pin is a line @osv-scanner = "V"@ in the table @tools@, where @V@ is an exact version of numbers separated by dots.
