@@ -10,6 +10,7 @@ module Infector.Protocol.SourceText (
     SourceText,
     sourceText,
     spanText,
+    spanOffsets,
     PatchRefusal (..),
     patchSpan,
 ) where
@@ -55,6 +56,15 @@ spanText (SourceText textLines) site = do
   where
     between :: Seq Text
     between = Seq.take (spanEndLine site - spanStartLine site - 1) (Seq.drop (spanStartLine site) textLines)
+
+{- | The offsets of the span's start and its end in the source's text, each the number of code points that come before the position.
+The text is the one that 'sourceText' keeps, which holds every line feed and no byte order mark.
+The positions follow the column rule of 'spanText', so a tab and a character beyond ASCII count as they count there.
+Nothing when 'spanText' gives nothing for the span.
+The plugin compares these offsets with the span that GHC gave an occurrence in the buffer that it lexed.
+-}
+spanOffsets :: SourceText -> SourceSpan -> Maybe (Int, Int)
+spanOffsets _ _ = Nothing
 
 -- | Why a replacement can't take the place of the stated original at a span of a source text.
 type PatchRefusal :: Type

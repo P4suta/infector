@@ -17,14 +17,100 @@ import Hedgehog (Gen, Property, PropertyT, cover, evalEither, evalMaybe, forAll,
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Infector.Protocol.MutantIdentity (SourceSpan, sourceSpan)
-import Infector.Protocol.SourceText (PatchRefusal (OriginalDiffers, SpanOutsideSource), patchSpan, sourceText, spanText)
+import Infector.Protocol.SourceText (PatchRefusal (OriginalDiffers, SpanOutsideSource), patchSpan, sourceText, spanOffsets, spanText)
 import SourcePositionModel (Position, modelSpanText, modelText, positionAfter, positions)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
 
 sourceTextTests :: TestTree
-sourceTextTests = testGroup "source text" [testGroup "spanText" [measuredTests, edgeTests, modelProperties], patchTests]
+sourceTextTests = testGroup "source text" [testGroup "spanText" [measuredTests, edgeTests, modelProperties], patchTests, offsetTests]
+
+{- | The offsets of a span's start and end in code points.
+The measured examples hold files of the first experiment of the third unit, each with spans that GHC 9.14.1 reported for occurrences of @+@.
+Each span comes with the start and the end of the occurrence's span in the buffer that GHC lexed.
+That buffer equals the file's text without its byte order mark.
+-}
+offsetTests :: TestTree
+offsetTests =
+    testGroup
+        "spanOffsets"
+        [ offsetsOf
+            "counts a tab as one code point, wherever its expansion ends"
+            measuredTabs
+            [((4, 17, 4, 18), Just (54, 55)), ((7, 25, 7, 26), Just (94, 95)), ((10, 28, 10, 29), Just (138, 139)), ((13, 12, 13, 13), Just (178, 179)), ((13, 19, 13, 20), Just (182, 183))]
+        , offsetsOf "doesn't count a byte order mark" measuredMark [((4, 9, 4, 10), Just (42, 43))]
+        , offsetsOf
+            "counts each code point beyond ASCII as one, on the operator's line and on earlier lines"
+            measuredWide
+            [((8, 10, 8, 11), Just (129, 130)), ((11, 10, 11, 11), Just (160, 161)), ((14, 20, 14, 21), Just (201, 202)), ((17, 22, 17, 23), Just (244, 245))]
+        , offsetsOf "gives the physical place of a span on which a line pragma moves another occurrence" measuredLineSelf [((4, 11, 4, 12), Just (59, 60))]
+        , offsetsOf
+            "gives offsets across lines and at the end of the file, and nothing where spanText gives nothing"
+            threeLines
+            [((1, 1, 1, 3), Just (0, 2)), ((2, 1, 3, 1), Just (6, 13)), ((4, 1, 4, 1), Just (19, 19)), ((5, 1, 5, 1), Nothing)]
+        , offsetsOf "gives nothing for a column inside a tab's expansion" (encodeUtf8 "a\tb\n") [((1, 9, 1, 10), Just (2, 3)), ((1, 3, 1, 9), Nothing)]
+        , testProperty "gives the numbers of code points before a text placed between two others and before its end" placedTextOffsets
+        , testProperty "gives offsets exactly where spanText gives a text, and that text lies between them" offsetsAgreeWithSpanText
+        ]
+
+-- | Expects each span of the file's bytes to have these offsets, or none.
+offsetsOf :: String -> ByteString -> [(Bounds, Maybe (Int, Int))] -> TestTree
+offsetsOf description bytes expectations =
+    testCase description $ do
+        text <- maybe (assertFailure "sourceText refuses UTF-8 bytes") pure (sourceText bytes)
+        spans <- traverse (spanFrom . fst) expectations
+        map (spanOffsets text) spans @?= map snd expectations
+
+{- | A text placed between two others starts after the code points of the text before it and ends after its own.
+The file may start with a byte order mark, which no offset counts.
+-}
+placedTextOffsets :: Property
+placedTextOffsets = property $ do
+    before <- forAll genFileText
+    placed <- forAll genFileText
+    after <- forAll genFileText
+    marked <- forAll Gen.bool
+    site <- spanBetween before placed
+    text <- evalMaybe (sourceText ((if marked then ByteString.pack [0xEF, 0xBB, 0xBF] else "") <> encodeUtf8 (before <> placed <> after)))
+    spanOffsets text site === Just (Text.length before, Text.length (before <> placed))
+
+-- | For any span of a generated file, the offsets exist exactly when 'spanText' gives a text, which then lies between them in the file's text.
+offsetsAgreeWithSpanText :: Property
+offsetsAgreeWithSpanText = property $ do
+    whole <- forAll genFileText
+    first <- forAll (genPosition whole)
+    second <- forAll (genPosition whole)
+    let (startLine, startColumn) = min first second
+        (endLine, endColumn) = max first second
+    site <- evalEither (sourceSpan startLine startColumn endLine endColumn)
+    text <- evalMaybe (sourceText (encodeUtf8 whole))
+    let covered = spanText text site
+    cover 10 "the span covers a text" (isJust covered)
+    cover 10 "the span covers no text" (isNothing covered)
+    fmap (\(start, end) -> Text.take (end - start) (Text.drop start whole)) (spanOffsets text site) === covered
+
+-- | The file with tabs of the first experiment of the third unit.
+measuredTabs :: ByteString
+measuredTabs =
+    encodeUtf8
+        "module Tabs where\n\nt1 :: Int -> Int -> Int\nt1 a b = a\t+ b\n\nt3 :: Int -> Int -> Int\nt3 a b =\ta\t+\tb\n\nt5 :: Int -> Int -> Int\nt5 a b = (\t\ta) + b\n\nt6 :: Int -> Int -> Int\nt6 a b = a +\tb + a\n"
+
+-- | The file with a byte order mark of that experiment.
+measuredMark :: ByteString
+measuredMark = ByteString.pack [0xEF, 0xBB, 0xBF] <> encodeUtf8 "module Bom where\n\nf :: Int -> Int\nf a = a + 1\n"
+
+-- | The file with characters beyond ASCII of that experiment, on the operators' lines and on an earlier line.
+measuredWide :: ByteString
+measuredWide =
+    encodeUtf8
+        "module NonAscii where\n\n-- Gr\246\223e, \26085\26412\35486, \128512 in a comment on an earlier line\nlabel :: String\nlabel = \"\233\119909\128512\"\n\nm1 :: Int -> Int\nm1 \233 = \233 + 1\n\nm3 :: Int -> Int\nm3 \119909 = \119909 + 1\n\nm4 :: Int -> Int\nm4 a = length \"\128512\128512\" + a\n\nm5 :: Int -> Int\nm5 a = length \"e\769\26085\26412\" + a\n"
+
+-- | The file of that experiment whose line pragma names the file itself and puts a later @+@ on the reported position of an earlier one.
+measuredLineSelf :: ByteString
+measuredLineSelf =
+    encodeUtf8
+        "module LineSelf where\n\nf, g :: Int -> Int -> Int\nf a b = a + b\n{-# LINE 4 \"LineSelf.hs\" #-}\ng a b = a + b\n\nh :: Int -> Int\nh a = a + 100\n{-# LINE 200 \"LineSelf.hs\" #-}\nk :: Int -> Int\nk a = a + 200\n"
 
 {- | The files of experiment 8, byte for byte, with spans whose positions GHC 9.14.1 reported for them.
 The experiment's findings give the start column of each @+@.
