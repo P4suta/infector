@@ -1636,6 +1636,12 @@ Another links an executable with the plugin and runs it with exactly the environ
 A session can also ask GHC to write each module's simplified Core to a file, which the harness reads back.
 Its plugin tests cover the manifest of a mutable module at `-O0` and `-O1`, module identity by real path, the atomic write of a manifest, and the fatal failures.
 They also cover the recompilation fingerprint and the plugin identity.
+The harness observes the run of a linked program with a deadline, as a finished run with its exit code and both streams or as a run past its deadline.
+When the deadline passes, it ends the child and waits for it, and its oracle names the first difference of two observations.
+A run past its deadline differs from every observation, another such run included.
+The fixture `fixtures/switch/reported` reports each value, or the exception that rendering it throws by its type, with the message of an `ErrorCall` alone.
+Its lines thus hold no source position, and two plain builds in workspaces with other unit ids and source paths print the same lines.
+The fast plugin suite tests `patchSpan`, which puts a replacement text at a span of a source with the column rule of `spanText`.
 Later work adds the product's other unit tests, property tests, and contract tests to the same command.
 Further end-to-end tests are to copy other unmodified fixture Cabal projects to temporary directories and run the real pipeline with the real `cabal` and GHC.
 
