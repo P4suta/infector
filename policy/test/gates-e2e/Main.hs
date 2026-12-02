@@ -12,6 +12,7 @@ import Data.List (intercalate, sort)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8Lenient, encodeUtf8)
+import Data.Traversable (for)
 import Harness (
     FixtureKind (AcceptedFixture, RejectedFixture),
     WarningConfiguration (CompilerDefaults, RepositoryWarnings),
@@ -33,6 +34,7 @@ import Infector.Policy.Gate (
     Verdict (Accepted),
  )
 import Infector.Policy.Gates (commitMessage, fixtureRoots, formatCabal, formatHaskell, gates, warnings)
+import Infector.Policy.GuardedIgnores (GuardRule (RestrictedFunction, RestrictedModule), GuardedIgnore (guardRules), guardedAdvisories)
 import Infector.Policy.Report (GateResult (Ran), Report (reportStandardOutput), nothingToCheck, reportResults)
 import Infector.Policy.Run (runGate)
 import Infector.Policy.SuiteRun (BuildEnding (BuildEnded), SuiteRun (SuiteRun), suiteRunReport)
@@ -46,6 +48,7 @@ import System.Process (
     CreateProcess (cwd, env, std_err, std_in, std_out),
     StdStream (CreatePipe, UseHandle),
     proc,
+    readProcessWithExitCode,
     waitForProcess,
     withCreateProcess,
  )
@@ -293,7 +296,39 @@ main =
                     map snd invocations @?= map invocationArguments [versionInvocation, refreshInvocation, controlInvocation, scanInvocation]
                     assertOffline invocations
                 ]
+            , testGroup
+                "guarded restrictions"
+                [ testCase "HLint with the repository's configuration reports each guard of the closed list once, in a probe that uses that guard alone" . withScratch $ \scratch -> do
+                    environment <- locateEnvironment
+                    counts <- guardHints scratch (repositoryRoot environment </> ".hlint.yaml")
+                    counts @?= [(rule, 1) | advisory <- guardedAdvisories, rule <- guardRules advisory]
+                ]
             ]
+
+{- | The number of restriction hints that HLint reports with this configuration for each guard of 'guardedAdvisories', in the list's order.
+Each guard gets a probe module of its own in the scratch directory, so a count belongs to that guard alone.
+The probe of a function uses its name, qualified in every second probe, and the probe of a module imports it.
+Only the hint of the guard's kind counts, so a probe can't pass on a hint of the other kind.
+-}
+guardHints :: FilePath -> FilePath -> IO [(GuardRule, Int)]
+guardHints scratch configuration =
+    for (zip [0 :: Int ..] [rule | advisory <- guardedAdvisories, rule <- guardRules advisory]) $ \(index, rule) -> do
+        let probe = scratch </> ("Probe" <> show index <> ".hs")
+        ByteString.writeFile probe (encodeUtf8 (probeSource index rule))
+        (_, output, errors) <- readProcessWithExitCode "hlint" ["--hint=" <> configuration, "--", probe] ""
+        pure (rule, length (filter (hintName rule `Text.isInfixOf`) (Text.lines (Text.pack (output <> errors)))))
+  where
+    hintName :: GuardRule -> Text
+    hintName (RestrictedFunction _) = "Avoid restricted function"
+    hintName (RestrictedModule _) = "Avoid restricted module"
+
+-- | The source of the probe with this index for a guard.
+probeSource :: Int -> GuardRule -> Text
+probeSource index rule = Text.unlines $ case rule of
+    RestrictedFunction name
+        | even index -> ["module Probe (probe) where", "", "import Data.Function qualified as Guarded", "", "probe = Guarded." <> name]
+        | otherwise -> ["module Probe (probe) where", "", "probe = " <> name]
+    RestrictedModule name -> ["module Probe () where", "", "import " <> name <> " ()"]
 
 -- | The path, relative to the repository root, at which git passes the message to the hook for commit messages.
 commitMessageFile :: FilePath

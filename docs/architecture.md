@@ -1474,6 +1474,9 @@ Every run must pass `--offline`, the runs must come in order, and the database m
 The suite gives the command a synthetic value of the database's variable, which the adapter must replace.
 No record thus shows a value of the environment that runs the suite.
 Without a pin, or with another version on the search path, nothing may run after the query of the version.
+A positive control runs the real HLint with the repository's `.hlint.yaml` over one probe module for each guard of the closed list of ignored advisories.
+Each probe uses one guarded function, qualified in every second probe, or imports one guarded module.
+HLint must report exactly one restriction hint of the guard's kind for each probe.
 It runs `commit-message` on a message file in a scratch directory that holds the files of the repository root.
 It doesn't drive the Lefthook job, because Lefthook isn't one of the repository's pinned tools.
 The job's mise task would also need a trusted mise configuration in the scratch directory.
