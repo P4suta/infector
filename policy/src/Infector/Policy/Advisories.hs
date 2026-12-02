@@ -36,10 +36,17 @@ module Infector.Policy.Advisories (
     advisoryReport,
 ) where
 
+import Control.Monad ((>=>))
+import Data.Aeson (Key, Value (Array, Null, Object, String), decodeStrict)
+import Data.Aeson.Key qualified as Key
+import Data.Aeson.KeyMap qualified as KeyMap
+import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import Data.Char (isDigit)
+import Data.Foldable (toList)
 import Data.Kind (Type)
-import Data.Maybe (mapMaybe)
+import Data.List (nub, sort)
+import Data.Maybe (catMaybes, fromMaybe, mapMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8Lenient)
@@ -262,7 +269,89 @@ Each entry held one range of the type @ECOSYSTEM@, whose events were @introduced
 No record named a package twice, and none held @last_affected@ or @limit@.
 -}
 scanAdvisories :: ByteString -> Either Text [Advisory]
-scanAdvisories _ = Right []
+scanAdvisories bytes = do
+    packages <- decoded (decodeStrict bytes >>= packageValues)
+    findings <- concat <$> traverse packageAdvisories packages
+    pure (nub (sort findings))
+
+-- | A part of the JSON that must be there, or the reason for JSON that doesn't decode.
+decoded :: Maybe a -> Either Text a
+decoded = maybe (Left "its JSON doesn't decode") Right
+
+-- | The values of @.results[].packages[]@ in order, or nothing for JSON without that shape.
+packageValues :: Value -> Maybe [Value]
+packageValues scan = do
+    results <- member "results" scan >>= array
+    concat <$> traverse (member "packages" >=> array) results
+
+-- | The findings on one scanned package, in the JSON's order, or the reason of the first refusal.
+packageAdvisories :: Value -> Either Text [Advisory]
+packageAdvisories package = do
+    identity <- decoded (member "package" package)
+    name <- decoded (member "name" identity >>= string)
+    version <- decoded (member "version" identity >>= string)
+    ecosystem <- decoded (member "ecosystem" identity >>= string)
+    vulnerabilities <- decoded (optionalArray "vulnerabilities" package)
+    traverse (findingOf ecosystem name version) vulnerabilities
+
+-- | The finding of one record on a package of this ecosystem, name, and version, or the reason why the decoder refuses it.
+findingOf :: Text -> Text -> Text -> Value -> Either Text Advisory
+findingOf ecosystem name version vulnerability = do
+    identifier <- decoded (member "id" vulnerability >>= string)
+    affected <- decoded (optionalArray "affected" vulnerability)
+    first (\shape -> "the decoder can't read " <> identifier <> " on " <> name <> ": " <> shape) $ do
+        releases <- case filter own affected of
+            [] -> Left "no affected entry names the package"
+            entries -> concat <$> traverse entryReleases entries
+        pure (Advisory identifier name version (nub releases))
+  where
+    own :: Value -> Bool
+    own entry = all (\(key, expected) -> (member "package" entry >>= member key >>= string) == Just expected) [("name", name), ("ecosystem", ecosystem)]
+
+-- | The fixed releases of an entry of the finding's own package in order, or the shape that the decoder doesn't read.
+entryReleases :: Value -> Either Text [Text]
+entryReleases entry = case fromMaybe [] (member "ranges" entry >>= array) of
+    [] -> Left "an affected entry of the package holds no range"
+    ranges -> concat <$> traverse rangeReleases ranges
+  where
+    rangeReleases :: Value -> Either Text [Text]
+    rangeReleases range = case fromMaybe [] (member "events" range >>= array) of
+        [] -> Left "a range of the package holds no event"
+        events -> catMaybes <$> traverse eventRelease events
+
+-- | The release that an event names as fixed, nothing for an event that introduces, or the shape that the decoder doesn't read.
+eventRelease :: Value -> Either Text (Maybe Text)
+eventRelease (Object fields) = case sort (map Key.toText (KeyMap.keys fields)) of
+    [] -> Left "an event of the package holds no member"
+    [key]
+        | key `elem` ["introduced", "fixed"] -> case KeyMap.lookup (Key.fromText key) fields >>= string of
+            Just release -> Right (if key == "fixed" then Just release else Nothing)
+            Nothing -> Left ("an event of the package holds " <> key <> " with a value that isn't a string")
+        | otherwise -> Left ("an event of the package holds " <> key)
+    keys -> Left ("an event of the package holds several members: " <> Text.intercalate ", " keys)
+eventRelease _ = Left "an event of the package isn't an object"
+
+-- | A member of an object, or nothing for another value or a missing member.
+member :: Key -> Value -> Maybe Value
+member key (Object fields) = KeyMap.lookup key fields
+member _ _ = Nothing
+
+-- | The elements of an array, or nothing for another value.
+array :: Value -> Maybe [Value]
+array (Array values) = Just (toList values)
+array _ = Nothing
+
+-- | The text of a string, or nothing for another value.
+string :: Value -> Maybe Text
+string (String text) = Just text
+string _ = Nothing
+
+-- | The elements of an array member, none for a missing member or @null@, or nothing for another value.
+optionalArray :: Key -> Value -> Maybe [Value]
+optionalArray key value = case member key value of
+    Nothing -> Just []
+    Just Null -> Just []
+    Just present -> array present
 
 {- | The scan step under a list of guarded ignores, which decides from the findings of the scanner's JSON and not from its status alone.
 Status 0 or 1 makes the step read the JSON, and any other status means that the scan couldn't run.
