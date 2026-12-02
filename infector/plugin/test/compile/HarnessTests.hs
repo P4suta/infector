@@ -22,7 +22,7 @@ import Harness.Session (
     Diagnostic (diagnosticCode, diagnosticKind, diagnosticLocation, diagnosticText),
     Harness,
     Location (Location),
-    MessageKind (ErrorMessage),
+    MessageKind (ErrorMessage, InformationMessage),
     Optimisation (O0),
     Output (Executable, NoLink),
     PluginUse (WithHelper, WithPlugin, WithoutPlugin),
@@ -201,33 +201,41 @@ canaryTest harness =
 
 {- | Proves that the session's Core Lint runs, with the canary that puts @/@ in place of @+@ and keeps the @Num@ dictionary.
 The session over the activation program with the canary doesn't compile.
-One of its messages has no location and starts with the header of Core Lint's errors after the desugarer.
-The same program compiles in the same test with the product's plugin and its sites mutable, so the failure belongs to the canary's rewrite.
+One of its messages is an information message without a location that starts with the header of Core Lint's errors after the desugarer.
+Its text quotes the signature of @/@ in Core Lint's error and shows that @/@ expects a @Fractional@ dictionary and gets a @Num@ one.
+With the canary, the smoke fixture, which holds no plus sign, compiles, so the failure needs a rewritten occurrence.
+The activation program compiles in the same test with the product's plugin and its sites mutable.
 -}
 lintCanaryTest :: Harness -> Optimisation -> TestTree
 lintCanaryTest harness optimisation =
     testCase ("fails Core Lint after the desugarer for the canary's rewrite, while the product's plugin compiles the same program, at " <> show optimisation) $ do
-        diagnostics <- withWorkspace $ \workspace -> do
-            result <-
-                compile
-                    harness
-                    CompileRequest
-                        { requestOptimisation = optimisation
-                        , requestPlugin = WithPlugin lintCanary []
-                        , requestOutput = NoLink
-                        , requestOutputDirectory = workspaceOutput workspace
-                        , requestUnitId = workspaceUnitId workspace
-                        , requestTargets = map (programDirectory activation </>) (programModules activation)
-                        , requestCoreDump = False
-                        }
-            assertNotCompiled result
+        diagnostics <- withWorkspace $ \workspace -> assertNotCompiled =<< compile harness (canarySession workspace (map (programDirectory activation </>) (programModules activation)))
         assertBool
-            ("no message without a location starts with the header of Core Lint's errors, among: " <> show (map (take 80 . diagnosticText) diagnostics))
-            (any (\diagnostic -> isNothing (diagnosticLocation diagnostic) && lintHeader `isPrefixOf` diagnosticText diagnostic) diagnostics)
+            ("no information message without a location shows Core Lint's error about the dictionary, among: " <> show (map (take 80 . diagnosticText) diagnostics))
+            (any dictionaryMismatch diagnostics)
+        withWorkspace $ \workspace -> assertCompiled =<< compile harness (canarySession workspace ["fixtures/harness/smoke/Main.hs"])
         withWorkspace $ \workspace -> void (buildInstrumented harness workspace optimisation activation ["Arithmetic.hs"])
   where
-    lintHeader :: String
-    lintHeader = "*** Core Lint errors : in result of Desugar (before optimization) ***"
+    canarySession :: Workspace -> [FilePath] -> CompileRequest
+    canarySession workspace targets =
+        CompileRequest
+            { requestOptimisation = optimisation
+            , requestPlugin = WithPlugin lintCanary []
+            , requestOutput = NoLink
+            , requestOutputDirectory = workspaceOutput workspace
+            , requestUnitId = workspaceUnitId workspace
+            , requestTargets = targets
+            , requestCoreDump = False
+            }
+
+    dictionaryMismatch :: Diagnostic -> Bool
+    dictionaryMismatch diagnostic =
+        diagnosticKind diagnostic == InformationMessage
+            && isNothing (diagnosticLocation diagnostic)
+            && "*** Core Lint errors : in result of Desugar (before optimization) ***" `isPrefixOf` diagnosticText diagnostic
+            && all
+                (`isInfixOf` diagnosticText diagnostic)
+                ["Application error in expression", "Function type = forall a. Fractional a => a -> a -> a", "exp_arg_ty: Fractional", "arg: $dNum"]
 
 {- | Proves that a plugin registered with options receives them, and that a 'GhcException' it throws while a module compiles reads as a failed compilation with the exception's message.
 GHC catches such an exception inside 'GHC.load', logs it as an error without a location, and returns 'GHC.Failed'.
