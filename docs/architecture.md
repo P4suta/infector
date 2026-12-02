@@ -46,6 +46,7 @@ infector combines a permissive license, independence from test frameworks, an un
 The soundness contract has three parts.
 Neutrality means that the instrumented binary with no active mutant shows the same values, exceptions, and termination as the plain binary.
 Fidelity means that the binary with mutant `k` active behaves like the source with exactly that mutant's textual patch applied and compiled normally.
+The compile suite checks both on its fixture programs with the sweeps that the section on planned product verification describes.
 Validity means that a candidate that doesn't type-check never reaches the build.
 The plugin drops such a candidate inside the compiler with a recorded reason, so a candidate never breaks the user's build.
 
@@ -604,6 +605,15 @@ Changing only the `-fplugin-opt` value reconfigured every local unit and recompi
 
 For that reason the session file has a content-addressed path, and its name carries the digest of its content.
 A changed mutable set changes that path and with it the compiler flags, so cabal reconfigures and rebuilds every local module with the new set.
+
+The compile suite's recompilation tests observe GHC's side in two in-process sessions over one output directory and unit id at `-O0`.
+With the same sources and session file, the later session type-checks no module, and every manifest keeps its bytes and modification time.
+A session file that names another mutable set makes it type-check every module and write every manifest under the new session.
+An edit that keeps one module's interface makes it type-check that module alone.
+That module's manifest then shows the new source hash and mutant, and every other manifest keeps its bytes.
+In an export, a plugin whose answer forced recompilation failed the unchanged and the edited case, and a fingerprint without the option failed the case of another mutable set.
+No test claims that a later session removes the manifest of a module that left the mutable set.
+The CLI ignores such a manifest, because its session digest isn't the session's.
 
 ### Package layout
 
@@ -1635,7 +1645,7 @@ Further harness tests register a helper plugin before the plugin, copy a fixture
 Another links an executable with the plugin and runs it with exactly the environment that the test gives it.
 A session can also ask GHC to write each module's simplified Core to a file, which the harness reads back.
 Its plugin tests cover the manifest of a mutable module at `-O0` and `-O1`, module identity by real path, the atomic write of a manifest, and the fatal failures.
-They also cover the recompilation fingerprint and the plugin identity.
+They also cover the recompilation fingerprint, later sessions over an earlier session's output, the Core Lint canary, and the plugin identity.
 The harness observes the run of a linked program with a deadline, as a finished run or as a run past its deadline.
 A finished run holds its exit code and the bytes of both streams.
 The deadline covers the reading of both streams, so a process that the child started and that holds a stream open makes the run pass its deadline.
@@ -1912,11 +1922,16 @@ A temporary edit broke the target branch of each test that passed on its first r
 The compile suite runs GHC in-process through the `ghc` library and registers `Infector.Plugin.plugin` as a static plugin.
 Besides `ghc-api`, the compile suite is thus the one component that lists the `ghc` library as a direct dependency.
 Each session gets a fresh output directory and its own unit id, and it compiles fixture modules with `-dcore-lint`, `-dstg-lint`, and `-dcmm-lint` at `-O0` or `-O1`.
+A later session may reuse the output directory and the unit id of one earlier session, so a test can observe GHC's recompilation check.
 Every fixture compiles at both levels in separate sessions.
 The session links a standalone executable, and the test runs that executable with different environment variables.
 A test that needs no executable passes `-no-link`, and a test that needs only type checking passes `-fno-code`.
 The harness captures every diagnostic as a value, so a test can assert that an ill-typed rewrite fails Core Lint.
-A canary test feeds an invalid replacement past validation and expects that failure, which proves that Lint is active.
+A canary plugin in the suite puts `/` of `Fractional` in place of each `+` of `Num` and keeps the occurrence's wrapper with its `Num` dictionary.
+With the canary, the session over the activation program doesn't compile at `-O0` and `-O1`.
+One of its messages has no location and starts with `*** Core Lint errors : in result of Desugar (before optimization) ***`.
+The product's plugin compiles the same program in the same test.
+In an export without `-dcore-lint`, the canary's program compiled, so the canary's test fails when Core Lint is off.
 The harness parses the fixture flags with `parseDynamicFlagsCmdLine`, because `parseDynamicFlags` also reads package environment files.
 It refuses leftover arguments and flag warnings.
 A Template Haskell splice in the suite records the library directory of the compiling GHC.
@@ -1953,8 +1968,10 @@ The inlining tests compile at `-O1` or higher, because at `-O0` the interface ca
 A coverage test expects the mix entries and the `hpc report` output of an instrumented build to equal those of the plain build.
 Exclusion fixtures cover Template Haskell, `deriving`, record selectors, linear types, and a `-Wall -Werror` file pragma.
 They also cover Safe Haskell, `Strict`, `RebindableSyntax`, and `OverloadedStrings`.
-Golden manifests and a check that unchanged modules don't recompile complete the plugin suite.
-A last check expects a changed mutable set to change the session file's path and to recompile every module.
+Golden manifests complete the plugin suite.
+The recompilation tests run the forms program twice over one output at `-O0`, with a helper that records each module whose type checking finishes.
+The helper answers `purePlugin`, since a helper with GHC's default answer made every module recompile in an export.
+The section on recompilation gives what each later session type-checks and writes.
 A generated module with 5,000 mutation sites must compile in at most three times its uninstrumented compile time at the default optimization level, `-O1`.
 Experiment 2 measured such a module at 2.2 times the plain compile time at `-O1` and 4.5 times at `-O0`, with an object file about four times as large.
 The design accepts the cost at `-O0` as known and records it.
