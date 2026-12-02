@@ -10,7 +10,16 @@ import Data.List (sort)
 import Data.Text (Text)
 import Data.Text.Encoding (decodeUtf8Lenient)
 import GHC.IO.Handle (hDuplicate)
-import Infector.Policy.Advisories (advisoryReport)
+import Infector.Policy.Advisories (
+    ScannerInvocation (ScannerInvocation),
+    ToolRun (ToolEnded, ToolMissing),
+    advisoryReport,
+    databaseDirectory,
+    databaseVariable,
+    repositoryFreezeFile,
+    runAdvisories,
+    scannerExecutable,
+ )
 import Infector.Policy.Gate (
     Check (DecideFile, DecideProject, RunTool, RunToolAndDecide),
     Discovery (Absent, Present),
@@ -32,6 +41,7 @@ import Infector.Policy.Gate (
     plan,
     toolEnvironment,
  )
+import Infector.Policy.GuardedIgnores (guardedAdvisories)
 import Infector.Policy.Report (Report)
 import Infector.Policy.SuiteRun (BuildEnding (BuildEnded, BuildWithoutCabal), SuitePlan (planBuild, planTests), SuiteRun (SuiteRun), suitePlan)
 import Infector.Policy.Suites (SuiteTarget)
@@ -74,7 +84,43 @@ It keeps the scanner's standard output for the steps and lets its progress on st
 Every run passes @--offline@, the query of the version included.
 -}
 runAdvisoryCommand :: Environment -> IO Report
-runAdvisoryCommand _ = pure (advisoryReport [])
+runAdvisoryCommand environment = do
+    let root = repositoryRoot environment
+    mise <- readOrEmpty (root </> "mise.toml")
+    freeze <- readOrEmpty (root </> repositoryFreezeFile)
+    database <- makeAbsolute (root </> databaseDirectory)
+    found <- findExecutablesInDirectories (toolSearchPath environment) scannerExecutable
+    inherited <- getEnvironment
+    let variables :: [(String, String)]
+        variables = (databaseVariable, database) : filter ((/= databaseVariable) . fst) (toolEnvironment environment inherited)
+
+        runner :: ScannerInvocation -> IO ToolRun
+        runner (ScannerInvocation _ arguments) = case found of
+            [] -> pure ToolMissing
+            program : _ -> do
+                scanner <- makeAbsolute program
+                uncurry ToolEnded <$> captureStandardOutput (proc scanner arguments){cwd = Just root, env = Just variables}
+    advisoryReport <$> runAdvisories guardedAdvisories runner mise freeze
+
+-- | The bytes of a file, or none for a path that holds no file.
+readOrEmpty :: FilePath -> IO ByteString
+readOrEmpty path = do
+    exists <- doesFileExist path
+    if exists then ByteString.readFile path else pure ByteString.empty
+
+{- | Runs a process with standard input at its end and returns its status and its standard output, which it collects through a file.
+Its standard error gets a duplicate of the command's own, since the start closes the handles that it gets.
+-}
+captureStandardOutput :: CreateProcess -> IO (ExitCode, ByteString)
+captureStandardOutput process = withSystemTempDirectory "infector-policy-scan" $ \directory -> do
+    let outputPath = directory </> "stdout"
+    exitCode <-
+        withBinaryFile outputPath WriteMode $ \outputHandle ->
+            bracket (hDuplicate stderr) hClose $ \errors ->
+                withCreateProcess
+                    process{std_in = CreatePipe, std_out = UseHandle outputHandle, std_err = UseHandle errors}
+                    (\input _ _ handle -> traverse_ hClose input >> waitForProcess handle)
+    (exitCode,) <$> ByteString.readFile outputPath
 
 {- | Runs the command lines of 'suitePlan' for these suites with the first @cabal@ on the tool search path, in the repository root, and returns how each ended.
 Each invocation gets standard input at its end and the command's own standard error for both of cabal's output streams, so the report alone goes to standard output.
