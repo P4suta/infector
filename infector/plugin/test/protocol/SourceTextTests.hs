@@ -1,6 +1,7 @@
 {-# LANGUAGE OverloadedStrings #-}
 
-{- | The text that a source span covers, compared with positions that GHC 9.14.1 reported and with a model of GHC's position rule.
+{- | The text that a source span covers, and the text with a replacement at a span.
+The cases compare them with positions that GHC 9.14.1 reported and with a model of GHC's position rule.
 Each case first checks its expectations with the model of the source positions and then checks the code under test.
 -}
 module SourceTextTests (sourceTextTests) where
@@ -12,18 +13,18 @@ import Data.Maybe (isJust, isNothing)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
-import Hedgehog (Gen, Property, cover, evalEither, forAll, property, (===))
+import Hedgehog (Gen, Property, PropertyT, cover, evalEither, evalMaybe, forAll, property, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Infector.Protocol.MutantIdentity (SourceSpan, sourceSpan)
-import Infector.Protocol.SourceText (sourceText, spanText)
-import SourcePositionModel (modelSpanText, modelText, positionAfter, positions)
+import Infector.Protocol.SourceText (PatchRefusal (OriginalDiffers, SpanOutsideSource), patchSpan, sourceText, spanText)
+import SourcePositionModel (Position, modelSpanText, modelText, positionAfter, positions)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
 
 sourceTextTests :: TestTree
-sourceTextTests = testGroup "spanText" [measuredTests, edgeTests, modelProperties]
+sourceTextTests = testGroup "source text" [testGroup "spanText" [measuredTests, edgeTests, modelProperties], patchTests]
 
 {- | The files of experiment 8, byte for byte, with spans whose positions GHC 9.14.1 reported for them.
 The experiment's findings give the start column of each @+@.
@@ -308,6 +309,121 @@ spansOf description bytes expectations =
         text <- maybe (assertFailure "sourceText refuses UTF-8 bytes") pure (sourceText bytes)
         spans <- traverse (spanFrom . fst) expectations
         map (spanText text) spans @?= map snd expectations
+
+{- | The replacement of the text at a span, with examples whose expectations the model checks first, and properties over generated files.
+Each case that expects a refusal also expects the function to accept a span of the same source.
+-}
+patchTests :: TestTree
+patchTests =
+    testGroup
+        "patchSpan"
+        [ patchesOf
+            "replaces a span over several lines and keeps the text before and after it"
+            threeLines
+            [((1, 3, 3, 3), "rst\nsecond\nth", "X", Right "fiXird\n")]
+        , patchesOf
+            "counts a tab and a character beyond ASCII before the span as spanText does, and refuses a column inside the tab"
+            (encodeUtf8 "\té + 𝑥\n")
+            [((1, 11, 1, 12), "+", "*", Right "\té * 𝑥\n"), ((1, 3, 1, 9), "", "*", Left SpanOutsideSource)]
+        , patchesOf
+            "takes a replacement shorter or longer than the original"
+            threeLines
+            [ ((2, 1, 2, 7), "second", "2nd", Right "first\n2nd\nthird\n")
+            , ((2, 1, 2, 7), "second", "the second line", Right "first\nthe second line\nthird\n")
+            ]
+        , patchesOf
+            "inserts the replacement at an empty span whose stated original is empty"
+            threeLines
+            [((2, 4, 2, 4), "", "-", Right "first\nsec-ond\nthird\n"), ((4, 1, 4, 1), "", "fourth", Right "first\nsecond\nthird\nfourth")]
+        , patchesOf
+            "refuses a span that covers no text of the source"
+            threeLines
+            [((5, 1, 5, 1), "", "x", Left SpanOutsideSource), ((4, 1, 4, 2), "", "x", Left SpanOutsideSource), ((1, 1, 1, 6), "first", "x", Right "x\nsecond\nthird\n")]
+        , patchesOf
+            "refuses a span whose text isn't the stated original, and names the text that the span covers"
+            threeLines
+            [((1, 1, 1, 6), "frist", "1st", Left (OriginalDiffers "first")), ((1, 1, 1, 6), "first", "1st", Right "1st\nsecond\nthird\n")]
+        , patchesOf
+            "gives a result without the byte order mark that the source's bytes began with"
+            (ByteString.pack [0xEF, 0xBB, 0xBF] <> encodeUtf8 "ab\n")
+            [((1, 1, 1, 2), "a", "x", Right "xb\n")]
+        , testProperty "keeps the text before and after the span, and the replacement comes back at its own span" replacedTextComesBack
+        , testProperty "gives the source's text again when the replacement gives way to the original" patchingBackRestores
+        , testProperty "refuses a stated original that differs from the text at the span, naming that text" refusesAnotherOriginal
+        ]
+
+{- | Expects each replacement at a span of the file's bytes to give the result or the refusal.
+The case first checks each expectation with the model.
+There the span covers the stated original, the named text, or no text, and an accepted result is the model's text with the replacement at the span.
+-}
+patchesOf :: String -> ByteString -> [(Bounds, Text, Text, Either PatchRefusal Text)] -> TestTree
+patchesOf description bytes expectations =
+    testCase description $ do
+        modelled <- maybe (assertFailure "the model reads the bytes as no UTF-8 text") pure (modelText bytes)
+        [modelPatch modelled (startLine, startColumn) (endLine, endColumn) original replacement | ((startLine, startColumn, endLine, endColumn), original, replacement, _) <- expectations]
+            @?= [expected | (_, _, _, expected) <- expectations]
+        text <- maybe (assertFailure "sourceText refuses UTF-8 bytes") pure (sourceText bytes)
+        spans <- traverse (\(bounds, _, _, _) -> spanFrom bounds) expectations
+        [patchSpan text site original replacement | (site, (_, original, replacement, _)) <- zip spans expectations]
+            @?= [expected | (_, _, _, expected) <- expectations]
+
+{- | The model's text with the replacement in place of the stated original at the span, or the refusal that the model gives.
+The text before the start position and the text from the end position on stay unchanged.
+-}
+modelPatch :: Text -> Position -> Position -> Text -> Text -> Either PatchRefusal Text
+modelPatch text start end original replacement = case modelSpanText text start end of
+    Nothing -> Left SpanOutsideSource
+    Just covered
+        | covered /= original -> Left (OriginalDiffers covered)
+        | otherwise -> Right (kept (< start) <> replacement <> kept (>= end))
+  where
+    kept :: (Position -> Bool) -> Text
+    kept wanted = Text.pack [character | (position, character) <- zip (positions text) (Text.unpack text), wanted position]
+
+{- | A text between two others gives way to a replacement at the span that the model computes for it.
+The two others stay unchanged, and the replacement comes back at the span from the old start to the position after the replacement.
+The file may start with a byte order mark, and any of the texts may hold line feeds or be empty.
+-}
+replacedTextComesBack :: Property
+replacedTextComesBack = property $ do
+    (before, placed, after, replacement) <- forAll ((,,,) <$> genFileText <*> genFileText <*> genFileText <*> genFileText)
+    marked <- forAll Gen.bool
+    cover 10 "the span covers several lines" ('\n' `Text.elem` placed)
+    cover 10 "a tab stands before the span" ('\t' `Text.elem` before)
+    cover 10 "the replacement's length differs from the original's" (Text.length replacement /= Text.length placed)
+    text <- evalMaybe (sourceText ((if marked then ByteString.pack [0xEF, 0xBB, 0xBF] else "") <> encodeUtf8 (before <> placed <> after)))
+    site <- spanBetween before placed
+    patched <- evalEither (patchSpan text site placed replacement)
+    patched === before <> replacement <> after
+    replacedSite <- spanBetween before replacement
+    fmap (`spanText` replacedSite) (sourceText (encodeUtf8 patched)) === Just (Just replacement)
+
+-- | Replacing the original and then the replacement at its own span with the original gives the source's text again.
+patchingBackRestores :: Property
+patchingBackRestores = property $ do
+    (before, placed, after, replacement) <- forAll ((,,,) <$> genFileText <*> genFileText <*> genFileText <*> genFileText)
+    text <- evalMaybe (sourceText (encodeUtf8 (before <> placed <> after)))
+    site <- spanBetween before placed
+    patched <- evalEither (patchSpan text site placed replacement)
+    patchedText <- evalMaybe (sourceText (encodeUtf8 patched))
+    replacedSite <- spanBetween before replacement
+    patchSpan patchedText replacedSite replacement placed === Right (before <> placed <> after)
+
+-- | A stated original that isn't the text at the span gives the refusal that names the text at the span.
+refusesAnotherOriginal :: Property
+refusesAnotherOriginal = property $ do
+    (before, placed, after, replacement) <- forAll ((,,,) <$> genFileText <*> genFileText <*> genFileText <*> genFileText)
+    stated <- forAll (Gen.filter (/= placed) genFileText)
+    text <- evalMaybe (sourceText (encodeUtf8 (before <> placed <> after)))
+    site <- spanBetween before placed
+    patchSpan text site stated replacement === Left (OriginalDiffers placed)
+
+-- | The span from the position after the first text to the position after both texts, as the model computes them.
+spanBetween :: Text -> Text -> PropertyT IO SourceSpan
+spanBetween before placed = evalEither (sourceSpan startLine startColumn endLine endColumn)
+  where
+    (startLine, startColumn) = positionAfter before
+    (endLine, endColumn) = positionAfter (before <> placed)
 
 spanFrom :: Bounds -> IO SourceSpan
 spanFrom (startLine, startColumn, endLine, endColumn) =

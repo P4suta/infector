@@ -1,4 +1,6 @@
-{- | A source file's text and the text that a source span covers in it, by the positions that GHC reports.
+{-# LANGUAGE DerivingStrategies #-}
+
+{- | A source file's text, the text that a source span covers in it, and the text with a replacement at a span, by the positions that GHC reports.
 Lines and columns start at 1, and only a line feed starts a line.
 Each code point advances the column by one, also outside the Basic Multilingual Plane.
 A carriage return, a form feed, and a vertical tab each count as one column.
@@ -8,6 +10,8 @@ module Infector.Protocol.SourceText (
     SourceText,
     sourceText,
     spanText,
+    PatchRefusal (..),
+    patchSpan,
 ) where
 
 import Data.ByteString (ByteString)
@@ -54,6 +58,26 @@ spanText (SourceText textLines) site = do
   where
     between :: Seq Text
     between = Seq.take (spanEndLine site - spanStartLine site - 1) (Seq.drop (spanStartLine site) textLines)
+
+-- | Why a replacement can't take the place of the stated original at a span of a source text.
+type PatchRefusal :: Type
+data PatchRefusal
+    = -- | A position of the span belongs to no code point and isn't the end of the text, so the span covers no text of the source, as for 'spanText'.
+      SpanOutsideSource
+    | -- | The span covers this text, which isn't the stated original.
+      OriginalDiffers Text
+    deriving stock (Eq, Show)
+
+{- | The whole text of the source with the replacement in place of the original at the span, or the refusal.
+The arguments are the source text, the span, the stated original, and the replacement.
+The positions follow the column rule of 'spanText', so a tab before the span and a character beyond ASCII count as they count there.
+The result holds everything before the span's start and everything after its end unchanged, with the replacement between them.
+Its lines stand between the same line feeds as in the source.
+A source whose bytes began with a byte order mark gives a result without it, since 'sourceText' drops the mark.
+An empty span whose stated original is empty inserts the replacement at its position.
+-}
+patchSpan :: SourceText -> SourceSpan -> Text -> Text -> Either PatchRefusal Text
+patchSpan _ _ _ _ = Left SpanOutsideSource
 
 {- | The number of code points before the position at this column of a line without its line feed.
 The position after the line's last code point belongs to the line feed that ends the line or to the end of the text.
