@@ -102,7 +102,7 @@ An entry starts with @    - name: [a, b]@, an inline list with a comma and one s
 It can instead start with @    - name:@ alone, with each name below it on a line @        - a@.
 A name line stands directly below that line or below another name line, with comment and blank lines allowed between, and nowhere else.
 A name line after an inline list or after a key is thus a finding, and so is a key line before the first entry of an item.
-Every entry holds at least one name.
+Every entry holds at least one name, so an inline list without a name, @    - name: []@, is a finding that names the entry's line.
 Every item holds at least one entry.
 An item line that no entry follows before the next item or the end of the file is a finding that names its line.
 A function's name matches @[a-z_][A-Za-z0-9_']*@, and a module's name joins components that match @[A-Z][A-Za-z0-9_']*@ with dots.
