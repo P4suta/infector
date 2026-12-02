@@ -325,6 +325,8 @@ buildOutputDirectories = ["dist-newstyle", "dist-infector"]
 {- | Whether a path relative to the repository root lies outside the rule about the repository's own package descriptions.
 That holds at or below a fixture root, inside a directory of build output at any depth, and inside a hidden directory at any depth.
 A hidden directory's name starts with a dot, as for the copies that tools such as git keep, while the current directory @.@ is no hidden directory.
+The rule looks at the directories of a path alone, so a file whose own name starts with a dot stays inside it.
+The parent directory @..@ is no hidden directory either.
 -}
 outsidePackageRule :: FilePath -> Bool
 outsidePackageRule path =

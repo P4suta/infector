@@ -315,6 +315,9 @@ buildOutputTests =
                 , "tools.d/scoreboard-tools.cabal"
                 ]
                 @?= [True, True, True, False, False]
+        , testCase "looks at the directories of a path alone, and takes neither . nor .. for a hidden directory" $
+            map outsidePackageRule [".hidden.cabal", "tools/.tools.cabal", "../sibling/sibling.cabal", "tools/../tools/tools.cabal", "tools/./tools.cabal"]
+                @?= replicate 5 False
         , testCase "accepts a project whose build output holds package descriptions with test suites" $
             acceptsStrayDescriptions [["dist-newstyle", "src", "vendor"], ["infector", "dist-infector", "build", "stray"]]
         , testCase "accepts a project whose hidden directories hold package descriptions with test suites" $
