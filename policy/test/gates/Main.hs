@@ -280,8 +280,15 @@ ghcFreeComponentsCases =
             , RejectedCase "plugin-foreign-library-and-benchmark-list-ghc" ["infector-plugin.cabal", "foreign-library infector-shim", "benchmark infector-plugin-bench"]
             , RejectedCase "tool-library-lists-ghc-and-plugin" ["infector.cabal", "infector-plugin"]
             , RejectedCase "tool-foreign-library-lists-plugin" ["infector.cabal", "foreign-library infector-bridge"]
+            , RejectedCase "plugin-fast-suite-lists-ghc-api" ["infector-plugin.cabal", "test-suite infector-plugin-test lists infector-plugin:ghc-api"]
+            , RejectedCase "plugin-protocol-lists-ghc-api-only-in-an-else-branch" ["infector-plugin.cabal", "library protocol lists infector-plugin:ghc-api"]
+            , RejectedCase "plugin-fast-suite-lists-two-libraries-in-one-entry" ["infector-plugin.cabal", "test-suite infector-plugin-test lists infector-plugin:ghc-api"]
+            , RejectedCase "plugin-fast-suite-lists-public-library" ["infector-plugin.cabal", "test-suite infector-plugin-test lists infector-plugin"]
+            , RejectedCase "tool-suite-lists-plugin" ["infector.cabal", "test-suite infector-test lists infector-plugin"]
+            , RejectedCase "tool-end-to-end-suite-lists-ghc-api" ["infector.cabal", "test-suite infector-e2e lists infector-plugin:ghc-api"]
+            , RejectedCase "tool-benchmark-lists-plugin" ["infector.cabal", "benchmark infector-bench lists infector-plugin"]
             ]
-        , acceptedCases = "plugin-ghc-only-where-allowed" :| ["tool-plugin-only-in-end-to-end-suite", "tool-benchmark-lists-plugin"]
+        , acceptedCases = "plugin-ghc-only-where-allowed" :| ["tool-plugin-only-in-end-to-end-suite", "tool-suite-and-benchmark-list-plugin-protocol"]
         , uncoveredFile = plainNotes
         , requiredTool = Nothing
         }

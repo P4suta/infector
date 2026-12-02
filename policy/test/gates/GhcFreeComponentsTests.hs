@@ -38,6 +38,16 @@ ghcFreeComponentsTests =
                 [ ("plugin-foreign-library-and-benchmark-list-ghc", "infector-plugin.cabal", [["foreign-library infector-shim", "ghc"], ["benchmark infector-plugin-bench", "ghc"]])
                 , ("tool-library-lists-ghc-and-plugin", "infector.cabal", [["library", "ghc"], ["library", "infector-plugin"]])
                 ]
+            <> map
+                refusedExactly
+                [ ("plugin-fast-suite-lists-ghc-api", "infector-plugin.cabal", "test-suite infector-plugin-test lists infector-plugin:ghc-api")
+                , ("plugin-protocol-lists-ghc-api-only-in-an-else-branch", "infector-plugin.cabal", "library protocol lists infector-plugin:ghc-api")
+                , ("plugin-fast-suite-lists-two-libraries-in-one-entry", "infector-plugin.cabal", "test-suite infector-plugin-test lists infector-plugin:ghc-api")
+                , ("plugin-fast-suite-lists-public-library", "infector-plugin.cabal", "test-suite infector-plugin-test lists infector-plugin")
+                , ("tool-suite-lists-plugin", "infector.cabal", "test-suite infector-test lists infector-plugin")
+                , ("tool-end-to-end-suite-lists-ghc-api", "infector.cabal", "test-suite infector-e2e lists infector-plugin:ghc-api")
+                , ("tool-benchmark-lists-plugin", "infector.cabal", "benchmark infector-bench lists infector-plugin")
+                ]
             <> [ testCase "refuses the bytes of unparsable-description" $
                     fixtureDiagnostic RejectedFixture "unparsable-description" "infector.cabal" >>= assertRefused []
                , testCase "refuses the bytes of renamed-package and names the package" $
@@ -46,8 +56,8 @@ ghcFreeComponentsTests =
                     fixtureDiagnostic AcceptedFixture "plugin-ghc-only-where-allowed" "infector-plugin.cabal" >>= (@?= Nothing)
                , testCase "accepts the bytes of tool-plugin-only-in-end-to-end-suite" $
                     fixtureDiagnostic AcceptedFixture "tool-plugin-only-in-end-to-end-suite" "infector.cabal" >>= (@?= Nothing)
-               , testCase "accepts the bytes of tool-benchmark-lists-plugin" $
-                    fixtureDiagnostic AcceptedFixture "tool-benchmark-lists-plugin" "infector.cabal" >>= (@?= Nothing)
+               , testCase "accepts the bytes of tool-suite-and-benchmark-list-plugin-protocol" $
+                    fixtureDiagnostic AcceptedFixture "tool-suite-and-benchmark-list-plugin-protocol" "infector.cabal" >>= (@?= Nothing)
                ]
         )
 
@@ -64,6 +74,14 @@ refusedOnLines (name, file, lineFragments) =
                     | (line, fragments) <- zip (Text.lines text) lineFragments
                     ]
             Nothing -> assertFailure ("expected a diagnostic with " <> show (length lineFragments) <> " lines, got none")
+
+{- | A test that the decision refuses the bytes of a fixture with exactly this one line.
+The line ends with the entry as the description spells it, so an entry of @infector-plugin@ can't pass for one of its internal libraries.
+-}
+refusedExactly :: (FilePath, FilePath, Text) -> TestTree
+refusedExactly (name, file, line) =
+    testCase ("refuses the bytes of " <> name <> " with the one line " <> show line) $
+        fixtureDiagnostic RejectedFixture name file >>= (@?= Just (Diagnostic (line <> "\n")))
 
 -- | A test that the decision refuses the bytes of a fixture with one forbidden dependency on exactly one line, which holds every fragment.
 refusedOnce :: (FilePath, FilePath, [Text]) -> TestTree

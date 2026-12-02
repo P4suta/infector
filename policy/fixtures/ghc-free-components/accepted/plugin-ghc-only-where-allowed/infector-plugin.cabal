@@ -34,3 +34,5 @@ test-suite infector-plugin-compile-test
   build-depends:
     ghc,
     infector-plugin,
+    infector-plugin:ghc-api,
+    infector-plugin:protocol,

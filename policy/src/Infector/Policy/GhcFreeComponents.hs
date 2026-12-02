@@ -42,14 +42,25 @@ import Infector.Policy.Gate (Diagnostic (Diagnostic))
 
 {- | The diagnostic of a package description that lists a package where the rule forbids it, or nothing when the description passes the rule.
 
-The rule reads the description with Cabal-syntax and looks at direct dependencies alone.
-Those are the packages in each component's @build-depends@, as the union over all its conditional branches and with its common stanzas in place.
-In the package @infector-plugin@, only @library ghc-api@ and @test-suite infector-plugin-compile-test@ may list @ghc@.
-In the package @infector@, no component may list @ghc@.
-There, no library, foreign library, or executable may list any library of @infector-plugin@, while test suites and benchmarks may.
+The rule reads the description with Cabal-syntax and looks at the direct entries of each component alone.
+Those are the entries of its @build-depends@, as the union over all its conditional branches and with its common stanzas in place.
+An entry names a package, and an entry of @infector-plugin@ names one or more of its libraries: the public library, @ghc-api@, or @protocol@.
+The internal library @ghc-api@ holds the plugin's code that uses the @ghc@ library, and the public library bundles it.
+An entry of either of them thus counts like an entry of @ghc@.
+
+Today the components that may hold each of the three entries are these, and no other component of either package may hold one:
+
+* @ghc@: @library ghc-api@ and @test-suite infector-plugin-compile-test@ of @infector-plugin@.
+* @infector-plugin:ghc-api@: the public @library@ and @test-suite infector-plugin-compile-test@ of @infector-plugin@.
+* The public library @infector-plugin@: @test-suite infector-plugin-compile-test@ of @infector-plugin@ and @test-suite infector-e2e@ of @infector@.
+
+In the package @infector@, no library, foreign library, or executable may list any library of @infector-plugin@.
+There, test suites and benchmarks may list @infector-plugin:protocol@.
 The rule refuses a description that Cabal-syntax can't read, and the description of any other package, so a renamed package can't leave the rule unnoticed.
-The diagnostic gives each forbidden dependency a line that names the component by its stanza header and the package that it lists.
+The diagnostic gives each forbidden entry a line that names the component by its stanza header and then, after @ lists @, the entry.
 The header of the public library is @library@, and the header of another component is its kind and name, such as @library protocol@.
+The entry is @ghc@, @infector-plugin@ for the public library, or the package and the library joined by a colon, such as @infector-plugin:ghc-api@.
+An entry that names more than one library gives one line for each library that the component may not list.
 -}
 ghcFreeDiagnostic :: ByteString -> Maybe Diagnostic
 ghcFreeDiagnostic bytes = case snd (runParseResult (parseGenericPackageDescription bytes)) of
