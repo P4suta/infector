@@ -20,7 +20,7 @@ It holds only while the finding has no fixed release, and a gate checks its lint
 ## Alternatives
 
 The scanner's `IgnoredVulns` keys an ignore by advisory alone, which hid `toml-reader` 0.1.0.0, and loads from beside a scanned file.
-The `cabal-audit` of `haskell/security-advisories` has no versioned release and runs the solver instead.
+`MangoIV/cabal-audit` has only a rolling pre-release, `nightly`, and checks the cabal build plan.
 hsec-tools reads no freeze file.
 Grype and Trivy hold no Haskell advisories.
 
@@ -32,4 +32,4 @@ The database ages between online refreshes, and `/dev/null` limits the command t
 ## Confirmation
 
 Recorded scans pin each step, a stand-in pins the flags and order, and osv-scanner 2.7.1 passed them.
-Reconsider when a `cabal-audit` release reads freeze files.
+Reconsider when a `MangoIV/cabal-audit` release reads freeze files.
