@@ -246,6 +246,8 @@ statusNumber (ExitFailure status) = status
 
 {- | The control step passes only when the scan of the rejecting fixture exits with status 1 and its JSON names the control's advisory.
 Otherwise nobody can trust the database, and the step says so.
+The step reads the JSON through 'scanAdvisories', so JSON that the decoder refuses fails it, even when its text holds the advisory's id.
+The advisory may sit on any package of the scan.
 -}
 controlStep :: ToolRun -> StepResult
 controlStep ToolMissing = StepFailed [missingScanner]

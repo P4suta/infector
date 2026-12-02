@@ -8,7 +8,7 @@ The scans ended with these statuses: @control-match@ 1, @no-match@ 0, @ignored-b
 -}
 module AdvisoriesTests (advisoriesTests) where
 
-import Data.Aeson (Value (Array, Object), decodeStrict, encode, object, toJSON, (.=))
+import Data.Aeson (Value (Array, Object, String), decodeStrict, encode, object, toJSON, (.=))
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Types (Pair)
 import Data.ByteString (ByteString)
@@ -159,6 +159,16 @@ stepTests =
                     , StepFailed ["the control found no HSEC-2023-0004, so the database can't be trusted"]
                     , StepFailed ["the control exited with status 127, not 1, so the database can't be trusted"]
                     ]
+        , testCase "fails the control on JSON that the decoder refuses, also when its text holds the control's advisory" $ do
+            refused <- withAffected [entryOf "Hackage" "xml-conduit" [[object ["last_affected" .= ("1.9.0.0" :: Text)]]]] <$> advisoryFixture ("scans" </> "control-match.json")
+            ("HSEC-2023-0004" `ByteString.isInfixOf` refused, controlStep (ToolEnded (ExitFailure 1) refused))
+                @?= ( True
+                    , StepFailed ["the control couldn't run, since the decoder can't read HSEC-2023-0004 on xml-conduit: an event of the package holds last_affected, so the database can't be trusted"]
+                    )
+        , testCase "passes the control whose advisory sits on another package of its scan" $ do
+            moved <- rewriteJson (renamedString "xml-conduit" "xml-conduit-fork") <$> advisoryFixture ("scans" </> "control-match.json")
+            (scanAdvisories moved, controlStep (ToolEnded (ExitFailure 1) moved))
+                @?= (Right [Advisory "HSEC-2023-0004" "xml-conduit-fork" "1.9.0.0" ["1.9.1.0"]], StepPassed "HSEC-2023-0004 in the rejecting fixture")
         ]
 
 -- | An ignore of the advisory on readFloat, on @toml-reader@ this time, whose finding there has a fixed release.
@@ -327,6 +337,23 @@ withAffected entries recorded = maybe recorded (ByteString.toStrict . encode . r
     replace (Object fields) = Object (KeyMap.mapWithKey (\key value -> if key == "affected" then toJSON entries else replace value) fields)
     replace (Array values) = Array (fmap replace values)
     replace other = other
+
+{- | Scanner JSON with this change applied to every value of the recorded bytes, from the leaves up.
+The test constructs such JSON from a recording, and no scanner wrote it.
+Bytes that don't decode stay unchanged.
+-}
+rewriteJson :: (Value -> Value) -> ByteString -> ByteString
+rewriteJson change recorded = maybe recorded (ByteString.toStrict . encode . rewrite) (decodeStrict recorded)
+  where
+    rewrite :: Value -> Value
+    rewrite (Object fields) = change (Object (fmap rewrite fields))
+    rewrite (Array values) = change (Array (fmap rewrite values))
+    rewrite other = change other
+
+-- | A change of every string that equals the first text into the second text.
+renamedString :: Text -> Text -> Value -> Value
+renamedString old new (String text) | text == old = String new
+renamedString _ _ other = other
 
 -- | An entry of @affected@ for a package of base's name in Hackage, the finding's own, with these ranges of events.
 ownEntry :: [[Value]] -> Value
