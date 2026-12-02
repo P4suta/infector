@@ -49,24 +49,32 @@ sweepTests :: Harness -> TestTree
 sweepTests harness = testGroup "sweeps" [neutralitySweep harness, fidelitySweep harness, patchedCopyTests]
 
 {- | Neutrality: with every module mutable and no variable, the run of the instrumented build doesn't differ from the run of the build without the plugin.
-A case whose program has a site that changes a printed line also activates the first such site's mutant in the same build.
+The same holds for the sessions that make one module mutable alone: @Forms.hs@, @Arithmetic.hs@, and @Lazy.hs@.
+A case whose mutable modules hold a site that changes a printed line also activates the first such site's mutant in the same build.
 That run must print the lines that the site changes, so a plugin that switches nothing fails the case.
 -}
 neutralitySweep :: Harness -> TestTree
 neutralitySweep harness =
-    testGroup "neutrality" [neutralityCase harness swept optimisation | swept <- sweptPrograms, optimisation <- [minBound .. maxBound]]
+    testGroup "neutrality" $
+        [neutralityCase harness swept (programModules (sweptProgram swept)) optimisation | swept <- sweptPrograms, optimisation <- [minBound .. maxBound]]
+            <> [ neutralityCase harness swept [file] optimisation
+               | swept <- sweptPrograms
+               , file <- programModules (sweptProgram swept)
+               , file `elem` ["Forms.hs", "Arithmetic.hs", "Lazy.hs"]
+               , optimisation <- [minBound .. maxBound]
+               ]
 
-neutralityCase :: Harness -> SweptProgram -> Optimisation -> TestTree
-neutralityCase harness swept optimisation =
-    testCase ("runs like the build without the plugin when no variable is set, with every module mutable, for " <> programDirectory program <> " at " <> show optimisation)
+neutralityCase :: Harness -> SweptProgram -> [FilePath] -> Optimisation -> TestTree
+neutralityCase harness swept mutable optimisation =
+    testCase ("runs like the build without the plugin when no variable is set, with " <> mutableSet <> ", for " <> programDirectory program <> " at " <> show optimisation)
         . withWorkspace
         $ \plainWorkspace -> withWorkspace $ \workspace -> do
             buildPlain harness plainWorkspace optimisation program
-            _ <- buildInstrumented harness workspace optimisation program (programModules program)
+            _ <- buildInstrumented harness workspace optimisation program mutable
             plain <- observe plainWorkspace []
             instrumented <- observe workspace []
             assertEqual "the first difference of the plain run and the instrumented run" Nothing (firstDifference plain instrumented)
-            for_ (controlSite swept) $ \site -> do
+            for_ (controlSite swept mutable) $ \site -> do
                 mutant <- siteId site
                 active <- observe workspace (activeEnvironment mutant)
                 assertEqual
@@ -76,6 +84,11 @@ neutralityCase harness swept optimisation =
   where
     program :: Program
     program = sweptProgram swept
+
+    mutableSet :: String
+    mutableSet
+        | mutable == programModules program = "every module mutable"
+        | otherwise = unwords mutable <> " alone mutable"
 
 {- | Fidelity: with every module mutable, the run with a mutant active doesn't differ from the run of the patched build.
 The patched build compiles a copy of the program's sources with that mutant's replacement in place, without the plugin.
@@ -189,9 +202,10 @@ expectedManifest workspace session program expected = do
     moduleName :: String
     moduleName = dropExtension (expectedFile expected)
 
--- | The first site of the program that changes a printed line, whose activation the neutrality case checks.
-controlSite :: SweptProgram -> Maybe Site
-controlSite swept = find (not . null . siteChanges) (concatMap expectedSites (fold (sweptModules swept)))
+-- | The first site in these mutable files of the program that changes a printed line, whose activation the neutrality case checks.
+controlSite :: SweptProgram -> [FilePath] -> Maybe Site
+controlSite swept mutable =
+    find (not . null . siteChanges) (concatMap expectedSites (filter ((`elem` mutable) . expectedFile) (fold (sweptModules swept))))
 
 -- | Observes a run of the executable that the workspace's build linked, with exactly this environment, under the comparison deadline.
 observe :: Workspace -> [(String, String)] -> IO Observation
