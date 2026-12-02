@@ -52,7 +52,7 @@ data AdvisoryStep
       RefreshStep
     | -- | The rejecting fixture's freeze file gives the known advisory in that database.
       ControlStep
-    | -- | The repository's freeze file gives no advisory that the ignore configuration leaves in.
+    | -- | The repository's freeze file gives no finding that the policy list leaves in, and every ignore of the list matches a finding.
       ScanStep
     | -- | The scan names a package for every pin of the freeze file.
       CountStep

@@ -7,28 +7,29 @@ date: 2026-12-02
 
 ## Context
 
-No check compares `cabal.project.freeze` with the Haskell security advisories.
+No check compares the freeze file with the Haskell advisories.
 The verdict changes whenever an advisory appears, so it can't gate `check`.
 
 ## Decision
 
-`repository-gates advisories` runs the pinned `osv-scanner` with `--offline` on every scan.
-The query of the version passes the flag too, after `--version`, the one order that the scanner accepts.
-It refreshes the database below `dist-newstyle`, requires a known advisory in a rejecting fixture, scans the freeze file, and compares its packages with the pins.
-`osv-scanner.toml` ignores the unfixed `HSEC-2023-0007`, and the lint gate refuses `readFloat` and the listed `Read` parsers of base by name.
+`repository-gates advisories` runs the pinned `osv-scanner`, and every scan passes `--offline` and `--config /dev/null`.
+It refreshes the database, requires a known advisory in a fixture, scans the freeze file, and counts its packages.
+Each ignore is an entry of the policy list for one advisory on one package.
+It holds only while the finding has no fixed release, and a gate checks its lint restrictions.
 
 ## Alternatives
 
-cabal-audit has no versioned release and plans with the solver instead of reading the freeze file.
+The scanner's `IgnoredVulns` keys an ignore by advisory alone, which hid `toml-reader` 0.1.0.0, and loads from beside a scanned file.
+cabal-audit has no versioned release and runs the solver instead.
 hsec-tools reads no freeze file.
 Grype and Trivy hold no Haskell advisories.
 
 ## Consequences
 
-The scan misses cabal-install and system libraries and reaches the compiler only through the package `ghc`.
-The database is as fresh as the last refresh, which needs the network.
+The scan misses cabal-install and system libraries, and reaches the compiler only through `ghc`.
+The database ages until a refresh, which needs the network, and `/dev/null` limits the command to POSIX.
 
 ## Confirmation
 
-Recorded scans pin each step, and a stand-in scanner pins `--offline`, the order, and the database's path.
-Reconsider when cabal-audit publishes a release that reads the freeze file.
+Recorded scans pin each step, and a stand-in pins both flags and the order.
+Reconsider when a cabal-audit release reads freeze files.

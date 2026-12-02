@@ -1358,13 +1358,13 @@ The record [write project automation in Haskell](adr/write-project-automation-in
 The second run passes `--show` and only the hints `Avoid restricted function` and `Avoid restricted module`, so a suppression in a source can't hide a restriction.
 With HLint 3.10, an ignore comment, an ignore pragma, and a module annotation each hide a restriction from the first run, and the second run reports it.
 A source whose only hint is one that HLint ignores by default, such as a redundant bracket, passes both runs.
-Besides HLint's default hints, the file refuses by name `Numeric.readFloat`, `numberToRational`, the module `Text.Read.Lex`, and the parsers of base that go through the class `Read`.
-Those parsers are the functions and methods of `Text.Read`, such as `read`, `readMaybe`, and `readListPrec`, and the forms `readsPrec1`, `readPrec1`, `readsPrec2`, `readPrec2`, `readsUnary`, `readsUnary1`, and `readsBinary1` of `Data.Functor.Classes`.
-HLint can't see the type that a parser reads, so the rule names the whole family, and `Data.Text.Read` parses numbers instead.
+Besides HLint's default hints, the file refuses `Numeric.readFloat`, `numberToRational`, and the module `Text.Read.Lex` by name, each with no exception.
+The advisory `HSEC-2023-0007` names the two functions and gives `read` as its mitigation.
+In the pinned base, the one caller of `numberToRational` is `readFloatP` in the internal numeric module, which doesn't export it.
+The instances of `Read` convert through `numberToInteger` and `numberToRangedRational`, so the rule leaves the parsers of `Read` alone.
 The rule acts on the files with the extension `.hs` below the default targets of `lint`, the sources and test suites of `policy` and of both packages of `infector`.
 The fixtures stay outside it, and so would a literate source, a source of a preprocessor, or a `Setup.hs` beside a package description, none of which exists today.
-A parser outside base that goes through `Read`, such as `auto` of a command line library, stays outside the rule as well.
-A function of base that parses through `Read` without one of the names stays outside it too.
+A dependency that calls `readFloat` itself stays outside the rule, unless an advisory names that dependency.
 `core-purity` applies the rules in `policy/core-purity.yaml` to modules under an `Infector/Core/` directory, in the same two runs.
 Only the first run reports a parse error, so the gate keeps it.
 The two restriction hints are the only ones that today's `policy/core-purity.yaml` gives, though no gate holds that file to a closed form.
@@ -1406,13 +1406,13 @@ Each finding names the file, the line when the diagnostic has one, and the flags
 Cabal's progress, its own `Warning:` and `Error:` lines, a line of the linker, and the diagnostics of a C compiler have no such header, so the gate lets them pass.
 `workflow-syntax` refuses any actionlint finding in a workflow file, with actionlint's shellcheck and pyflakes integrations turned off.
 `workflow-security` runs zizmor in offline mode with its default audits and refuses every finding it reports.
-`guarded-ignores` holds `osv-scanner.toml` and `.hlint.yaml` to the closed list in the module `Infector.Policy.GuardedIgnores`.
-The list names each ignored advisory with the restrictions that keep the reason of its ignore true.
-The ignore configuration may ignore exactly the listed advisories, each in an entry of `[[IgnoredVulns]]` with a reason that isn't empty.
-The gate refuses any other table, such as `[[PackageOverrides]]`, which can ignore a package without a reason, and any line of a form that it doesn't read.
-`.hlint.yaml` must restrict every name that a listed advisory names, in an item `- functions:` or `- modules:` with an empty list of exceptions.
-A name in a comment or in an entry with exceptions doesn't count.
-The developer command decides both files itself, offline, and `staged` runs the gate over either file.
+`guarded-ignores` holds `.hlint.yaml` to the closed list of ignores in the module `Infector.Policy.GuardedIgnores`.
+Each entry of the list is an ignore: an advisory, a package, a reason, and the restrictions that keep the reason true.
+The list is the one definition of an ignore, and the advisory command reads it.
+`.hlint.yaml` must restrict every name that a listed ignore names, and the gate reads the whole file in a closed form.
+The form holds blank lines, comment lines, the items `- functions:` and `- modules:`, and their entries, each with `within: []` exactly once.
+Any other line is a finding with its number, so an item `- ignore:` or `- arguments:`, a second entry for a name without `within`, or a flow map can't weaken a restriction unseen.
+A name in a comment doesn't count, and the developer command decides the file itself, offline.
 
 `advisories` matches the pinned dependencies with a local copy of the published advisories.
 `check` never runs it, since its verdict changes whenever a new advisory appears.
@@ -1423,15 +1423,21 @@ Without a pin, the command fails at the pin step and never starts the scanner.
 The refresh step scans the rejecting fixture with `--download-offline-databases`.
 The download fetches the whole database of the ecosystem into `dist-newstyle/advisories` below the repository root, never into the home directory.
 The control step scans the same fixture without the download and must find `HSEC-2023-0004` with status 1, or else nobody can trust the database.
-The scan step reads `cabal.project.freeze` with the ignore configuration `osv-scanner.toml`, and status 0 passes.
-Status 1 lists each advisory with its package, its version, and the fixed version when there is one, and any other status means that the scan couldn't run.
+The fixture's directory holds an `osv-scanner.toml` that ignores that advisory, so every control shows that `--config /dev/null` replaces a configuration beside the scanned file.
+The scan step reads `cabal.project.freeze` and decides from the findings in the scanner's JSON, not from the status alone.
+Status 0 or 1 makes it read the JSON, any other status means that the scan couldn't run, and the step fails when the status and the findings disagree.
+A finding counts as ignored only if an entry of the policy list names its advisory and its package, and the finding has no fixed release for its own package.
+The step passes when the list ignores every finding and every ignore matches a finding, and it names each ignored finding with its version.
+Otherwise it names each finding outside the list, each ignore that matches no finding, and each ignore whose finding has a fixed release.
+The list applies to the repository's scan alone, so it ignores `HSEC-2023-0007` on base, and the same advisory on another package still fails.
 The count step compares the packages of the scan with the pins of the freeze file, so a line that the scanner's extractor skips can't hide a package.
 Every run of the scanner passes `--offline`, the query of the version included, so no request names a dependency of the project.
 The scanner refuses `--offline` before `--version` but accepts it after, so a later version that refuses that order too fails the pin step and runs nothing more.
+Every scan also passes `--config /dev/null`, since the scanner loads an `osv-scanner.toml` beside a scanned file by itself and keys its ignores by the advisory alone.
 A failed pin runs nothing more, a failed refresh still runs the control, and a failed control runs neither the scan nor the count.
 A scan that couldn't run leaves the count out, and the status is 1 when any step failed or didn't run.
-`osv-scanner.toml` ignores `HSEC-2023-0007`, which no release of base fixes, and the restriction of the `lint` gate on parsers keeps the reason true, which the gate `guarded-ignores` holds in place.
 The command has limits.
+The path `/dev/null` exists on POSIX systems alone.
 The freeze file holds no tool that `mise.toml` pins, so the scan never matches an advisory on cabal-install.
 It matches an advisory on the compiler only when the advisory names the package `ghc`, which the freeze file pins for the plugin.
 Nor does it match an advisory on a library of the operating system that a package links.
@@ -1474,8 +1480,10 @@ The stand-in records each command line in that root, ends with status 0, and fai
 The build must come first and name every fast suite, and then each suite must get a test invocation of its own.
 After a failed build no suite may run, and the report must say that the build failed.
 The fast suite runs the steps of `advisories` over recorded JSON of offline scans below `policy/fixtures/advisories`, with an abstract runner in place of the scanner.
+The scans come from synthetic freeze files with `--config /dev/null`, never from the repository's freeze file.
 The end-to-end policy suite runs `advisories` with a stand-in `osv-scanner` that records each run with its arguments and the variable that names the database.
-Every run must pass `--offline`, the runs must come in order, and the database must lie below the scratch root.
+Every run must pass `--offline`, every scan `--config /dev/null`, the runs must come in order, and the database must lie below the scratch root.
+The stand-in ends any scan without that configuration with status 97.
 The suite gives the command a synthetic value of the database's variable, which the adapter must replace.
 No record thus shows a value of the environment that runs the suite.
 Without a pin, or with another version on the search path, nothing may run after the query of the version.
