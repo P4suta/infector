@@ -14,17 +14,20 @@ import Data.String (fromString)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8Lenient, encodeUtf8)
-import Harness (locateEnvironment)
+import Harness (assertFindings, locateEnvironment, withScratch)
 import Hedgehog (Gen, Property, annotate, assert, cover, evalIO, forAll, property)
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
-import Infector.Policy.Gate (Environment (repositoryRoot))
+import Infector.Policy.Gate (Environment (repositoryRoot), Gate (gateDefaultTargets), Verdict (Accepted))
+import Infector.Policy.Gates (guardedIgnores)
 import Infector.Policy.GuardedIgnores (
     GuardRule (RestrictedFunction, RestrictedModule),
     GuardedIgnore (GuardedIgnore),
     guardedAdvisories,
     lintConfigurationFindings,
  )
+import Infector.Policy.Run (runGate)
+import System.Directory (createDirectoryIfMissing)
 import System.FilePath ((</>))
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, testCase, (@?=))
@@ -52,6 +55,17 @@ guardedIgnoresTests =
         , testCase "names the line of each byte that YAML reads as a break or keeps in a name, which a split at line feeds would miss" $
             [(label, any (namesLine number) (lintConfigurationFindings guardedAdvisories bytes)) | (label, bytes, number) <- byteExamples]
                 @?= [(label, True) | (label, _, _) <- byteExamples]
+        , testCase "holds the bytes of policy/core-purity.yaml among the default targets of the gate" . withScratch $ \scratch -> do
+            environment <- locateEnvironment
+            let root = environment{repositoryRoot = scratch}
+                rules = scratch </> "policy" </> "core-purity.yaml"
+            acceptedConfiguration >>= ByteString.writeFile (scratch </> ".hlint.yaml")
+            createDirectoryIfMissing True (scratch </> "policy")
+            ByteString.readFile (repositoryRoot environment </> "policy" </> "core-purity.yaml") >>= ByteString.writeFile rules
+            accepted <- runGate root guardedIgnores (gateDefaultTargets guardedIgnores)
+            assertBool ("expected an acceptance of the repository's files, got " <> show accepted) (accepted == Accepted)
+            ByteString.writeFile rules "# The rules of the core.\n- modules:\n\t- {name: [System.IO], within: []}\n"
+            runGate root guardedIgnores (gateDefaultTargets guardedIgnores) >>= assertFindings ["core-purity.yaml", "line 3"]
         , testProperty "names the line of a line shaped like YAML outside the forms, at any place of an accepted configuration" strayLineProperty
         , testProperty "names the line when an entry of an accepted configuration loses its key within, repeats it, or gives it a member" withinProperty
         ]
