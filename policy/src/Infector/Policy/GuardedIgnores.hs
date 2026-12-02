@@ -45,7 +45,9 @@ data GuardedIgnore = GuardedIgnore
 
 {- | The closed list of the advisories that the project ignores.
 The one listed advisory names two functions of base, which has no fixed release: @readFloat@ of the numeric module and @numberToRational@ of the lexer of @Read@.
-In the pinned base, the one caller of @numberToRational@ is @readFloatP@ in the internal numeric module, which doesn't export it.
+In the source of the pinned base, @numberToRational@ has two callers.
+@readFloatP@ in the internal numeric module, which doesn't export it, calls it with no bound on the exponent.
+@numberToRangedRational@ in the lexer calls it only after its bound on the exponent, or for a number without an exponent.
 The instances of @Read@ convert through @numberToInteger@ and @numberToRangedRational@, and the advisory names @read@ as its mitigation.
 The restrictions thus name the two functions and the lexer's module, and no parser of @Read@.
 A dependency that calls @readFloat@ itself stays outside them, unless an advisory names that dependency.

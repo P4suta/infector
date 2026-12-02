@@ -1360,7 +1360,9 @@ With HLint 3.10, an ignore comment, an ignore pragma, and a module annotation ea
 A source whose only hint is one that HLint ignores by default, such as a redundant bracket, passes both runs.
 Besides HLint's default hints, the file refuses `Numeric.readFloat`, `numberToRational`, and the module `Text.Read.Lex` by name, each with no exception.
 The advisory `HSEC-2023-0007` names the two functions and gives `read` as its mitigation.
-In the pinned base, the one caller of `numberToRational` is `readFloatP` in the internal numeric module, which doesn't export it.
+In the source of the pinned base, `numberToRational` has two callers.
+`readFloatP` in the internal numeric module, which doesn't export it, calls it with no bound on the exponent.
+`numberToRangedRational` in the lexer calls it only after its bound on the exponent, or for a number without an exponent.
 The instances of `Read` convert through `numberToInteger` and `numberToRangedRational`, so the rule leaves the parsers of `Read` alone.
 The rule acts on the files with the extension `.hs` below the default targets of `lint`, the sources and test suites of `policy` and of both packages of `infector`.
 The fixtures stay outside it, and so would a literate source, a source of a preprocessor, or a `Setup.hs` beside a package description, none of which exists today.
