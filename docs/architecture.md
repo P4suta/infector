@@ -1506,9 +1506,10 @@ Each probe uses one guarded function, qualified in every second probe, or import
 HLint must report exactly one restriction hint of the guard's kind for each probe.
 A hint counts by its header, the line that starts with the probe's path and ends with the hint's name.
 A configuration whose messages name the hint must still give one hint for each probe.
-One that lacks the guard of `readFloat` must give other counts, even when another entry's message names the hint.
-Two configurations that `guarded-ignores` accepts and HLint can't read must make `lint` refuse a source with no hint.
-One holds an entry for the name `on`, which YAML reads as a boolean, and the other a message that ends in a colon.
+One that lacks the guard of `readFloat` must give no hint for its probes and one for each other probe, even when another entry's message names the hint.
+Three configurations that `guarded-ignores` accepts and HLint can't read must make `lint` refuse a source with no hint, with HLint's failure to read the file.
+They hold an entry for the name `on`, an entry for the name `null`, and a message that ends in a colon.
+The same run accepts that source under a configuration of the closed form.
 It runs `commit-message` on a message file in a scratch directory that holds the files of the repository root.
 It doesn't drive the Lefthook job, because Lefthook isn't one of the repository's pinned tools.
 The job's mise task would also need a trusted mise configuration in the scratch directory.
