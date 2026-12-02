@@ -98,6 +98,18 @@ ruleTests =
                     , CompilerDiagnostic "src/Boot.hs-boot" (Just 2) CompilerWarning ["-Wmissing-export-lists"]
                     , CompilerDiagnostic "src/Template.lhs" (Just 8) CompilerWarning ["-Wunused-matches"]
                     ]
+        , testCase "removes each kind of escape sequence, so a header that one of them splits still counts" $
+            compilerDiagnostics
+                ( "src/A.hs:3:5: \ESC[1;31m\ESC[2 qerror:\ESC[0m [GHC-83865]\n"
+                    <> "src/B.hs:4:1: \ESC]8;;file:///work/B.hs\awarning:\ESC]8;;\a [-Wunused-imports]\n"
+                    <> "src/C.hs:5:1: \ESC]8;;file:///work/C.hs\ESC\\warn\ESC]0;title\ESC\\ing: [-Wunused-matches]\n"
+                    <> "src/D.hs:6:1: err\ESC7or: [GHC-83865]\n"
+                )
+                @?= [ CompilerDiagnostic "src/A.hs" (Just 3) CompilerError []
+                    , CompilerDiagnostic "src/B.hs" (Just 4) CompilerWarning ["-Wunused-imports"]
+                    , CompilerDiagnostic "src/C.hs" (Just 5) CompilerWarning ["-Wunused-matches"]
+                    , CompilerDiagnostic "src/D.hs" (Just 6) CompilerError []
+                    ]
         , testCase "finds a header after the text of another job on the same line" $
             compilerDiagnostics "[2 of 3] Compiling Other ( src/Other.hs, Other.o ) src/B.hs:7:1: warning: [GHC-38856] [-Wunused-imports]\n"
                 @?= [CompilerDiagnostic "src/B.hs" (Just 7) CompilerWarning ["-Wunused-imports"]]

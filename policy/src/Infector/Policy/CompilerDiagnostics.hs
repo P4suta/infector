@@ -44,6 +44,8 @@ data CompilerDiagnostic = CompilerDiagnostic
 {- | The header of every diagnostic of the compiler among these lines, in order.
 
 The decision first removes every terminal escape sequence, since GHC with forced colours writes them inside the header.
+It removes the three kinds that 'withoutEscapes' states: control sequences, operating system commands, and any other escape of one further character.
+The recorded build holds control sequences alone, and the decision removes the other two kinds so that a header that they split still counts.
 A header is an occurrence of @: error:@ or @: warning:@ whose location ends the text before it, and the location decides.
 The location is the last word before that occurrence, a source file with no span or with a span.
 Its extension is that of a Haskell source, @.hs@, @.lhs@, @.hsig@, @.lhsig@, @.hs-boot@, or @.lhs-boot@.
@@ -74,7 +76,8 @@ lineDiagnostics line =
         )
 
 {- | The header whose location ends this text, with the word and the rest of the line after the marker.
-The location is one of GHC's placeholders, or else the last word, which must be a Haskell source file with no span or with a span.
+The location is one of GHC's placeholders, or else the last word, which must be a file with one of 'sourceExtensions' and no span or a span.
+Such a file is a Haskell source or the source of a preprocessor.
 -}
 header :: Severity -> Text -> Text -> Maybe CompilerDiagnostic
 header severity before rest = case [placeholder | placeholder <- placeholders, placeholder `Text.isSuffixOf` before] of
@@ -105,7 +108,7 @@ preprocessorExtensions = [".hsc", ".chs", ".x", ".y", ".ly", ".cpphs", ".gc"]
 
 {- | The text without its terminal escape sequences.
 A control sequence is the escape, @[@, its parameter and intermediate bytes, and one final byte.
-An operating system command is the escape, @]@, and its text up to a bell or to the escape and a backslash.
+An operating system command is the escape, @]@, and its text up to a bell or to the escape and a backslash, and its terminator goes with it.
 Any other escape sequence is the escape and the character after it.
 -}
 withoutEscapes :: Text -> Text
