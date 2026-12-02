@@ -1933,8 +1933,8 @@ With the canary, the session over the activation program doesn't compile at `-O0
 One of its messages is an information message without a location that starts with `*** Core Lint errors : in result of Desugar (before optimization) ***`.
 Its text shows that `/` expected a `Fractional` dictionary and got a `Num` one.
 With the canary, the smoke fixture, which holds no plus sign, compiles, and the product's plugin compiles the activation program in the same test.
-In an export with a throwaway canary and without `-dcore-lint`, the activation program compiled, so the test fails when Core Lint is off.
-A canary that threw Lint's header as an error failed the test there too.
+In an export without `-dcore-lint`, the activation program compiled with the suite's own canary, and both canary cases failed.
+In another export, a canary that threw Lint's header as an error failed both cases too.
 The harness parses the fixture flags with `parseDynamicFlagsCmdLine`, because `parseDynamicFlags` also reads package environment files.
 It refuses leftover arguments and flag warnings.
 A Template Haskell splice in the suite records the library directory of the compiling GHC.

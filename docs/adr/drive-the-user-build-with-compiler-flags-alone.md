@@ -14,23 +14,23 @@ The decisive constraint is that nothing outside `dist-infector` changes.
 
 One `cabal test` invocation passes `-package-db`, `-plugin-package-id`, `-fplugin`, `-fplugin-opt`, and `-fplugin-trustworthy`, each as its own `--ghc-option=`.
 It passes `--builddir=dist-infector` and `--test-wrapper`, which captures the test environment.
-Cabal 3.16 applies command-line compiler options to local packages only, so Hackage dependencies keep their store builds.
+Cabal 3.16 applies command-line compiler options to local packages only, so dependencies keep their store builds.
 
 ## Alternatives
 
 A generated `--project-file` states the configuration and remains the fallback.
-Editing the user's `cabal.project` breaks the contract.
+Editing `cabal.project` breaks the contract.
 
 ## Consequences
 
 The flags change only with the mutable set or the plugin entry, and each change rebuilds every local module.
-A user's `package` stanza follows command-line options and can turn the plugin off, so the manifest check names that cause.
+A user's `package` stanza follows command-line options and can turn the plugin off, which the manifest check names.
 
 ## Confirmation
 
 In experiment 3, each `--ghc-option=` reached every local component but no store package.
-A changed `-fplugin-opt` recompiled every module, in compile-suite sessions too.
+A changed `-fplugin-opt` recompiled every module, as a changed plugin option did in compile-suite sessions.
 Experiment 6 needed no other flag for a three-library plugin.
 The acceptance test found the fixture unchanged outside `dist-infector` after one plugin-loading invocation.
-Fixtures must still show the `package` stanza diagnostic.
+Fixtures must still show the stanza diagnostic.
 Reconsider if Cabal changes option scope or order.
