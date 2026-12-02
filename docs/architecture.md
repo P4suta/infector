@@ -1359,7 +1359,7 @@ The second run passes `--show` and only the hints `Avoid restricted function` an
 With HLint 3.10, an ignore comment, an ignore pragma, and a module annotation each hide a restriction from the first run, and the second run reports it.
 A source whose only hint is one that HLint ignores by default, such as a redundant bracket, passes both runs.
 Besides HLint's default hints, the file refuses by name `Numeric.readFloat`, `numberToRational`, the module `Text.Read.Lex`, and the parsers of base that go through the class `Read`.
-Those parsers are the functions and methods of `Text.Read`, such as `read`, `readMaybe`, and `readListPrec`, and the forms `readsPrec1`, `readPrec1`, `readsPrec2`, and `readPrec2` of `Data.Functor.Classes`.
+Those parsers are the functions and methods of `Text.Read`, such as `read`, `readMaybe`, and `readListPrec`, and the forms `readsPrec1`, `readPrec1`, `readsPrec2`, `readPrec2`, `readsUnary`, `readsUnary1`, and `readsBinary1` of `Data.Functor.Classes`.
 HLint can't see the type that a parser reads, so the rule names the whole family, and `Data.Text.Read` parses numbers instead.
 The rule acts on the files with the extension `.hs` below the default targets of `lint`, the sources and test suites of `policy` and of both packages of `infector`.
 The fixtures stay outside it, and so would a literate source, a source of a preprocessor, or a `Setup.hs` beside a package description, none of which exists today.

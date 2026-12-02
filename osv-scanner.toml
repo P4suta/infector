@@ -3,4 +3,4 @@
 
 [[IgnoredVulns]]
 id = "HSEC-2023-0007"
-reason = "base has no fixed release, and in the Haskell sources that the lint gate checks, HLint refuses by name Numeric.readFloat, numberToRational, the module Text.Read.Lex, and the parsers of base that go through the class Read"
+reason = "base has no fixed release, and in the Haskell sources that the lint gate checks, HLint refuses by name Numeric.readFloat, numberToRational, the module Text.Read.Lex, and the parsers of base that .hlint.yaml lists, which go through the class Read"

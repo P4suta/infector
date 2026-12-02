@@ -25,7 +25,7 @@ guardedIgnoresTests =
                         "HSEC-2023-0007"
                         ( map
                             RestrictedFunction
-                            ["numberToRational", "read", "readEither", "readFloat", "readIO", "readList", "readListDefault", "readListPrec", "readListPrecDefault", "readLn", "readMaybe", "readPrec", "readPrec1", "readPrec2", "readSigned", "reads", "readsPrec", "readsPrec1", "readsPrec2"]
+                            ["numberToRational", "read", "readEither", "readFloat", "readIO", "readList", "readListDefault", "readListPrec", "readListPrecDefault", "readLn", "readMaybe", "readPrec", "readPrec1", "readPrec2", "readSigned", "reads", "readsBinary1", "readsPrec", "readsPrec1", "readsPrec2", "readsUnary", "readsUnary1"]
                             <> [RestrictedModule "Text.Read.Lex"]
                         )
                     ]
@@ -40,7 +40,7 @@ guardedIgnoresTests =
                 ignores :: ByteString
                 ignores = "[[IgnoredVulns]]\nid = \"HSEC-2023-0007\"\nreason = \"guarded by the lint gate\"\n"
                 restrictions :: ByteString
-                restrictions = "- functions:\n    - name: [numberToRational, read, readEither, readFloat, readIO, readList, readListDefault, readListPrec, readListPrecDefault, readLn, readMaybe, readPrec, readPrec1, readPrec2, readSigned, reads, readsPrec, readsPrec1, readsPrec2]\n      within: []\n- modules:\n    - name: [Text.Read.Lex]\n      within: []\n"
+                restrictions = "- functions:\n    - name: [numberToRational, read, readEither, readFloat, readIO, readList, readListDefault, readListPrec, readListPrecDefault, readLn, readMaybe, readPrec, readPrec1, readPrec2, readSigned, reads, readsBinary1, readsPrec, readsPrec1, readsPrec2, readsUnary, readsUnary1]\n      within: []\n- modules:\n    - name: [Text.Read.Lex]\n      within: []\n"
             (lintConfigurationFindings guardedAdvisories restrictions, ignoreConfigurationFindings guardedAdvisories ignores) @?= ([], [])
             assertBool "expected a finding of the missing entry that names HSEC-2099-0001" (any ("HSEC-2099-0001" `Text.isInfixOf`) (ignoreConfigurationFindings further ignores))
             assertBool

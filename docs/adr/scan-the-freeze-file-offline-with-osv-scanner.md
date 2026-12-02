@@ -15,7 +15,7 @@ The verdict changes whenever an advisory appears, so it can't gate `check`.
 `repository-gates advisories` runs the pinned `osv-scanner` with `--offline` on every scan.
 The query of the version passes the flag too, after `--version`, the one order that the scanner accepts.
 It refreshes the database below `dist-newstyle`, requires a known advisory in a rejecting fixture, scans the freeze file, and compares its packages with the pins.
-`osv-scanner.toml` ignores the unfixed `HSEC-2023-0007`, and the lint gate refuses `readFloat` and the `Read` parsers of base by name.
+`osv-scanner.toml` ignores the unfixed `HSEC-2023-0007`, and the lint gate refuses `readFloat` and the listed `Read` parsers of base by name.
 
 ## Alternatives
 

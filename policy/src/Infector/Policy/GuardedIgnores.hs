@@ -42,8 +42,9 @@ data GuardedIgnore = GuardedIgnore
 
 {- | The closed list of the advisories that the project ignores.
 The one listed advisory concerns @Numeric.readFloat@ in base, which no release fixes.
-HLint can't see the type that a parser reads, so the restrictions name every parser of base that goes through the class @Read@, and the lexer of @Read@.
-The parsers include the list parsers of @Read@ and their lifted forms for the classes @Read1@ and @Read2@.
+HLint can't see the type that a parser reads, so the restrictions name the lexer of @Read@ and the parsers of base that go through the class @Read@.
+They name those parsers as the list below holds them, and a function that the list leaves out stays outside them.
+The listed parsers include the list parsers of @Read@ and their forms for the classes @Read1@ and @Read2@.
 The restrictions act by name in the sources that the lint gate checks, and a parser outside base that goes through @Read@ stays outside them.
 -}
 guardedAdvisories :: [GuardedIgnore]
@@ -52,7 +53,7 @@ guardedAdvisories =
         "HSEC-2023-0007"
         ( map
             RestrictedFunction
-            ["numberToRational", "read", "readEither", "readFloat", "readIO", "readList", "readListDefault", "readListPrec", "readListPrecDefault", "readLn", "readMaybe", "readPrec", "readPrec1", "readPrec2", "readSigned", "reads", "readsPrec", "readsPrec1", "readsPrec2"]
+            ["numberToRational", "read", "readEither", "readFloat", "readIO", "readList", "readListDefault", "readListPrec", "readListPrecDefault", "readLn", "readMaybe", "readPrec", "readPrec1", "readPrec2", "readSigned", "reads", "readsBinary1", "readsPrec", "readsPrec1", "readsPrec2", "readsUnary", "readsUnary1"]
             <> [RestrictedModule "Text.Read.Lex"]
         )
     ]

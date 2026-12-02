@@ -1,6 +1,6 @@
 # Inline lists of names, entries without a message, and a further restriction.
 - functions:
-    - name: [numberToRational, read, readEither, readFloat, readIO, readList, readListDefault, readListPrec, readListPrecDefault, readLn, readMaybe, readPrec, readPrec1, readPrec2, readSigned, reads, readsPrec, readsPrec1, readsPrec2]
+    - name: [numberToRational, read, readEither, readFloat, readIO, readList, readListDefault, readListPrec, readListPrecDefault, readLn, readMaybe, readPrec, readPrec1, readPrec2, readSigned, reads, readsBinary1, readsPrec, readsPrec1, readsPrec2, readsUnary, readsUnary1]
       within: []
     - name: [unsafePerformIO]
       within: []

@@ -16,9 +16,12 @@
         - readPrec2
         - readSigned
         - reads
+        - readsBinary1
         - readsPrec
         - readsPrec1
         - readsPrec2
+        - readsUnary
+        - readsUnary1
       within: []
       message: Parse numbers with Data.Text.Read instead of a Read-based parser.
 # A comment that names Text.Read.Lex restricts nothing.
