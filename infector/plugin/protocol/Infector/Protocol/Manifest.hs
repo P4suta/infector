@@ -153,7 +153,9 @@ data RejectionReason
       It's empty when the spelling resolves to none.
       -}
       ReplacementNotInScope
-    | -- | @replacement-shadowed@
+    | {- | @replacement-shadowed@.
+      The enclosing top-level declaration binds a name with the replacement's spelling, and the detail is empty.
+      -}
       ReplacementShadowed
     | -- | @type-mismatch@
       TypeMismatch

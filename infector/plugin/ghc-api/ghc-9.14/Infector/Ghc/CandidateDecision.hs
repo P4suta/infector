@@ -87,7 +87,7 @@ arithmeticOperator :: Either OperatorIdRejection OperatorId
 arithmeticOperator = parseOperatorId "arithmetic-operator"
 
 {- | The decision about a candidate of the operator in the module whose source file has this source path and this text.
-Five checks run in a fixed order, and the first one that fails decides.
+Six checks run in a fixed order, and the first one that fails decides.
 
 First, a span that names another file gives @other-file@ with the file's name as the detail.
 Then a span whose text isn't exactly the operator gives @span-text-mismatch@ with the text at the span as the original text.
@@ -103,10 +103,15 @@ It's @displaced@ when the offsets differ or the occurrence has no span in the bu
 
 Then the plus sign of a right section gives @section-minus-ambiguity@, because the patched section would be a negative number.
 
-Last, the replacement's spelling, unqualified, must resolve in the module's top-level scope to exactly one entity, the intended method of @Num@.
+Then the replacement's spelling, unqualified, must resolve in the module's top-level scope to exactly one entity, the intended method of @Num@.
 A candidate that fails gives @replacement-not-in-scope@ with the operator as the original text and the replacement's text as the replacement.
 Its detail is empty when no entity has the spelling.
 Otherwise it names the modules that define the entities found, in ascending order and joined by a comma and a space.
+
+Last, the enclosing top-level declaration must bind no name with the replacement's spelling anywhere inside it.
+The rule is conservative on purpose, so a binding counts also where its scope doesn't cover the candidate.
+Every binding counts, also one in a form that the traversal doesn't enter, such as a statement of a @do@ block, or one that a record wildcard makes.
+A candidate that fails gives @replacement-shadowed@ with the same original text and replacement and an empty detail.
 Every other candidate switches.
 No decision looks at another candidate, so a candidate in its place switches also when a displaced candidate reports the same span.
 Left with the reason when the candidate's lines and columns make no source span.

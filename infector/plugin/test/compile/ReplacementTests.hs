@@ -20,6 +20,9 @@ import SwitchPrograms (
     mutantIdFor,
     outOfScopePluses,
     scope,
+    shadowedPluses,
+    shadowing,
+    untouchedSite,
  )
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertEqual, testCase, (@?=))
@@ -29,7 +32,7 @@ replacementTests harness =
     testGroup
         "replacements"
         [ behaviourTest harness program occurrences control optimisation
-        | (program, occurrences, control) <- [(scope, map fst outOfScopePluses, listedSite)]
+        | (program, occurrences, control) <- [(scope, map fst outOfScopePluses, listedSite), (shadowing, shadowedPluses, untouchedSite)]
         , optimisation <- [minBound .. maxBound]
         ]
 

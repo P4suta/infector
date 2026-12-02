@@ -22,6 +22,9 @@ module SwitchPrograms (
     scope,
     listedSite,
     outOfScopePluses,
+    shadowing,
+    untouchedSite,
+    shadowedPluses,
     earlySite,
     movedPlus,
     keptSite,
@@ -79,7 +82,7 @@ import Data.Text qualified as Text
 import Infector.Protocol.Manifest (
     MutantRecord (MutantRecord, mutantDeclarationPath, mutantOccurrences, mutantOperator, mutantOriginal, mutantReplacement, mutantSpan, mutantVariant),
     RejectedCandidate (RejectedCandidate, candidateDetail, candidateOperator, candidateOriginal, candidateReason, candidateReplacement, candidateSpan, candidateVariant),
-    RejectionReason (OtherFile, ReplacementNotInScope, SectionMinusAmbiguity, SpanTextMismatch),
+    RejectionReason (OtherFile, ReplacementNotInScope, ReplacementShadowed, SectionMinusAmbiguity, SpanTextMismatch),
  )
 import Infector.Protocol.MutantIdentity (
     MutantKey (MutantKey, keyOperator, keyOriginal, keyPath, keyReplacement, keySpan, keyVariant),
@@ -280,6 +283,38 @@ scope =
         { programDirectory = "fixtures/switch/scope"
         , programModules = ["Both.hs", "Hidden.hs", "Imported.hs", "Listed.hs", "Main.hs", "NoPrelude.hs", "Ops.hs", "Own.hs", "Reexport.hs", "Reexported.hs"]
         , programBaseline = ["listed: 7", "reexported: 7", "hidden: 7", "own: 7", "imported: 7", "both: 7", "no prelude: 7"]
+        }
+
+{- | A program whose declarations each bind the spelling @-@ of the plus sign's replacement, beside two declarations that keep their mutants.
+The bindings stand in an argument pattern, a lambda's pattern, a @case@ alternative, and @let@ and @where@ bindings of a function and of a pattern.
+Others stand in a pattern guard, a @let@ guard, a statement of a @do@ block, and a generator of a list comprehension.
+The last two stand in record patterns with a wildcard and with a pun.
+A module that the declarations import qualified names the record's field @-@, so the wildcard binds it without the spelling in the declaration's text.
+One declaration binds the spelling in a branch that doesn't cover its plus sign, and the two kept declarations bind another operator or nothing.
+-}
+shadowing :: Program
+shadowing =
+    Program
+        { programDirectory = "fixtures/switch/shadowing"
+        , programModules = ["Fields.hs", "Main.hs", "Shadowing.hs"]
+        , programBaseline =
+            [ "untouched: 7"
+            , "other operator: 7"
+            , "argument: 7"
+            , "lambda: 7"
+            , "alternative: 7"
+            , "let function: 7"
+            , "let pattern: 7"
+            , "where function: 7"
+            , "where pattern: 7"
+            , "pattern guard: 7"
+            , "let guard: 7"
+            , "statement: 7"
+            , "generator: 7"
+            , "wildcard: 7"
+            , "pun: 7"
+            , "branch: 7"
+            ]
         }
 
 -- | The two variants of the operator @arithmetic-operator@.
@@ -599,6 +634,28 @@ outOfScopeCandidates =
     | (occurrence, detail) <- outOfScopePluses
     ]
 
+-- | The accepted site of 'shadowing' in a declaration that binds nothing with the replacement's spelling.
+untouchedSite :: Site
+untouchedSite = Site "the plus sign of a declaration that binds no minus sign" PlusToMinus (operatorAt "Shadowing.hs" PlusToMinus 97 19) ("untouched" :| []) [(0, "untouched: -1")]
+
+-- | The accepted site of 'shadowing' in a declaration that binds another operator.
+otherOperatorSite :: Site
+otherOperatorSite = Site "the plus sign of a declaration that binds another operator" PlusToMinus (operatorAt "Shadowing.hs" PlusToMinus 92 23) ("otherOperator" :| []) [(1, "other operator: -1")]
+
+{- | The plus signs of 'shadowing' whose declarations bind the spelling @-@, in the order of the source.
+The bindings of the argument, the lambda, the alternative, both @let@ bindings, both @where@ bindings, the wildcard, and the pun cover their signs.
+The patched source would call the local binding at those nine, and a patched copy printed another line than the mutant at each.
+-}
+shadowedPluses :: [Occurrence]
+shadowedPluses =
+    [ operatorAt "Shadowing.hs" PlusToMinus line column
+    | (line, column) <- [(26, 22), (29, 24), (33, 19), (37, 42), (40, 69), (43, 23), (48, 22), (53, 22), (61, 18), (69, 19), (77, 19), (83, 33), (86, 36), (89, 34)]
+    ]
+
+-- | The candidates that the manifest of 'shadowing' lists as @replacement-shadowed@, with the operator as the original, the replacement's text as the replacement, and an empty detail.
+shadowedCandidates :: [(FilePath, [IO RejectedCandidate])]
+shadowedCandidates = [("Shadowing.hs", [rejectedCandidate PlusToMinus occurrence "+" (Just "-") ReplacementShadowed "" | occurrence <- shadowedPluses])]
+
 -- | The accepted site of 'preprocessed', in the module without the C preprocessor.
 keptSite :: Site
 keptSite = Site "the plus sign of the module without the C preprocessor" PlusToMinus (operatorAt "Kept.hs" PlusToMinus 4 15) ("addTo" :| []) [(3, "kept: -1")]
@@ -662,6 +719,7 @@ sweptPrograms =
     , everyModule preprocessed [keptSite] preprocessedCandidates
     , everyModule positions positionSites []
     , everyModule scope [listedSite, reexportedSite] outOfScopeCandidates
+    , everyModule shadowing [untouchedSite, otherOperatorSite] shadowedCandidates
     ]
   where
     everyModule :: Program -> [Site] -> [(FilePath, [IO RejectedCandidate])] -> SweptProgram
@@ -687,6 +745,7 @@ namedOccurrences =
     , (preprocessed, siteOccurrence keptSite : preprocessedPluses)
     , (positions, map siteOccurrence positionSites)
     , (scope, map siteOccurrence [listedSite, reexportedSite] <> map fst outOfScopePluses)
+    , (shadowing, map siteOccurrence [untouchedSite, otherOperatorSite] <> shadowedPluses)
     ]
 
 -- | The lines that the program prints when the site's mutant is active.
