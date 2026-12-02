@@ -1761,10 +1761,11 @@ On macOS, the executable that GHC built got `__CF_USER_TEXT_ENCODING` with a val
 The success test thus leaves that variable out of its comparison.
 The design expects a real campaign's parent to hold the same value, and no check has confirmed that yet.
 In a check on macOS, a throwaway executable that set no encoding passed every encoding test, and the test of an added value passed also under a Latin-1 locale.
-The encoding tests thus bite only where the locale decides the encoding, and Linux stays unverified.
+The encoding tests thus bite only where the locale decides the encoding.
+In the second container run of commit `14f55dc` on `linux/amd64`, they ran and passed under `LANG=C.UTF-8`, a locale under which an executable without its own setting would pass them as well.
 The test of a working directory that isn't valid Unicode runs only where the file system accepts such a name.
-A run of the suite on Linux covers it, and macOS skips it.
-The hosted gate runs the suite through `mise run check` on Ubuntu 24.04.
+macOS skips it, and in the same container run the file system accepted the name, the wrapper ran inside the directory, and the test passed.
+The hosted gate runs the suite through `mise run check` on Ubuntu 24.04, and no hosted run has happened yet.
 No test can see a write outside the temporary root.
 
 The tests of the first campaign's decisions live in `infector-test`, and every environment in them is synthetic.
@@ -1956,8 +1957,9 @@ In that campaign, infector mutates its own code and runs its own test suite insi
 The static checks covered the cabal 3.16 and GHC 9.14.1 sources and the official documentation of both.
 The experiments of 2026-11-30 then tested the assumptions that the reading left open, and the preceding sections state their results.
 Each assumption that follows remains unverified and comes with its fallback or the work that checks it.
-Every experiment ran on macOS arm64, and Linux stays unverified until the hosted gate or a container run exercises it.
-That run also checks how GHC loads the shared libraries of the plugin's internal libraries, which it loaded by absolute path on macOS in experiment 6.
+Every experiment ran on macOS arm64.
+A run on Linux also has to check how GHC loads the shared libraries of the plugin's internal libraries.
+GHC loaded them by absolute path on macOS in experiment 6.
 On 2026-12-02, a container of the image `ubuntu:24.04` on `linux/amd64` ran the four `run` steps of the gate job on an export of commit `14f55dc`.
 `mise x -- cabal update` passed there.
 Each of `mise run check`, `mise run e2e`, and `mise run advisories` failed within seconds.
@@ -1965,7 +1967,14 @@ None of the three reached a gate or a suite.
 cabal-install 3.16.1.0 couldn't move a built package into its store, whose path held `..` through the workflow's `CABAL_DIR`.
 A control in the same container built a scratch project with one dependency under a `CABAL_DIR` without `..` and failed the same way under one with `..`.
 The workflow now puts cabal's directory below the runner's temporary directory, whose path holds no `..`.
-No suite ran in that container, and the hosted job itself hasn't run yet, so Linux stays unverified.
+No suite ran in that container.
+A second run of the same image on the same export set `CABAL_DIR` to `/home/runner/work/_temp/cabal`, the path that the fixed workflow gives on a hosted runner.
+It ran as a user that isn't root, under `LANG=C.UTF-8`, and under the emulation of `linux/amd64` on an Apple Silicon host.
+All four steps exited with status 0: the ten gates accepted, every fast and slow suite passed, and the advisory command passed its five steps.
+The `cabal` process printed `Ticker: poll failed: Interrupted system call` many times, in passing steps too, and no check tied that line to the emulation.
+The gates, the suites, and the advisory command thus pass on `linux/amd64` in a container, under emulation and a UTF-8 locale.
+A hosted run, a run without emulation, a locale that isn't UTF-8, a checkout with `.git`, and the workflow's cache step stay unverified.
+The suites that load the plugin passed there, but no check looked at how GHC loaded the shared libraries of the plugin's internal libraries.
 
 Only the swaps between `+` and `-` ran as head switches, the swap of `+` to `-` in experiment 2 and both swaps in the plugin's switch tests.
 The condition switch, `const id` at the head of a statement deletion or an operand selection, the rule for `NegApp`, literal leaves, and two or more mutants at one site remain unbuilt.
@@ -2018,7 +2027,8 @@ An interruption with the status 130, and resuming the interrupted campaign, stay
 Deadlines, the precedence of inconclusive results, and the exclusive confirmation of a timeout stay with the engine's unit as well.
 The composed and removed channels with the real cabal stay with the zero-configuration unit, since that cabal changed no search path and removed nothing in the verifier's gate.
 Cabal's spelling of a suite in a package below the project root, or in a project of more than one package, stays with that unit too.
-Runs of the contract suite and the acceptance test on Linux stay with the platform unit.
+The second container run of commit `14f55dc` ran the contract suite and the acceptance test on `linux/amd64` under emulation and a UTF-8 locale, and both passed.
+Their runs in the hosted gate, without emulation, and under a locale that isn't UTF-8 stay with the platform unit.
 The `warnings` gate refuses no diagnostic of a C compiler yet, and that waits until the project holds C sources.
 It also misses a diagnostic header that the output of another job splits across lines, which a later change of the decision may close.
 It misses a header whose file touches text with a colon and no space between, such as `details):src/A.hs:3:5: error:` or the text of an operating system command without a terminator.
