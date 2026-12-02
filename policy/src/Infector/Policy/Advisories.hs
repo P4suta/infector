@@ -520,4 +520,19 @@ After the step's name, a passed step reads @: passed, @ and its note, a failed o
 The status is 0 when every step passed and 1 otherwise, also when a step didn't run.
 -}
 advisoryReport :: [(AdvisoryStep, StepResult)] -> Report
-advisoryReport _ = Report "" "" ExitSuccess
+advisoryReport results = Report (foldMap stepLines results) "" (if all (passed . snd) results then ExitSuccess else ExitFailure 1)
+  where
+    stepLines :: (AdvisoryStep, StepResult) -> Text
+    stepLines (step, result) =
+        stepName step <> case result of
+            StepPassed note -> ": passed, " <> note <> "\n"
+            StepFailed reasons -> ": failed\n" <> foldMap (\reason -> "  " <> reason <> "\n") reasons
+            StepNotRun reason -> ": not run, " <> reason <> "\n"
+
+-- | The name of a step in the report.
+stepName :: AdvisoryStep -> Text
+stepName PinStep = "pin"
+stepName RefreshStep = "refresh"
+stepName ControlStep = "control"
+stepName ScanStep = "scan"
+stepName CountStep = "count"
