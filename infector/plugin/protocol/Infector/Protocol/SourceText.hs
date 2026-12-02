@@ -64,7 +64,13 @@ Nothing when 'spanText' gives nothing for the span.
 The plugin compares these offsets with the span that GHC gave an occurrence in the buffer that it lexed.
 -}
 spanOffsets :: SourceText -> SourceSpan -> Maybe (Int, Int)
-spanOffsets _ _ = Nothing
+spanOffsets (SourceText textLines) site = do
+    (_, start, _, end) <- spanBounds textLines site
+    pure (lineOffset (spanStartLine site) + start, lineOffset (spanEndLine site) + end)
+  where
+    -- The number of code points before the line's first position: those of the earlier lines, each with its line feed.
+    lineOffset :: Int -> Int
+    lineOffset line = sum (fmap ((+ 1) . Text.length) (Seq.take (line - 1) textLines))
 
 -- | Why a replacement can't take the place of the stated original at a span of a source text.
 type PatchRefusal :: Type
