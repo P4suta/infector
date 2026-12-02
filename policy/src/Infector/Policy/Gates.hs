@@ -185,7 +185,7 @@ ghcFreeComponents =
 It reads the project file directly in each target, the package directories that its field @packages@ names, and the package description in each of them.
 Every @test-suite@ stanza of those packages must be in exactly one of the two lists, and every target of a list must be such a stanza.
 It also reads every file that the project file imports, which may name no package, and every package description below the project's directory.
-Each such description must belong to a named package, unless 'outsidePackageRule' exempts it: below a fixture root, or inside build output.
+Each such description must belong to a named package, unless 'outsidePackageRule' exempts it: below a fixture root, inside build output, or inside a hidden directory.
 The commands that run the suites run the two lists, so the gate keeps a suite from running nowhere.
 -}
 listedTestSuites :: Gate
@@ -325,7 +325,18 @@ That holds at or below a fixture root, inside a directory of build output at any
 A hidden directory's name starts with a dot, as for the copies that tools such as git keep, while the current directory @.@ is no hidden directory.
 -}
 outsidePackageRule :: FilePath -> Bool
-outsidePackageRule path = belowFixtureRoot path || any (`elem` buildOutputDirectories) (splitDirectories (normalise path))
+outsidePackageRule path =
+    belowFixtureRoot path
+        || any (`elem` buildOutputDirectories) components
+        || any hidden (take (length components - 1) components)
+  where
+    components :: [FilePath]
+    components = splitDirectories (normalise path)
+
+    hidden :: FilePath -> Bool
+    hidden directory = case directory of
+        '.' : rest -> rest `notElem` ["", "."]
+        _ -> False
 
 workflowDirectories :: [Target]
 workflowDirectories = [Target ".github/workflows"]
