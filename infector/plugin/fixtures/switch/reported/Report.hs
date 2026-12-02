@@ -6,8 +6,9 @@ The report forces the complete line, the message of an 'ErrorCall' included, bef
 When forcing that message throws, the line holds the type alone, as in @label: threw ErrorCall@, and the program goes on with the next report.
 
 A fixture of the sweeps writes its observations to standard output alone, through this module, since the oracle can't tell the order between the two streams.
-Each value that a fixture observes holds one bottom at most.
+Each value that a fixture of the sweeps observes holds one bottom at most.
 GHC's exceptions are imprecise, so a value with two bottoms can throw either of them in two builds of one meaning.
+The reporting fixture's error call whose message throws holds two bottoms on purpose, and the second one surfaces only while the report forces the message.
 The module needs @base@ alone.
 -}
 module Report (report) where

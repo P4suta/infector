@@ -1879,11 +1879,13 @@ Every test that expects nothing to change also expects a change in the same sess
 
 The sweeps compile every switch program with every module mutable, at `-O0` and `-O1`, and compare runs through the oracle.
 In the neutrality sweep, the run without variables doesn't differ from the run of the plain build.
+The neutrality sweep also runs the sessions that make `Forms.hs`, `Arithmetic.hs`, or `Lazy.hs` mutable alone.
 Each case also activates the program's first site that changes a line and expects that line, except for the unrepresentable program, which keeps no mutant.
 The fidelity sweep first expects every module's manifest to equal the encoder's output for the expected records.
 For each of the 38 accepted mutants, it then builds a copy of the program's sources without the plugin, patched at the expected record's span with its replacement.
 The run with the mutant active doesn't differ from the run of that copy, and it differs from the run without variables wherever the site changes a line.
-The run of the trace program never reaches two of its mutants, so the sweep can't tell a wrong replacement or a patch elsewhere at those sites.
+The run of the trace program never reaches two of its mutants, so the sweep can't tell a wrong replacement at those sites.
+Cases of the patched copy give it expected records directly, those two among them, so a patch elsewhere or an ignored refusal fails there.
 The manifests of one program compiled in two units list the same mutants byte for byte, ids included.
 
 The trace tests compare the whole listing of a trace directory, which holds the name and the bytes of each file.
