@@ -37,7 +37,7 @@ replacementTests harness =
         "replacements"
         [ behaviourTest harness program occurrences control optimisation
         | (program, occurrences, control) <-
-            [ (scope, map ((PlusToMinus,) . fst) outOfScopePluses <> map ((PlusToMinus,) . fst) orderPluses <> [(MinusToPlus, hiddenPlusMinus)], listedSite)
+            [ (scope, map ((PlusToMinus,) . fst) outOfScopePluses <> [(PlusToMinus, occurrence) | (occurrence, _, _) <- orderPluses] <> [(MinusToPlus, hiddenPlusMinus)], listedSite)
             , (shadowing, map (PlusToMinus,) shadowedPluses <> [(PlusToMinus, nestedPlus), (MinusToPlus, plusArgumentMinus)], untouchedSite)
             ]
         , optimisation <- [minBound .. maxBound]

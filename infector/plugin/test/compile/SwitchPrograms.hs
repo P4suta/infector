@@ -86,7 +86,7 @@ import Data.Text qualified as Text
 import Infector.Protocol.Manifest (
     MutantRecord (MutantRecord, mutantDeclarationPath, mutantOccurrences, mutantOperator, mutantOriginal, mutantReplacement, mutantSpan, mutantVariant),
     RejectedCandidate (RejectedCandidate, candidateDetail, candidateOperator, candidateOriginal, candidateReason, candidateReplacement, candidateSpan, candidateVariant),
-    RejectionReason (OtherFile, ReplacementNotInScope, ReplacementShadowed, SectionMinusAmbiguity, SpanTextMismatch),
+    RejectionReason (OtherFile, ReplacementNotInScope, ReplacementReadsDifferently, ReplacementShadowed, SpanTextMismatch),
  )
 import Infector.Protocol.MutantIdentity (
     MutantKey (MutantKey, keyOperator, keyOriginal, keyPath, keyReplacement, keySpan, keyVariant),
@@ -583,7 +583,7 @@ Each has the variant, the occurrence, the original text, the replacement if any,
 rejectedCandidates :: [(FilePath, [IO RejectedCandidate])]
 rejectedCandidates =
     [ ("OtherFile.hs", [rejectedCandidate PlusToMinus afterPragmaPlus "" Nothing OtherFile "other.hs"])
-    , ("RightSection.hs", [rejectedCandidate PlusToMinus rightSectionPlus "+" (Just "-") SectionMinusAmbiguity ""])
+    , ("RightSection.hs", [rejectedCandidate PlusToMinus rightSectionPlus "+" (Just "-") ReplacementReadsDifferently "section"])
     , ("SameFile.hs", [rejectedCandidate PlusToMinus beyondFilePlus "" Nothing SpanTextMismatch "", rejectedCandidate PlusToMinus shiftedPlus "e" Nothing SpanTextMismatch ""])
     , ("TextMismatch.hs", [rejectedCandidate PlusToMinus prefixPlus "(+)" Nothing SpanTextMismatch "", rejectedCandidate PlusToMinus qualifiedPlus "P.+" Nothing SpanTextMismatch ""])
     ]
@@ -653,12 +653,12 @@ hiddenPlusMinus = operatorAt "HiddenPlus.hs" MinusToPlus 6 26
 The right section's module hides the replacement, and the right section's check runs before the scope check.
 The argument binds the replacement that its module hides, and the scope check runs before the check of the declaration's bindings.
 -}
-orderPluses :: [(Occurrence, RejectionReason)]
-orderPluses = [(operatorAt "RightHidden.hs" PlusToMinus 6 22, SectionMinusAmbiguity), (operatorAt "ShadowedHidden.hs" PlusToMinus 6 28, ReplacementNotInScope)]
+orderPluses :: [(Occurrence, RejectionReason, Text)]
+orderPluses = [(operatorAt "RightHidden.hs" PlusToMinus 6 22, ReplacementReadsDifferently, "section"), (operatorAt "ShadowedHidden.hs" PlusToMinus 6 28, ReplacementNotInScope, "")]
 
--- | The candidates of 'orderPluses' as their manifests list them, each with the operator as the original, the replacement's text as the replacement, and an empty detail.
+-- | The candidates of 'orderPluses' as their manifests list them, each with the operator as the original, the replacement's text as the replacement, and its detail.
 orderCandidates :: [(FilePath, [IO RejectedCandidate])]
-orderCandidates = [(occurrenceFile occurrence, [rejectedCandidate PlusToMinus occurrence "+" (Just "-") reason ""]) | (occurrence, reason) <- orderPluses]
+orderCandidates = [(occurrenceFile occurrence, [rejectedCandidate PlusToMinus occurrence "+" (Just "-") reason detail]) | (occurrence, reason, detail) <- orderPluses]
 
 -- | The candidates that the manifest of each module of 'scope' lists as @replacement-not-in-scope@, with the operator as the original and the replacement's text as the replacement.
 outOfScopeCandidates :: [(FilePath, [IO RejectedCandidate])]
@@ -792,7 +792,7 @@ namedOccurrences =
     , (collision, map siteOccurrence [earlySite, afterSite] <> [movedPlus])
     , (preprocessed, siteOccurrence keptSite : preprocessedPluses)
     , (positions, map siteOccurrence positionSites)
-    , (scope, map siteOccurrence [listedSite, reexportedSite, qualifiedSite] <> map fst outOfScopePluses <> map fst orderPluses <> [hiddenPlusMinus])
+    , (scope, map siteOccurrence [listedSite, reexportedSite, qualifiedSite] <> map fst outOfScopePluses <> [occurrence | (occurrence, _, _) <- orderPluses] <> [hiddenPlusMinus])
     , (shadowing, map siteOccurrence [untouchedSite, otherOperatorSite] <> shadowedPluses <> [nestedPlus, plusArgumentMinus])
     ]
 

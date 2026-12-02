@@ -25,7 +25,7 @@ import Infector.Protocol.Manifest (
     Instrumentation (Instrumentation, instrumentationMutants, instrumentationRejected, instrumentationSkippedRegions),
     MutantRecord (MutantRecord, mutantDeclarationPath, mutantOccurrences, mutantOperator, mutantOriginal, mutantReplacement, mutantSpan, mutantVariant),
     RejectedCandidate (RejectedCandidate, candidateDetail, candidateOperator, candidateOriginal, candidateReason, candidateReplacement, candidateSpan, candidateVariant),
-    RejectionReason (OtherFile, ReplacementNotInScope, ReplacementShadowed, SectionMinusAmbiguity, SpanTextMismatch),
+    RejectionReason (OtherFile, ReplacementNotInScope, ReplacementReadsDifferently, ReplacementShadowed, SpanTextMismatch),
  )
 import Infector.Protocol.MutantIdentity (
     MutantKey (MutantKey, keyOperator, keyOriginal, keyPath, keyReplacement, keySpan, keyVariant),
@@ -119,7 +119,9 @@ A candidate out of its place gives @span-text-mismatch@ with the text at the spa
 Its detail is @preprocessed@ when the buffer differs from the text.
 It's @displaced@ when the offsets differ or the occurrence has no span in the buffer.
 
-Then the plus sign of a right section gives @section-minus-ambiguity@, because the patched section would be a negative number.
+Then the replacement's text must read as an operator at the occurrence.
+A candidate that fails gives @replacement-reads-differently@ with the operator as the original text and the replacement's text as the replacement.
+The plus sign of a right section fails with the detail @section@, because the patched section would be a negative number.
 
 Then the replacement's spelling, unqualified, must resolve in the module's top-level scope to exactly one entity, the intended method of @Num@.
 A candidate that fails gives @replacement-not-in-scope@ with the operator as the original text and the replacement's text as the replacement.
@@ -152,7 +154,7 @@ decideCandidate operator path text facts =
         | found /= Just (originalText variant) = rejected site (fromMaybe "" found) Nothing SpanTextMismatch ""
         | not (candidateLexedSource facts) = rejected site (originalText variant) Nothing SpanTextMismatch "preprocessed"
         | not inPlace = rejected site (originalText variant) Nothing SpanTextMismatch "displaced"
-        | candidateRightSectionOperator facts && variant == PlusToMinus = rejected site (originalText variant) (Just (replacementText variant)) SectionMinusAmbiguity ""
+        | candidateRightSectionOperator facts && variant == PlusToMinus = rejected site (originalText variant) (Just (replacementText variant)) ReplacementReadsDifferently ""
         | not resolvesToReplacement =
             rejected site (originalText variant) (Just (replacementText variant)) ReplacementNotInScope (Text.intercalate ", " (sort (map entityModule entities)))
         | candidateReplacementBound facts = rejected site (originalText variant) (Just (replacementText variant)) ReplacementShadowed ""

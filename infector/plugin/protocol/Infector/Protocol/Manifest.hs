@@ -174,8 +174,12 @@ data RejectionReason
       SpanTextMismatch
     | -- | @literal-witness-unrecognized@
       LiteralWitnessUnrecognized
-    | -- | @section-minus-ambiguity@
-      SectionMinusAmbiguity
+    | {- | @replacement-reads-differently@.
+      The replacement's text at the occurrence would lex or parse as something other than the operator.
+      Its detail is @section@ for the plus sign of a right section, whose patched text would be a negative number.
+      It's @negation@ for a minus sign that would read as a prefix negation or a negative literal.
+      -}
+      ReplacementReadsDifferently
     | -- | @no-binding-id@
       NoBindingId
     | -- | @partial-occurrence@
@@ -344,7 +348,7 @@ renderRejectionReason reason = case reason of
     OtherFile -> "other-file"
     SpanTextMismatch -> "span-text-mismatch"
     LiteralWitnessUnrecognized -> "literal-witness-unrecognized"
-    SectionMinusAmbiguity -> "section-minus-ambiguity"
+    ReplacementReadsDifferently -> "section-minus-ambiguity"
     NoBindingId -> "no-binding-id"
     PartialOccurrence -> "partial-occurrence"
     ExpansionShapeUnrecognized -> "expansion-shape-unrecognized"

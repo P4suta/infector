@@ -15,8 +15,8 @@ import Infector.Protocol.Manifest (
         OtherFile,
         PartialOccurrence,
         ReplacementNotInScope,
+        ReplacementReadsDifferently,
         ReplacementShadowed,
-        SectionMinusAmbiguity,
         SpanTextMismatch,
         TypeMismatch
     ),
@@ -79,7 +79,7 @@ spellingTests =
                     , (OtherFile, "other-file")
                     , (SpanTextMismatch, "span-text-mismatch")
                     , (LiteralWitnessUnrecognized, "literal-witness-unrecognized")
-                    , (SectionMinusAmbiguity, "section-minus-ambiguity")
+                    , (ReplacementReadsDifferently, "replacement-reads-differently")
                     , (NoBindingId, "no-binding-id")
                     , (PartialOccurrence, "partial-occurrence")
                     , (ExpansionShapeUnrecognized, "expansion-shape-unrecognized")

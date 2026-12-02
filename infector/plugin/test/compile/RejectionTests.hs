@@ -2,7 +2,7 @@
 
 {- | The candidates that the plugin rejects in this cycle, each in a module that also holds an accepted plus sign.
 A span whose text isn't exactly the operator gives @span-text-mismatch@, and a span that names another file gives @other-file@.
-The plus sign of a right section gives @section-minus-ambiguity@.
+The plus sign of a right section gives @replacement-reads-differently@ with the detail @section@.
 -}
 module RejectionTests (rejectionTests) where
 
@@ -35,7 +35,7 @@ rejectionTests :: Harness -> TestTree
 rejectionTests harness =
     testGroup "rejections" $
         [ manifestTest harness "rejects a prefix use and a qualified use as span-text-mismatch with the text at the span, beside an accepted plus sign" "TextMismatch"
-        , manifestTest harness "rejects the plus sign of a right section as section-minus-ambiguity and accepts the one of a left section" "RightSection"
+        , manifestTest harness "rejects the plus sign of a right section as replacement-reads-differently with the detail section and accepts the one of a left section" "RightSection"
         , manifestTest harness "rejects a plus sign whose span names another file as other-file with that file as the detail, beside an accepted plus sign" "OtherFile"
         , manifestTest
             harness
