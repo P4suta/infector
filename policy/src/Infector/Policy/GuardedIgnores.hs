@@ -61,6 +61,8 @@ Each line of an entry gives a bare key, an equals sign, and a string in double q
 Each entry gives its key @id@ and its key @reason@ once, and a basic string holds no escape.
 Any other line is a finding with its number, and so is any other table, such as @[[PackageOverrides]]@, which can ignore a package without a reason.
 A quoted key and an unknown key are such lines.
+The scanner reads other spellings of the header in ways of its own, and under @[[ignoredVulns]]@ it applies no ignore, so the decision reads the one spelling @[[IgnoredVulns]]@ alone.
+A line may end with a carriage return before its line feed, as the scanner reads it.
 An entry for an advisory that the list doesn't hold is a finding, and so is a listed advisory without an entry.
 A second entry for the same advisory is a finding that names the line of its header.
 An entry without a reason or with an empty one is a finding as well.

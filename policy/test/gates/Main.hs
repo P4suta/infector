@@ -408,7 +408,7 @@ guardedIgnoresCases =
             , RejectedCase "continued-message" [".hlint.yaml", "line 28"]
             , RejectedCase "quoted-name" [".hlint.yaml", "line 6"]
             ]
-        , acceptedCases = "guarded-ignore" :| ["inline-guards"]
+        , acceptedCases = "guarded-ignore" :| ["inline-guards", "crlf-lines"]
         , uncoveredFile = plainNotes
         , requiredTool = Nothing
         }
