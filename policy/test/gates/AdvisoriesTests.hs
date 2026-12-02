@@ -8,11 +8,12 @@ The scans ended with these statuses: @control-match@ 1, @no-match@ 0, @ignored-b
 -}
 module AdvisoriesTests (advisoriesTests) where
 
-import Data.Aeson (Value (Array, Object, String), decodeStrict, encode, object, toJSON, (.=))
+import Data.Aeson (Key, Value (Array, Object, String), decodeStrict, encode, object, toJSON, (.=))
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Types (Pair)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
+import Data.Foldable (toList)
 import Data.IORef (modifyIORef, newIORef, readIORef)
 import Data.Kind (Type)
 import Data.List (isInfixOf, nub)
@@ -300,6 +301,18 @@ unreadShapeTests =
             recorded <- recordedScan "ignored-base"
             [scanAdvisories (withAffected [ownEntry [[introducedAt "3.0.3.1", event]]] recorded) | event <- map fst unreadEvents]
                 @?= map (refusedBase . snd) unreadEvents
+        , testCase "gives the reason of the first refused finding in the JSON's order" $ do
+            recorded <- recordedScan "second-package"
+            let refusing =
+                    withAffected
+                        [ entryOf "Hackage" "base" [[object ["last_affected" .= ("4.22.0.0" :: Text)]]]
+                        , entryOf "Hackage" "toml-reader" [[object ["limit" .= ("0.2.0.0" :: Text)]]]
+                        ]
+                        recorded
+            map scanAdvisories [refusing, rewriteJson (reversedMember "packages") refusing]
+                @?= [ Left "the decoder can't read HSEC-2023-0007 on base: an event of the package holds last_affected"
+                    , Left "the decoder can't read HSEC-2023-0007 on toml-reader: an event of the package holds limit"
+                    ]
         , testCase "leaves the entries of other packages to themselves, whatever they hold" $
             constructedFinding
                 [ ownEntry [[introducedAt "3.0.3.1"]]
@@ -393,6 +406,15 @@ rewriteJson change recorded = maybe recorded (ByteString.toStrict . encode . rew
     rewrite (Object fields) = change (Object (fmap rewrite fields))
     rewrite (Array values) = change (Array (fmap rewrite values))
     rewrite other = change other
+
+-- | A change of every object's member of this name that holds an array, with the elements in reverse order.
+reversedMember :: Key -> Value -> Value
+reversedMember key (Object fields) = Object (KeyMap.mapWithKey (\name value -> if name == key then reversedArray value else value) fields)
+  where
+    reversedArray :: Value -> Value
+    reversedArray (Array values) = toJSON (reverse (toList values))
+    reversedArray other = other
+reversedMember _ other = other
 
 -- | A change of every string that equals the first text into the second text.
 renamedString :: Text -> Text -> Value -> Value

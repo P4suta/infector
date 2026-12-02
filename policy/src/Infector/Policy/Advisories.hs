@@ -280,6 +280,7 @@ It refuses a finding that no entry of @affected@ names, an own entry without a r
 It refuses an event of such a range unless the event is an object with the one member @introduced@ or @fixed@ and a string value.
 The reason for an event names the members that it holds, such as @last_affected@ or @limit@.
 JSON that doesn't decode gives the reason @its JSON doesn't decode@.
+When the decoder refuses two or more findings, it gives the reason of the first refused finding in the JSON's order.
 
 A count of the extracted public Hackage database at the time of the rule found 41 records with 50 @affected@ entries, and the rule changed no verdict then.
 Each entry held one range of the type @ECOSYSTEM@, whose events were @introduced@ alone or @introduced@ and then @fixed@.
