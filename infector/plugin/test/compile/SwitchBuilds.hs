@@ -1,4 +1,4 @@
-{- | Builds of the switch fixture programs with and without the plugin, the runs of their executables, and the manifests that a build must write.
+{- | Builds of the switch fixture programs with and without the plugin, the runs of their executables, the manifests that a build must write, and patched copies of a program.
 Each build links the program's executable at the same path in its workspace, so a test needs one workspace per build.
 -}
 module SwitchBuilds (
@@ -16,6 +16,7 @@ module SwitchBuilds (
     listing,
     emptyFiles,
     executableIn,
+    patchedCopy,
 ) where
 
 import Data.ByteString (ByteString)
@@ -47,7 +48,7 @@ import SwitchPrograms (Program (programDirectory, programModules), Site (siteOcc
 import System.Directory (createDirectory, listDirectory)
 import System.Exit (ExitCode (ExitSuccess))
 import System.FilePath ((</>))
-import Test.Tasty.HUnit (Assertion)
+import Test.Tasty.HUnit (Assertion, assertFailure)
 
 -- | Compiles the program and links its executable without the plugin, and expects the compilation to succeed.
 buildPlain :: Harness -> Workspace -> Optimisation -> Program -> Assertion
@@ -150,3 +151,12 @@ targetsOf program = map (programDirectory program </>) (programModules program)
 -- | The path at which a build in the workspace links the program's executable.
 executableIn :: Workspace -> FilePath
 executableIn workspace = workspaceRoot workspace </> "program"
+
+{- | Copies the program's directory into the workspace with @copyFixture@, and puts the mutant's replacement in place of its original in the copy of this file of the program.
+The patch is @patchSpan@ on the file's text, with the record's span, original text, and replacement text.
+The copy of the file holds the result as UTF-8.
+A file that isn't UTF-8 or a refused patch fails the test.
+The result is the program with the copy as its directory.
+-}
+patchedCopy :: Workspace -> Program -> FilePath -> MutantRecord -> IO Program
+patchedCopy _ _ _ _ = assertFailure "the harness doesn't write a patched copy of a program yet"
