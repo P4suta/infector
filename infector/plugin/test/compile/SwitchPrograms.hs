@@ -25,6 +25,10 @@ module SwitchPrograms (
     orderPluses,
     hiddenPlusMinus,
     shadowing,
+    negation,
+    negationSites,
+    negationPluses,
+    spacedSite,
     untouchedSite,
     shadowedPluses,
     nestedPlus,
@@ -704,6 +708,68 @@ shadowedCandidates =
     , ("Nested.hs", [rejectedCandidate PlusToMinus nestedPlus "+" (Just "-") ReplacementShadowed "", rejectedCandidate MinusToPlus plusArgumentMinus "-" (Just "+") ReplacementShadowed ""])
     ]
 
+{- | A program whose plus signs stand right before their right operand under @LexicalNegation@ or @NegativeLiterals@.
+The patched minus sign there would read as a prefix negation or as a negative literal, and the patched copy wouldn't build.
+Controls keep their mutants: the same tight forms without the extensions, spaced forms under them, and signs before a tab and at the end of a line.
+Under @LexicalNegation@, a sign without a space on either side and the plus sign of a right section stand as well.
+A sign in a module that hides the minus sign stands beside them.
+-}
+negation :: Program
+negation =
+    Program
+        { programDirectory = "fixtures/switch/negation"
+        , programModules = ["HiddenNegation.hs", "Lexical.hs", "Literals.hs", "Main.hs", "Plain.hs"]
+        , programBaseline =
+            [ "spaced: 7"
+            , "line end: 7"
+            , "tabbed: 7"
+            , "spaced literal: 4"
+            , "plain tight: 7"
+            , "plain literal: 4"
+            , "tight: 7"
+            , "joined: 7"
+            , "tight section: [2,3]"
+            , "tight literal: 4"
+            , "hidden tight: 7"
+            ]
+        }
+
+-- | The accepted site of 'negation' whose plus sign stands before a space under @LexicalNegation@.
+spacedSite :: Site
+spacedSite = Site "the plus sign before a space under LexicalNegation" PlusToMinus (operatorAt "Lexical.hs" PlusToMinus 9 16) ("spaced" :| []) [(0, "spaced: -1")]
+
+-- | The accepted sites of 'negation': a space, a tab, or the end of the line after the sign under the extensions, and tight signs without them.
+negationSites :: [Site]
+negationSites =
+    [ spacedSite
+    , Site "the plus sign at the end of its line under LexicalNegation" PlusToMinus (operatorAt "Lexical.hs" PlusToMinus 15 17) ("lineEnd" :| []) [(1, "line end: -1")]
+    , Site "the plus sign before a tab under LexicalNegation" PlusToMinus (operatorAt "Lexical.hs" PlusToMinus 19 16) ("tabbed" :| []) [(2, "tabbed: -1")]
+    , Site "the plus sign before a space and a literal under NegativeLiterals" PlusToMinus (operatorAt "Literals.hs" PlusToMinus 9 21) ("spacedLiteral" :| []) [(3, "spaced literal: 2")]
+    , Site "the plus sign right before a variable without the extensions" PlusToMinus (operatorAt "Plain.hs" PlusToMinus 4 20) ("plainTight" :| []) [(4, "plain tight: -1")]
+    , Site "the plus sign right before a literal without the extensions" PlusToMinus (operatorAt "Plain.hs" PlusToMinus 7 20) ("plainLiteral" :| []) [(5, "plain literal: 2")]
+    ]
+
+{- | The plus signs of 'negation' that get @replacement-reads-differently@, each with its detail, in the order of the sources.
+The right section's sign gets @section@, since the section's check runs first, and the others get @negation@.
+The sign without a space on either side would still read as a subtraction, and the rule rejects it on purpose.
+The sign in the module that hides the minus sign gets @negation@, since the reading runs before the scope check.
+-}
+negationPluses :: [(Occurrence, Text)]
+negationPluses =
+    [ (operatorAt "HiddenNegation.hs" PlusToMinus 8 21, "negation")
+    , (operatorAt "Lexical.hs" PlusToMinus 6 15, "negation")
+    , (operatorAt "Lexical.hs" PlusToMinus 12 15, "negation")
+    , (operatorAt "Lexical.hs" PlusToMinus 22 21, "section")
+    , (operatorAt "Literals.hs" PlusToMinus 6 20, "negation")
+    ]
+
+-- | The candidates of 'negationPluses' as their manifests list them, with the operator as the original and the replacement's text as the replacement.
+negationCandidates :: [(FilePath, [IO RejectedCandidate])]
+negationCandidates =
+    [ (file, [rejectedCandidate PlusToMinus occurrence "+" (Just "-") ReplacementReadsDifferently detail | (occurrence, detail) <- negationPluses, occurrenceFile occurrence == file])
+    | file <- ["HiddenNegation.hs", "Lexical.hs", "Literals.hs"]
+    ]
+
 -- | The accepted site of 'preprocessed', in the module without the C preprocessor.
 keptSite :: Site
 keptSite = Site "the plus sign of the module without the C preprocessor" PlusToMinus (operatorAt "Kept.hs" PlusToMinus 4 15) ("addTo" :| []) [(3, "kept: -1")]
@@ -768,6 +834,7 @@ sweptPrograms =
     , everyModule positions positionSites []
     , everyModule scope [listedSite, reexportedSite, qualifiedSite] (outOfScopeCandidates <> orderCandidates <> [(occurrenceFile hiddenPlusMinus, [rejectedCandidate MinusToPlus hiddenPlusMinus "-" (Just "+") ReplacementNotInScope ""])])
     , everyModule shadowing [untouchedSite, otherOperatorSite] shadowedCandidates
+    , everyModule negation negationSites negationCandidates
     ]
   where
     everyModule :: Program -> [Site] -> [(FilePath, [IO RejectedCandidate])] -> SweptProgram
@@ -794,6 +861,7 @@ namedOccurrences =
     , (positions, map siteOccurrence positionSites)
     , (scope, map siteOccurrence [listedSite, reexportedSite, qualifiedSite] <> map fst outOfScopePluses <> [occurrence | (occurrence, _, _) <- orderPluses] <> [hiddenPlusMinus])
     , (shadowing, map siteOccurrence [untouchedSite, otherOperatorSite] <> shadowedPluses <> [nestedPlus, plusArgumentMinus])
+    , (negation, map siteOccurrence negationSites <> map fst negationPluses)
     ]
 
 -- | The lines that the program prints when the site's mutant is active.

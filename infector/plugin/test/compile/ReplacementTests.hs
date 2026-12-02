@@ -19,6 +19,8 @@ import SwitchPrograms (
     hiddenPlusMinus,
     listedSite,
     mutantIdFor,
+    negation,
+    negationPluses,
     nestedPlus,
     orderPluses,
     outOfScopePluses,
@@ -26,6 +28,7 @@ import SwitchPrograms (
     scope,
     shadowedPluses,
     shadowing,
+    spacedSite,
     untouchedSite,
  )
 import Test.Tasty (TestTree, testGroup)
@@ -39,6 +42,7 @@ replacementTests harness =
         | (program, occurrences, control) <-
             [ (scope, map ((PlusToMinus,) . fst) outOfScopePluses <> [(PlusToMinus, occurrence) | (occurrence, _, _) <- orderPluses] <> [(MinusToPlus, hiddenPlusMinus)], listedSite)
             , (shadowing, map (PlusToMinus,) shadowedPluses <> [(PlusToMinus, nestedPlus), (MinusToPlus, plusArgumentMinus)], untouchedSite)
+            , (negation, map ((PlusToMinus,) . fst) negationPluses, spacedSite)
             ]
         , optimisation <- [minBound .. maxBound]
         ]

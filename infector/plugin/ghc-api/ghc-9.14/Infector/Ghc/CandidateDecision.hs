@@ -122,6 +122,11 @@ It's @displaced@ when the offsets differ or the occurrence has no span in the bu
 Then the replacement's text must read as an operator at the occurrence.
 A candidate that fails gives @replacement-reads-differently@ with the operator as the original text and the replacement's text as the replacement.
 The plus sign of a right section fails with the detail @section@, because the patched section would be a negative number.
+Then a candidate whose replacement's text is @-@ fails with the detail @negation@ when the module enables @LexicalNegation@ or @NegativeLiterals@.
+It fails unless the character right after its span is a space, a tab, or the end of its line.
+The patched sign could otherwise read as a prefix negation or a negative literal.
+The rule is conservative on purpose, so it also rejects a sign without a space on either side, whose patched text would still be a subtraction.
+Without both extensions, it rejects nothing.
 
 Then the replacement's spelling, unqualified, must resolve in the module's top-level scope to exactly one entity, the intended method of @Num@.
 A candidate that fails gives @replacement-not-in-scope@ with the operator as the original text and the replacement's text as the replacement.
