@@ -45,7 +45,7 @@ import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8Lenient)
 import Infector.Policy.GuardedIgnores (GuardedIgnore)
 import Infector.Policy.Report (Report (Report))
-import System.Exit (ExitCode (ExitSuccess))
+import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 
 -- | One step of the command, in the order in which it runs.
 type AdvisoryStep :: Type
@@ -205,7 +205,25 @@ exactVersion version = case Text.splitOn "." version of
 A missing scanner, a failed run, and another version all fail the step, and a passed step names the version.
 -}
 versionStep :: Text -> ToolRun -> StepResult
-versionStep _ _ = StepPassed ""
+versionStep _ ToolMissing = StepFailed [missingScanner]
+versionStep _ (ToolEnded (ExitFailure status) _) = StepFailed [scannerName <> " --version exited with status " <> number status]
+versionStep pinned (ToolEnded ExitSuccess output) = case Text.stripPrefix (scannerName <> " version: ") (fst (Text.breakOn "\n" (decodeUtf8Lenient output))) of
+    Just version
+        | exactVersion version && version == pinned -> StepPassed (scannerName <> " " <> version)
+        | exactVersion version -> StepFailed ["the scanner's version line names " <> version <> ", but mise.toml pins " <> pinned]
+    _ -> StepFailed [scannerName <> " --version printed no version line"]
+
+-- | The line of a tool search path without the scanner.
+missingScanner :: Text
+missingScanner = scannerName <> " isn't on the tool search path"
+
+-- | The scanner's name in the lines of the report.
+scannerName :: Text
+scannerName = Text.pack scannerExecutable
+
+-- | A number in decimal.
+number :: Int -> Text
+number = Text.pack . show
 
 -- | The refresh step passes when the scanner exits with status 0 or 1, the statuses of a completed scan, and fails with the status otherwise.
 refreshStep :: ToolRun -> StepResult
