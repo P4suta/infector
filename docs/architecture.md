@@ -1428,7 +1428,8 @@ Its test suites and benchmarks may list every other library of `infector-plugin`
 The gate knows a component by its kind and its name together, so a benchmark named `infector-plugin-compile-test` gets no allowance.
 A diagnostic line names the component by its stanza header and the forbidden entry, and each library that one entry names counts as an entry of its own.
 The gate reads the named entries of the two descriptions alone, so it doesn't see a dependency on `ghc` through another package.
-The verifier measured that a library of `infector` that lists a package from Hackage that depends on `ghc`, or a third local package, passes the gate.
+The verifier measured that the gate accepts a description in which a library of `infector` lists `ghc-exactprint`, `hint`, or an unknown local package.
+That measurement didn't check whether those packages depend on `ghc`, and it built no third package.
 The gate takes the union over conditional branches, and it refuses a description that it can't read or that names another package.
 `listed-test-suites` reads `cabal.project`, the package directories that its field `packages` names, and the one package description in each of them.
 The module `Infector.Policy.Suites` holds two lists of Cabal targets, the fast suites and the slow suites, each defined once.

@@ -125,9 +125,14 @@ Then the replacement's spelling, unqualified, must resolve in the module's top-l
 A candidate that fails gives @replacement-not-in-scope@ with the operator as the original text and the replacement's text as the replacement.
 Its detail is empty when no entity has the spelling.
 Otherwise it names the modules that define the entities found, in ascending order and joined by a comma and a space.
+The order compares the names as text, and a module that defines two of the entities appears twice.
 
 Last, the enclosing top-level declaration must bind no name with the replacement's spelling anywhere inside it.
+A top-level declaration is one element of the module's typechecked bindings.
+Declarations that call each other without type signatures thus form one declaration, and their bindings count together.
 The rule is conservative on purpose, so a binding counts also where its scope doesn't cover the candidate.
+The plugin counts the spelling of every local variable inside the declaration and of every variable that the module defines.
+It counts them also inside types and evidence, so it may count more than the bindings.
 Every binding counts, also one in a form that the traversal doesn't enter, such as a statement of a @do@ block, or one that a record wildcard makes.
 A candidate that fails gives @replacement-shadowed@ with the same original text and replacement and an empty detail.
 Every other candidate switches.
