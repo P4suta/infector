@@ -1,0 +1,6 @@
+active-repositories: hackage.haskell.org:merge
+constraints: any.base ==4.22.0.0,
+             any.hashable ==1.5.0.0,
+             hashable -arch-native -random-initial-seed,
+             any.unordered-containers ==0.2.21
+index-state: hackage.haskell.org 2026-11-30T02:17:49Z

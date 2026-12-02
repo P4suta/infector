@@ -1,7 +1,9 @@
 {-# LANGUAGE OverloadedStrings #-}
 
 {- | The pure steps of the command that matches the pinned dependencies with the published advisories.
-The recorded JSON below @policy/fixtures/advisories/scans@ comes from offline scans of @osv-scanner@ 2.7.1, with the paths of the scanned files replaced by paths below @/work@.
+The recorded JSON below @policy/fixtures/advisories/scans@ comes from offline scans of @osv-scanner@ 2.7.1 with @--config /dev/null@.
+Each scanned a synthetic freeze file of the fixtures, never the repository's, and the paths of the scanned files read as paths below @/work@.
+The scans ended with these statuses: @control-match@ 1, @no-match@ 0, @ignored-base@ 1, @unfixed-dependency@ 1, and @second-package@ 1.
 -}
 module AdvisoriesTests (advisoriesTests) where
 
@@ -34,6 +36,7 @@ import Infector.Policy.Advisories (
     versionStep,
  )
 import Infector.Policy.Gate (Environment (repositoryRoot))
+import Infector.Policy.GuardedIgnores (GuardRule (RestrictedFunction), GuardedIgnore (GuardedIgnore), guardedAdvisories)
 import Infector.Policy.Report (Report (Report))
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath ((</>))
@@ -139,41 +142,63 @@ stepTests =
             controlStep (ToolEnded (ExitFailure 1) control) @?= StepPassed "HSEC-2023-0004 in the rejecting fixture"
         , testCase "fails a control with another status or without the advisory, since the database can't be trusted then" $ do
             noMatch <- advisoryFixture ("scans" </> "no-match.json")
-            repository <- advisoryFixture ("scans" </> "repository-with-ignore.json")
-            map controlStep [ToolEnded ExitSuccess noMatch, ToolEnded (ExitFailure 1) repository, ToolEnded (ExitFailure 127) ""]
+            unfixed <- advisoryFixture ("scans" </> "unfixed-dependency.json")
+            map controlStep [ToolEnded ExitSuccess noMatch, ToolEnded (ExitFailure 1) unfixed, ToolEnded (ExitFailure 127) ""]
                 @?= [ StepFailed ["the control exited with status 0, not 1, so the database can't be trusted"]
                     , StepFailed ["the control found no HSEC-2023-0004, so the database can't be trusted"]
                     , StepFailed ["the control exited with status 127, not 1, so the database can't be trusted"]
                     ]
         ]
 
+-- | An ignore of the advisory on readFloat, on @toml-reader@ this time, whose finding there has a fixed release.
+tomlReaderIgnore :: GuardedIgnore
+tomlReaderIgnore = GuardedIgnore "HSEC-2023-0007" "toml-reader" "a reason" [RestrictedFunction "readFloat"]
+
+-- | A recorded scan by its name below @policy/fixtures/advisories/scans@.
+recordedScan :: FilePath -> IO ByteString
+recordedScan name = advisoryFixture ("scans" </> name <> ".json")
+
 scanTests :: TestTree
 scanTests =
     testGroup
         "scan"
-        [ testCase "takes each advisory with its package, the pinned version, and the first fixed version, in ascending order" $ do
-            repository <- advisoryFixture ("scans" </> "repository-without-ignore.json")
-            control <- advisoryFixture ("scans" </> "control-match.json")
-            noMatch <- advisoryFixture ("scans" </> "no-match.json")
-            (scanAdvisories repository, scanAdvisories control, scanAdvisories noMatch)
-                @?= ( Right
-                        [ Advisory "HSEC-2023-0007" "base" "4.22.0.0" Nothing
-                        , Advisory "HSEC-2026-0018" "unordered-containers" "0.2.21" (Just "0.2.21.1")
-                        ]
+        [ testCase "takes each advisory with its package, the pinned version, and the first fixed version of that package, in ascending order" $ do
+            scans <- traverse recordedScan ["second-package", "unfixed-dependency", "control-match", "no-match"]
+            map scanAdvisories scans
+                @?= [ Right [Advisory "HSEC-2023-0007" "base" "4.22.0.0" Nothing, Advisory "HSEC-2023-0007" "toml-reader" "0.1.0.0" (Just "0.2.0.0")]
+                    , Right [Advisory "HSEC-2023-0007" "base" "4.22.0.0" Nothing, Advisory "HSEC-2026-0018" "unordered-containers" "0.2.21" (Just "0.2.21.1")]
                     , Right [Advisory "HSEC-2023-0004" "xml-conduit" "1.9.0.0" (Just "1.9.1.0")]
                     , Right []
-                    )
-        , testCase "passes status 0 and fails status 1 with a line for each advisory that the ignore configuration leaves in" $ do
-            noMatch <- advisoryFixture ("scans" </> "no-match.json")
-            ignored <- advisoryFixture ("scans" </> "repository-with-ignore.json")
-            everything <- advisoryFixture ("scans" </> "repository-without-ignore.json")
-            map scanStep [ToolEnded ExitSuccess noMatch, ToolEnded (ExitFailure 1) ignored, ToolEnded (ExitFailure 1) everything]
-                @?= [ StepPassed "no advisory matches"
-                    , StepFailed ["HSEC-2026-0018: unordered-containers 0.2.21, fixed in 0.2.21.1"]
-                    , StepFailed ["HSEC-2023-0007: base 4.22.0.0, no fixed version", "HSEC-2026-0018: unordered-containers 0.2.21, fixed in 0.2.21.1"]
+                    ]
+        , testCase "passes status 1 whose findings the list all ignores, and names each ignored finding" $ do
+            ignored <- recordedScan "ignored-base"
+            scanStep guardedAdvisories (ToolEnded (ExitFailure 1) ignored) @?= StepPassed "only ignored advisories match: HSEC-2023-0007 on base 4.22.0.0"
+        , testCase "fails each finding outside the list, also the ignored advisory on another package" $ do
+            scans <- traverse recordedScan ["unfixed-dependency", "second-package"]
+            map (scanStep guardedAdvisories . ToolEnded (ExitFailure 1)) scans
+                @?= [ StepFailed ["HSEC-2026-0018: unordered-containers 0.2.21, fixed in 0.2.21.1"]
+                    , StepFailed ["HSEC-2023-0007: toml-reader 0.1.0.0, fixed in 0.2.0.0"]
+                    ]
+        , testCase "fails an ignore that matches no finding once the scan ran, and passes such a scan with no ignore" $ do
+            noMatch <- recordedScan "no-match"
+            (scanStep guardedAdvisories (ToolEnded ExitSuccess noMatch), scanStep [] (ToolEnded ExitSuccess noMatch))
+                @?= (StepFailed ["the policy list ignores HSEC-2023-0007 on base, but the scan finds no such advisory"], StepPassed "no advisory matches")
+        , testCase "fails an ignore whose finding has a fixed release for its own package, and names the release" $ do
+            second <- recordedScan "second-package"
+            scanStep [tomlReaderIgnore] (ToolEnded (ExitFailure 1) second)
+                @?= StepFailed
+                    [ "HSEC-2023-0007: base 4.22.0.0, no fixed version"
+                    , "the policy list ignores HSEC-2023-0007 on toml-reader, but toml-reader 0.1.0.0 has a fixed release, 0.2.0.0"
+                    ]
+        , testCase "fails closed when the status and the findings disagree" $ do
+            ignored <- recordedScan "ignored-base"
+            noMatch <- recordedScan "no-match"
+            [scanStep guardedAdvisories (ToolEnded ExitSuccess ignored), scanStep [] (ToolEnded (ExitFailure 1) noMatch)]
+                @?= [ StepFailed ["the scan exited with status 0, but its JSON names an advisory"]
+                    , StepFailed ["the scan exited with status 1, but its JSON names no advisory"]
                     ]
         , testCase "says that the scan couldn't run for any other status, for JSON that doesn't decode, and for a missing scanner, never passing" $
-            map scanStep [ToolEnded (ExitFailure 127) "", ToolEnded (ExitFailure 128) "", ToolEnded (ExitFailure 1) "{\"results\": [", ToolMissing]
+            map (scanStep guardedAdvisories) [ToolEnded (ExitFailure 127) "", ToolEnded (ExitFailure 128) "", ToolEnded (ExitFailure 1) "{\"results\": [", ToolMissing]
                 @?= [ StepFailed ["the scan couldn't run, status 127"]
                     , StepFailed ["the scan couldn't run, status 128"]
                     , StepFailed ["the scan couldn't run, since its JSON doesn't decode"]
@@ -185,27 +210,30 @@ countTests :: TestTree
 countTests =
     testGroup
         "count"
-        [ testCase "counts the pins of a freeze file, and no flag of a package" $ do
-            repository <- advisoryFixture ("scans" </> "repository.freeze")
-            control <- advisoryFixture ("rejected" </> "known-advisory" </> "cabal.project.freeze")
-            (freezePins repository, freezePins control, freezePins "constraints: any.alpha ==1.0,\n             any.alpha +fast,\n             any.beta ==2.0.1,\n             beta -slow\n")
-                @?= (105, 1, 2)
-        , testCase "counts the packages of the scanner's JSON, or nothing for JSON that doesn't decode" $ do
-            repository <- advisoryFixture ("scans" </> "repository-with-ignore.json")
-            (scannedPackages repository, scannedPackages "{\"results\": [") @?= (Just 105, Nothing)
+        [ testCase "counts the pins of a freeze file, and no flag of a package or other field" $ do
+            freezes <- traverse advisoryFixture [ignoredBaseFreeze, "rejected" </> "unfixed-dependency" </> "cabal.project.freeze", "rejected" </> "known-advisory" </> "cabal.project.freeze"]
+            (map freezePins freezes, freezePins "constraints: any.alpha ==1.0,\n             any.alpha +fast,\n             any.beta ==2.0.1,\n             beta -slow\n")
+                @?= ([3, 3, 1], 2)
+        , testCase "counts the packages of the scanner's JSON, which skips the flags as well, or nothing for JSON that doesn't decode" $ do
+            scans <- traverse recordedScan ["ignored-base", "unfixed-dependency"]
+            (map scannedPackages scans, scannedPackages "{\"results\": [") @?= ([Just 3, Just 3], Nothing)
         , testCase "passes a scan that lists a package for every pin, and fails one that lists fewer or doesn't decode" $ do
-            freeze <- advisoryFixture ("scans" </> "repository.freeze")
-            repository <- advisoryFixture ("scans" </> "repository-with-ignore.json")
-            noMatch <- advisoryFixture ("scans" </> "no-match.json")
-            [ countStep freeze (ToolEnded (ExitFailure 1) repository)
+            freeze <- advisoryFixture ignoredBaseFreeze
+            ignored <- recordedScan "ignored-base"
+            noMatch <- recordedScan "no-match"
+            [ countStep freeze (ToolEnded (ExitFailure 1) ignored)
                 , countStep "constraints: any.xml-conduit ==1.9.1.0,\n             any.text ==2.1.3\n" (ToolEnded ExitSuccess noMatch)
                 , countStep freeze (ToolEnded (ExitFailure 1) "{\"results\": [")
                 ]
-                @?= [ StepPassed "105 packages for 105 pins"
+                @?= [ StepPassed "3 packages for 3 pins"
                     , StepFailed ["the scan lists 1 package, but the freeze file pins 2"]
                     , StepFailed ["the scan's JSON doesn't decode"]
                     ]
         ]
+
+-- | The accepting fixture's freeze file, whose one finding the list ignores, relative to the fixtures of the advisory command.
+ignoredBaseFreeze :: FilePath
+ignoredBaseFreeze = "accepted" </> "ignored-base" </> "cabal.project.freeze"
 
 {- | The steps that a run gives with a runner that answers each step's invocation from a table, and the invocations that it received.
 A step that the table leaves out would find no scanner.
@@ -216,7 +244,7 @@ runWith mise freeze answers = do
     let runner invocation = do
             modifyIORef received (<> [invocation])
             pure (fromMaybe ToolMissing (lookup invocation answers))
-    results <- runAdvisories runner mise freeze
+    results <- runAdvisories guardedAdvisories runner mise freeze
     (,) results <$> readIORef received
 
 runTests :: TestTree
@@ -239,21 +267,30 @@ runTests =
             (results, received) <- runWith pinned "" [(versionInvocation, ToolEnded ExitSuccess "osv-scanner version: 2.6.0\n")]
             (take 2 results, received)
                 @?= ([(PinStep, StepFailed ["the scanner's version line names 2.6.0, but mise.toml pins 2.7.1"]), (RefreshStep, StepNotRun "because the pin failed")], [versionInvocation])
-        , testCase "runs the steps in order and passes each when the scanner answers as for the accepting fixture" $ do
-            control <- advisoryFixture ("scans" </> "control-match.json")
-            noMatch <- advisoryFixture ("scans" </> "no-match.json")
-            freeze <- advisoryFixture ("accepted" </> "fixed-version" </> "cabal.project.freeze")
-            (results, received) <- runWith pinned freeze (passing control noMatch)
+        , testCase "runs the steps in order and passes each when the scanner answers as for the accepting fixture, whose one finding the list ignores" $ do
+            control <- recordedScan "control-match"
+            ignored <- recordedScan "ignored-base"
+            freeze <- advisoryFixture ignoredBaseFreeze
+            (results, received) <- runWith pinned freeze (passing control (ToolEnded (ExitFailure 1) ignored))
             (map snd results, received)
                 @?= (
                         [ StepPassed "osv-scanner 2.7.1"
                         , StepPassed "the scanner refreshed its database"
                         , StepPassed "HSEC-2023-0004 in the rejecting fixture"
-                        , StepPassed "no advisory matches"
-                        , StepPassed "1 package for 1 pin"
+                        , StepPassed "only ignored advisories match: HSEC-2023-0007 on base 4.22.0.0"
+                        , StepPassed "3 packages for 3 pins"
                         ]
                     , [versionInvocation, refreshInvocation, controlInvocation, scanInvocation]
                     )
+        , testCase "still counts after a scan that failed on a finding" $ do
+            control <- recordedScan "control-match"
+            unfixed <- recordedScan "unfixed-dependency"
+            freeze <- advisoryFixture ("rejected" </> "unfixed-dependency" </> "cabal.project.freeze")
+            (results, _) <- runWith pinned freeze (passing control (ToolEnded (ExitFailure 1) unfixed))
+            drop 3 results
+                @?= [ (ScanStep, StepFailed ["HSEC-2026-0018: unordered-containers 0.2.21, fixed in 0.2.21.1"])
+                    , (CountStep, StepPassed "3 packages for 3 pins")
+                    ]
         , testCase "runs the control after a failed refresh, and neither the scan nor the count after a failed control" $ do
             noMatch <- advisoryFixture ("scans" </> "no-match.json")
             (results, received) <-
@@ -293,20 +330,20 @@ runTests =
                     , [versionInvocation, refreshInvocation, controlInvocation]
                     )
         , testCase "leaves the count out after a scan that couldn't run" $ do
-            control <- advisoryFixture ("scans" </> "control-match.json")
-            (results, _) <- runWith pinned "" (take 3 (passing control "") <> [(scanInvocation, ToolEnded (ExitFailure 127) "")])
+            control <- recordedScan "control-match"
+            (results, _) <- runWith pinned "" (passing control (ToolEnded (ExitFailure 127) ""))
             drop 3 results @?= [(ScanStep, StepFailed ["the scan couldn't run, status 127"]), (CountStep, StepNotRun "because the scan couldn't run")]
         ]
   where
     pinned :: ByteString
     pinned = miseFile "osv-scanner = \"2.7.1\"\n"
 
-    passing :: ByteString -> ByteString -> [(ScannerInvocation, ToolRun)]
+    passing :: ByteString -> ToolRun -> [(ScannerInvocation, ToolRun)]
     passing control scanned =
         [ (versionInvocation, ToolEnded ExitSuccess "osv-scanner version: 2.7.1\n")
         , (refreshInvocation, ToolEnded (ExitFailure 1) control)
         , (controlInvocation, ToolEnded (ExitFailure 1) control)
-        , (scanInvocation, ToolEnded ExitSuccess scanned)
+        , (scanInvocation, scanned)
         ]
 
 reportTests :: TestTree

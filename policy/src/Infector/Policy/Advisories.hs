@@ -39,6 +39,7 @@ module Infector.Policy.Advisories (
 import Data.ByteString (ByteString)
 import Data.Kind (Type)
 import Data.Text (Text)
+import Infector.Policy.GuardedIgnores (GuardedIgnore)
 import Infector.Policy.Report (Report (Report))
 import System.Exit (ExitCode (ExitSuccess))
 
@@ -192,12 +193,20 @@ JSON that doesn't decode gives the reason.
 scanAdvisories :: ByteString -> Either Text [Advisory]
 scanAdvisories _ = Right []
 
-{- | The scan step: status 0 passes, and status 1 fails with one line for each advisory.
-The line names the advisory's id, its package, the version, and the fixed version when there is one.
-Any other status means that the scan couldn't run, and so does JSON that doesn't decode, never a pass.
+{- | The scan step under a list of guarded ignores, which decides from the findings of the scanner's JSON and not from its status alone.
+Status 0 or 1 makes the step read the JSON, and any other status means that the scan couldn't run, and so does JSON that doesn't decode.
+The status and the findings must agree, so status 0 with a finding fails, and so does status 1 without one.
+
+A finding counts as ignored only if an ignore of the list names its advisory and its package, and the finding has no fixed release for its own package.
+The step passes when the list ignores every finding and every ignore matches a finding, and its note names each ignored finding with its package and version.
+It reads @no advisory matches@ without one, and @only ignored advisories match: @ and the findings otherwise.
+Otherwise it fails with one line for each finding outside the list and then for each ignore that matches no finding.
+Last comes a line for each ignore whose finding has a fixed release.
+A finding outside the list names the advisory's id, its package, the version, and the fixed version when there is one.
+An ignore whose finding has a fixed release names that release.
 -}
-scanStep :: ToolRun -> StepResult
-scanStep _ = StepPassed ""
+scanStep :: [GuardedIgnore] -> ToolRun -> StepResult
+scanStep _ _ = StepPassed ""
 
 {- | The number of pins in a freeze file, which the scanner's extractor reads line by line.
 A pin is a word @any.@ with the package's name, followed by a word @==@ with the version.
@@ -222,9 +231,10 @@ A failed pin runs nothing more, since the scanner on the search path could be an
 A failed refresh still runs the control, which decides whether to trust the database.
 A failed control runs neither the scan nor the count, since a scan with an untrusted database proves nothing.
 A scan that couldn't run leaves the count out, and otherwise the count runs.
+The list of guarded ignores applies to the repository's scan alone, and the control keeps its own rule.
 -}
-runAdvisories :: (Monad m) => (ScannerInvocation -> m ToolRun) -> ByteString -> ByteString -> m [(AdvisoryStep, StepResult)]
-runAdvisories _ _ _ = pure []
+runAdvisories :: (Monad m) => [GuardedIgnore] -> (ScannerInvocation -> m ToolRun) -> ByteString -> ByteString -> m [(AdvisoryStep, StepResult)]
+runAdvisories _ _ _ _ = pure []
 
 {- | The report: one line for each step in order, with its name and result, and an indented line for each reason or finding of a failed step.
 After the step's name, a passed step reads @: passed, @ and its note, a failed one @: failed@, and a step that didn't run @: not run, @ and the reason.

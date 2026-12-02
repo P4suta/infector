@@ -65,7 +65,7 @@ runGate environment gate targets = do
         Left rejection -> pure (Rejected rejection)
         Right checks -> conclude <$> traverse (runCheck environment) checks
 
-{- | Runs 'runAdvisories' with the repository's @mise.toml@ and @cabal.project.freeze@, and returns the report of its steps.
+{- | Runs 'runAdvisories' with the list of guarded ignores and the repository's @mise.toml@ and @cabal.project.freeze@, and returns the report of its steps.
 A missing @mise.toml@ reads as an empty file, so the pin step fails.
 A missing freeze file reads as an empty file too, and the scanner can't read it, so the scan couldn't run and the count doesn't run.
 The runner takes the first @osv-scanner@ on the tool search path and runs it in the repository root with standard input at its end.

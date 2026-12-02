@@ -225,8 +225,8 @@ main =
                 ]
             , testGroup
                 "advisories"
-                [ testCase "runs the four runs of the scanner in order, every run offline with the database below the repository root, and passes" . withScratch $ \scratch -> do
-                    (root, tools) <- standInScanner scratch pinnedScanner acceptedFreeze (StandInScanner "2.7.1" ("control-match.json", 1) ("no-match.json", 0))
+                [ testCase "runs the four runs of the scanner in order, every run offline with the database below the repository root, and passes on an ignored finding" . withScratch $ \scratch -> do
+                    (root, tools) <- standInScanner scratch pinnedScanner acceptedFreeze (StandInScanner "2.7.1" ("control-match.json", 1) ("ignored-base.json", 1))
                     run <- runRepositoryGatesOn (Just [tools, "/usr/bin", "/bin"]) root ["advisories"]
                     assertExit ExitSuccess run
                     assertStream
@@ -234,8 +234,8 @@ main =
                         ( "pin: passed, osv-scanner 2.7.1\n"
                             <> "refresh: passed, the scanner refreshed its database\n"
                             <> "control: passed, HSEC-2023-0004 in the rejecting fixture\n"
-                            <> "scan: passed, no advisory matches\n"
-                            <> "count: passed, 1 package for 1 pin\n"
+                            <> "scan: passed, only ignored advisories match: HSEC-2023-0007 on base 4.22.0.0\n"
+                            <> "count: passed, 3 packages for 3 pins\n"
                         )
                         run
                     assertStream StandardError "" run
@@ -245,10 +245,10 @@ main =
                     assertEmptyConfiguration invocations
                     assertDatabaseBelow root invocations
                 , testCase "fails with each advisory that the scan finds, with its package, its version, and its fixed version, and still counts" . withScratch $ \scratch -> do
-                    (root, tools) <- standInScanner scratch pinnedScanner repositoryFreeze (StandInScanner "2.7.1" ("control-match.json", 1) ("repository-with-ignore.json", 1))
+                    (root, tools) <- standInScanner scratch pinnedScanner unfixedFreeze (StandInScanner "2.7.1" ("control-match.json", 1) ("unfixed-dependency.json", 1))
                     run <- runRepositoryGatesOn (Just [tools, "/usr/bin", "/bin"]) root ["advisories"]
                     assertExit (ExitFailure 1) run
-                    assertContains StandardOutput ["scan: failed\n  HSEC-2026-0018: unordered-containers 0.2.21, fixed in 0.2.21.1\n", "count: passed, 105 packages for 105 pins\n"] run
+                    assertContains StandardOutput ["scan: failed\n  HSEC-2026-0018: unordered-containers 0.2.21, fixed in 0.2.21.1\n", "count: passed, 3 packages for 3 pins\n"] run
                     invocations <- scannerInvocations root
                     assertOffline invocations
                     assertEmptyConfiguration invocations
@@ -473,13 +473,13 @@ data StandInScanner = StandInScanner Text (FilePath, Int) (FilePath, Int)
 pinnedScanner :: Text
 pinnedScanner = "[tools]\nghc = \"ref:9.14.1\"\nosv-scanner = \"2.7.1\"\n"
 
--- | The accepting fixture's freeze file, with one pin, relative to the fixtures of the advisory command.
+-- | The accepting fixture's freeze file, with three pins, a flag, and the one finding that the list ignores, relative to the fixtures of the advisory command.
 acceptedFreeze :: FilePath
-acceptedFreeze = "accepted" </> "fixed-version" </> "cabal.project.freeze"
+acceptedFreeze = "accepted" </> "ignored-base" </> "cabal.project.freeze"
 
--- | A copy of the repository's freeze file with 105 pins, relative to the fixtures of the advisory command.
-repositoryFreeze :: FilePath
-repositoryFreeze = "scans" </> "repository.freeze"
+-- | A synthetic freeze file with three pins and a flag, whose scan finds an advisory outside the list, relative to the fixtures of the advisory command.
+unfixedFreeze :: FilePath
+unfixedFreeze = "rejected" </> "unfixed-dependency" </> "cabal.project.freeze"
 
 {- | A scratch repository root with the files that identify it, this @mise.toml@, and this freeze file, and a directory with a stand-in @osv-scanner@, which the pair returns.
 The stand-in appends a line to the file @scanner-invocations@ in that root for each run, with the database's variable, a bar, and its arguments.
