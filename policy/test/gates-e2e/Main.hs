@@ -305,7 +305,15 @@ main =
                 [ testCase "HLint with the repository's configuration reports each guard of the closed list once, in each probe that uses that guard alone" . withScratch $ \scratch -> do
                     environment <- locateEnvironment
                     counts <- guardHints scratch (repositoryRoot environment </> ".hlint.yaml")
-                    counts @?= [(probe, 1) | advisory <- guardedAdvisories, rule <- guardRules advisory, probe <- probesOf rule]
+                    counts @?= expectedHints
+                , testCase "counts each hint once, also when an entry's message names the hint" . withScratch $ \scratch -> do
+                    ByteString.writeFile (scratch </> "naming.yaml") "- functions:\n    - name: [numberToRational, readFloat]\n      within: []\n      message: see Avoid restricted function\n- modules:\n    - name: [Text.Read.Lex]\n      within: []\n      message: see Avoid restricted module\n"
+                    counts <- guardHints scratch (scratch </> "naming.yaml")
+                    counts @?= expectedHints
+                , testCase "fails without one guard, also when another entry's message names the hint" . withScratch $ \scratch -> do
+                    ByteString.writeFile (scratch </> "missing.yaml") "- functions:\n    - name: [numberToRational]\n      within: []\n      message: see Avoid restricted function\n- modules:\n    - name: [Text.Read.Lex]\n      within: []\n      message: see Avoid restricted function\n"
+                    counts <- guardHints scratch (scratch </> "missing.yaml")
+                    assertBool ("expected a count that differs, got " <> show counts) (counts /= expectedHints)
                 ]
             , testGroup
                 "configurations that HLint can't read"
@@ -367,21 +375,30 @@ probesOf :: GuardRule -> [GuardProbe]
 probesOf (RestrictedFunction name) = [BareUse name, QualifiedUse name]
 probesOf (RestrictedModule name) = [ModuleImport name]
 
+-- | One restriction hint for each probe of each guard of 'guardedAdvisories', in the list's order.
+expectedHints :: [(GuardProbe, Int)]
+expectedHints = [(probe, 1) | advisory <- guardedAdvisories, rule <- guardRules advisory, probe <- probesOf rule]
+
 {- | The number of restriction hints that HLint reports with this configuration for each probe of each guard of 'guardedAdvisories', in the list's order.
 Each probe is a module of its own in the scratch directory, so a count belongs to that probe alone.
+A hint counts by its header, the line that starts with the probe's path and ends with the hint's name.
+A note or a message that names the hint thus adds nothing.
 Only the hint of the guard's kind counts, so a probe can't pass on a hint of the other kind.
 -}
 guardHints :: FilePath -> FilePath -> IO [(GuardProbe, Int)]
 guardHints scratch configuration =
-    for (zip [0 :: Int ..] [probe | advisory <- guardedAdvisories, rule <- guardRules advisory, probe <- probesOf rule]) $ \(index, probe) -> do
+    for (zip [0 :: Int ..] [probe | (probe, _) <- expectedHints]) $ \(index, probe) -> do
         let file = scratch </> ("Probe" <> show index <> ".hs")
         ByteString.writeFile file (encodeUtf8 (probeSource probe))
         (_, output, errors) <- readProcessWithExitCode "hlint" ["--hint=" <> configuration, "--", file] ""
-        pure (probe, length (filter (hintName probe `Text.isInfixOf`) (Text.lines (Text.pack (output <> errors)))))
+        pure (probe, length (filter (header file (hintName probe)) (Text.lines (Text.pack (output <> errors)))))
   where
     hintName :: GuardProbe -> Text
     hintName (ModuleImport _) = "Avoid restricted module"
     hintName _ = "Avoid restricted function"
+
+    header :: FilePath -> Text -> Text -> Bool
+    header file name line = (Text.pack file <> ":") `Text.isPrefixOf` line && (": " <> name) `Text.isSuffixOf` line
 
 -- | The source of a probe module.
 probeSource :: GuardProbe -> Text
