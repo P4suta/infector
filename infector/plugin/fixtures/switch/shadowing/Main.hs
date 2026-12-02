@@ -1,6 +1,7 @@
 module Main (main) where
 
 import Fields (Ops (Ops))
+import Nested (nested, plusArgument)
 import Shadowing
 
 main :: IO ()
@@ -23,4 +24,6 @@ main =
         , "wildcard: " <> show (wildcard (Ops max) 3 4)
         , "pun: " <> show (pun (Ops max) 3 4)
         , "branch: " <> show (branch True 3 4)
+        , "nested: " <> show (nested max 3 4)
+        , "plus argument: " <> show (plusArgument max 3 4)
         ]

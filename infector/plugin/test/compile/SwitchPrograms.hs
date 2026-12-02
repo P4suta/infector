@@ -27,6 +27,8 @@ module SwitchPrograms (
     shadowing,
     untouchedSite,
     shadowedPluses,
+    nestedPlus,
+    plusArgumentMinus,
     earlySite,
     movedPlus,
     keptSite,
@@ -296,12 +298,13 @@ Others stand in a pattern guard, a @let@ guard, a statement of a @do@ block, and
 The last two stand in record patterns with a wildcard and with a pun.
 A module that the declarations import qualified names the record's field @-@, so the wildcard binds it without the spelling in the declaration's text.
 One declaration binds the spelling in a branch that doesn't cover its plus sign, and the two kept declarations bind another operator or nothing.
+A further module holds a plus sign in a @where@ binding whose top-level declaration binds the minus sign, and a minus sign whose declaration binds the plus sign.
 -}
 shadowing :: Program
 shadowing =
     Program
         { programDirectory = "fixtures/switch/shadowing"
-        , programModules = ["Fields.hs", "Main.hs", "Shadowing.hs"]
+        , programModules = ["Fields.hs", "Main.hs", "Nested.hs", "Shadowing.hs"]
         , programBaseline =
             [ "untouched: 7"
             , "other operator: 7"
@@ -319,6 +322,8 @@ shadowing =
             , "wildcard: 7"
             , "pun: 7"
             , "branch: 7"
+            , "nested: 7"
+            , "plus argument: -1"
             ]
         }
 
@@ -680,9 +685,24 @@ shadowedPluses =
     | (line, column) <- [(26, 22), (29, 24), (33, 19), (37, 42), (40, 69), (43, 23), (48, 22), (53, 22), (61, 18), (69, 19), (77, 19), (83, 33), (86, 36), (89, 34)]
     ]
 
--- | The candidates that the manifest of 'shadowing' lists as @replacement-shadowed@, with the operator as the original, the replacement's text as the replacement, and an empty detail.
+{- | The plus sign of 'shadowing' in a @where@ binding that binds nothing, while the argument of its top-level declaration binds the minus sign.
+A check of the innermost enclosing declaration alone would keep it.
+-}
+nestedPlus :: Occurrence
+nestedPlus = operatorAt "Nested.hs" PlusToMinus 6 12
+
+{- | The minus sign of 'shadowing' whose top-level declaration binds the plus sign, its replacement, as an argument.
+A check that looked for the minus sign's spelling alone would keep it.
+-}
+plusArgumentMinus :: Occurrence
+plusArgumentMinus = operatorAt "Nested.hs" MinusToPlus 9 26
+
+-- | The candidates of 'shadowing' as their manifests list them, each with the operator as the original, the replacement's text as the replacement, and an empty detail.
 shadowedCandidates :: [(FilePath, [IO RejectedCandidate])]
-shadowedCandidates = [("Shadowing.hs", [rejectedCandidate PlusToMinus occurrence "+" (Just "-") ReplacementShadowed "" | occurrence <- shadowedPluses])]
+shadowedCandidates =
+    [ ("Shadowing.hs", [rejectedCandidate PlusToMinus occurrence "+" (Just "-") ReplacementShadowed "" | occurrence <- shadowedPluses])
+    , ("Nested.hs", [rejectedCandidate PlusToMinus nestedPlus "+" (Just "-") ReplacementShadowed "", rejectedCandidate MinusToPlus plusArgumentMinus "-" (Just "+") ReplacementShadowed ""])
+    ]
 
 -- | The accepted site of 'preprocessed', in the module without the C preprocessor.
 keptSite :: Site
@@ -773,7 +793,7 @@ namedOccurrences =
     , (preprocessed, siteOccurrence keptSite : preprocessedPluses)
     , (positions, map siteOccurrence positionSites)
     , (scope, map siteOccurrence [listedSite, reexportedSite, qualifiedSite] <> map fst outOfScopePluses <> map fst orderPluses <> [hiddenPlusMinus])
-    , (shadowing, map siteOccurrence [untouchedSite, otherOperatorSite] <> shadowedPluses)
+    , (shadowing, map siteOccurrence [untouchedSite, otherOperatorSite] <> shadowedPluses <> [nestedPlus, plusArgumentMinus])
     ]
 
 -- | The lines that the program prints when the site's mutant is active.

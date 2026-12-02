@@ -19,8 +19,10 @@ import SwitchPrograms (
     hiddenPlusMinus,
     listedSite,
     mutantIdFor,
+    nestedPlus,
     orderPluses,
     outOfScopePluses,
+    plusArgumentMinus,
     scope,
     shadowedPluses,
     shadowing,
@@ -36,7 +38,7 @@ replacementTests harness =
         [ behaviourTest harness program occurrences control optimisation
         | (program, occurrences, control) <-
             [ (scope, map ((PlusToMinus,) . fst) outOfScopePluses <> map ((PlusToMinus,) . fst) orderPluses <> [(MinusToPlus, hiddenPlusMinus)], listedSite)
-            , (shadowing, map (PlusToMinus,) shadowedPluses, untouchedSite)
+            , (shadowing, map (PlusToMinus,) shadowedPluses <> [(PlusToMinus, nestedPlus), (MinusToPlus, plusArgumentMinus)], untouchedSite)
             ]
         , optimisation <- [minBound .. maxBound]
         ]
