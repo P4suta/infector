@@ -1,6 +1,0 @@
-# The command `repository-gates advisories` passes this file to every scan of `cabal.project.freeze`.
-# Each ignored advisory needs a reason and a rule that keeps the reason true.
-
-[[IgnoredVulns]]
-id = "HSEC-2023-0007"
-reason = "base has no fixed release, and the lint gate refuses Numeric.readFloat, Text.Read.Lex, and every Read-based parser in project code"

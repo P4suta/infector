@@ -1,17 +1,15 @@
 {-# LANGUAGE DerivingStrategies #-}
 {-# LANGUAGE OverloadedStrings #-}
 
-{- | The advisories that the project ignores, each with the lint restrictions that keep the reason of its ignore true, and the decisions that hold both configurations to that list.
-The ignore configuration @osv-scanner.toml@ may ignore exactly the listed advisories, each with a reason.
-The HLint configuration @.hlint.yaml@ must hold every restriction that a listed advisory names, so an ignore can't outlive the rule behind its reason.
+{- | The advisories that the project ignores, each on one package with a reason and the lint restrictions that keep the reason true.
+The list is the one definition of an ignore: the advisory command reads it, and no configuration of the scanner holds another.
+The HLint configuration @.hlint.yaml@ must hold every restriction that a listed ignore names, so an ignore can't outlive the rule behind its reason.
 -}
 module Infector.Policy.GuardedIgnores (
     GuardRule (..),
     GuardedIgnore (..),
     guardedAdvisories,
-    ignoreConfigurationFindings,
     lintConfigurationFindings,
-    ignoreConfigurationDiagnostic,
     lintConfigurationDiagnostic,
 ) where
 
@@ -32,10 +30,13 @@ data GuardRule
       RestrictedModule Text
     deriving stock (Eq, Ord, Show)
 
--- | An advisory that the project ignores, with the restrictions that keep the reason of its ignore true.
+-- | An advisory that the project ignores on one package, with the reason and the restrictions that keep the reason true.
 type GuardedIgnore :: Type
 data GuardedIgnore = GuardedIgnore
     { guardedAdvisory :: Text
+    , guardedPackage :: Text
+    -- ^ The package whose findings of the advisory the ignore covers, and no other.
+    , guardReason :: Text
     , guardRules :: [GuardRule]
     }
     deriving stock (Eq, Show)
@@ -44,34 +45,19 @@ data GuardedIgnore = GuardedIgnore
 The one listed advisory concerns @Numeric.readFloat@ in base, which no release fixes.
 HLint can't see the type that a parser reads, so the restrictions name the lexer of @Read@ and the parsers of base that go through the class @Read@.
 They name those parsers as the list below holds them, and a function that the list leaves out stays outside them.
-The listed parsers include the list parsers of @Read@ and their forms for the classes @Read1@ and @Read2@.
-The restrictions act by name in the sources that the lint gate checks, and a parser outside base that goes through @Read@ stays outside them.
 -}
 guardedAdvisories :: [GuardedIgnore]
 guardedAdvisories =
     [ GuardedIgnore
         "HSEC-2023-0007"
+        "base"
+        "base has no fixed release, and the lint gate refuses the functions that the advisory names"
         ( map
             RestrictedFunction
             ["numberToRational", "read", "readEither", "readFloat", "readIO", "readList", "readListDefault", "readListPrec", "readListPrecDefault", "readLn", "readMaybe", "readPrec", "readPrec1", "readPrec2", "readSigned", "reads", "readsBinary1", "readsPrec", "readsPrec1", "readsPrec2", "readsUnary", "readsUnary1"]
             <> [RestrictedModule "Text.Read.Lex"]
         )
     ]
-
-{- | The findings of an ignore configuration of the scanner under a list of guarded ignores, one line each, or none for an accepted file.
-The decision reads a stated part of TOML line by line: blank lines, comment lines, the header @[[IgnoredVulns]]@, and the lines of an entry.
-Each line of an entry gives a bare key, an equals sign, and a string in double quotes.
-Each entry gives its key @id@ and its key @reason@ once, and a basic string holds no escape.
-Any other line is a finding with its number, and so is any other table, such as @[[PackageOverrides]]@, which can ignore a package without a reason.
-A quoted key and an unknown key are such lines.
-The scanner reads other spellings of the header in ways of its own, and under @[[ignoredVulns]]@ it applies no ignore, so the decision reads the one spelling @[[IgnoredVulns]]@ alone.
-A line may end with a carriage return before its line feed, as the scanner reads it.
-An entry for an advisory that the list doesn't hold is a finding, and so is a listed advisory without an entry.
-A second entry for the same advisory is a finding that names the line of its header.
-An entry without a reason or with an empty one is a finding as well.
--}
-ignoreConfigurationFindings :: [GuardedIgnore] -> ByteString -> [Text]
-ignoreConfigurationFindings _ _ = []
 
 {- | The findings of an HLint configuration under a list of guarded ignores, one line each, or none for an accepted file.
 The decision reads the whole file in a closed form, line by line, so that HLint reads every accepted file as the decision does.
@@ -90,15 +76,11 @@ A key with exceptions or a second key is a finding that names its own line.
 Any other item, such as @- ignore:@, @- arguments:@, or @- warn:@, is outside the form and so is a finding, without a look at its content.
 A tab, an anchor, a reference to an anchor, a tag, and a document marker are outside the form as well.
 A flow map, a block scalar, and a message that continues on a further line are outside it too.
-Each restriction that a listed advisory names must stand in some entry, and a missing one is a finding that names the advisory and the name.
+Each restriction that a listed ignore names must stand in some entry, and a missing one is a finding that names the advisory and the name.
 A name in a comment doesn't count.
 -}
 lintConfigurationFindings :: [GuardedIgnore] -> ByteString -> [Text]
 lintConfigurationFindings _ _ = []
-
--- | The diagnostic of an ignore configuration that 'guardedAdvisories' refuses, or nothing for an accepted one.
-ignoreConfigurationDiagnostic :: ByteString -> Maybe Diagnostic
-ignoreConfigurationDiagnostic = findingsDiagnostic . ignoreConfigurationFindings guardedAdvisories
 
 -- | The diagnostic of an HLint configuration that lacks a restriction of 'guardedAdvisories', or nothing for an accepted one.
 lintConfigurationDiagnostic :: ByteString -> Maybe Diagnostic

@@ -411,21 +411,14 @@ workflowSecurityCases =
         , requiredTool = Just (Executable "zizmor")
         }
 
-{- | The rejecting fixtures hold one configuration each: an ignore configuration of the scanner or an HLint configuration.
-Each refusal must name the advisory, the table that the gate refuses, or the line of the one defect, beside the file.
+{- | The rejecting fixtures hold one HLint configuration each.
+Each refusal must name the advisory and the missing restriction, or the line of the one defect, beside the file.
 -}
 guardedIgnoresCases :: FileGateCases
 guardedIgnoresCases =
     FileGateCases
         { rejectedCases =
-            [ RejectedCase "unlisted-advisory" ["osv-scanner.toml", "HSEC-2026-0018"]
-            , RejectedCase "missing-entry" ["osv-scanner.toml", "HSEC-2023-0007"]
-            , RejectedCase "entry-without-reason" ["osv-scanner.toml", "HSEC-2023-0007", "reason"]
-            , RejectedCase "blank-reason" ["osv-scanner.toml", "HSEC-2023-0007", "reason"]
-            , RejectedCase "package-override" ["osv-scanner.toml", "PackageOverrides"]
-            , RejectedCase "duplicate-entry" ["osv-scanner.toml", "HSEC-2023-0007", "line 5"]
-            , RejectedCase "quoted-key" ["osv-scanner.toml", "line 4"]
-            , RejectedCase "missing-guard" [".hlint.yaml", "HSEC-2023-0007", "readFloat"]
+            [ RejectedCase "missing-guard" [".hlint.yaml", "HSEC-2023-0007", "readFloat"]
             , RejectedCase "commented-guard" [".hlint.yaml", "HSEC-2023-0007", "Text.Read.Lex"]
             , RejectedCase "second-entry-without-within" [".hlint.yaml", "line 32"]
             , RejectedCase "second-entry-with-exceptions" [".hlint.yaml", "line 33"]
@@ -438,7 +431,7 @@ guardedIgnoresCases =
             , RejectedCase "continued-message" [".hlint.yaml", "line 31"]
             , RejectedCase "quoted-name" [".hlint.yaml", "line 6"]
             ]
-        , acceptedCases = "guarded-ignore" :| ["inline-guards", "crlf-lines"]
+        , acceptedCases = "guarded-ignore" :| ["inline-guards"]
         , uncoveredFile = plainNotes
         , requiredTool = Nothing
         }
