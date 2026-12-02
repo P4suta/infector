@@ -50,7 +50,7 @@ import Data.Maybe (catMaybes, fromMaybe, mapMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8Lenient)
-import Infector.Policy.GuardedIgnores (GuardedIgnore)
+import Infector.Policy.GuardedIgnores (GuardedIgnore (guardedAdvisory, guardedPackage))
 import Infector.Policy.Report (Report (Report))
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 
@@ -378,7 +378,68 @@ It ends in @no fixed version@ without a fixed release, and otherwise in @fixed i
 An ignore whose finding has fixed releases names them the same way, after @has a fixed release, @ or @has fixed releases, @.
 -}
 scanStep :: [GuardedIgnore] -> ToolRun -> StepResult
-scanStep _ _ = StepPassed ""
+scanStep ignores run = case readScan run of
+    ScannerMissing -> StepFailed [missingScanner]
+    ScanNotRun reason -> StepFailed ["the scan couldn't run, " <> reason]
+    ScanRead 0 (_ : _) -> StepFailed ["the scan exited with status 0, but its JSON names an advisory"]
+    ScanRead 1 [] -> StepFailed ["the scan exited with status 1, but its JSON names no advisory"]
+    ScanRead _ advisories -> case outside <> unmatched <> fixedIgnores of
+        []
+            | null advisories -> StepPassed "no advisory matches"
+            | otherwise -> StepPassed ("only ignored advisories match: " <> Text.intercalate ", " [advisoryId advisory <> " on " <> pinText advisory | advisory <- advisories])
+        reasons -> StepFailed reasons
+      where
+        outside :: [Text]
+        outside = [advisoryId advisory <> ": " <> pinText advisory <> ", " <> fixedText (advisoryFixed advisory) | advisory <- advisories, not (any (`covers` advisory) ignores)]
+
+        unmatched :: [Text]
+        unmatched = [ignoreText ignore <> ", but the scan finds no such advisory" | ignore <- ignores, not (any (ignore `covers`) advisories)]
+
+        fixedIgnores :: [Text]
+        fixedIgnores =
+            [ ignoreText ignore <> ", but " <> pinText advisory <> " " <> releasesText (advisoryFixed advisory)
+            | ignore <- ignores
+            , advisory <- advisories
+            , ignore `covers` advisory
+            , not (null (advisoryFixed advisory))
+            ]
+  where
+    covers :: GuardedIgnore -> Advisory -> Bool
+    covers ignore advisory = guardedAdvisory ignore == advisoryId advisory && guardedPackage ignore == advisoryPackage advisory
+
+    pinText :: Advisory -> Text
+    pinText advisory = advisoryPackage advisory <> " " <> advisoryVersion advisory
+
+    ignoreText :: GuardedIgnore -> Text
+    ignoreText ignore = "the policy list ignores " <> guardedAdvisory ignore <> " on " <> guardedPackage ignore
+
+    fixedText :: [Text] -> Text
+    fixedText [] = "no fixed version"
+    fixedText releases = "fixed in " <> Text.intercalate ", " releases
+
+    releasesText :: [Text] -> Text
+    releasesText [release] = "has a fixed release, " <> release
+    releasesText releases = "has fixed releases, " <> Text.intercalate ", " releases
+
+-- | How the run of a scan reads.
+type ScanReading :: Type
+data ScanReading
+    = -- | The tool search path holds no scanner.
+      ScannerMissing
+    | -- | The scan couldn't run, with the words after @couldn't run, @.
+      ScanNotRun Text
+    | -- | The scan ran with this status, 0 or 1, and its JSON names these findings.
+      ScanRead Int [Advisory]
+
+-- | The reading of a scan's run, where a status other than 0 or 1, or JSON that 'scanAdvisories' refuses, means that the scan couldn't run.
+readScan :: ToolRun -> ScanReading
+readScan ToolMissing = ScannerMissing
+readScan (ToolEnded status output)
+    | code `notElem` [0, 1] = ScanNotRun ("status " <> number code)
+    | otherwise = either (ScanNotRun . ("since " <>)) (ScanRead code) (scanAdvisories output)
+  where
+    code :: Int
+    code = statusNumber status
 
 {- | The number of pins in a freeze file, which the scanner's extractor reads line by line.
 A pin is a word @any.@ with the package's name, followed by a word @==@ with the version.
