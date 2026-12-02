@@ -1,3 +1,5 @@
+{-# LANGUAGE OverloadedStrings #-}
+
 {- | Recompilation: the plugin's answer when GHC asks whether a module needs recompiling, and what a later session over an earlier session's output does.
 GHC asks for the answer without naming a module.
 A later session reuses the output directory, the unit id, and the copy of the forms program of an earlier session, at @-O0@.
@@ -12,6 +14,7 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import Data.List (sort)
+import Data.List.NonEmpty (NonEmpty ((:|)))
 import GHC (moduleNameString)
 import GHC.Driver.Plugins (Plugin (pluginRecompile, typeCheckResultAction), PluginRecompile (ForceRecompile, MaybeRecompile, NoForceRecompile), defaultPlugin, purePlugin)
 import GHC.Fingerprint (Fingerprint)
@@ -23,11 +26,20 @@ import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Infector.Plugin (plugin)
 import Outcomes (assertCompiled)
-import PluginSessions (SessionFile (sessionPath), assertOnlyManifests, manifestsBelow)
+import PluginSessions (SessionFile (sessionPath), assertOnlyManifests, interfaceOf, manifestSuffix, manifestsBelow)
 import SwitchBuilds (expectedModuleManifest, instrumentedRequest, programSession)
-import SwitchPrograms (ExpectedModule, Program (programDirectory, programModules), SweptProgram (sweptModules, sweptProgram), forms, sweptPrograms)
+import SwitchPrograms (
+    ExpectedModule (ExpectedModule),
+    Program (programDirectory, programModules),
+    Site (Site),
+    SweptProgram (sweptModules, sweptProgram),
+    Variant (MinusToPlus),
+    forms,
+    operatorAt,
+    sweptPrograms,
+ )
 import System.Directory (getModificationTime)
-import System.FilePath (dropExtension)
+import System.FilePath (dropExtension, (</>))
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, assertBool, testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
@@ -40,6 +52,7 @@ recompilationTests harness =
         , testProperty "answers MaybeRecompile with different fingerprints for different options" differentOptions
         , testCase "type-checks no module in a later session with the same sources and session file, and every manifest keeps its bytes and time" (unchangedSession harness)
         , testCase "type-checks every module in a later session whose session file names another mutable set, and the manifests show that session" (otherMutableSet harness)
+        , testCase "type-checks a changed module alone in a later session, whose manifest shows its new hash and mutant, while the others keep theirs" (changedSource harness)
         ]
 
 sameOption :: Property
@@ -73,7 +86,7 @@ fingerprintFor option = do
 
 -- | Mostly the characters of session paths, with any other character now and then.
 genOption :: Gen String
-genOption = Gen.string (Range.linear 0 64) (Gen.frequency [(8, Gen.alphaNum), (2, Gen.element "/-._ "), (1, Gen.unicode)])
+genOption = Gen.string (Range.linear 0 64) (Gen.frequency [(8, Gen.alphaNum), (2, Gen.element ("/-._ " :: String)), (1, Gen.unicode)])
 
 {- | The first session type-checks every module and writes the manifests of the expected records.
 The later session with the same sources and session file type-checks no module.
@@ -108,6 +121,38 @@ otherMutableSet harness = withWorkspace $ \workspace -> do
     (result, later) <- typeChecking (compileAgain harness) workspace program every
     later @?= everyModule
     assertOnlyManifests workspace result =<< traverse (expectedModuleManifest workspace every program) formsModules
+
+{- | After the first session, the test puts a minus sign in place of the plus sign of @Monomorphic.hs@, which keeps the module's interface at @-O0@.
+The later session with the same session file type-checks that module alone.
+Its manifest holds the module's new source hash and the minus sign's mutant.
+Every other manifest keeps its bytes and its modification time.
+-}
+changedSource :: Harness -> Assertion
+changedSource harness = withWorkspace $ \workspace -> do
+    program <- formsCopy workspace
+    session <- programSession workspace program (programModules program)
+    (_, first) <- typeChecking (compile harness) workspace program session
+    first @?= everyModule
+    before <- manifestStates workspace
+    let source = programDirectory program </> "Monomorphic.hs"
+    (prefix, rest) <- ByteString.breakSubstring plusUse <$> ByteString.readFile source
+    assertBool ("Monomorphic.hs holds no " <> show plusUse) (not (ByteString.null rest))
+    ByteString.writeFile source (prefix <> minusUse <> ByteString.drop (ByteString.length plusUse) rest)
+    (result, later) <- typeChecking (compileAgain harness) workspace program session
+    later @?= ["Monomorphic"]
+    changed <- (<> manifestSuffix) <$> interfaceOf result "Monomorphic"
+    after <- manifestStates workspace
+    [state | state@(path, _, _) <- after, path /= changed] @?= [state | state@(path, _, _) <- before, path /= changed]
+    (_, expected) <- expectedModuleManifest workspace session program (ExpectedModule "Monomorphic.hs" [minusSite] [])
+    written <- ByteString.readFile changed
+    written @?= expected
+  where
+    plusUse, minusUse :: ByteString
+    plusUse = "b + offset"
+    minusUse = "b - offset"
+
+    minusSite :: Site
+    minusSite = Site "the minus sign in place of the plus sign" MinusToPlus (operatorAt "Monomorphic.hs" MinusToPlus 8 17) ("offsetStep" :| ["shift"]) []
 
 -- | A copy of the forms program in the workspace, which a test may change.
 formsCopy :: Workspace -> IO Program
