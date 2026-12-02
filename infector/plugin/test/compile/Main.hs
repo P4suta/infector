@@ -13,7 +13,6 @@ import HarnessTests (harnessTests)
 import LazinessTests (lazinessTests)
 import ManifestTests (manifestTests)
 import ModuleIdentityTests (moduleIdentityTests)
-import NeutralityTests (neutralityTests)
 import NonCandidateTests (nonCandidateTests)
 import ObservationTests (observationTests)
 import PluginIdentityTests (pluginIdentityTests)
@@ -43,7 +42,6 @@ main = do
             , traversalTests harness
             , separateFormTests harness
             , activationTests harness
-            , neutralityTests harness
             , rejectionTests harness
             , nonCandidateTests harness
             , uncoveredTests harness

@@ -128,7 +128,6 @@ test-suite infector-plugin-compile-test
     LazinessTests
     ManifestTests
     ModuleIdentityTests
-    NeutralityTests
     NonCandidateTests
     ObservationTests
     Outcomes

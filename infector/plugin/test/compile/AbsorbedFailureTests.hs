@@ -12,12 +12,13 @@ import Data.ByteString.Char8 qualified as Char8
 import Data.Foldable (for_)
 import Data.Kind (Type)
 import GHC.Driver.Plugins (Plugin)
+import Harness.Observation (Observation, comparisonDeadline, firstDifference, observeRun)
 import Harness.Session (Harness, Optimisation, PluginUse (WithHelper, WithPlugin))
 import Harness.SourceChange (SourceChange (AppendToSource, RemoveSource), changingSource)
 import Harness.Workspace (Workspace (workspaceOutput), copyFixture, withWorkspace)
 import Infector.Protocol.Manifest (ModuleOutcome (InternalError))
 import PluginSessions (interfaceOf, manifestOf, manifestSuffix, manifestsBelow)
-import SwitchBuilds (activeEnvironment, buildInstrumented, buildPlain, buildWith, runProgram)
+import SwitchBuilds (activeEnvironment, buildInstrumented, buildPlain, buildWith, executableIn)
 import SwitchPrograms (
     Occurrence,
     Program (programDirectory),
@@ -117,13 +118,18 @@ assertInternalError expected written = do
     closing :: ByteString
     closing = "\x22\n}\n"
 
--- | Expects the instrumented executable to print what the plain one prints, without a variable and with each id that a plus-to-minus mutant would have at these plus signs.
+{- | Expects the oracle to find no difference between the run of the plain executable and each run of the instrumented one.
+The instrumented executable runs without a variable and with each id that a plus-to-minus mutant would have at these plus signs.
+-}
 assertPlainBehaviour :: Workspace -> Workspace -> [Occurrence] -> Assertion
 assertPlainBehaviour plainWorkspace workspace occurrences = do
-    plain <- runProgram plainWorkspace []
-    instrumented <- runProgram workspace []
-    instrumented @?= plain
+    plain <- observe plainWorkspace []
+    instrumented <- observe workspace []
+    assertEqual "the first difference of the plain run and the instrumented run" Nothing (firstDifference plain instrumented)
     for_ occurrences $ \occurrence -> do
         mutant <- mutantIdFor PlusToMinus occurrence
-        active <- runProgram workspace (activeEnvironment mutant)
-        assertEqual ("the run with the id of the plus sign at " <> show occurrence) plain active
+        active <- observe workspace (activeEnvironment mutant)
+        assertEqual ("the first difference of the plain run and the run with the id of the plus sign at " <> show occurrence) Nothing (firstDifference plain active)
+  where
+    observe :: Workspace -> [(String, String)] -> IO Observation
+    observe built = observeRun comparisonDeadline (executableIn built) []
