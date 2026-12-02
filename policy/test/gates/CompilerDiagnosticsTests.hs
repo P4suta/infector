@@ -120,6 +120,14 @@ ruleTests =
         , testCase "ends an operating system command at the first bell or escape with a backslash, past an escape with another character" $
             compilerDiagnostics "\ESC]8;;file:///work/\ESC7x\ESC\\src/C.hs:5:1: error: [GHC-83865]\n"
                 @?= [CompilerDiagnostic "src/C.hs" (Just 5) CompilerError []]
+        , testCase "ends an operating system command at the earlier of a bell and an escape with a backslash, so a header between them counts" $
+            compilerDiagnostics
+                ( "\ESC]8;;file:///work/A.hs\asrc/A.hs:3:5: error: [GHC-83865] \ESC\\\n"
+                    <> "\ESC]8;;file:///work/B.hs\ESC\\src/B.hs:4:1: warning: [-Wunused-imports] \a\n"
+                )
+                @?= [ CompilerDiagnostic "src/A.hs" (Just 3) CompilerError []
+                    , CompilerDiagnostic "src/B.hs" (Just 4) CompilerWarning ["-Wunused-imports"]
+                    ]
         , testCase "keeps a header before a control sequence that the end of the line cuts short" $
             compilerDiagnostics "src/D.hs:6:1: warning: [-Wunused-imports]\ESC[1;3\n"
                 @?= [CompilerDiagnostic "src/D.hs" (Just 6) CompilerWarning ["-Wunused-imports"]]
