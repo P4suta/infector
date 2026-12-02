@@ -47,8 +47,10 @@ import Infector.Policy.Gate (Diagnostic (Diagnostic))
 The rule reads the description with Cabal-syntax and looks at the direct entries of each component alone.
 Those are the entries of its @build-depends@, as the union over all its conditional branches and with its common stanzas in place.
 An entry names a package, and an entry of @infector-plugin@ names one or more of its libraries: the public library, @ghc-api@, or @protocol@.
+Each library that one entry names counts as an entry of its own.
 The internal library @ghc-api@ holds the plugin's code that uses the @ghc@ library, and the public library bundles it.
 An entry of either of them thus counts like an entry of @ghc@.
+The rule knows a component by its kind and its name together, so a component of another kind with the name of an allowed one gets no allowance.
 
 Today the components that may hold each of the three entries are these, and no other component of either package may hold one:
 
@@ -57,7 +59,8 @@ Today the components that may hold each of the three entries are these, and no o
 * The public library @infector-plugin@: @test-suite infector-plugin-compile-test@ of @infector-plugin@ and @test-suite infector-e2e@ of @infector@.
 
 In the package @infector@, no library, foreign library, or executable may list any library of @infector-plugin@.
-There, test suites and benchmarks may list @infector-plugin:protocol@.
+There, test suites and benchmarks may list every other library of @infector-plugin@, which today is @protocol@ alone.
+Such a library may itself list neither @ghc@ nor @ghc-api@ nor the public library, so it keeps @ghc@ out as well.
 The rule refuses a description that Cabal-syntax can't read, and the description of any other package, so a renamed package can't leave the rule unnoticed.
 The diagnostic gives each forbidden entry a line that names the component by its stanza header and then, after @ lists @, the entry.
 The header of the public library is @library@, and the header of another component is its kind and name, such as @library protocol@.

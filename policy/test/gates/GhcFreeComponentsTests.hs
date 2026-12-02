@@ -47,8 +47,19 @@ ghcFreeComponentsTests =
                 , ("tool-suite-lists-plugin", "infector.cabal", "test-suite infector-test lists infector-plugin")
                 , ("tool-end-to-end-suite-lists-ghc-api", "infector.cabal", "test-suite infector-e2e lists infector-plugin:ghc-api")
                 , ("tool-benchmark-lists-plugin", "infector.cabal", "benchmark infector-bench lists infector-plugin")
+                , ("plugin-executable-named-ghc-api-lists-ghc", "infector-plugin.cabal", "executable ghc-api lists ghc")
+                , ("tool-benchmark-named-end-to-end-suite-lists-plugin", "infector.cabal", "benchmark infector-e2e lists infector-plugin")
                 ]
-            <> [ testCase "refuses the bytes of unparsable-description" $
+            <> [ refusedWithLines
+                    ( "plugin-benchmark-named-compile-suite-lists-ghc-and-plugin"
+                    , "infector-plugin.cabal"
+                    ,
+                        [ "benchmark infector-plugin-compile-test lists ghc"
+                        , "benchmark infector-plugin-compile-test lists infector-plugin"
+                        , "benchmark infector-plugin-compile-test lists infector-plugin:ghc-api"
+                        ]
+                    )
+               , testCase "refuses the bytes of unparsable-description" $
                     fixtureDiagnostic RejectedFixture "unparsable-description" "infector.cabal" >>= assertRefused []
                , testCase "refuses the bytes of renamed-package and names the package" $
                     fixtureDiagnostic RejectedFixture "renamed-package" "infector.cabal" >>= assertRefused ["infector-cli"]
@@ -58,6 +69,8 @@ ghcFreeComponentsTests =
                     fixtureDiagnostic AcceptedFixture "tool-plugin-only-in-end-to-end-suite" "infector.cabal" >>= (@?= Nothing)
                , testCase "accepts the bytes of tool-suite-and-benchmark-list-plugin-protocol" $
                     fixtureDiagnostic AcceptedFixture "tool-suite-and-benchmark-list-plugin-protocol" "infector.cabal" >>= (@?= Nothing)
+               , testCase "accepts the bytes of tool-suite-lists-another-plugin-library" $
+                    fixtureDiagnostic AcceptedFixture "tool-suite-lists-another-plugin-library" "infector.cabal" >>= (@?= Nothing)
                ]
         )
 
@@ -82,6 +95,14 @@ refusedExactly :: (FilePath, FilePath, Text) -> TestTree
 refusedExactly (name, file, line) =
     testCase ("refuses the bytes of " <> name <> " with the one line " <> show line) $
         fixtureDiagnostic RejectedFixture name file >>= (@?= Just (Diagnostic (line <> "\n")))
+
+{- | A test that the decision refuses the bytes of a fixture with exactly these lines in this order.
+A component that carries the name of an allowed one under another kind gives a line for each entry, so a rule that judges by the name alone fails it.
+-}
+refusedWithLines :: (FilePath, FilePath, [Text]) -> TestTree
+refusedWithLines (name, file, lines') =
+    testCase ("refuses the bytes of " <> name <> " with the lines " <> show lines') $
+        fixtureDiagnostic RejectedFixture name file >>= (@?= Just (Diagnostic (Text.unlines lines')))
 
 -- | A test that the decision refuses the bytes of a fixture with one forbidden dependency on exactly one line, which holds every fragment.
 refusedOnce :: (FilePath, FilePath, [Text]) -> TestTree

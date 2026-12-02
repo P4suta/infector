@@ -287,8 +287,13 @@ ghcFreeComponentsCases =
             , RejectedCase "tool-suite-lists-plugin" ["infector.cabal", "test-suite infector-test lists infector-plugin"]
             , RejectedCase "tool-end-to-end-suite-lists-ghc-api" ["infector.cabal", "test-suite infector-e2e lists infector-plugin:ghc-api"]
             , RejectedCase "tool-benchmark-lists-plugin" ["infector.cabal", "benchmark infector-bench lists infector-plugin"]
+            , RejectedCase "plugin-executable-named-ghc-api-lists-ghc" ["infector-plugin.cabal", "executable ghc-api lists ghc"]
+            , RejectedCase "plugin-benchmark-named-compile-suite-lists-ghc-and-plugin" ["infector-plugin.cabal", "benchmark infector-plugin-compile-test lists ghc"]
+            , RejectedCase "tool-benchmark-named-end-to-end-suite-lists-plugin" ["infector.cabal", "benchmark infector-e2e lists infector-plugin"]
             ]
-        , acceptedCases = "plugin-ghc-only-where-allowed" :| ["tool-plugin-only-in-end-to-end-suite", "tool-suite-and-benchmark-list-plugin-protocol"]
+        , acceptedCases =
+            "plugin-ghc-only-where-allowed"
+                :| ["tool-plugin-only-in-end-to-end-suite", "tool-suite-and-benchmark-list-plugin-protocol", "tool-suite-lists-another-plugin-library"]
         , uncoveredFile = plainNotes
         , requiredTool = Nothing
         }
