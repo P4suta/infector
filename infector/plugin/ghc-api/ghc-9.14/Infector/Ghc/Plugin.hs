@@ -253,7 +253,8 @@ visitOccurrence inspection spellings occurrence = case arithmeticVariant inspect
     unrepresentable facts = UnrepresentableSpan (candidateFile facts) (candidateStartLine facts) (candidateStartColumn facts) (candidateEndLine facts) (candidateEndColumn facts)
 
 {- | Whether the buffer, from its current position on, holds the text of the source file's bytes without a leading byte order mark.
-GHC moves the buffer's current position past a byte order mark, and with the C preprocessor on, the buffer holds the preprocessor's output.
+The buffer never holds a byte order mark, since GHC leaves its bytes out of the buffer and keeps the current position at the buffer's start.
+With the C preprocessor on, the buffer holds the preprocessor's output.
 -}
 lexedSource :: ByteString -> StringBuffer -> Bool
 lexedSource bytes buffer = Text.pack (lexemeToString buffer (len buffer - cur buffer)) == unmarked

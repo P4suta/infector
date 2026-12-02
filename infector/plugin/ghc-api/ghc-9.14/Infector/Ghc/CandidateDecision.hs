@@ -66,7 +66,8 @@ data CandidateFacts = CandidateFacts
     -- ^ Whether the candidate is the operator of a right section.
     , candidateLexedSource :: Bool
     {- ^ Whether the module's summary holds the buffer that GHC lexed and that buffer equals the source text that the plugin read again.
-    The plugin drops one leading byte order mark from that text and reads the buffer from GHC's current position, which GHC moves past such a mark.
+    The plugin drops one leading byte order mark from that text and reads the buffer from GHC's current position.
+    The buffer never holds such a mark, since GHC leaves its bytes out of the buffer and keeps the current position at the buffer's start.
     A summary without a buffer gives false, so its module's candidates count as preprocessed.
     -}
     , candidateBufferSpan :: Maybe (Int, Int)
