@@ -25,6 +25,7 @@ import Infector.Core.Campaign (campaignMutants)
 import Infector.Core.CampaignFailure (
     CampaignFailure (ConflictingMutantId, DisagreeingManifests, MissingManifests, MixedPluginBuilds, ModuleInternalError),
  )
+import Infector.Core.ManifestFile (decodeManifest)
 import Infector.Protocol.Digest (Digest, digestOf)
 import Infector.Protocol.Manifest (
     Instrumentation (Instrumentation),
@@ -32,7 +33,10 @@ import Infector.Protocol.Manifest (
     ModuleOutcome (Instrumented, InternalError),
     MutantRecord (MutantRecord, mutantDeclarationPath, mutantOccurrences, mutantOperator, mutantOriginal, mutantReplacement, mutantSpan, mutantVariant),
     PluginIdentity (PluginIdentity),
+    RejectedCandidate (RejectedCandidate, candidateDetail, candidateOperator, candidateOriginal, candidateReason, candidateReplacement, candidateSpan, candidateVariant),
+    RejectionReason (SpanTextMismatch),
     SourceFile (SourceFile),
+    encodeManifest,
     mutantRecordId,
  )
 import Infector.Protocol.MutantIdentity (MutantId, SourcePath, parseOperatorId, parseSourcePath, sourceSpan)
@@ -58,6 +62,13 @@ campaignMutantsTests =
             fixture <- campaign
             let doubled = (layoutManifest fixture){manifestOutcome = instrumented [fixtureFirst fixture, fixtureSecond fixture, fixtureFirst fixture]}
             mutants fixture [("/work/build/layout.infector.json", Just doubled), ("/work/build/other.infector.json", Just (otherManifest fixture))] @?= Right (expected fixture)
+        , testCase "reads a manifest in which a displaced candidate shares a mutant's span, and holds the mutant" $ do
+            fixture <- campaign
+            let sharing = (layoutManifest fixture){manifestOutcome = Instrumented (Instrumentation [fixtureFirst fixture, fixtureSecond fixture] [displacedAt (fixtureFirst fixture)] [])}
+            decoded <- either (\failure -> assertFailure ("the reader refuses the manifest: " <> show failure)) pure (decodeManifest (encodeManifest sharing))
+            decoded @?= sharing
+            mutants fixture [("/work/build/layout.infector.json", Just decoded), ("/work/build/other.infector.json", Just (otherManifest fixture))]
+                @?= Right (expected fixture)
         , testCase "refuses a mutable file without any manifest" $ do
             fixture <- campaign
             mutants fixture [("/work/build/layout.infector.json", Just (layoutManifest fixture))] @?= Left (MissingManifests ((fixtureOther fixture, []) :| []) [])
@@ -196,6 +207,21 @@ expectingMutants result expectation = fmap (Map.toList . fmap Map.toList) result
 
 instrumented :: [MutantRecord] -> ModuleOutcome
 instrumented records = Instrumented (Instrumentation records [] [])
+
+{- | The candidate that the plugin rejects as displaced at the mutant's span.
+A line pragma that names the module's own file can report another occurrence there, which the plugin rejects while it keeps the mutant in its place.
+-}
+displacedAt :: MutantRecord -> RejectedCandidate
+displacedAt mutant =
+    RejectedCandidate
+        { candidateOperator = mutantOperator mutant
+        , candidateVariant = mutantVariant mutant
+        , candidateSpan = mutantSpan mutant
+        , candidateOriginal = mutantOriginal mutant
+        , candidateReplacement = Nothing
+        , candidateReason = SpanTextMismatch
+        , candidateDetail = "displaced"
+        }
 
 -- | A mutant of the operator @+@ on this line with this count of occurrences.
 record :: Int -> Int -> IO MutantRecord
