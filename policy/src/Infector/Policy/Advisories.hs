@@ -37,8 +37,12 @@ module Infector.Policy.Advisories (
 ) where
 
 import Data.ByteString (ByteString)
+import Data.Char (isDigit)
 import Data.Kind (Type)
+import Data.Maybe (mapMaybe)
 import Data.Text (Text)
+import Data.Text qualified as Text
+import Data.Text.Encoding (decodeUtf8Lenient)
 import Infector.Policy.GuardedIgnores (GuardedIgnore)
 import Infector.Policy.Report (Report (Report))
 import System.Exit (ExitCode (ExitSuccess))
@@ -175,7 +179,27 @@ Any other form counts as no pin either.
 Such forms are a quoted key, the full name @aqua:google/osv-scanner@ as the key, an inline table, and a table of its own.
 -}
 pinnedVersion :: ByteString -> Either Text Text
-pinnedVersion _ = Right ""
+pinnedVersion bytes = case mapMaybe pinOf (toolsTable (Text.lines (decodeUtf8Lenient bytes))) of
+    version : _
+        | exactVersion version -> Right version
+        | otherwise -> Left ("mise.toml pins " <> scannerPinKey <> " to " <> version <> ", which is no exact version")
+    [] -> Left ("mise.toml pins no version of " <> scannerPinKey)
+  where
+    toolsTable :: [Text] -> [Text]
+    toolsTable remaining = case break (== "[tools]") remaining of
+        (_, _ : rest) -> let (table, after) = break ("[" `Text.isPrefixOf`) rest in table <> toolsTable after
+        (_, []) -> []
+
+    pinOf :: Text -> Maybe Text
+    pinOf line = do
+        version <- Text.stripPrefix (scannerPinKey <> " = \"") line >>= Text.stripSuffix "\""
+        if "\"" `Text.isInfixOf` version then Nothing else Just version
+
+-- | Whether a version is exact: three numbers of ASCII digits separated by two dots, as the scanner's releases carry.
+exactVersion :: Text -> Bool
+exactVersion version = case Text.splitOn "." version of
+    parts@[_, _, _] -> all (\part -> not (Text.null part) && Text.all isDigit part) parts
+    _ -> False
 
 {- | The pin step: the scanner's version line, the first line of its output to @--version@, must be @osv-scanner version: V@ with the pinned version.
 A missing scanner, a failed run, and another version all fail the step, and a passed step names the version.
