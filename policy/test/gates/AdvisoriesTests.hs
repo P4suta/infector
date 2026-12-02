@@ -236,6 +236,17 @@ scanTests =
                     , Right [Advisory "HSEC-2023-0004" "xml-conduit" "1.9.0.0" ["1.9.1.0"]]
                     , Right []
                     ]
+        , testCase "compares package names and ecosystems as exact strings, case included" $ do
+            recorded <- recordedScan "ignored-base"
+            let otherCases = [entryOf "hackage" "base" [[introducedAt "3.0.3.1", fixedAt "4.22.1.0"]], entryOf "Hackage" "Base" [[introducedAt "3.0.3.1", fixedAt "4.23.0.0"]]]
+            ( scanAdvisories (withAffected (ownEntry [[introducedAt "3.0.3.1"]] : otherCases) recorded)
+                , scanAdvisories (withAffected otherCases recorded)
+                , scanStep [GuardedIgnore "HSEC-2023-0007" "Base" "a reason" [RestrictedFunction "readFloat"]] (ToolEnded (ExitFailure 1) recorded)
+                )
+                @?= ( Right [baseFinding []]
+                    , refusedBase "no affected entry names the package"
+                    , StepFailed ["HSEC-2023-0007: base 4.22.0.0, no fixed version", "the policy list ignores HSEC-2023-0007 on Base, but the scan finds no such advisory"]
+                    )
         , testCase "counts a finding once when the scan lists two findings equal in every field" $ do
             recorded <- recordedScan "ignored-base"
             let listedTwice = [rewriteJson (doubledMember "packages") recorded, rewriteJson (doubledMember "vulnerabilities") recorded]

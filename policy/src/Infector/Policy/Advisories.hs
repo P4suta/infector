@@ -272,6 +272,7 @@ The ids come from @.results[].packages[].vulnerabilities[].id@.
 Findings equal in every field count once, even when the JSON lists them more than once.
 
 The fixed releases of a finding quantify over every entry of the record's @affected@ whose package is the finding's own, the same name in the same ecosystem.
+Names and ecosystems compare as exact strings, case included.
 They hold every version that a @fixed@ event names in any range of such an entry, in the record's order, each once.
 The entries of other packages have no say, whatever they hold.
 The command compares no versions, so a fixed release below the pinned version, on another line of releases, still counts.
@@ -378,6 +379,7 @@ JSON that 'scanAdvisories' refuses means the same, and the line reads @the scan 
 The status and the findings must agree, so status 0 with a finding fails, and so does status 1 without one.
 
 A finding counts as ignored only if an ignore of the list names its advisory and its package, and the finding has no fixed release for its own package.
+The advisory and the package compare as exact strings, case included.
 The step passes when the list ignores every finding and every ignore matches a finding, and its note names each ignored finding with its package and version.
 It reads @no advisory matches@ without one, and @only ignored advisories match: @ and the findings otherwise.
 Otherwise it fails with one line for each finding outside the list and then for each ignore that matches no finding.
