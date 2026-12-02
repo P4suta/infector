@@ -67,6 +67,10 @@ The names follow on that line as an inline list in brackets, or on the lines bel
 A name holds letters, digits, underscores, primes, and dots alone, so a quoted name is outside the form.
 The keys of an entry follow, indented by six spaces: @within: []@ exactly once, and @message:@ at most once with its whole text on that line.
 The text of a message holds no colon followed by a space and no space followed by @#@.
+It starts with an ASCII letter or digit, so it can't open a quoted scalar, a block scalar, an anchor, a reference to an anchor, or a tag.
+A blank line is empty, and every other line holds its form exactly.
+Trailing spaces and a key in another letter case are thus findings.
+The key @within@ reads @[]@ exactly, so @[ ]@, an anchor, a tag, and a comment after the value are findings that name the key's line.
 
 Every entry must hold @within: []@, whatever names it holds, since HLint joins the exceptions of every entry for a name.
 An entry without the key is a finding that names the line of its @- name:@.
