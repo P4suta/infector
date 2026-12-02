@@ -155,6 +155,7 @@ test-suite infector-plugin-compile-test
     ghc ^>=9.14,
     hedgehog ^>=1.7,
     infector-plugin,
+    infector-plugin:ghc-api,
     infector-plugin:protocol,
     process ^>=1.6.26,
     tasty ^>=1.5.5,

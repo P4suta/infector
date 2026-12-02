@@ -24,7 +24,10 @@ import Harness.Workspace (Workspace (workspaceOutput), copyFixture, withWorkspac
 import Hedgehog (Gen, Property, PropertyT, evalIO, failure, footnote, forAll, property, (/==), (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
-import Infector.Plugin (plugin)
+import Infector.Ghc.Plugin (mkPlugin)
+import Infector.Plugin (identity, plugin)
+import Infector.Protocol.Digest (digestOf)
+import Infector.Protocol.Manifest (PluginIdentity (pluginBuild))
 import Outcomes (assertCompiled)
 import PluginSessions (SessionFile (sessionPath), assertOnlyManifests, interfaceOf, manifestSuffix, manifestsBelow)
 import SwitchBuilds (expectedModuleManifest, instrumentedRequest, programSession)
@@ -53,6 +56,7 @@ recompilationTests harness =
         , testCase "type-checks no module in a later session with the same sources and session file, and every manifest keeps its bytes and time" (unchangedSession harness)
         , testCase "type-checks every module in a later session whose session file names another mutable set, and the manifests show that session" (otherMutableSet harness)
         , testCase "type-checks a changed module alone in a later session, whose manifest shows its new hash and mutant, while the others keep theirs" (changedSource harness)
+        , testCase "type-checks every module in a later session with another build of the plugin and the same session file" (otherBuild harness)
         ]
 
 sameOption :: Property
@@ -154,6 +158,22 @@ changedSource harness = withWorkspace $ \workspace -> do
     minusSite :: Site
     minusSite = Site "the minus sign in place of the plus sign" MinusToPlus (operatorAt "Monomorphic.hs" MinusToPlus 8 17) ("offsetStep" :| ["shift"]) []
 
+{- | The first session runs the product's plugin, and the later session runs the plugin of another build identity with the same session file.
+The later session type-checks every module, since the plugin's fingerprint covers its build.
+-}
+otherBuild :: Harness -> Assertion
+otherBuild harness = withWorkspace $ \workspace -> do
+    program <- formsCopy workspace
+    session <- programSession workspace program (programModules program)
+    (_, first) <- typeChecking (compile harness) workspace program session
+    first @?= everyModule
+    assertBool "the other build has the product's build digest" (pluginBuild otherIdentity /= pluginBuild identity)
+    (_, later) <- typeCheckingWith (mkPlugin otherIdentity) (compileAgain harness) workspace program session
+    later @?= everyModule
+  where
+    otherIdentity :: PluginIdentity
+    otherIdentity = identity{pluginBuild = digestOf "another build of the plugin"}
+
 -- | A copy of the forms program in the workspace, which a test may change.
 formsCopy :: Workspace -> IO Program
 formsCopy workspace = (\copy -> forms{programDirectory = copy}) <$> copyFixture workspace (programDirectory forms)
@@ -170,9 +190,13 @@ formsModules = concat [modules | swept <- sweptPrograms, programDirectory (swept
 The session must compile, and the result comes with the names of the modules whose type checking finished, in ascending order.
 -}
 typeChecking :: (CompileRequest -> IO CompileResult) -> Workspace -> Program -> SessionFile -> IO (CompileResult, [String])
-typeChecking compiling workspace program session = do
+typeChecking = typeCheckingWith plugin
+
+-- | 'typeChecking' with this plugin in place of the product's plugin.
+typeCheckingWith :: Plugin -> (CompileRequest -> IO CompileResult) -> Workspace -> Program -> SessionFile -> IO (CompileResult, [String])
+typeCheckingWith chosen compiling workspace program session = do
     names <- newIORef []
-    result <- compiling (instrumentedRequest (WithHelper (recordingTypeChecked names)) workspace O0 program session)
+    result <- compiling (instrumentedRequest (\_ options -> WithHelper (recordingTypeChecked names) chosen options) workspace O0 program session)
     assertCompiled result
     (result,) . sort <$> readIORef names
 
