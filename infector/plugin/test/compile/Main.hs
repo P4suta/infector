@@ -32,7 +32,7 @@ main = do
         testGroup
             "infector-plugin compile"
             [ harnessTests harness
-            , observationTests
+            , observationTests harness
             , baselineTests harness
             , manifestTests harness
             , moduleIdentityTests harness

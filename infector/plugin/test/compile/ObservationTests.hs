@@ -1,4 +1,4 @@
-{- | The observations of runs and the oracle that compares them.
+{- | The observations of runs, the oracle that compares them, and the fixture that reports its values.
 The oracle's cases build observations by hand, and the cases of the observer run @\/bin\/sh@ with a script.
 -}
 module ObservationTests (observationTests) where
@@ -14,9 +14,13 @@ import Harness.Observation (
     firstDifference,
     observeRun,
  )
+import Harness.Session (Harness, Optimisation)
+import Harness.Workspace (Workspace (workspaceUnitId), copyFixture, withWorkspace)
 import Hedgehog (Gen, Property, forAll, property, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
+import SwitchBuilds (buildPlain, executableIn)
+import SwitchPrograms (Program (Program, programBaseline, programDirectory, programModules))
 import System.Directory (doesFileExist)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath ((</>))
@@ -27,8 +31,8 @@ import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, assertBool, assertFailure, testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
 
-observationTests :: TestTree
-observationTests = testGroup "observations" [oracleTests, runTests]
+observationTests :: Harness -> TestTree
+observationTests harness = testGroup "observations" [oracleTests, runTests, reportingTests harness]
 
 oracleTests :: TestTree
 oracleTests =
@@ -123,6 +127,44 @@ endlessRun = withSystemTempDirectory "infector-observation" $ \directory -> do
   where
     script :: String
     script = "echo $$ > \"$1\"; trap 'sleep 1; exit 0' TERM; while :; do sleep 1; done"
+
+{- | The fixture that reports its values, built without the plugin in two workspaces with other unit ids and other source paths, at each level.
+Both runs must print the expected lines, so a report that prints nothing fails, and the oracle must find no difference between them.
+-}
+reportingTests :: Harness -> TestTree
+reportingTests harness =
+    testGroup
+        "reporting fixture"
+        [ testCase ("reports values and exceptions alike in two workspaces with other unit ids and source paths, at " <> show optimisation) $
+            reportedAlike harness optimisation
+        | optimisation <- [minBound .. maxBound]
+        ]
+
+reportedAlike :: Harness -> Optimisation -> Assertion
+reportedAlike harness optimisation = withWorkspace $ \first -> withWorkspace $ \second -> do
+    assertBool "the two workspaces share a unit id" (workspaceUnitId first /= workspaceUnitId second)
+    one <- buildAndObserve first
+    other <- buildAndObserve second
+    case one of
+        Finished code output errors -> (code, output, errors) @?= (ExitSuccess, unlines reportedLines, "")
+        PassedDeadline -> assertFailure "expected a finished run of the fixture, got one past its deadline"
+    firstDifference one other @?= Nothing
+  where
+    buildAndObserve :: Workspace -> IO Observation
+    buildAndObserve workspace = do
+        directory <- copyFixture workspace "fixtures/switch/reported"
+        buildPlain harness workspace optimisation Program{programDirectory = directory, programModules = ["Main.hs", "Report.hs"], programBaseline = reportedLines}
+        observeRun comparisonDeadline (executableIn workspace) [] []
+
+-- | The lines that the fixture prints in every build: a value, an exception's type, and the message of an error call alone.
+reportedLines :: [String]
+reportedLines =
+    [ "sum: 6"
+    , "quotient: threw ArithException"
+    , "failure: threw ErrorCall: no value"
+    , "first: threw PatternMatchFail"
+    , "pairs: threw ErrorCall: late element"
+    ]
 
 -- | The bound within which every observation of these cases must return, in microseconds: ten seconds.
 bound :: Int

@@ -15,6 +15,7 @@ module SwitchBuilds (
     traceDirectory,
     listing,
     emptyFiles,
+    executableIn,
 ) where
 
 import Data.ByteString (ByteString)
@@ -146,5 +147,6 @@ emptyFiles ids = sort [(identity, ByteString.empty) | identity <- ids]
 targetsOf :: Program -> [FilePath]
 targetsOf program = map (programDirectory program </>) (programModules program)
 
+-- | The path at which a build in the workspace links the program's executable.
 executableIn :: Workspace -> FilePath
 executableIn workspace = workspaceRoot workspace </> "program"
