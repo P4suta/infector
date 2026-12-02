@@ -244,7 +244,7 @@ workflowSyntax =
 
 {- | zizmor in offline mode over GitHub Actions workflow files.
 It receives files because it searches a directory argument for a nested @.github/workflows@ directory.
-Strict collection makes a file that zizmor cannot load fail the run instead of dropping out with a warning.
+Strict collection makes a file that zizmor can't load fail the run instead of dropping out with a warning.
 -}
 workflowSecurity :: Gate
 workflowSecurity =
@@ -308,7 +308,9 @@ commitMessage =
         , gateRepairInvocations = Nothing
         }
 
--- | The directories of test inputs, such as deliberately defective files, whole fixture projects, and contract files, relative to the repository root, whose files the staged command exempts and the format command never rewrites.
+{- | The directories of test inputs, such as defective files, whole fixture projects, and contract files, relative to the repository root.
+The staged command exempts their files, and the format command never rewrites them.
+-}
 fixtureRoots :: [FilePath]
 fixtureRoots = ["policy/fixtures", "infector/fixtures", "infector/plugin/fixtures"]
 
