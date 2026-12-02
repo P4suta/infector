@@ -106,9 +106,13 @@ haskellExtensions = [".hs", ".lhs", ".hsig", ".lhsig", ".hs-boot", ".lhs-boot"]
 preprocessorExtensions :: [Text]
 preprocessorExtensions = [".hsc", ".chs", ".x", ".y", ".ly", ".cpphs", ".gc"]
 
-{- | The text without its terminal escape sequences.
+{- | The text of one line without its terminal escape sequences.
 A control sequence is the escape, @[@, its parameter and intermediate bytes, and one final byte.
-An operating system command is the escape, @]@, and its text up to a bell or to the escape and a backslash, and its terminator goes with it.
+A control sequence that the end of the line cuts short loses the parameter and intermediate bytes that the line still holds, and the text before it stays.
+An operating system command is the escape, @]@, and its text up to the first bell or the first escape with a backslash on the line.
+Its terminator goes with it, and an escape with another character inside that text doesn't end the command.
+Without such a terminator on the line, the escape and @]@ count as any other escape, so the two go and the decision reads on through the rest of the line.
+That rule for a missing terminator exists so that a command can't hide a header behind it.
 Any other escape sequence is the escape and the character after it.
 -}
 withoutEscapes :: Text -> Text

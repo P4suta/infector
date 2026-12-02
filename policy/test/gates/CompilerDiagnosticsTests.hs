@@ -110,6 +110,19 @@ ruleTests =
                     , CompilerDiagnostic "src/C.hs" (Just 5) CompilerWarning ["-Wunused-matches"]
                     , CompilerDiagnostic "src/D.hs" (Just 6) CompilerError []
                     ]
+        , testCase "removes only the escape and the bracket of an operating system command without a terminator, so a header behind it counts" $
+            compilerDiagnostics "\ESC]8;;file:///work/A.hs src/A.hs:3:5: error: [GHC-83865]\n"
+                @?= [CompilerDiagnostic "src/A.hs" (Just 3) CompilerError []]
+        , testCase "keeps the text of an unterminated operating system command before the file that the header then names" $
+            -- The escape and the bracket go, the control sequence goes, and the command's text stays in front of the file.
+            compilerDiagnostics "\ESC]8;;u\ESC[0mA.hs:1:1: error: x\n"
+                @?= [CompilerDiagnostic "8;;uA.hs" (Just 1) CompilerError []]
+        , testCase "ends an operating system command at the first bell or escape with a backslash, past an escape with another character" $
+            compilerDiagnostics "\ESC]8;;file:///work/\ESC7x\ESC\\src/C.hs:5:1: error: [GHC-83865]\n"
+                @?= [CompilerDiagnostic "src/C.hs" (Just 5) CompilerError []]
+        , testCase "keeps a header before a control sequence that the end of the line cuts short" $
+            compilerDiagnostics "src/D.hs:6:1: warning: [-Wunused-imports]\ESC[1;3\n"
+                @?= [CompilerDiagnostic "src/D.hs" (Just 6) CompilerWarning ["-Wunused-imports"]]
         , testCase "finds a header after the text of another job on the same line" $
             compilerDiagnostics "[2 of 3] Compiling Other ( src/Other.hs, Other.o ) src/B.hs:7:1: warning: [GHC-38856] [-Wunused-imports]\n"
                 @?= [CompilerDiagnostic "src/B.hs" (Just 7) CompilerWarning ["-Wunused-imports"]]
