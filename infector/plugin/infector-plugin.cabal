@@ -31,7 +31,10 @@ library
 library ghc-api
   import: language
   hs-source-dirs: ghc-api/ghc-9.14
-  exposed-modules: Infector.Ghc.Plugin
+  exposed-modules:
+    Infector.Ghc.Catalog
+    Infector.Ghc.Plugin
+
   other-modules:
     Infector.Ghc.Ast
     Infector.Ghc.CandidateDecision

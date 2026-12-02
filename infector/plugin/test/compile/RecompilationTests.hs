@@ -24,6 +24,7 @@ import Harness.Workspace (Workspace (workspaceOutput), copyFixture, withWorkspac
 import Hedgehog (Gen, Property, PropertyT, evalIO, failure, footnote, forAll, property, (/==), (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
+import Infector.Ghc.Catalog (productCatalog)
 import Infector.Ghc.Plugin (mkPlugin)
 import Infector.Plugin (identity, plugin)
 import Infector.Protocol.Digest (digestOf)
@@ -168,7 +169,7 @@ otherBuild harness = withWorkspace $ \workspace -> do
     (_, first) <- typeChecking (compile harness) workspace program session
     first @?= everyModule
     assertBool "the other build has the product's build digest" (pluginBuild otherIdentity /= pluginBuild identity)
-    (_, later) <- typeCheckingWith (mkPlugin otherIdentity) (compileAgain harness) workspace program session
+    (_, later) <- typeCheckingWith (mkPlugin productCatalog otherIdentity) (compileAgain harness) workspace program session
     later @?= everyModule
   where
     otherIdentity :: PluginIdentity

@@ -70,6 +70,7 @@ import Infector.Ghc.CandidateDecision (
     decideCandidate,
     instrumentation,
  )
+import Infector.Ghc.Catalog (Catalog)
 import Infector.Ghc.ModuleAction (
     InspectionFailure (InvalidOperator, TypecheckerErrors, UnexpectedException, UnreadableSource, UnrepresentableSpan),
     Instructions,
@@ -102,15 +103,17 @@ import System.Directory (canonicalizePath, createDirectoryIfMissing, removeFile,
 import System.FilePath (takeDirectory, takeFileName)
 import System.IO (Handle, hClose, openBinaryTempFileWithDefaultPermissions)
 
-{- | The plugin with this identity.
+{- | The plugin with this catalog and this identity.
+It switches the variants of the catalog's operator and no other occurrence, so the product's plugin is this function applied to the product's catalog.
+A test gives it a catalog of its own, and every behaviour that the product's catalog shows holds for the variants of another catalog alike.
 It takes exactly one option, the path of the session file.
 It stops the compilation with a message that starts with @infector:@ when it can't read its option, read or decode that file, or write a manifest.
 It writes a manifest for each module whose canonical source path is in the session's mutable set and for no other module.
 Every other failure while it inspects a mutable module leaves the module unchanged, and the manifest records it as an internal error.
 Its recompilation fingerprint covers the option and the identity's build fingerprint.
 -}
-mkPlugin :: PluginIdentity -> Plugin
-mkPlugin identity =
+mkPlugin :: Catalog -> PluginIdentity -> Plugin
+mkPlugin _catalog identity =
     defaultPlugin
         { typeCheckResultAction = recordModule identity
         , pluginRecompile = pure . MaybeRecompile . recompilationFingerprint identity

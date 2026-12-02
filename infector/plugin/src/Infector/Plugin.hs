@@ -7,14 +7,15 @@ module Infector.Plugin (plugin, identity) where
 
 import Data.Text qualified as Text
 import Data.Version (showVersion)
+import Infector.Ghc.Catalog (productCatalog)
 import Infector.Ghc.Plugin (Plugin, mkPlugin)
 import Infector.Plugin.BuildFingerprint (buildFingerprint)
 import Infector.Protocol.Manifest (PluginIdentity (PluginIdentity, pluginBuild, pluginVersion))
 import PackageInfo_infector_plugin (version)
 
--- | The plugin that @-fplugin=Infector.Plugin@ loads, built with this package's identity.
+-- | The plugin that @-fplugin@ loads by this module's name, built with the product's catalog and this package's identity.
 plugin :: Plugin
-plugin = mkPlugin identity
+plugin = mkPlugin productCatalog identity
 
 {- | The plugin's identity, which every manifest carries.
 Its version equals the version in the package description.
