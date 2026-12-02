@@ -1,3 +1,4 @@
+{-# LANGUAGE DerivingStrategies #-}
 {-# LANGUAGE OverloadedStrings #-}
 
 -- | The closed list of ignored advisories and the decision that holds the HLint configuration to it, beyond the fixtures of the gate.
@@ -6,10 +7,15 @@ module GuardedIgnoresTests (guardedIgnoresTests) where
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Char (isDigit)
+import Data.Foldable (for_)
+import Data.Kind (Type)
+import Data.List (find)
+import Data.String (fromString)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Text.Encoding (decodeUtf8Lenient, encodeUtf8)
 import Harness (locateEnvironment)
-import Hedgehog (Property, annotate, assert, evalIO, forAll, property)
+import Hedgehog (Gen, Property, annotate, assert, cover, evalIO, forAll, property)
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Infector.Policy.Gate (Environment (repositoryRoot))
@@ -46,6 +52,8 @@ guardedIgnoresTests =
         , testCase "names the line of each byte that YAML reads as a break or keeps in a name, which a split at line feeds would miss" $
             [(label, any (namesLine number) (lintConfigurationFindings guardedAdvisories bytes)) | (label, bytes, number) <- byteExamples]
                 @?= [(label, True) | (label, _, _) <- byteExamples]
+        , testProperty "names the line of a line shaped like YAML outside the forms, at any place of an accepted configuration" strayLineProperty
+        , testProperty "names the line when an entry of an accepted configuration loses its key within, repeats it, or gives it a member" withinProperty
         ]
 
 -- | A configuration that holds the guards of 'guardedAdvisories' alone, in the inline form.
@@ -80,6 +88,67 @@ byteProperty = property $ do
         findings = lintConfigurationFindings guardedAdvisories (before <> ByteString.singleton byte <> after)
     annotate (show findings)
     assert (any (namesLine (1 + ByteString.count 0x0A before)) findings)
+
+-- | The shapes of lines that stay outside the forms wherever they go.
+type StrayKind :: Type
+data StrayKind = OtherItem | FlowMap | OtherIndentation | OtherCase | DocumentMarker | ValueWithoutSpace
+    deriving stock (Eq, Show, Enum, Bounded)
+
+{- | A line shaped like YAML that HLint reads, which stays outside the forms wherever it goes.
+No such line is blank, a comment in column 0, or a line of a form, so its finding can name the line where it stands.
+-}
+strayLine :: Gen (StrayKind, Text)
+strayLine = do
+    name <- Gen.element ["readFloat", "numberToRational", "Text.Read.Lex", "unsafePerformIO"]
+    Gen.choice
+        [ (,) OtherItem <$> Gen.element ["- ignore: {name: Avoid restricted function}", "- arguments: [--no-exit-code]", "- warn: {name: " <> name <> "}", "- error: {name: Parse error}", "- group: {name: generalise, enabled: true}", "- extensions:"]
+        , (,) FlowMap <$> Gen.element ["    - {name: [" <> name <> "], within: []}", "- functions: [{name: " <> name <> ", within: []}]"]
+        , (,) OtherIndentation <$> do
+            width <- Gen.element [1, 2, 3, 5, 7, 9]
+            body <- Gen.element ["- name: [" <> name <> "]", "within: []", "- " <> name, "message: Parse numbers with read."]
+            pure (Text.replicate width " " <> body)
+        , (,) OtherCase <$> Gen.element ["      Within: []", "    - Name: [" <> name <> "]", "- Functions:", "      MESSAGE: Parse numbers with read."]
+        , (,) DocumentMarker <$> Gen.element ["---", "..."]
+        , (,) ValueWithoutSpace <$> Gen.element ["      within:[]", "    - name:[" <> name <> "]", "      message:Parse numbers with read."]
+        ]
+
+-- | One line outside the forms, inserted anywhere in an accepted configuration, gives a finding that names its line.
+strayLineProperty :: Property
+strayLineProperty = property $ do
+    accepted <- evalIO acceptedLines
+    position <- forAll (Gen.int (Range.linear 0 (length accepted)))
+    (kind, stray) <- forAll strayLine
+    for_ [minBound .. maxBound] $ \covered -> cover 1 (fromString (show covered)) (kind == covered)
+    let findings = lintConfigurationFindings guardedAdvisories (encodeUtf8 (Text.unlines (take position accepted <> [stray] <> drop position accepted)))
+    annotate (show findings)
+    assert (any (namesLine (position + 1)) findings)
+
+-- | A change of the key @within@ of one entry.
+type WithinChange :: Type
+data WithinChange = DropWithin | RepeatWithin | ExceptionsInWithin
+    deriving stock (Eq, Show, Enum, Bounded)
+
+{- | Dropping the key @within@ of an entry of an accepted configuration, repeating it, or giving it a member gives a finding at that line.
+A dropped key's finding names the line of the entry's names, a repeated key's names the second key, and a member's names its own line.
+-}
+withinProperty :: Property
+withinProperty = property $ do
+    accepted <- evalIO acceptedLines
+    let numbered = zip [0 :: Int ..] accepted
+        nameLineBefore index = maybe 0 fst (find (Text.isPrefixOf "    - name:" . snd) (reverse (take index numbered)))
+    index <- forAll (Gen.element [index | (index, line) <- numbered, line == "      within: []"])
+    change <- forAll Gen.enumBounded
+    let (changed, number) = case change of
+            DropWithin -> (take index accepted <> drop (index + 1) accepted, nameLineBefore index + 1)
+            RepeatWithin -> (take (index + 1) accepted <> ["      within: []"] <> drop (index + 1) accepted, index + 2)
+            ExceptionsInWithin -> (take index accepted <> ["      within: [Infector.Policy.Victim]"] <> drop (index + 1) accepted, index + 1)
+        findings = lintConfigurationFindings guardedAdvisories (encodeUtf8 (Text.unlines changed))
+    annotate (show findings)
+    assert (any (namesLine number) findings)
+
+-- | The lines of the repository's configuration, as the accepting fixture of the gate copies it.
+acceptedLines :: IO [Text]
+acceptedLines = Text.lines . decodeUtf8Lenient <$> acceptedConfiguration
 
 {- | Configurations with one byte that YAML reads otherwise than a split at line feeds does, each with the line that the finding must name.
 A carriage return, U+0085, U+2028, and U+2029 end a line for YAML, so after a comment they would start a line that the decision never reads.
