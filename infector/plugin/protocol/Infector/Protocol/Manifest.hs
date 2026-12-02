@@ -162,7 +162,10 @@ data RejectionReason
       InsideSplice
     | -- | @other-file@
       OtherFile
-    | -- | @span-text-mismatch@
+    | {- | @span-text-mismatch@.
+      Its detail is empty when the text at the span isn't the operator.
+      It's @preprocessed@ when the buffer that GHC lexed isn't the source text, and @displaced@ when the occurrence stands elsewhere in that text.
+      -}
       SpanTextMismatch
     | -- | @literal-witness-unrecognized@
       LiteralWitnessUnrecognized

@@ -15,6 +15,7 @@ import SwitchPrograms (
     Program (programBaseline, programDirectory),
     absorbed,
     activation,
+    collision,
     forms,
     laziness,
     namedOccurrences,
@@ -33,7 +34,7 @@ baselineTests harness =
     testGroup
         "switch fixtures"
         ( [ baselineTest harness program optimisation
-          | program <- [forms, activation, rejections, notCandidates, uncovered, unrepresentable, traced, laziness, absorbed]
+          | program <- [forms, activation, rejections, notCandidates, uncovered, unrepresentable, traced, laziness, absorbed, collision]
           , optimisation <- [minBound .. maxBound]
           ]
             <> [occurrenceTest program occurrences | (program, occurrences) <- namedOccurrences]

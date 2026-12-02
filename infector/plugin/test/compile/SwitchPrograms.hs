@@ -16,6 +16,7 @@ module SwitchPrograms (
     traced,
     laziness,
     absorbed,
+    collision,
     Variant (..),
     Occurrence (..),
     operatorAt,
@@ -220,6 +221,19 @@ absorbed =
         { programDirectory = "fixtures/switch/absorbed"
         , programModules = ["Absorbed.hs", "Main.hs"]
         , programBaseline = ["absorbed sum: 5"]
+        }
+
+{- | A program whose line pragmas name the module's own file and put one plus sign on the reported position of another, twice.
+The pragma of the first pair moves the later sign onto the earlier one's place.
+The pragma of the second pair moves the earlier sign onto the later one's place.
+In each pair, the sign in its place is the mutant, and the moved sign is a rejected candidate with the same span.
+-}
+collision :: Program
+collision =
+    Program
+        { programDirectory = "fixtures/switch/collision"
+        , programModules = ["Collision.hs", "Main.hs"]
+        , programBaseline = ["early: 3", "later: 7", "front: 11", "after: 15"]
         }
 
 -- | The two variants of the operator @arithmetic-operator@.
@@ -483,6 +497,25 @@ rejectedCandidates =
     , ("TextMismatch.hs", [rejectedCandidate PlusToMinus prefixPlus "(+)" Nothing SpanTextMismatch "", rejectedCandidate PlusToMinus qualifiedPlus "P.+" Nothing SpanTextMismatch ""])
     ]
 
+-- | The plus sign of 'collision' that stays in its place while a line pragma moves a later sign onto it.
+earlySite :: Site
+earlySite = Site "the plus sign in its place onto which a later sign is moved" PlusToMinus (operatorAt "Collision.hs" PlusToMinus 4 15) ("early" :| []) [(0, "early: -1")]
+
+-- | The plus sign of 'collision' that stays in its place while a line pragma moves an earlier sign onto it.
+afterSite :: Site
+afterSite = Site "the plus sign in its place onto which an earlier sign is moved" PlusToMinus (operatorAt "Collision.hs" PlusToMinus 10 15) ("after" :| []) [(3, "after: -1")]
+
+{- | The candidates that the manifest of each module of the programs with moved occurrences lists as rejected, with the module's file.
+A moved plus sign has the span of the occurrence in whose place GHC reports it, the text @+@ there as its original, and no replacement.
+-}
+displacedCandidates :: [(FilePath, [IO RejectedCandidate])]
+displacedCandidates =
+    [ ("Collision.hs", [displaced (operatorAt "Collision.hs" PlusToMinus 4 15), displaced (operatorAt "Collision.hs" PlusToMinus 10 15)])
+    ]
+  where
+    displaced :: Occurrence -> IO RejectedCandidate
+    displaced occurrence = rejectedCandidate PlusToMinus occurrence "+" Nothing SpanTextMismatch "displaced"
+
 -- | A module of a program with the accepted sites and the rejected candidates that its manifest lists when a session makes every module of the program mutable.
 type ExpectedModule :: Type
 data ExpectedModule = ExpectedModule
@@ -513,6 +546,7 @@ sweptPrograms =
     , everyModule traced [tracedTaken, tracedBranch, untakenBranchSite, neverCalledSite, tracedRepeated] []
     , everyModule laziness [ignoringSite, dividedSite] []
     , everyModule absorbed [absorbedSite] []
+    , everyModule collision [earlySite, afterSite] displacedCandidates
     ]
   where
     everyModule :: Program -> [Site] -> [(FilePath, [IO RejectedCandidate])] -> SweptProgram
@@ -534,6 +568,7 @@ namedOccurrences =
     , (traced, map siteOccurrence [tracedTaken, tracedBranch, tracedRepeated] <> [untakenBranchPlus, neverCalledMinus])
     , (laziness, map siteOccurrence [ignoringSite, dividedSite])
     , (absorbed, [siteOccurrence absorbedSite])
+    , (collision, map siteOccurrence [earlySite, afterSite])
     ]
 
 -- | The lines that the program prints when the site's mutant is active.

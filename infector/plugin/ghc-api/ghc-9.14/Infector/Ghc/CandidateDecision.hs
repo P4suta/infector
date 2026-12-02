@@ -80,10 +80,22 @@ arithmeticOperator :: Either OperatorIdRejection OperatorId
 arithmeticOperator = parseOperatorId "arithmetic-operator"
 
 {- | The decision about a candidate of the operator in the module whose source file has this source path and this text.
-A span that names another file gives @other-file@ with the file's name as the detail.
-A span whose text isn't exactly the operator, or that covers no text, gives @span-text-mismatch@ with the text at the span as the original text.
-The plus sign of a right section gives @section-minus-ambiguity@, because the patched section would be a negative number.
+Four checks run in a fixed order, and the first one that fails decides.
+
+First, a span that names another file gives @other-file@ with the file's name as the detail.
+Then a span whose text isn't exactly the operator gives @span-text-mismatch@ with the text at the span as the original text.
+A span that covers no text gives the same, and the detail of both is empty.
+
+Then the candidate must stand in its place, which takes two conditions.
+The buffer that GHC lexed must equal the source text that the plugin read again, without a leading byte order mark.
+The start and the end of the occurrence's span in that buffer must equal the offsets that @spanOffsets@ gives for the reported span.
+A candidate out of its place gives @span-text-mismatch@ with the text at the span as the original text and no replacement.
+Its detail is @preprocessed@ when the buffer differs from the text.
+It's @displaced@ when the offsets differ or the occurrence has no span in the buffer.
+
+Last, the plus sign of a right section gives @section-minus-ambiguity@, because the patched section would be a negative number.
 Every other candidate switches.
+No decision looks at another candidate, so a candidate in its place switches also when a displaced candidate reports the same span.
 Left with the reason when the candidate's lines and columns make no source span.
 -}
 decideCandidate :: OperatorId -> SourcePath -> SourceText -> CandidateFacts -> Either SpanRejection CandidateDecision
