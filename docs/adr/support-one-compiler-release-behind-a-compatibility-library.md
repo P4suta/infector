@@ -30,5 +30,6 @@ Without `ghc`, one CLI executable serves every supported series.
 ## Confirmation
 
 A public library without `ghc` loaded in experiment 6 and defined `plugin` through `mkPlugin` in experiment 7.
-Not yet run: a structural gate refusing `ghc` outside `ghc-api` and the in-process plugin suite, and release-gate conformance tests on every series.
+`repository-gates check` refuses direct `ghc` entries outside `ghc-api` and the in-process plugin suite.
+Not yet run: release-gate conformance tests on every series.
 Reconsider when the current Stackage Long Term Support snapshot uses a series without a source directory.

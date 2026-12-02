@@ -62,7 +62,10 @@ data CandidateFacts = CandidateFacts
     , candidateRightSectionOperator :: Bool
     -- ^ Whether the candidate is the operator of a right section.
     , candidateLexedSource :: Bool
-    -- ^ Whether the buffer that GHC lexed equals the source text that the plugin read again, without a leading byte order mark.
+    {- ^ Whether the module's summary holds the buffer that GHC lexed and that buffer equals the source text that the plugin read again.
+    The plugin drops one leading byte order mark from that text and reads the buffer from GHC's current position, which GHC moves past such a mark.
+    A summary without a buffer gives false, so its module's candidates count as preprocessed.
+    -}
     , candidateBufferSpan :: Maybe (Int, Int)
     -- ^ The start and the end of the occurrence's span in that buffer, in code points, or nothing when the span has none.
     , candidateDeclarations :: NonEmpty Text
@@ -92,6 +95,7 @@ A span that covers no text gives the same, and the detail of both is empty.
 
 Then the candidate must stand in its place, which takes two conditions.
 The buffer that GHC lexed must equal the source text that the plugin read again, without a leading byte order mark.
+A module whose summary holds no buffer fails that condition.
 The start and the end of the occurrence's span in that buffer must equal the offsets that @spanOffsets@ gives for the reported span.
 A candidate out of its place gives @span-text-mismatch@ with the text at the span as the original text and no replacement.
 Its detail is @preprocessed@ when the buffer differs from the text.

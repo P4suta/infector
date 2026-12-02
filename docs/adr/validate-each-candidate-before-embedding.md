@@ -7,7 +7,7 @@ date: 2026-11-30
 
 ## Context
 
-A replacement that looks well typed can still produce ill-typed Core through class dictionaries.
+A replacement that looks well typed can still produce ill-typed Core, for example through class dictionaries.
 No candidate may break the user's build.
 
 ## Decision
@@ -15,7 +15,7 @@ No candidate may break the user's build.
 The plugin desugars the original fragment and each replacement alone, runs Core Lint on each with its free variables in scope, and requires `eqType` on their Core types.
 Any diagnostic or exception rejects the candidate with a recorded reason.
 A displaced occurrence gets its own rejection.
-In-place occurrences of one mutant id can only be one source occurrence that the tree holds twice, so they share one guard.
+By the position rule, in-place occurrences of one mutant id come from one written occurrence and share one guard.
 In the GHC 9.14.1 source, `hsWrapperType` alone ignores dictionary arguments.
 
 ## Alternatives

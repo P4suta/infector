@@ -282,7 +282,8 @@ It then requires `eqType` to hold between the two Core types.
 The plugin wraps every step in `try`, and a diagnostic or an exception at any step rejects the candidate with a recorded reason.
 Comparing types with `hsWrapperType` alone isn't enough, because the source shows that it ignores dictionary arguments.
 A displaced occurrence gets its own rejection, and an occurrence of the same id in its place still switches.
-Occurrences of one mutant id that all stand in their place can only be one source occurrence that the tree holds twice, so they share one guard.
+Two occurrences of one mutant id that both stand in their place have the same offsets in the buffer that GHC lexed.
+By the position rule, they thus come from one written occurrence that the tree holds twice, and they share one guard.
 
 Experiment 2 showed that each check catches what the other misses.
 Replacing `+` with `/` or `==` with `<` failed Lint through a dictionary mismatch while `eqType` held.
@@ -354,9 +355,10 @@ Each offset counts the code points before its position, a tab as one, and the co
 A candidate out of its place gets `span-text-mismatch` with the text at the span as its original text and no replacement.
 Its detail is `preprocessed` when the buffer differs from the text, and `displaced` when the offsets differ or the occurrence has no span in the buffer.
 No decision looks at another candidate, so an occurrence in its place switches also when a displaced candidate reports the same span.
-A module under the C preprocessor thus loses every mutant, also when nothing expands, because the preprocessor's output starts with line markers.
-A project with `CPP` among its default extensions gets no mutant at all.
-Its manifests list the candidates as rejected, so a reader can tell that case from a module without candidates.
+A module under the C preprocessor thus loses every mutant, also when nothing expands, and the compile suite rejects the plus signs of such a module as `preprocessed`.
+In a measurement, `ghc -E` on that module printed `{-# LINE 1 "fixtures/switch/preprocessed/NoMacro.hs" #-}` and then `# 1 "fixtures/switch/preprocessed/NoMacro.hs"` before the module's own lines.
+By the same rule, a project with `CPP` among its default extensions would get no mutant at all, though no test builds such a project.
+Its manifests would list the candidates as rejected, so a reader could tell that case from a module without candidates.
 
 The plugin resolves the file that a span names from GHC's working directory and takes its real path.
 A span belongs to the module's own file when that path equals the module's canonical source path, whatever spelling the span holds.
@@ -379,7 +381,7 @@ Adorned replacements, the other operators, and instance methods arrive later as 
 That work leaves six limits unpinned on purpose.
 Until the scope check arrives, the plugin still accepts a replacement that the module's scope resolves to another entity, and no test pins such a mutant.
 For that reason, a fixture module never binds or hides the name of a replacement next to an occurrence that the tests expect as a mutant.
-Accepted occurrences that share one key stand in one place, so they're one source occurrence that the tree holds twice.
+By the position rule, accepted occurrences that share one key come from one written occurrence that the tree holds twice.
 They share one guard and one manifest entry that counts them, and no fixture yields such a key yet.
 A literate module loses its mutants like a module under the C preprocessor, and no test pins that before the next unit adds literate sources.
 No fixture yields an occurrence without a span in the lexed buffer, so no test pins its rejection as `displaced`.
@@ -1407,9 +1409,12 @@ The public library of `infector-plugin` bundles its internal library `ghc-api`, 
 In `infector-plugin`, only `library ghc-api` and `test-suite infector-plugin-compile-test` may list `ghc`.
 Only the public library and that suite may list `infector-plugin:ghc-api`.
 Only that suite and `test-suite infector-e2e` of `infector` may list the public library.
-In `infector`, no library, foreign library, or executable may list any library of `infector-plugin`, so the CLI never links the `ghc` library.
-Its test suites and benchmarks may list `infector-plugin:protocol`.
-A diagnostic line names the component by its stanza header and the forbidden entry, and an entry that names two libraries can give two lines.
+In `infector`, no component may list `ghc` or `infector-plugin:ghc-api`, and no library, foreign library, or executable may list any library of `infector-plugin`.
+Its test suites and benchmarks may list every other library of `infector-plugin`, which today is `protocol` alone.
+The gate knows a component by its kind and its name together, so a benchmark named `infector-plugin-compile-test` gets no allowance.
+A diagnostic line names the component by its stanza header and the forbidden entry, and each library that one entry names counts as an entry of its own.
+The gate reads the named entries of the two descriptions alone, so it doesn't see a dependency on `ghc` through another package.
+The verifier measured that a library of `infector` that lists a package from Hackage that depends on `ghc`, or a third local package, passes the gate.
 The gate takes the union over conditional branches, and it refuses a description that it can't read or that names another package.
 `listed-test-suites` reads `cabal.project`, the package directories that its field `packages` names, and the one package description in each of them.
 The module `Infector.Policy.Suites` holds two lists of Cabal targets, the fast suites and the slow suites, each defined once.
@@ -2105,6 +2110,7 @@ The composed and removed channels with the real cabal stay with the zero-configu
 Cabal's spelling of a suite in a package below the project root, or in a project of more than one package, stays with that unit too.
 The second container run of commit `14f55dc` ran the contract suite and the acceptance test on `linux/amd64` under emulation and a UTF-8 locale, and both passed.
 Their runs in the hosted gate, without emulation, and under a locale that isn't UTF-8 stay with the platform unit.
+A check of the dependency closure in cabal's plan would close what `ghc-free-components` leaves open, a dependency on `ghc` through another package.
 The `warnings` gate refuses no diagnostic of a C compiler yet, and that waits until the project holds C sources.
 It also misses a diagnostic header that the output of another job splits across lines, which a later change of the decision may close.
 It misses a header whose file touches text with a colon and no space between, such as `details):src/A.hs:3:5: error:` or the text of an operating system command without a terminator.
