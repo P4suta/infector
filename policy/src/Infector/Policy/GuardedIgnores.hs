@@ -108,6 +108,8 @@ An item line that no entry follows before the next item or the end of the file i
 A function's name matches @[a-z_][A-Za-z0-9_']*@, and a module's name joins components that match @[A-Z][A-Za-z0-9_']*@ with dots.
 The keys of an entry follow, each on a line of its own: @      within: []@ exactly once, and @      message: @ with its text at most once.
 The text of a message starts with an ASCII letter or digit and holds no colon followed by a space and no space followed by @#@.
+A message with either pair inside, or with a space at its end, is a finding.
+A measurement found that HLint 3.10 can't read a message with a colon and a space inside, and that it reads and enforces the other two.
 One space follows each dash and each colon of a form, and no line ends in a space, so a comment line that ends in one is a finding too.
 
 Every entry must hold @within: []@, whatever names it holds, since HLint joins the exceptions of every entry for a name.
