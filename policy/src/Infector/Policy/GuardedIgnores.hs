@@ -69,28 +69,31 @@ configurationBytesFindings :: ByteString -> [Text]
 configurationBytesFindings _ = []
 
 {- | The findings of an HLint configuration under a list of guarded ignores, one line each, or none for an accepted file.
-The decision checks the bytes with 'configurationBytesFindings' first, and then reads the whole file in a closed form, line by line.
-Each line outside the form is a finding with its number.
+The decision checks the bytes with 'configurationBytesFindings' first, and then reads the file line by line, split at line feeds.
+A line matches one of the forms below character by character, with nothing stripped, or it's a finding with its number.
 
-The form holds blank lines, comment lines with @#@ in column 0, and items in column 0 that read exactly @- functions:@ or @- modules:@.
-Below such an item stand its entries, each starting with a line @- name:@ indented by four spaces.
-The names follow on that line as an inline list in brackets, or on the lines below, one per line after @- @ indented by eight spaces.
-A name holds letters, digits, underscores, primes, and dots alone, so a quoted name is outside the form.
-The keys of an entry follow, indented by six spaces: @within: []@ exactly once, and @message:@ at most once with its whole text on that line.
-The text of a message holds no colon followed by a space and no space followed by @#@.
-It starts with an ASCII letter or digit, so it can't open a quoted scalar, a block scalar, an anchor, a reference to an anchor, or a tag.
-A blank line is empty, and every other line holds its form exactly.
-Trailing spaces and a key in another letter case are thus findings.
-The key @within@ reads @[]@ exactly, so @[ ]@, an anchor, a tag, and a comment after the value are findings that name the key's line.
+A blank line holds no byte, and a comment line holds @#@ in column 0.
+An item reads exactly @- functions:@ or @- modules:@ in column 0, and its entries follow it.
+An entry starts with @    - name: [a, b]@, an inline list with a comma and one space between the names and no padding.
+It can instead start with @    - name:@ alone, with each name below it on a line @        - a@.
+Every entry holds at least one name.
+A function's name matches @[a-z_][A-Za-z0-9_']*@, and a module's name joins components that match @[A-Z][A-Za-z0-9_']*@ with dots.
+The keys of an entry follow, each on a line of its own: @      within: []@ exactly once, and @      message: @ with its text at most once.
+The text of a message starts with an ASCII letter or digit and holds no colon followed by a space and no space followed by @#@.
+One space follows each dash and each colon of a form, and no line ends in a space.
 
 Every entry must hold @within: []@, whatever names it holds, since HLint joins the exceptions of every entry for a name.
-An entry without the key is a finding that names the line of its @- name:@.
+An entry without the key or without a name is a finding that names the line of its @- name:@.
 A key with exceptions or a second key is a finding that names its own line.
-Any other item, such as @- ignore:@, @- arguments:@, or @- warn:@, is outside the form and so is a finding, without a look at its content.
-A tab, an anchor, a reference to an anchor, a tag, and a document marker are outside the form as well.
-A flow map, a block scalar, and a message that continues on a further line are outside it too.
+Any other item, such as @- ignore:@, @- arguments:@, or @- warn:@, is outside the forms and so is a finding, without a look at its content.
+An anchor, a reference to an anchor, a tag, a document marker, a flow map, a block scalar, and a message that continues on a further line are findings too.
 Each restriction that a listed ignore names must stand in some entry, and a missing one is a finding that names the advisory and the name.
 A name in a comment doesn't count.
+
+A name that YAML reads as another type, such as @on@ or @null@, passes the decision.
+A message that YAML can't read as text, such as one that ends in a colon, passes it as well.
+HLint then can't read the file, and the lint gate fails, which the end-to-end suite pins.
+The end-to-end suite also runs the real HLint with the repository's file over a probe for each guard, and each probe must give one restriction hint.
 -}
 lintConfigurationFindings :: [GuardedIgnore] -> ByteString -> [Text]
 lintConfigurationFindings _ _ = []
