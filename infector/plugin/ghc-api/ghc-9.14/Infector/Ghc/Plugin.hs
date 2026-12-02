@@ -26,18 +26,19 @@ import GHC.Hs (GhcTc, LHsExpr)
 import GHC.Iface.Env (lookupOrig)
 import GHC.Parser.Annotation (getLocA)
 import GHC.Tc.Errors.Types (TcRnMessage)
-import GHC.Tc.Types (TcGblEnv (tcg_binds, tcg_mod), TcM)
+import GHC.Tc.Types (TcGblEnv (tcg_binds, tcg_mod, tcg_rdr_env), TcM)
 import GHC.Tc.Types.TcRef (TcRef)
 import GHC.Tc.Utils.Env (tcLookupId)
 import GHC.Tc.Utils.Monad (newTcRef, readTcRef, tryTc, updTcRef)
 import GHC.Types.Error (Messages, getErrorMessages)
-import GHC.Types.Name (Name)
+import GHC.Types.Name (Name, nameModule_maybe)
 import GHC.Types.Name.Occurrence (mkVarOcc)
+import GHC.Types.Name.Reader (LookupGRE (LookupRdrName), WhichGREs (SameNameSpace), greName, lookupGRE, mkRdrUnqual)
 import GHC.Types.SrcLoc (BufPos (bufPos), BufSpan (bufSpanEnd, bufSpanStart), SrcSpan (RealSrcSpan, UnhelpfulSpan), srcSpanEndCol, srcSpanEndLine, srcSpanFile, srcSpanStartCol, srcSpanStartLine, unLoc)
 import GHC.Types.Var (Id, varName)
 import GHC.Unit.Module.Location (ml_hs_file)
 import GHC.Unit.Module.ModSummary (ModSummary (ms_hs_hash, ms_hspp_buf, ms_location), msHiFilePath, ms_mod_name, ms_unitid)
-import GHC.Unit.Types (Module, unitIdString)
+import GHC.Unit.Types (Module, moduleName, unitIdString)
 import GHC.Utils.Error (pprMsgEnvelopeBagWithLocDefault)
 import GHC.Utils.Outputable (defaultSDocContext, renderWithContext)
 import GHC.Utils.Panic (GhcException (ProgramError), throwGhcExceptionIO)
@@ -54,10 +55,12 @@ import Infector.Ghc.CandidateDecision (
         candidateFile,
         candidateInOwnFile,
         candidateLexedSource,
+        candidateReplacementEntities,
         candidateRightSectionOperator,
         candidateStartColumn,
         candidateStartLine
     ),
+    ScopedEntity (ScopedEntity),
     Variant (MinusToPlus, PlusToMinus),
     arithmeticOperator,
     decideCandidate,
@@ -146,6 +149,8 @@ inspect target lexed env = do
                 , inspectionOperator = operator
                 , inspectionPlus = plus
                 , inspectionMinus = minus
+                , inspectionMinusEntities = scopedEntities env minus "-"
+                , inspectionPlusEntities = scopedEntities env plus "+"
                 , inspectionFiles = files
                 , inspectionDecisions = decisions
                 , inspectionGuards = guards
@@ -175,6 +180,10 @@ data Inspection = Inspection
     -- ^ The name of the class method @+@ of @Num@.
     , inspectionMinus :: Name
     -- ^ The name of the class method @-@ of @Num@.
+    , inspectionMinusEntities :: [ScopedEntity]
+    -- ^ The entities that the spelling @-@ names, unqualified, in the module's top-level scope.
+    , inspectionPlusEntities :: [ScopedEntity]
+    -- ^ The entities that the spelling @+@ names, unqualified, in the module's top-level scope.
     , inspectionFiles :: TcRef (Map FilePath Bool)
     -- ^ Whether each path that a candidate's span held names the module's own source file.
     , inspectionDecisions :: TcRef [CandidateDecision]
@@ -208,6 +217,9 @@ visitOccurrence inspection occurrence = case arithmeticVariant inspection (unLoc
                         , candidateBufferSpan = case buffered of
                             Strict.Just span' -> Just (bufPos (bufSpanStart span'), bufPos (bufSpanEnd span'))
                             Strict.Nothing -> Nothing
+                        , candidateReplacementEntities = case variant of
+                            PlusToMinus -> inspectionMinusEntities inspection
+                            MinusToPlus -> inspectionPlusEntities inspection
                         , candidateDeclarations = occurrenceDeclarations occurrence
                         }
             decision <- orAbsorb (first (unrepresentable facts) (decideCandidate (inspectionOperator inspection) (sourceFilePath (mutableSourceFile (inspectionModule inspection))) (inspectionText inspection) facts))
@@ -239,6 +251,15 @@ lexedSource bytes buffer = Text.pack (lexemeToString buffer (len buffer - cur bu
   where
     unmarked :: Text.Text
     unmarked = let decoded = decodeUtf8Lenient bytes in fromMaybe decoded (Text.stripPrefix (Text.singleton '\xFEFF') decoded)
+
+{- | The entities that the spelling names, unqualified, in the module's top-level scope, each marked when it's the method with this name.
+Each entity carries the name of the module that defines it, or an empty name for an entity without a module.
+-}
+scopedEntities :: TcGblEnv -> Name -> String -> [ScopedEntity]
+scopedEntities env method spelling =
+    [ ScopedEntity (greName element == method) (maybe Text.empty (Text.pack . moduleNameString . moduleName) (nameModule_maybe (greName element)))
+    | element <- lookupGRE (tcg_rdr_env env) (LookupRdrName (mkRdrUnqual (mkVarOcc spelling)) SameNameSpace)
+    ]
 
 -- | The variant of a candidate that uses this identifier, and nothing for an identifier that names neither @+@ nor @-@ of @Num@.
 arithmeticVariant :: Inspection -> Id -> Maybe Variant

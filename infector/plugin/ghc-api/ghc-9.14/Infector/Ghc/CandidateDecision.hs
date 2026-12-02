@@ -7,6 +7,7 @@ A candidate is a use of the class method @+@ or @-@ of @Num@ with a real source 
 module Infector.Ghc.CandidateDecision (
     Variant (..),
     CandidateFacts (..),
+    ScopedEntity (..),
     CandidateDecision (..),
     arithmeticOperator,
     decideCandidate,
@@ -14,15 +15,17 @@ module Infector.Ghc.CandidateDecision (
 ) where
 
 import Data.Kind (Type)
+import Data.List (sort)
 import Data.List.NonEmpty (NonEmpty)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
+import Data.Text qualified as Text
 import Infector.Protocol.Manifest (
     Instrumentation (Instrumentation, instrumentationMutants, instrumentationRejected, instrumentationSkippedRegions),
     MutantRecord (MutantRecord, mutantDeclarationPath, mutantOccurrences, mutantOperator, mutantOriginal, mutantReplacement, mutantSpan, mutantVariant),
     RejectedCandidate (RejectedCandidate, candidateDetail, candidateOperator, candidateOriginal, candidateReason, candidateReplacement, candidateSpan, candidateVariant),
-    RejectionReason (OtherFile, SectionMinusAmbiguity, SpanTextMismatch),
+    RejectionReason (OtherFile, ReplacementNotInScope, SectionMinusAmbiguity, SpanTextMismatch),
  )
 import Infector.Protocol.MutantIdentity (
     MutantKey (MutantKey, keyOperator, keyOriginal, keyPath, keyReplacement, keySpan, keyVariant),
@@ -68,8 +71,20 @@ data CandidateFacts = CandidateFacts
     -}
     , candidateBufferSpan :: Maybe (Int, Int)
     -- ^ The start and the end of the occurrence's span in that buffer, in code points, or nothing when the span has none.
+    , candidateReplacementEntities :: [ScopedEntity]
+    -- ^ The entities that the replacement's spelling names, unqualified, in the module's top-level scope.
     , candidateDeclarations :: NonEmpty Text
     -- ^ The names of the declarations that enclose the candidate, outermost first.
+    }
+    deriving stock (Show)
+
+-- | An entity that a spelling names in a module's top-level scope.
+type ScopedEntity :: Type
+data ScopedEntity = ScopedEntity
+    { entityIsReplacement :: Bool
+    -- ^ Whether the entity is the method of @Num@ that the candidate's mutant calls.
+    , entityModule :: Text
+    -- ^ The name of the module that defines the entity.
     }
     deriving stock (Show)
 
@@ -130,6 +145,8 @@ decideCandidate operator path text facts =
         | not (candidateLexedSource facts) = rejected site (originalText variant) Nothing SpanTextMismatch "preprocessed"
         | not inPlace = rejected site (originalText variant) Nothing SpanTextMismatch "displaced"
         | candidateRightSectionOperator facts && variant == PlusToMinus = rejected site (originalText variant) (Just (replacementText variant)) SectionMinusAmbiguity ""
+        | not resolvesToReplacement =
+            rejected site (originalText variant) (Just (replacementText variant)) ReplacementNotInScope (Text.intercalate ", " (sort (map entityModule entities)))
         | otherwise =
             Switch
                 MutantKey
@@ -150,6 +167,15 @@ decideCandidate operator path text facts =
         inPlace = case candidateBufferSpan facts of
             Just offsets -> Just offsets == spanOffsets text site
             Nothing -> False
+
+        entities :: [ScopedEntity]
+        entities = candidateReplacementEntities facts
+
+        -- Whether the replacement's spelling names exactly one entity, the method of the mutant.
+        resolvesToReplacement :: Bool
+        resolvesToReplacement = case entities of
+            [entity] -> entityIsReplacement entity
+            _ -> False
 
     rejected :: SourceSpan -> Text -> Maybe Text -> RejectionReason -> Text -> CandidateDecision
     rejected site original replacement reason detail =
