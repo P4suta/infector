@@ -22,6 +22,7 @@ module SwitchPrograms (
     scope,
     listedSite,
     outOfScopePluses,
+    orderPluses,
     shadowing,
     untouchedSite,
     shadowedPluses,
@@ -277,13 +278,14 @@ One module hides it, one hides it and defines its own, and one imports another m
 One holds both at once, and one imports @+@ alone without the implicit Prelude.
 Three modules keep the method of @Num@ as the one meaning of the unqualified spelling.
 They do so through an explicit import list, through a re-export of another module, and beside another module's minus sign imported qualified.
+Two more modules hide the replacement, one in a right section and one beside an argument that binds it, so each of their signs fails two checks.
 -}
 scope :: Program
 scope =
     Program
         { programDirectory = "fixtures/switch/scope"
-        , programModules = ["Both.hs", "Hidden.hs", "Imported.hs", "Listed.hs", "Main.hs", "NoPrelude.hs", "Ops.hs", "Own.hs", "Qualified.hs", "Reexport.hs", "Reexported.hs"]
-        , programBaseline = ["listed: 7", "reexported: 7", "hidden: 7", "own: 7", "imported: 7", "both: 7", "no prelude: 7", "qualified: 7"]
+        , programModules = ["Both.hs", "Hidden.hs", "Imported.hs", "Listed.hs", "Main.hs", "NoPrelude.hs", "Ops.hs", "Own.hs", "Qualified.hs", "Reexport.hs", "Reexported.hs", "RightHidden.hs", "ShadowedHidden.hs"]
+        , programBaseline = ["listed: 7", "reexported: 7", "hidden: 7", "own: 7", "imported: 7", "both: 7", "no prelude: 7", "qualified: 7", "hidden section: [2,3]", "shadowed hidden: 7"]
         }
 
 {- | A program whose declarations each bind the spelling @-@ of the plus sign's replacement, beside two declarations that keep their mutants.
@@ -634,6 +636,17 @@ outOfScopePluses =
     , (operatorAt "Own.hs" PlusToMinus 9 16, "Own")
     ]
 
+{- | The plus signs of 'scope' that fail two checks at once, each with the reason of the check that runs first.
+The right section's module hides the replacement, and the right section's check runs before the scope check.
+The argument binds the replacement that its module hides, and the scope check runs before the check of the declaration's bindings.
+-}
+orderPluses :: [(Occurrence, RejectionReason)]
+orderPluses = [(operatorAt "RightHidden.hs" PlusToMinus 6 22, SectionMinusAmbiguity), (operatorAt "ShadowedHidden.hs" PlusToMinus 6 28, ReplacementNotInScope)]
+
+-- | The candidates of 'orderPluses' as their manifests list them, each with the operator as the original, the replacement's text as the replacement, and an empty detail.
+orderCandidates :: [(FilePath, [IO RejectedCandidate])]
+orderCandidates = [(occurrenceFile occurrence, [rejectedCandidate PlusToMinus occurrence "+" (Just "-") reason ""]) | (occurrence, reason) <- orderPluses]
+
 -- | The candidates that the manifest of each module of 'scope' lists as @replacement-not-in-scope@, with the operator as the original and the replacement's text as the replacement.
 outOfScopeCandidates :: [(FilePath, [IO RejectedCandidate])]
 outOfScopeCandidates =
@@ -725,7 +738,7 @@ sweptPrograms =
     , everyModule collision [earlySite, afterSite] displacedCandidates
     , everyModule preprocessed [keptSite] preprocessedCandidates
     , everyModule positions positionSites []
-    , everyModule scope [listedSite, reexportedSite, qualifiedSite] outOfScopeCandidates
+    , everyModule scope [listedSite, reexportedSite, qualifiedSite] (outOfScopeCandidates <> orderCandidates)
     , everyModule shadowing [untouchedSite, otherOperatorSite] shadowedCandidates
     ]
   where
@@ -751,7 +764,7 @@ namedOccurrences =
     , (collision, map siteOccurrence [earlySite, afterSite] <> [movedPlus])
     , (preprocessed, siteOccurrence keptSite : preprocessedPluses)
     , (positions, map siteOccurrence positionSites)
-    , (scope, map siteOccurrence [listedSite, reexportedSite, qualifiedSite] <> map fst outOfScopePluses)
+    , (scope, map siteOccurrence [listedSite, reexportedSite, qualifiedSite] <> map fst outOfScopePluses <> map fst orderPluses)
     , (shadowing, map siteOccurrence [untouchedSite, otherOperatorSite] <> shadowedPluses)
     ]
 

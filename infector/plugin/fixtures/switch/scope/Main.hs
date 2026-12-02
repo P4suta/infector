@@ -8,6 +8,8 @@ import NoPrelude (noPreludeSum)
 import Own (ownSum)
 import Qualified (qualifiedSum)
 import Reexported (reexportedSum)
+import RightHidden (hiddenSection)
+import ShadowedHidden (shadowedHidden)
 
 main :: IO ()
 main =
@@ -21,4 +23,6 @@ main =
         , "both: " <> show (bothSum 3 4)
         , "no prelude: " <> show (noPreludeSum 3 4)
         , "qualified: " <> show (qualifiedSum 3 4)
+        , "hidden section: " <> show (hiddenSection [1, 2])
+        , "shadowed hidden: " <> show (shadowedHidden max 3 4)
         ]
