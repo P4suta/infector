@@ -87,7 +87,7 @@ arithmeticOperator :: Either OperatorIdRejection OperatorId
 arithmeticOperator = parseOperatorId "arithmetic-operator"
 
 {- | The decision about a candidate of the operator in the module whose source file has this source path and this text.
-Four checks run in a fixed order, and the first one that fails decides.
+Five checks run in a fixed order, and the first one that fails decides.
 
 First, a span that names another file gives @other-file@ with the file's name as the detail.
 Then a span whose text isn't exactly the operator gives @span-text-mismatch@ with the text at the span as the original text.
@@ -101,7 +101,12 @@ A candidate out of its place gives @span-text-mismatch@ with the text at the spa
 Its detail is @preprocessed@ when the buffer differs from the text.
 It's @displaced@ when the offsets differ or the occurrence has no span in the buffer.
 
-Last, the plus sign of a right section gives @section-minus-ambiguity@, because the patched section would be a negative number.
+Then the plus sign of a right section gives @section-minus-ambiguity@, because the patched section would be a negative number.
+
+Last, the replacement's spelling, unqualified, must resolve in the module's top-level scope to exactly one entity, the intended method of @Num@.
+A candidate that fails gives @replacement-not-in-scope@ with the operator as the original text and the replacement's text as the replacement.
+Its detail is empty when no entity has the spelling.
+Otherwise it names the modules that define the entities found, in ascending order and joined by a comma and a space.
 Every other candidate switches.
 No decision looks at another candidate, so a candidate in its place switches also when a displaced candidate reports the same span.
 Left with the reason when the candidate's lines and columns make no source span.

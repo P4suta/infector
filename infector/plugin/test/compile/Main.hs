@@ -19,6 +19,7 @@ import PluginIdentityTests (pluginIdentityTests)
 import PositionTests (positionTests)
 import RecompilationTests (recompilationTests)
 import RejectionTests (rejectionTests)
+import ReplacementTests (replacementTests)
 import SeparateFormTests (separateFormTests)
 import SweepTests (sweepTests)
 import Test.Tasty (adjustOption, defaultMain, testGroup)
@@ -45,6 +46,7 @@ main = do
             , activationTests harness
             , rejectionTests harness
             , positionTests harness
+            , replacementTests harness
             , nonCandidateTests harness
             , uncoveredTests harness
             , absorbedFailureTests harness

@@ -19,6 +19,9 @@ module SwitchPrograms (
     collision,
     preprocessed,
     positions,
+    scope,
+    listedSite,
+    outOfScopePluses,
     earlySite,
     movedPlus,
     keptSite,
@@ -76,7 +79,7 @@ import Data.Text qualified as Text
 import Infector.Protocol.Manifest (
     MutantRecord (MutantRecord, mutantDeclarationPath, mutantOccurrences, mutantOperator, mutantOriginal, mutantReplacement, mutantSpan, mutantVariant),
     RejectedCandidate (RejectedCandidate, candidateDetail, candidateOperator, candidateOriginal, candidateReason, candidateReplacement, candidateSpan, candidateVariant),
-    RejectionReason (OtherFile, SectionMinusAmbiguity, SpanTextMismatch),
+    RejectionReason (OtherFile, ReplacementNotInScope, SectionMinusAmbiguity, SpanTextMismatch),
  )
 import Infector.Protocol.MutantIdentity (
     MutantKey (MutantKey, keyOperator, keyOriginal, keyPath, keyReplacement, keySpan, keyVariant),
@@ -264,6 +267,19 @@ positions =
         { programDirectory = "fixtures/switch/positions"
         , programModules = ["Bom.hs", "Main.hs", "NonAscii.hs", "Tabs.hs"]
         , programBaseline = ["t1: 3", "t3: 7", "t5: 11", "t6: 22", "marked: 2", "m1: 2", "m3: 3", "m4: 5", "m5: 8"]
+        }
+
+{- | A program whose modules give the spelling @-@ of the plus sign's replacement other meanings in their top-level scope.
+One module hides it, one hides it and defines its own, and one imports another module's in place of the Prelude's.
+One holds both at once, and one imports @+@ alone without the implicit Prelude.
+Two modules keep the method of @Num@ as the one meaning, through an explicit import list and through a re-export of another module.
+-}
+scope :: Program
+scope =
+    Program
+        { programDirectory = "fixtures/switch/scope"
+        , programModules = ["Both.hs", "Hidden.hs", "Imported.hs", "Listed.hs", "Main.hs", "NoPrelude.hs", "Ops.hs", "Own.hs", "Reexport.hs", "Reexported.hs"]
+        , programBaseline = ["listed: 7", "reexported: 7", "hidden: 7", "own: 7", "imported: 7", "both: 7", "no prelude: 7"]
         }
 
 -- | The two variants of the operator @arithmetic-operator@.
@@ -556,6 +572,33 @@ positionSites =
     , Site "the plus sign after a string with a combining mark" PlusToMinus (operatorAt "NonAscii.hs" PlusToMinus 17 22) ("m5" :| []) [(8, "m5: 0")]
     ]
 
+-- | The accepted site of 'scope' whose replacement an explicit import list of the Prelude names.
+listedSite :: Site
+listedSite = Site "the plus sign whose replacement an explicit import list names" PlusToMinus (operatorAt "Listed.hs" PlusToMinus 6 19) ("listedSum" :| []) [(0, "listed: -1")]
+
+-- | The accepted site of 'scope' whose replacement another module re-exports from the Prelude.
+reexportedSite :: Site
+reexportedSite = Site "the plus sign whose replacement another module re-exports" PlusToMinus (operatorAt "Reexported.hs" PlusToMinus 7 23) ("reexportedSum" :| []) [(1, "reexported: -1")]
+
+{- | The plus signs of 'scope' whose replacement's spelling resolves to no entity, to another entity, or to two, each with the detail of its rejection.
+The detail names the modules that define the entities found, in ascending order and joined by a comma and a space, and it's empty when there's none.
+-}
+outOfScopePluses :: [(Occurrence, Text)]
+outOfScopePluses =
+    [ (operatorAt "Both.hs" PlusToMinus 6 17, "GHC.Internal.Num, Ops")
+    , (operatorAt "Hidden.hs" PlusToMinus 6 19, "")
+    , (operatorAt "Imported.hs" PlusToMinus 7 21, "Ops")
+    , (operatorAt "NoPrelude.hs" PlusToMinus 8 22, "")
+    , (operatorAt "Own.hs" PlusToMinus 9 16, "Own")
+    ]
+
+-- | The candidates that the manifest of each module of 'scope' lists as @replacement-not-in-scope@, with the operator as the original and the replacement's text as the replacement.
+outOfScopeCandidates :: [(FilePath, [IO RejectedCandidate])]
+outOfScopeCandidates =
+    [ (occurrenceFile occurrence, [rejectedCandidate PlusToMinus occurrence "+" (Just "-") ReplacementNotInScope detail])
+    | (occurrence, detail) <- outOfScopePluses
+    ]
+
 -- | The accepted site of 'preprocessed', in the module without the C preprocessor.
 keptSite :: Site
 keptSite = Site "the plus sign of the module without the C preprocessor" PlusToMinus (operatorAt "Kept.hs" PlusToMinus 4 15) ("addTo" :| []) [(3, "kept: -1")]
@@ -618,6 +661,7 @@ sweptPrograms =
     , everyModule collision [earlySite, afterSite] displacedCandidates
     , everyModule preprocessed [keptSite] preprocessedCandidates
     , everyModule positions positionSites []
+    , everyModule scope [listedSite, reexportedSite] outOfScopeCandidates
     ]
   where
     everyModule :: Program -> [Site] -> [(FilePath, [IO RejectedCandidate])] -> SweptProgram
@@ -642,6 +686,7 @@ namedOccurrences =
     , (collision, map siteOccurrence [earlySite, afterSite] <> [movedPlus])
     , (preprocessed, siteOccurrence keptSite : preprocessedPluses)
     , (positions, map siteOccurrence positionSites)
+    , (scope, map siteOccurrence [listedSite, reexportedSite] <> map fst outOfScopePluses)
     ]
 
 -- | The lines that the program prints when the site's mutant is active.

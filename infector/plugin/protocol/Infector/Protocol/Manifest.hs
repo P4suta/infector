@@ -148,7 +148,10 @@ data RejectedCandidate = RejectedCandidate
 -- | Why the plugin rejected a candidate, encoded as the code in each constructor's documentation.
 type RejectionReason :: Type
 data RejectionReason
-    = -- | @replacement-not-in-scope@
+    = {- | @replacement-not-in-scope@.
+      Its detail names the modules that define the entities that the replacement's spelling resolves to, in ascending order and joined by a comma and a space.
+      It's empty when the spelling resolves to none.
+      -}
       ReplacementNotInScope
     | -- | @replacement-shadowed@
       ReplacementShadowed
