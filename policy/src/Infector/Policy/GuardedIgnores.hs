@@ -17,11 +17,14 @@ module Infector.Policy.GuardedIgnores (
 
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
+import Data.Char (isAsciiLower, isAsciiUpper, isDigit)
 import Data.Foldable (toList)
 import Data.Kind (Type)
+import Data.List (sortOn)
 import Data.List.NonEmpty (nonEmpty)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Text.Encoding (decodeLatin1)
 import Data.Word (Word8)
 import Infector.Policy.Gate (Diagnostic (Diagnostic))
 import Numeric (showHex)
@@ -125,7 +128,216 @@ The name @_@ passes it, HLint 3.10 reads the file, and the probe @probeValue = _
 A measurement with HLint 3.10 found that it reads comment and blank lines alike at every position of the forms.
 -}
 lintConfigurationFindings :: [GuardedIgnore] -> ByteString -> [Text]
-lintConfigurationFindings _ = configurationBytesFindings
+lintConfigurationFindings ignores bytes =
+    configurationBytesFindings bytes
+        <> [ "line " <> number lineNumber <> ": " <> finding
+           | (lineNumber, finding) <- sortOn fst (reverse (readingFindings finished))
+           ]
+        <> [ guardedAdvisory ignore <> " on " <> guardedPackage ignore <> ": no entry restricts " <> ruleText rule
+           | ignore <- ignores
+           , rule <- guardRules ignore
+           , restriction rule `notElem` readingNames finished
+           ]
+  where
+    finished :: Reading
+    finished = closeItem (foldl' readLine (Reading Nothing Nothing [] []) (zip [1 ..] (Text.lines (decodeLatin1 bytes))))
+
+    restriction :: GuardRule -> (RestrictionKind, Text)
+    restriction (RestrictedFunction name) = (Functions, name)
+    restriction (RestrictedModule name) = (Modules, name)
+
+    ruleText :: GuardRule -> Text
+    ruleText (RestrictedFunction name) = "the function " <> name
+    ruleText (RestrictedModule name) = "the module " <> name
+
+-- | Whether an item restricts functions or modules.
+type RestrictionKind :: Type
+data RestrictionKind = Functions | Modules
+    deriving stock (Eq)
+
+-- | The form of one line of an HLint configuration, by the start of the line.
+type LineForm :: Type
+data LineForm
+    = BlankLine
+    | CommentLine
+    | -- | An item of this kind, and whether the line reads exactly as the form.
+      ItemLine RestrictionKind Bool
+    | EntryLine EntryNames
+    | -- | A line @        - @ with the text after it.
+      NameLine Text
+    | -- | The key @within@, and whether the line reads exactly @      within: []@.
+      WithinLine Bool
+    | -- | The key @message@, and whether its text is one of the form.
+      MessageLine Bool
+    | StrayLine
+
+-- | The names on the line of an entry.
+type EntryNames :: Type
+data EntryNames
+    = -- | Nothing follows @- name:@, so the names stand on the lines below.
+      NamesBelow
+    | -- | The texts between the commas of an inline list.
+      InlineNames [Text]
+    | -- | Text after @- name:@ that no inline list matches.
+      MalformedNames
+
+-- | The form of a line, which the start of the line decides.
+lineForm :: Text -> LineForm
+lineForm line
+    | Text.null line = BlankLine
+    | "#" `Text.isPrefixOf` line = CommentLine
+    | Just rest <- Text.stripPrefix "- functions:" line = ItemLine Functions (Text.null rest)
+    | Just rest <- Text.stripPrefix "- modules:" line = ItemLine Modules (Text.null rest)
+    | Just rest <- Text.stripPrefix "    - name:" line = EntryLine (entryNames rest)
+    | Just name <- Text.stripPrefix "        - " line = NameLine name
+    | Just rest <- Text.stripPrefix "      within:" line = WithinLine (rest == " []")
+    | Just rest <- Text.stripPrefix "      message:" line = MessageLine (maybe False messageText (Text.stripPrefix " " rest))
+    | otherwise = StrayLine
+  where
+    entryNames :: Text -> EntryNames
+    entryNames rest
+        | Text.null rest = NamesBelow
+        | Just inside <- Text.stripPrefix " [" rest >>= Text.stripSuffix "]" =
+            InlineNames (if Text.null inside then [] else Text.splitOn ", " inside)
+        | otherwise = MalformedNames
+
+    messageText :: Text -> Bool
+    messageText text = case Text.uncons text of
+        Just (first, _) ->
+            asciiAlphanumeric first
+                && not (": " `Text.isInfixOf` text)
+                && not (" #" `Text.isInfixOf` text)
+                && not (" " `Text.isSuffixOf` text)
+        Nothing -> False
+
+-- | Whether a name has the shape of a restriction of this kind.
+nameShape :: RestrictionKind -> Text -> Bool
+nameShape Functions name = case Text.uncons name of
+    Just (first, rest) -> (isAsciiLower first || first == '_') && Text.all identifierCharacter rest
+    Nothing -> False
+nameShape Modules name = all component (Text.splitOn "." name)
+  where
+    component :: Text -> Bool
+    component text = case Text.uncons text of
+        Just (first, rest) -> isAsciiUpper first && Text.all identifierCharacter rest
+        Nothing -> False
+
+-- | A character after the first of a name: an ASCII letter or digit, an underscore, or an apostrophe.
+identifierCharacter :: Char -> Bool
+identifierCharacter character = asciiAlphanumeric character || character == '_' || character == '\''
+
+-- | An ASCII letter or digit.
+asciiAlphanumeric :: Char -> Bool
+asciiAlphanumeric character = isAsciiUpper character || isAsciiLower character || isDigit character
+
+-- | The state of the reading of a configuration after some of its lines.
+type Reading :: Type
+data Reading = Reading
+    { readingItem :: Maybe OpenItem
+    , readingEntry :: Maybe OpenEntry
+    , readingFindings :: [(Int, Text)]
+    -- ^ The findings so far with their lines, in reverse order of discovery.
+    , readingNames :: [(RestrictionKind, Text)]
+    -- ^ The names that the entries restrict, each from a line of the forms.
+    }
+
+-- | The item that the last item line so far opened.
+type OpenItem :: Type
+data OpenItem = OpenItem
+    { itemKind :: RestrictionKind
+    , itemLine :: Int
+    , itemAwaitsEntry :: Bool
+    -- ^ Whether the item's line reads as the form and no entry has followed it yet.
+    }
+
+-- | The entry that the last entry line so far opened in the open item.
+type OpenEntry :: Type
+data OpenEntry = OpenEntry
+    { entryLine :: Int
+    , entryAwaitsName :: Bool
+    , entryTakesNameLines :: Bool
+    -- ^ Whether a name line may follow, since only name, comment, and blank lines came after @- name:@ alone.
+    , entryHoldsWithin :: Bool
+    , entryHoldsMessage :: Bool
+    }
+
+-- | The reading after one more numbered line.
+readLine :: Reading -> (Int, Text) -> Reading
+readLine reading (lineNumber, line) = case lineForm line of
+    BlankLine -> reading
+    CommentLine
+        | " " `Text.isSuffixOf` line -> found "a comment that ends in a space" reading
+        | otherwise -> reading
+    ItemLine kind exact ->
+        (if exact then id else found "an item that reads otherwise than exactly - functions: or - modules:")
+            (closeItem reading){readingItem = Just (OpenItem kind lineNumber exact)}
+    EntryLine names -> case readingItem reading of
+        Nothing -> found "an entry outside an item" reading
+        Just item -> openEntry item names (closeEntry reading){readingItem = Just item{itemAwaitsEntry = False}}
+    NameLine name -> case (readingItem reading, readingEntry reading) of
+        (Just item, Just entry)
+            | entryTakesNameLines entry ->
+                let named = reading{readingEntry = Just entry{entryAwaitsName = False}}
+                 in if nameShape (itemKind item) name
+                        then named{readingNames = (itemKind item, name) : readingNames reading}
+                        else found (shapeFinding (itemKind item)) named
+        _ -> found "a name line that stands neither below - name: alone nor below another name line" reading
+    WithinLine exact -> key "within" exact entryHoldsWithin (\entry -> entry{entryHoldsWithin = True}) "a key within that reads otherwise than exactly within: []"
+    MessageLine exact -> key "message" exact entryHoldsMessage (\entry -> entry{entryHoldsMessage = True}) "a message that doesn't start with an ASCII letter or digit, holds a colon and a space or a space and #, or ends in a space"
+    StrayLine -> found "a line outside the forms of the configuration" (closeNameLines reading)
+  where
+    found :: Text -> Reading -> Reading
+    found finding current = current{readingFindings = (lineNumber, finding) : readingFindings current}
+
+    key :: Text -> Bool -> (OpenEntry -> Bool) -> (OpenEntry -> OpenEntry) -> Text -> Reading
+    key name exact held hold inexact = case readingEntry reading of
+        Nothing -> found ("a key " <> name <> " outside an entry") reading
+        Just entry
+            | held entry -> found ("a second key " <> name <> " in one entry") (closeNameLines reading)
+            | otherwise -> (if exact then id else found inexact) reading{readingEntry = Just (hold entry){entryTakesNameLines = False}}
+
+    openEntry :: OpenItem -> EntryNames -> Reading -> Reading
+    openEntry item names current = case names of
+        NamesBelow -> opened True True current
+        InlineNames [] ->
+            opened True False current
+        InlineNames inline
+            | all (nameShape (itemKind item)) inline -> (opened False False current){readingNames = map (itemKind item,) inline <> readingNames current}
+            | otherwise -> found (shapeFinding (itemKind item)) (opened False False current)
+        MalformedNames -> found "an entry whose names are neither on the lines below nor an inline list with a comma and one space between the names" (opened False False current)
+      where
+        opened :: Bool -> Bool -> Reading -> Reading
+        opened awaitsName takesNameLines reached = reached{readingEntry = Just (OpenEntry lineNumber awaitsName takesNameLines False False)}
+
+    shapeFinding :: RestrictionKind -> Text
+    shapeFinding Functions = "a function's name that doesn't match [a-z_][A-Za-z0-9_']*"
+    shapeFinding Modules = "a module's name whose components don't each match [A-Z][A-Za-z0-9_']*"
+
+-- | The reading in which no name line may follow until the next entry.
+closeNameLines :: Reading -> Reading
+closeNameLines reading = reading{readingEntry = (\entry -> entry{entryTakesNameLines = False}) <$> readingEntry reading}
+
+-- | The reading with the open entry closed, and a finding for a name or a key @within@ that it lacks.
+closeEntry :: Reading -> Reading
+closeEntry reading = case readingEntry reading of
+    Nothing -> reading
+    Just entry ->
+        reading
+            { readingEntry = Nothing
+            , readingFindings =
+                [(entryLine entry, "an entry without the key within: []") | not (entryHoldsWithin entry)]
+                    <> [(entryLine entry, "an entry without a name") | entryAwaitsName entry]
+                    <> readingFindings reading
+            }
+
+-- | The reading with the open item closed, and a finding for an item without an entry.
+closeItem :: Reading -> Reading
+closeItem reading = case readingItem closed of
+    Just item | itemAwaitsEntry item -> closed{readingItem = Nothing, readingFindings = (itemLine item, "an item without an entry") : readingFindings closed}
+    _ -> closed{readingItem = Nothing}
+  where
+    closed :: Reading
+    closed = closeEntry reading
 
 -- | The diagnostic of an HLint configuration that lacks a restriction of 'guardedAdvisories', or nothing for an accepted one.
 lintConfigurationDiagnostic :: ByteString -> Maybe Diagnostic
