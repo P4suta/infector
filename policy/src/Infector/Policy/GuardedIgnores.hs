@@ -78,6 +78,8 @@ A blank line holds no byte, and a comment line holds @#@ in column 0.
 An item reads exactly @- functions:@ or @- modules:@ in column 0, and its entries follow it.
 An entry starts with @    - name: [a, b]@, an inline list with a comma and one space between the names and no padding.
 It can instead start with @    - name:@ alone, with each name below it on a line @        - a@.
+A name line stands directly below that line or below another name line, with comment and blank lines allowed between, and nowhere else.
+A name line after an inline list or after a key is thus a finding, and so is a key line before the first entry of an item.
 Every entry holds at least one name.
 Every item holds at least one entry.
 An item line that no entry follows before the next item or the end of the file is a finding that names its line.
@@ -98,6 +100,10 @@ A name that YAML reads as another type, such as @on@ or @null@, passes the decis
 A message that YAML can't read as text, such as one that ends in a colon, passes it as well.
 HLint then can't read the file, and the lint gate fails, which the end-to-end suite pins.
 The end-to-end suite also runs the real HLint with the repository's file over a probe for each guard, and each probe must give one restriction hint.
+
+The decision doesn't check whether a restricted name can occur in a source as a variable.
+The name @_@ passes it, HLint 3.10 reads the file, and the probe @probeValue = _@ gets no hint.
+A measurement with HLint 3.10 found that it reads comment and blank lines alike at every position of the forms.
 -}
 lintConfigurationFindings :: [GuardedIgnore] -> ByteString -> [Text]
 lintConfigurationFindings _ _ = []

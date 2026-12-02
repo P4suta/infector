@@ -443,6 +443,10 @@ guardedIgnoresCases =
             , RejectedCase "core-purity-with-a-tab" ["core-purity.yaml", "line 3"]
             , RejectedCase "item-without-entry" [".hlint.yaml", "line 7"]
             , RejectedCase "item-without-entry-at-end" [".hlint.yaml", "line 11"]
+            , RejectedCase "key-before-entry" [".hlint.yaml", "line 2"]
+            , RejectedCase "names-after-inline-list" [".hlint.yaml", "line 9"]
+            , RejectedCase "names-after-key" [".hlint.yaml", "line 6"]
+            , RejectedCase "second-message" [".hlint.yaml", "line 7"]
             , RejectedCase "within-without-space" [".hlint.yaml", "line 5"]
             , RejectedCase "name-without-space" [".hlint.yaml", "line 8"]
             , RejectedCase "padded-inline-list" [".hlint.yaml", "line 8"]
@@ -454,7 +458,7 @@ guardedIgnoresCases =
             , RejectedCase "name-without-dash-space" [".hlint.yaml", "line 4"]
             , RejectedCase "indented-comment" [".hlint.yaml", "line 7"]
             ]
-        , acceptedCases = "guarded-ignore" :| ["inline-guards", "core-purity-configuration"]
+        , acceptedCases = "guarded-ignore" :| ["inline-guards", "core-purity-configuration", "comments-among-names"]
         , uncoveredFile = plainNotes
         , requiredTool = Nothing
         }

@@ -1,0 +1,11 @@
+- functions:
+    - name:
+        - numberToRational
+        - readFloat
+      within: []
+        - readMaybe
+      message: Parse numbers with read, whose instances for Float and Double bound the exponent.
+- modules:
+    - name: [Text.Read.Lex]
+      within: []
+      message: Parse numbers with read instead of the lexer of Read.
