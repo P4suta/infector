@@ -126,7 +126,7 @@ constraints: any.Cabal-syntax ==3.16.0.0,
              transformers-compat -five +five-three -four +generic-deriving +mtl -three -two,
              any.unix ==2.8.8.0,
              any.unliftio-core ==0.2.1.0,
-             any.unordered-containers ==0.2.21,
+             any.unordered-containers ==0.2.21.1,
              unordered-containers -debug,
              any.uuid-types ==1.0.6.1,
              any.vector ==0.13.2.0,
@@ -134,4 +134,4 @@ constraints: any.Cabal-syntax ==3.16.0.0,
              any.vector-stream ==0.1.0.1,
              any.witherable ==0.5,
              any.wl-pprint-annotated ==0.1.0.3
-index-state: hackage.haskell.org 2026-11-30T02:17:49Z
+index-state: hackage.haskell.org 2026-11-30T10:13:29Z
