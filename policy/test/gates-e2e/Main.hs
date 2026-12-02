@@ -34,7 +34,7 @@ import Infector.Policy.Gate (
     Verdict (Accepted),
  )
 import Infector.Policy.Gates (commitMessage, corePurity, fixtureRoots, formatCabal, formatHaskell, gates, lint, warnings)
-import Infector.Policy.GuardedIgnores (GuardRule (RestrictedFunction, RestrictedModule), GuardedIgnore (guardRules), guardedAdvisories)
+import Infector.Policy.GuardedIgnores (GuardRule (RestrictedFunction, RestrictedModule), GuardedIgnore (guardRules), guardedAdvisories, lintConfigurationFindings)
 import Infector.Policy.Report (GateResult (Ran), Report (reportStandardOutput), nothingToCheck, reportResults)
 import Infector.Policy.Run (runGate)
 import Infector.Policy.SuiteRun (BuildEnding (BuildEnded), SuiteRun (SuiteRun), suiteRunReport)
@@ -308,6 +308,15 @@ main =
                     counts @?= [(probe, 1) | advisory <- guardedAdvisories, rule <- guardRules advisory, probe <- probesOf rule]
                 ]
             , testGroup
+                "configurations that HLint can't read"
+                [ unreadableConfiguration
+                    "an entry whose name YAML reads as a boolean"
+                    "- functions:\n    - name: [numberToRational, readFloat]\n      within: []\n    - name: [on]\n      within: []\n- modules:\n    - name: [Text.Read.Lex]\n      within: []\n"
+                , unreadableConfiguration
+                    "a message that ends in a colon"
+                    "- functions:\n    - name: [numberToRational, readFloat]\n      within: []\n      message: Parse numbers with read:\n- modules:\n    - name: [Text.Read.Lex]\n      within: []\n"
+                ]
+            , testGroup
                 "suppressed restrictions"
                 [ rejectsWith lint "suppressed-by-comment" ["Measurement.hs", "readFloat"]
                 , rejectsWith lint "suppressed-by-pragma" ["Measurement.hs", "readFloat"]
@@ -317,6 +326,19 @@ main =
                 , rejectsWith corePurity "parse-error" ["Total.hs", "Parse error"]
                 ]
             ]
+
+{- | A case in which the closed form of @guarded-ignores@ accepts a configuration that HLint can't read.
+The lint gate runs with that configuration in a scratch root over a source with no hint, and it must refuse, so such a file can't pass unseen.
+-}
+unreadableConfiguration :: String -> ByteString -> TestTree
+unreadableConfiguration label configuration =
+    testCase ("the closed form accepts " <> label <> ", which HLint can't read, so lint refuses every source") . withScratch $ \scratch -> do
+        environment <- locateEnvironment
+        ByteString.writeFile (scratch </> ".hlint.yaml") configuration
+        ByteString.writeFile (scratch </> "Probe.hs") "module Probe (probe) where\n\nprobe :: Int\nprobe = 1\n"
+        lintConfigurationFindings guardedAdvisories configuration @?= []
+        verdict <- runGate environment{repositoryRoot = scratch} lint [Target "Probe.hs"]
+        assertBool ("expected lint to refuse, got " <> show verdict) (verdict /= Accepted)
 
 -- | A case that runs a gate with the real tool over one of its rejecting fixtures and expects findings with these fragments.
 rejectsWith :: Gate -> FilePath -> [Text] -> TestTree
