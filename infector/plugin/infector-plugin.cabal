@@ -119,6 +119,7 @@ test-suite infector-plugin-compile-test
     FixedSeed
     Harness.FindLibDir
     Harness.LibDir
+    Harness.LintCanary
     Harness.Observation
     Harness.Refusal
     Harness.Session

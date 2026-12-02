@@ -4,17 +4,19 @@ They pass whatever the plugin does with a mutable module, so a failure here mean
 module HarnessTests (harnessTests) where
 
 import Control.Exception (IOException, try)
-import Control.Monad (when)
+import Control.Monad (void, when)
 import Control.Monad.IO.Class (MonadIO, liftIO)
 import Data.ByteString qualified as ByteString
 import Data.ByteString.Char8 qualified as Char8
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
-import Data.List (isInfixOf)
+import Data.List (isInfixOf, isPrefixOf)
+import Data.Maybe (isNothing)
 import Data.Text qualified as Text
 import GHC (moduleNameString)
 import GHC.Driver.Plugins (Plugin (driverPlugin, parsedResultAction, typeCheckResultAction), defaultPlugin)
 import GHC.Unit.Module.ModSummary (ModSummary (ms_hs_hash), ms_mod_name)
 import GHC.Utils.Panic (GhcException (CmdLineError, ProgramError), throwGhcExceptionIO)
+import Harness.LintCanary (lintCanary)
 import Harness.Session (
     CompileRequest (CompileRequest, requestCoreDump, requestOptimisation, requestOutput, requestOutputDirectory, requestPlugin, requestTargets, requestUnitId),
     Diagnostic (diagnosticCode, diagnosticKind, diagnosticLocation, diagnosticText),
@@ -32,6 +34,8 @@ import Harness.Workspace (Workspace (workspaceOutput, workspaceRoot, workspaceUn
 import Infector.Protocol.Digest (Digest, digestOf, fingerprintDigest)
 import Outcomes (assertCompiled, assertNotCompiled)
 import PluginSessions (filesBelow, sessionPath, withPlugin, writeSessionFile)
+import SwitchBuilds (buildInstrumented)
+import SwitchPrograms (Program (programDirectory, programModules), activation)
 import System.Exit (ExitCode (ExitSuccess))
 import System.FilePath (makeRelative, (</>))
 import Test.Tasty (TestTree, testGroup)
@@ -43,6 +47,7 @@ harnessTests harness =
         "harness"
         ( [smokeTest harness optimisation | optimisation <- [minBound .. maxBound]]
             <> [canaryTest harness, typecheckProbeTest harness, driverProbeTest harness, helperOrderTest harness, copyTest]
+            <> [lintCanaryTest harness optimisation | optimisation <- [minBound .. maxBound]]
             <> [ sourceChangeTest harness "removing it" RemoveSource (const Nothing)
                , sourceChangeTest harness "appending to it" (AppendToSource appended) (Just . (<> appended))
                , environmentTest harness
@@ -193,6 +198,36 @@ canaryTest harness =
   where
     mistyped :: FilePath
     mistyped = "fixtures/harness/canary/Mistyped.hs"
+
+{- | Proves that the session's Core Lint runs, with the canary that puts @/@ in place of @+@ and keeps the @Num@ dictionary.
+The session over the activation program with the canary doesn't compile.
+One of its messages has no location and starts with the header of Core Lint's errors after the desugarer.
+The same program compiles in the same test with the product's plugin and its sites mutable, so the failure belongs to the canary's rewrite.
+-}
+lintCanaryTest :: Harness -> Optimisation -> TestTree
+lintCanaryTest harness optimisation =
+    testCase ("fails Core Lint after the desugarer for the canary's rewrite, while the product's plugin compiles the same program, at " <> show optimisation) $ do
+        diagnostics <- withWorkspace $ \workspace -> do
+            result <-
+                compile
+                    harness
+                    CompileRequest
+                        { requestOptimisation = optimisation
+                        , requestPlugin = WithPlugin lintCanary []
+                        , requestOutput = NoLink
+                        , requestOutputDirectory = workspaceOutput workspace
+                        , requestUnitId = workspaceUnitId workspace
+                        , requestTargets = map (programDirectory activation </>) (programModules activation)
+                        , requestCoreDump = False
+                        }
+            assertNotCompiled result
+        assertBool
+            ("no message without a location starts with the header of Core Lint's errors, among: " <> show (map (take 80 . diagnosticText) diagnostics))
+            (any (\diagnostic -> isNothing (diagnosticLocation diagnostic) && lintHeader `isPrefixOf` diagnosticText diagnostic) diagnostics)
+        withWorkspace $ \workspace -> void (buildInstrumented harness workspace optimisation activation ["Arithmetic.hs"])
+  where
+    lintHeader :: String
+    lintHeader = "*** Core Lint errors : in result of Desugar (before optimization) ***"
 
 {- | Proves that a plugin registered with options receives them, and that a 'GhcException' it throws while a module compiles reads as a failed compilation with the exception's message.
 GHC catches such an exception inside 'GHC.load', logs it as an error without a location, and returns 'GHC.Failed'.
