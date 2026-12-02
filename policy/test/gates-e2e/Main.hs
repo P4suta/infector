@@ -329,8 +329,13 @@ main =
                 [ rejectsWith lint "suppressed-by-comment" ["Measurement.hs", "readFloat"]
                 , rejectsWith lint "suppressed-by-pragma" ["Measurement.hs", "readFloat"]
                 , rejectsWith lint "suppressed-by-annotation" ["Measurement.hs", "readFloat"]
+                , rejectsWith lint "suppressed-by-comment-for-every-hint" ["Measurement.hs", "readFloat"]
+                , rejectsWith lint "suppressed-by-definition-annotation" ["Measurement.hs", "readFloat"]
+                , rejectsWith lint "suppressed-by-definition-comment" ["Measurement.hs", "readFloat"]
+                , rejectsWith lint "suppressed-module-restriction" ["Exponent.hs", "Text.Read.Lex"]
                 , acceptsWith lint "bracket-hint-only"
                 , rejectsWith corePurity "suppressed-effect-import" ["ConsoleReport.hs", "System.IO"]
+                , rejectsWith corePurity "suppressed-function-restriction" ["Greeting.hs", "putStrLn"]
                 , rejectsWith corePurity "parse-error" ["Total.hs", "Parse error"]
                 ]
             ]
