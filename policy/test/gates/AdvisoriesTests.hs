@@ -10,6 +10,7 @@ module AdvisoriesTests (advisoriesTests) where
 
 import Data.Aeson (Value (Array, Object), decodeStrict, encode, object, toJSON, (.=))
 import Data.Aeson.KeyMap qualified as KeyMap
+import Data.Aeson.Types (Pair)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.IORef (modifyIORef, newIORef, readIORef)
@@ -215,7 +216,60 @@ scanTests =
                     , StepFailed ["osv-scanner isn't on the tool search path"]
                     ]
         , fixedReleaseTests
+        , unreadShapeTests
         ]
+
+{- | The decoder's refusals of the shapes that it doesn't read in the finding's own entries, over JSON constructed in the test from the recorded scan @ignored-base@.
+Each reason names the advisory, the package, and the shape.
+-}
+unreadShapeTests :: TestTree
+unreadShapeTests =
+    testGroup
+        "shapes that the decoder doesn't read"
+        [ testCase "refuses a finding that no affected entry names, also when the only entry of its name lies in another ecosystem" $ do
+            recorded <- recordedScan "ignored-base"
+            [scanAdvisories (withAffected entries recorded) | entries <- [[entryOf "Hackage" "toml-reader" [[introducedAt "0.1.0.0", fixedAt "0.2.0.0"]]], [entryOf "PyPI" "base" [[introducedAt "1.0"]]], []]]
+                @?= replicate 3 (refusedBase "no affected entry names the package")
+        , testCase "refuses an own entry without a range, and a range of an own entry without an event" $ do
+            recorded <- recordedScan "ignored-base"
+            let package = "package" .= object ["ecosystem" .= ("Hackage" :: Text), "name" .= ("base" :: Text)] :: Pair
+            [ scanAdvisories (withAffected entries recorded)
+              | entries <-
+                    [ [object [package]]
+                    , [ownEntry [[introducedAt "3.0.3.1"]], object [package, "ranges" .= ([] :: [Value])]]
+                    , [ownEntry [[introducedAt "3.0.3.1"], []]]
+                    , [object [package, "ranges" .= [object ["type" .= ("ECOSYSTEM" :: Text)]]]]
+                    ]
+              ]
+                @?= map refusedBase (replicate 2 "an affected entry of the package holds no range" <> replicate 2 "a range of the package holds no event")
+        , testCase "refuses an event that isn't an object with the one member introduced or fixed and a string, naming what it holds" $ do
+            recorded <- recordedScan "ignored-base"
+            [scanAdvisories (withAffected [ownEntry [[introducedAt "3.0.3.1", event]]] recorded) | event <- map fst unreadEvents]
+                @?= map (refusedBase . snd) unreadEvents
+        , testCase "leaves the entries of other packages to themselves, whatever they hold" $
+            constructedFinding
+                [ ownEntry [[introducedAt "3.0.3.1"]]
+                , entryOf "Hackage" "toml-reader" [[introducedAt "0.1.0.0", object ["last_affected" .= ("0.1.0.0" :: Text)]], []]
+                , object ["package" .= object ["ecosystem" .= ("Hackage" :: Text), "name" .= ("base-orphans" :: Text)]]
+                , entryOf "PyPI" "base" (map (\(event, _) -> [event]) unreadEvents)
+                ]
+                >>= (@?= (Right [baseFinding []], StepPassed "only ignored advisories match: HSEC-2023-0007 on base 4.22.0.0"))
+        ]
+
+-- | The refusal of the finding on base in the recorded scan @ignored-base@, with this shape.
+refusedBase :: Text -> Either Text [Advisory]
+refusedBase shape = Left ("the decoder can't read HSEC-2023-0007 on base: " <> shape)
+
+-- | Events that the decoder doesn't read, each with the shape that the reason names.
+unreadEvents :: [(Value, Text)]
+unreadEvents =
+    [ (object ["last_affected" .= ("4.22.0.0" :: Text)], "an event of the package holds last_affected")
+    , (object ["limit" .= ("4.23.0.0" :: Text)], "an event of the package holds limit")
+    , (object ["introduced" .= ("3.0.3.1" :: Text), "fixed" .= ("4.22.1.0" :: Text)], "an event of the package holds several members: fixed, introduced")
+    , (object [], "an event of the package holds no member")
+    , (object ["fixed" .= (4 :: Int)], "an event of the package holds fixed with a value that isn't a string")
+    , (toJSON ("4.22.1.0" :: Text), "an event of the package isn't an object")
+    ]
 
 {- | The fixed releases of a finding, over JSON constructed in the test from the recorded scan @ignored-base@.
 That scan's one finding is the advisory on base 4.22.0.0 that the list ignores, and each case replaces the finding's @affected@ entries.
@@ -488,6 +542,15 @@ runTests =
             control <- recordedScan "control-match"
             (results, _) <- runWith pinned "" (passing control (ToolEnded (ExitFailure 127) ""))
             drop 3 results @?= [(ScanStep, StepFailed ["the scan couldn't run, status 127"]), (CountStep, StepNotRun "because the scan couldn't run")]
+        , testCase "says that the scan couldn't run with the decoder's reason for a shape that it doesn't read, and leaves the count out" $ do
+            control <- recordedScan "control-match"
+            refused <- withAffected [ownEntry [[introducedAt "3.0.3.1", object ["last_affected" .= ("4.22.0.0" :: Text)]]]] <$> recordedScan "ignored-base"
+            freeze <- advisoryFixture ignoredBaseFreeze
+            (results, _) <- runWith pinned freeze (passing control (ToolEnded (ExitFailure 1) refused))
+            drop 3 results
+                @?= [ (ScanStep, StepFailed ["the scan couldn't run, since the decoder can't read HSEC-2023-0007 on base: an event of the package holds last_affected"])
+                    , (CountStep, StepNotRun "because the scan couldn't run")
+                    ]
         ]
   where
     pinned :: ByteString

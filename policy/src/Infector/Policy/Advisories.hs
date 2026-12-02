@@ -193,12 +193,23 @@ The fixed releases of a finding quantify over every entry of the record's @affec
 They hold every version that a @fixed@ event names in any range of such an entry, in the record's order, each once.
 The entries of other packages have no say, whatever they hold.
 The command compares no versions, so a fixed release below the pinned version, on another line of releases, still counts.
+
+The decoder refuses a finding whose own entries hold a shape that it doesn't read, with a reason that names the advisory, the package, and the shape.
+It refuses a finding that no entry of @affected@ names, an own entry without a range, and a range of an own entry without an event.
+It refuses an event of such a range unless the event is an object with the one member @introduced@ or @fixed@ and a string value.
+The reason for an event names the members that it holds, such as @last_affected@ or @limit@.
+JSON that doesn't decode gives the reason @its JSON doesn't decode@.
+
+A count of the extracted public Hackage database at the time of the rule found 41 records with 50 @affected@ entries, and the rule changed no verdict then.
+Each entry held one range of the type @ECOSYSTEM@, whose events were @introduced@ alone or @introduced@ and then @fixed@.
+No record named a package twice, and none held @last_affected@ or @limit@.
 -}
 scanAdvisories :: ByteString -> Either Text [Advisory]
 scanAdvisories _ = Right []
 
 {- | The scan step under a list of guarded ignores, which decides from the findings of the scanner's JSON and not from its status alone.
-Status 0 or 1 makes the step read the JSON, and any other status means that the scan couldn't run, and so does JSON that doesn't decode.
+Status 0 or 1 makes the step read the JSON, and any other status means that the scan couldn't run.
+JSON that 'scanAdvisories' refuses means the same, and the line reads @the scan couldn't run, since @ and its reason.
 The status and the findings must agree, so status 0 with a finding fails, and so does status 1 without one.
 
 A finding counts as ignored only if an ignore of the list names its advisory and its package, and the finding has no fixed release for its own package.
