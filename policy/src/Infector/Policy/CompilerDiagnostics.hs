@@ -57,7 +57,9 @@ Its first number is the diagnostic's line.
 GHC's placeholders @<no location info>@ and @on the commandline@ count as locations as well.
 After the word, the header may hold a code in brackets such as @[GHC-40910]@ and then the flags in brackets, separated by commas.
 Every other line, such as cabal's progress, a line of the linker, or cabal's own @Warning:@ and @Error:@, is no header.
-The location may follow other text on the line, since the parallel jobs of a build can print into each other's lines.
+The location may follow other text on the line, such as the output of another job of a parallel build, when a space separates that text from the file.
+Text that touches the file with no space between becomes part of the file's name.
+The decision promises no header when such text holds a colon, as in @details):src\/A.hs:3:5: error:@.
 -}
 compilerDiagnostics :: Text -> [CompilerDiagnostic]
 compilerDiagnostics = concatMap (lineDiagnostics . withoutEscapes) . Text.lines
@@ -113,7 +115,9 @@ A control sequence that the end of the line cuts short loses the parameter and i
 An operating system command is the escape, @]@, and its text up to the first bell or the first escape with a backslash on the line.
 Its terminator goes with it, and an escape with another character inside that text doesn't end the command.
 Without such a terminator on the line, the escape and @]@ count as any other escape, so the two go and the decision reads on through the rest of the line.
-That rule for a missing terminator exists so that a command can't hide a header behind it.
+Without a terminator, the command thus doesn't remove the rest of its line, but that doesn't keep every header there.
+Text of such a command that touches a header's file with no space between and holds a colon leaves no header.
+The measured example is the escape, @]8@, two semicolons, and @file:\/\/\/work\/A.hssrc\/A.hs:3:5: error: [GHC-83865]@.
 Any other escape sequence is the escape and the character after it.
 -}
 withoutEscapes :: Text -> Text
