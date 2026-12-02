@@ -2,6 +2,7 @@ module Main (main) where
 
 import Both (bothSum)
 import Hidden (hiddenSum)
+import HiddenPlus (hiddenDifference)
 import Imported (importedSum)
 import Listed (listedSum)
 import NoPrelude (noPreludeSum)
@@ -25,4 +26,5 @@ main =
         , "qualified: " <> show (qualifiedSum 3 4)
         , "hidden section: " <> show (hiddenSection [1, 2])
         , "shadowed hidden: " <> show (shadowedHidden max 3 4)
+        , "hidden plus: " <> show (hiddenDifference 3 4)
         ]

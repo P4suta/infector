@@ -14,8 +14,9 @@ import SwitchPrograms (
     Occurrence,
     Program (programBaseline, programDirectory, programModules),
     Site,
-    Variant (PlusToMinus),
+    Variant (MinusToPlus, PlusToMinus),
     activeLines,
+    hiddenPlusMinus,
     listedSite,
     mutantIdFor,
     orderPluses,
@@ -33,20 +34,23 @@ replacementTests harness =
     testGroup
         "replacements"
         [ behaviourTest harness program occurrences control optimisation
-        | (program, occurrences, control) <- [(scope, map fst outOfScopePluses <> map fst orderPluses, listedSite), (shadowing, shadowedPluses, untouchedSite)]
+        | (program, occurrences, control) <-
+            [ (scope, map ((PlusToMinus,) . fst) outOfScopePluses <> map ((PlusToMinus,) . fst) orderPluses <> [(MinusToPlus, hiddenPlusMinus)], listedSite)
+            , (shadowing, map (PlusToMinus,) shadowedPluses, untouchedSite)
+            ]
         , optimisation <- [minBound .. maxBound]
         ]
 
-behaviourTest :: Harness -> Program -> [Occurrence] -> Site -> Optimisation -> TestTree
+behaviourTest :: Harness -> Program -> [(Variant, Occurrence)] -> Site -> Optimisation -> TestTree
 behaviourTest harness program occurrences control optimisation =
     testCase ("switches no candidate whose replacement would mean something else, while an accepted site switches, for " <> programDirectory program <> " at " <> show optimisation)
         . withWorkspace
         $ \workspace -> do
             _ <- buildInstrumented harness workspace optimisation program (programModules program)
-            for_ occurrences $ \occurrence -> do
-                mutant <- mutantIdFor PlusToMinus occurrence
+            for_ occurrences $ \(variant, occurrence) -> do
+                mutant <- mutantIdFor variant occurrence
                 run <- runProgram workspace (activeEnvironment mutant)
-                assertEqual ("the run with the id that the plus sign at " <> show occurrence <> " would have") (printing (programBaseline program)) run
+                assertEqual ("the run with the id that the operator at " <> show occurrence <> " would have") (printing (programBaseline program)) run
             mutant <- siteId control
             run <- runProgram workspace (activeEnvironment mutant)
             run @?= printing (activeLines program control)
