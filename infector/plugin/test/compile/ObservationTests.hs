@@ -99,6 +99,7 @@ runTests =
         "runs"
         [ testCase "observes a finished run with its arguments, exactly its environment, its exit code, and both streams" finishedRun
         , testCase "observes the bytes that a run writes to each stream, with no decoding" rawBytes
+        , testCase "gives the child a standard input at its end, so a child that reads it to the end finishes at once" inputAtEnd
         , testCase "observes a run that outlives its deadline as past it within a bound, and the child's process is gone afterwards" endlessRun
         ]
 
@@ -127,6 +128,21 @@ rawBytes = do
         Just (Finished code output errors) -> (code, output, errors) @?= (ExitSuccess, "\xFF\xFE\&a", "\x80")
         Just PassedDeadline -> assertFailure "expected a finished run, got one past its deadline"
         Nothing -> assertFailure "the observer didn't return within the bound"
+
+{- | A script that reads its standard input to the end and then writes a word.
+An observer that leaves the input open makes the script wait until the deadline.
+-}
+inputAtEnd :: Assertion
+inputAtEnd = do
+    observed <- timeout bound (observeRun (Deadline 2000000) "/bin/sh" ["-c", "cat > /dev/null; printf read"] searchPath)
+    case observed of
+        Just (Finished code output errors) -> (code, output, errors) @?= (ExitSuccess, "read", "")
+        Just PassedDeadline -> assertFailure "expected a finished run, got one past its deadline, so the input stayed open"
+        Nothing -> assertFailure "the observer didn't return within the bound"
+
+-- | An environment with the search path of the system's commands alone.
+searchPath :: [(String, String)]
+searchPath = [("PATH", "/usr/bin:/bin")]
 
 {- | A script that writes its process id to a file and loops, and that takes a second more to exit after the termination signal.
 An observer that sends the signal and returns without waiting thus returns while the child still exists.
