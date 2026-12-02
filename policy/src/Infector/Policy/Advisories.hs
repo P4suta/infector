@@ -445,18 +445,38 @@ readScan (ToolEnded status output)
 A pin is a word @any.@ with the package's name, followed by a word @==@ with the version.
 -}
 freezePins :: ByteString -> Int
-freezePins _ = 0
+freezePins = sum . map linePins . Text.lines . decodeUtf8Lenient
+  where
+    linePins :: Text -> Int
+    linePins line = let tokens = Text.words line in length (filter pin (zip tokens (drop 1 tokens)))
+
+    pin :: (Text, Text) -> Bool
+    pin (name, version) = nonEmptyAfter "any." name && nonEmptyAfter "==" version
+
+    nonEmptyAfter :: Text -> Text -> Bool
+    nonEmptyAfter prefix token = maybe False (not . Text.null) (Text.stripPrefix prefix token)
 
 -- | The number of packages that the scanner's JSON lists in @.results[].packages[]@, or nothing for JSON that doesn't decode.
 scannedPackages :: ByteString -> Maybe Int
-scannedPackages _ = Nothing
+scannedPackages bytes = length <$> (decodeStrict bytes >>= packageValues)
 
 {- | The count step: the scan must list a package for every pin of the freeze file, so a line that the extractor skipped can't hide a package.
 A passed step reads @N packages for N pins@, with @1 package for 1 pin@ for one.
 It takes the freeze file's bytes and the scan's run.
 -}
 countStep :: ByteString -> ToolRun -> StepResult
-countStep _ _ = StepPassed ""
+countStep _ ToolMissing = StepFailed [missingScanner]
+countStep freeze (ToolEnded _ output) = case scannedPackages output of
+    Nothing -> StepFailed ["the scan's JSON doesn't decode"]
+    Just packages
+        | packages == pins -> StepPassed (counted packages "package" <> " for " <> counted pins "pin")
+        | otherwise -> StepFailed ["the scan lists " <> counted packages "package" <> ", but the freeze file pins " <> number pins]
+  where
+    pins :: Int
+    pins = freezePins freeze
+
+    counted :: Int -> Text -> Text
+    counted count noun = number count <> " " <> noun <> (if count == 1 then "" else "s")
 
 {- | Runs the steps in order with this runner of the scanner, given the bytes of @mise.toml@ and of the repository's freeze file.
 
