@@ -473,6 +473,7 @@ scannedPackages bytes = length <$> (decodeStrict bytes >>= packageValues)
 
 {- | The count step: the scan must list a package for every pin of the freeze file, so a line that the extractor skipped can't hide a package.
 A passed step reads @N packages for N pins@, with @1 package for 1 pin@ for one.
+The step fails when the packages and the pins differ in either direction, so more packages than pins fail it as well.
 It takes the freeze file's bytes and the scan's run.
 -}
 countStep :: ByteString -> ToolRun -> StepResult

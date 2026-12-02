@@ -544,6 +544,10 @@ countTests =
         , testCase "counts the packages of the scanner's JSON, which skips the flags as well, or nothing for JSON that doesn't decode" $ do
             scans <- traverse recordedScan ["ignored-base", "unfixed-dependency"]
             (map scannedPackages scans, scannedPackages "{\"results\": [") @?= ([Just 3, Just 3], Nothing)
+        , testCase "fails a scan that lists more packages than the freeze file pins" $ do
+            ignored <- recordedScan "ignored-base"
+            countStep "constraints: any.base ==4.22.0.0\n" (ToolEnded (ExitFailure 1) ignored)
+                @?= StepFailed ["the scan lists 3 packages, but the freeze file pins 1"]
         , testCase "passes a scan that lists a package for every pin, and fails one that lists fewer or doesn't decode" $ do
             freeze <- advisoryFixture ignoredBaseFreeze
             ignored <- recordedScan "ignored-base"
