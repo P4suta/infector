@@ -5,6 +5,9 @@
 - warn: {name: Avoid restricted function}
 - error: {name: Parse error}
 
+# The gate's second run shows only the hints `Avoid restricted function` and `Avoid restricted module`, also where a source suppresses them.
+# Those two hints cover this file while it holds restrictions of functions and modules without `as:`, `importStyle:`, or `- extensions:`.
+
 # System.** also covers pure modules such as System.FilePath, so core modules use their own path types.
 - modules:
     - name:

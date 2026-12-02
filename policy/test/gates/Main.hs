@@ -440,8 +440,9 @@ guardedIgnoresCases =
             , RejectedCase "spaced-empty-list" [".hlint.yaml", "line 5"]
             , RejectedCase "trailing-spaces" [".hlint.yaml", "line 5"]
             , RejectedCase "key-case" [".hlint.yaml", "line 5"]
+            , RejectedCase "core-purity-with-a-tab" ["core-purity.yaml", "line 3"]
             ]
-        , acceptedCases = "guarded-ignore" :| ["inline-guards"]
+        , acceptedCases = "guarded-ignore" :| ["inline-guards", "core-purity-configuration"]
         , uncoveredFile = plainNotes
         , requiredTool = Nothing
         }

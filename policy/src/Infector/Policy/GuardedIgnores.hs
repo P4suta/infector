@@ -12,6 +12,7 @@ module Infector.Policy.GuardedIgnores (
     lintConfigurationFindings,
     lintConfigurationDiagnostic,
     configurationBytesFindings,
+    configurationBytesDiagnostic,
 ) where
 
 import Data.ByteString (ByteString)
@@ -97,6 +98,10 @@ lintConfigurationFindings _ _ = []
 -- | The diagnostic of an HLint configuration that lacks a restriction of 'guardedAdvisories', or nothing for an accepted one.
 lintConfigurationDiagnostic :: ByteString -> Maybe Diagnostic
 lintConfigurationDiagnostic = findingsDiagnostic . lintConfigurationFindings guardedAdvisories
+
+-- | The diagnostic of a configuration whose bytes 'configurationBytesFindings' refuses, or nothing for an accepted one.
+configurationBytesDiagnostic :: ByteString -> Maybe Diagnostic
+configurationBytesDiagnostic = findingsDiagnostic . configurationBytesFindings
 
 -- | One diagnostic with a line for each finding, or nothing without a finding.
 findingsDiagnostic :: [Text] -> Maybe Diagnostic

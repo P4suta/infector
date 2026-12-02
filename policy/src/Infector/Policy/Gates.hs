@@ -21,6 +21,7 @@ module Infector.Policy.Gates (
     outsidePackageRule,
 ) where
 
+import Data.ByteString (ByteString)
 import Data.Foldable (toList)
 import Data.List (isInfixOf)
 import Data.List.NonEmpty (NonEmpty, nonEmpty)
@@ -31,6 +32,7 @@ import Infector.Policy.CompilerDiagnostics (buildOutputDiagnostic)
 import Infector.Policy.Gate (
     Attribution (CheckedFile, ToolNamesFiles),
     Check (DecideFile, DecideProject, RunTool, RunToolAndDecide),
+    Diagnostic,
     Environment (repositoryRoot),
     Executable (Executable),
     Gate (Gate, gateChecks, gateCovers, gateDefaultTargets, gateName, gateRepairInvocations, gateScope),
@@ -41,7 +43,7 @@ import Infector.Policy.Gate (
     holds,
  )
 import Infector.Policy.GhcFreeComponents (ghcFreeDiagnostic)
-import Infector.Policy.GuardedIgnores (lintConfigurationDiagnostic)
+import Infector.Policy.GuardedIgnores (configurationBytesDiagnostic, lintConfigurationDiagnostic)
 import Infector.Policy.Suites (fastSuites, localImports, projectPackages, slowSuites, suiteListDiagnostic)
 import System.FilePath (equalFilePath, normalise, splitDirectories, takeDirectory, takeExtension, takeFileName, (</>))
 
@@ -142,6 +144,7 @@ lint =
 {- | Refuses effect imports and effectful functions in modules under an @Infector/Core/@ directory, the modules of the core.
 It runs HLint twice with @policy/core-purity.yaml@, as @lint@ does with its own configuration.
 The first run also reports a parse error, which the second run doesn't report.
+The two hints of the second run cover that file while it holds restrictions of functions and modules without @as:@, @importStyle:@, or @- extensions:@.
 -}
 corePurity :: Gate
 corePurity =
@@ -269,19 +272,25 @@ workflowSecurity =
         , gateRepairInvocations = Nothing
         }
 
-{- | Holds the HLint configuration to the closed list of guarded ignores, which the developer command decides itself.
+{- | Holds the HLint configurations to their rules, which the developer command decides itself.
 @.hlint.yaml@ must hold every restriction that a listed ignore names, so an ignore can't stay in place without the rule that keeps its reason true.
+@policy/core-purity.yaml@ must hold printable ASCII and line feeds alone, by the rule on bytes of the first one, and its form stays free.
 -}
 guardedIgnores :: Gate
 guardedIgnores =
     Gate
         { gateName = GateName "guarded-ignores"
-        , gateDefaultTargets = [Target ".hlint.yaml"]
+        , gateDefaultTargets = [Target ".hlint.yaml", Target ("policy" </> "core-purity.yaml")]
         , gateScope = ReceivedFiles
-        , gateCovers = const (\path -> takeFileName path == ".hlint.yaml")
-        , gateChecks = \_ files -> [DecideFile file lintConfigurationDiagnostic | file <- toList files]
+        , gateCovers = const (\path -> takeFileName path `elem` [".hlint.yaml", "core-purity.yaml"])
+        , gateChecks = \_ files -> [DecideFile file (decision file) | file <- toList files]
         , gateRepairInvocations = Nothing
         }
+  where
+    decision :: FilePath -> ByteString -> Maybe Diagnostic
+    decision file
+        | takeFileName file == ".hlint.yaml" = lintConfigurationDiagnostic
+        | otherwise = configurationBytesDiagnostic
 
 {- | Applies the rule for commit messages to every file that it receives.
 Only the command for commit messages runs it, over the one message file that git passes to its hook.
