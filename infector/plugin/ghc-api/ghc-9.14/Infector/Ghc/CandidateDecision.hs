@@ -129,6 +129,8 @@ The rule is conservative on purpose, so it also rejects a sign without a space o
 Without both extensions, it rejects nothing.
 
 Then the replacement's spelling, unqualified, must resolve in the module's top-level scope to exactly one entity, the intended method of @Num@.
+The entities that count are all that an unqualified use of the spelling as a variable in an expression can name in the module.
+A record field's selector counts where the module has it as a function, also when the module imports the field.
 A candidate that fails gives @replacement-not-in-scope@ with the operator as the original text and the replacement's text as the replacement.
 Its detail is empty when no entity has the spelling.
 Otherwise it names the modules that define the entities found, in ascending order and joined by a comma and a space.

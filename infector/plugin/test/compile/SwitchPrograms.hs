@@ -287,13 +287,14 @@ Three modules keep the method of @Num@ as the one meaning of the unqualified spe
 They do so through an explicit import list, through a re-export of another module, and beside another module's minus sign imported qualified.
 Two more modules hide the replacement, one in a right section and one beside an argument that binds it, so each of their signs fails two checks.
 A last module hides the plus sign, the replacement of its minus sign.
+Four modules hold record fields: a field @-@ declared with its selector, the same field imported, a field @-.@, and a field @-@ without a selector function.
 -}
 scope :: Program
 scope =
     Program
         { programDirectory = "fixtures/switch/scope"
-        , programModules = ["Both.hs", "Hidden.hs", "HiddenPlus.hs", "Imported.hs", "Listed.hs", "Main.hs", "NoPrelude.hs", "Ops.hs", "Own.hs", "Qualified.hs", "Reexport.hs", "Reexported.hs", "RightHidden.hs", "ShadowedHidden.hs"]
-        , programBaseline = ["listed: 7", "reexported: 7", "hidden: 7", "own: 7", "imported: 7", "both: 7", "no prelude: 7", "qualified: 7", "hidden section: [2,3]", "shadowed hidden: 7", "hidden plus: -1"]
+        , programModules = ["Both.hs", "DashField.hs", "Hidden.hs", "HiddenPlus.hs", "Imported.hs", "Listed.hs", "Main.hs", "NoPrelude.hs", "NoSelector.hs", "Ops.hs", "Own.hs", "Qualified.hs", "Reexport.hs", "Reexported.hs", "RightHidden.hs", "Selector.hs", "SelectorUser.hs", "ShadowedHidden.hs"]
+        , programBaseline = ["listed: 7", "reexported: 7", "hidden: 7", "own: 7", "imported: 7", "both: 7", "no prelude: 7", "qualified: 7", "hidden section: [2,3]", "shadowed hidden: 7", "hidden plus: -1", "selector: 7", "selector user: 7", "dash field: 7", "no selector: 7"]
         }
 
 {- | A program whose declarations each bind the spelling @-@ of the plus sign's replacement, beside two declarations that keep their mutants.
@@ -635,7 +636,16 @@ The unqualified spelling there resolves to the method of @Num@ alone, so a check
 qualifiedSite :: Site
 qualifiedSite = Site "the plus sign whose replacement another module offers only qualified" PlusToMinus (operatorAt "Qualified.hs" PlusToMinus 6 22) ("qualifiedSum" :| []) [(7, "qualified: -1")]
 
+-- | The accepted site of 'scope' in a module whose record field has the spelling @-.@, so no field selector has the replacement's spelling.
+dashFieldSite :: Site
+dashFieldSite = Site "the plus sign beside a field selector spelled differently" PlusToMinus (operatorAt "DashField.hs" PlusToMinus 6 17) ("dashSum" :| []) [(13, "dash field: -1")]
+
+-- | The accepted site of 'scope' in a module whose field @-@ has no selector function under @NoFieldSelectors@.
+quietFieldSite :: Site
+quietFieldSite = Site "the plus sign beside a field without a selector function" PlusToMinus (operatorAt "NoSelector.hs" PlusToMinus 8 18) ("quietSum" :| []) [(14, "no selector: -1")]
+
 {- | The plus signs of 'scope' whose replacement's spelling resolves to no entity, to another entity, or to two, each with the detail of its rejection.
+Two of them stand beside a record field @-@ whose selector function a module declares or imports, so the selector counts as an entity.
 The detail names the modules that define the entities found, in ascending order and joined by a comma and a space, and it's empty when there's none.
 -}
 outOfScopePluses :: [(Occurrence, Text)]
@@ -645,6 +655,8 @@ outOfScopePluses =
     , (operatorAt "Imported.hs" PlusToMinus 7 21, "Ops")
     , (operatorAt "NoPrelude.hs" PlusToMinus 8 22, "")
     , (operatorAt "Own.hs" PlusToMinus 9 16, "Own")
+    , (operatorAt "Selector.hs" PlusToMinus 6 21, "GHC.Internal.Num, Selector")
+    , (operatorAt "SelectorUser.hs" PlusToMinus 6 25, "GHC.Internal.Num, Selector")
     ]
 
 {- | The minus sign of 'scope' in a module that hides the plus sign, the replacement of its variant.
@@ -832,7 +844,7 @@ sweptPrograms =
     , everyModule collision [earlySite, afterSite] displacedCandidates
     , everyModule preprocessed [keptSite] preprocessedCandidates
     , everyModule positions positionSites []
-    , everyModule scope [listedSite, reexportedSite, qualifiedSite] (outOfScopeCandidates <> orderCandidates <> [(occurrenceFile hiddenPlusMinus, [rejectedCandidate MinusToPlus hiddenPlusMinus "-" (Just "+") ReplacementNotInScope ""])])
+    , everyModule scope [listedSite, reexportedSite, qualifiedSite, dashFieldSite, quietFieldSite] (outOfScopeCandidates <> orderCandidates <> [(occurrenceFile hiddenPlusMinus, [rejectedCandidate MinusToPlus hiddenPlusMinus "-" (Just "+") ReplacementNotInScope ""])])
     , everyModule shadowing [untouchedSite, otherOperatorSite] shadowedCandidates
     , everyModule negation negationSites negationCandidates
     ]
@@ -859,7 +871,7 @@ namedOccurrences =
     , (collision, map siteOccurrence [earlySite, afterSite] <> [movedPlus])
     , (preprocessed, siteOccurrence keptSite : preprocessedPluses)
     , (positions, map siteOccurrence positionSites)
-    , (scope, map siteOccurrence [listedSite, reexportedSite, qualifiedSite] <> map fst outOfScopePluses <> [occurrence | (occurrence, _, _) <- orderPluses] <> [hiddenPlusMinus])
+    , (scope, map siteOccurrence [listedSite, reexportedSite, qualifiedSite, dashFieldSite, quietFieldSite] <> map fst outOfScopePluses <> [occurrence | (occurrence, _, _) <- orderPluses] <> [hiddenPlusMinus])
     , (shadowing, map siteOccurrence [untouchedSite, otherOperatorSite] <> shadowedPluses <> [nestedPlus, plusArgumentMinus])
     , (negation, map siteOccurrence negationSites <> map fst negationPluses)
     ]
