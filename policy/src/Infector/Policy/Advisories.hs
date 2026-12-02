@@ -227,7 +227,15 @@ number = Text.pack . show
 
 -- | The refresh step passes when the scanner exits with status 0 or 1, the statuses of a completed scan, and fails with the status otherwise.
 refreshStep :: ToolRun -> StepResult
-refreshStep _ = StepPassed ""
+refreshStep ToolMissing = StepFailed [missingScanner]
+refreshStep (ToolEnded status _)
+    | statusNumber status `elem` [0, 1] = StepPassed "the scanner refreshed its database"
+    | otherwise = StepFailed ["the refresh exited with status " <> number (statusNumber status)]
+
+-- | The status of a run as a number, 0 for success.
+statusNumber :: ExitCode -> Int
+statusNumber ExitSuccess = 0
+statusNumber (ExitFailure status) = status
 
 {- | The control step passes only when the scan of the rejecting fixture exits with status 1 and its JSON names the control's advisory.
 Otherwise nobody can trust the database, and the step says so.
