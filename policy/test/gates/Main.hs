@@ -448,6 +448,7 @@ guardedIgnoresCases =
             , RejectedCase "names-after-key" [".hlint.yaml", "line 6"]
             , RejectedCase "second-message" [".hlint.yaml", "line 7"]
             , RejectedCase "empty-inline-list" [".hlint.yaml", "line 7"]
+            , RejectedCase "comment-with-trailing-space" [".hlint.yaml", "line 1"]
             , RejectedCase "within-without-space" [".hlint.yaml", "line 5"]
             , RejectedCase "name-without-space" [".hlint.yaml", "line 8"]
             , RejectedCase "padded-inline-list" [".hlint.yaml", "line 8"]
