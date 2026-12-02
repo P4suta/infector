@@ -1438,7 +1438,8 @@ The refresh step scans the rejecting fixture with `--download-offline-databases`
 The download fetches the whole database of the ecosystem into `dist-newstyle/advisories` below the repository root, never into the home directory.
 The control step scans the same fixture without the download and must find `HSEC-2023-0004` with status 1, or else nobody can trust the database.
 The fixture's directory holds an `osv-scanner.toml` that ignores that advisory, so every control shows that `--config /dev/null` replaces a configuration beside the scanned file.
-The control reads its JSON with the decoder of the scan step, so JSON that the decoder refuses fails the control as well.
+The control reads its JSON with the decoder of the scan step, so JSON that the decoder refuses fails the control, even when its text holds the advisory.
+The advisory may sit on any package of the control's scan.
 The scan step reads `cabal.project.freeze` and decides from the findings in the scanner's JSON, not from the status alone.
 Status 0 or 1 makes it read the JSON, any other status means that the scan couldn't run, and the step fails when the status and the findings disagree.
 A finding counts as ignored only if an entry of the policy list names its advisory and its package, and the finding has no fixed release for its own package.
