@@ -24,6 +24,7 @@ import Data.ByteString qualified as ByteString
 import Data.List (sort)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Text.Encoding (encodeUtf8)
 import GHC.Driver.Plugins (Plugin)
 import Harness.Session (
     CompileRequest (CompileRequest, requestCoreDump, requestOptimisation, requestOutput, requestOutputDirectory, requestPlugin, requestTargets, requestUnitId),
@@ -34,14 +35,15 @@ import Harness.Session (
     PluginUse (WithPlugin, WithoutPlugin),
     compile,
  )
-import Harness.Workspace (Workspace (workspaceOutput, workspaceRoot, workspaceUnitId), runExecutable)
+import Harness.Workspace (Workspace (workspaceOutput, workspaceRoot, workspaceUnitId), copyFixture, runExecutable)
 import Infector.Plugin (plugin)
 import Infector.Protocol.Manifest (
     Instrumentation (Instrumentation, instrumentationMutants, instrumentationRejected, instrumentationSkippedRegions),
     ModuleOutcome (Instrumented),
-    MutantRecord,
+    MutantRecord (mutantOriginal, mutantReplacement, mutantSpan),
     RejectedCandidate,
  )
+import Infector.Protocol.SourceText (patchSpan, sourceText)
 import Outcomes (assertCompiled)
 import PluginSessions (SessionFile (sessionPath), manifestOf, writeSessionFile)
 import SwitchPrograms (Program (programDirectory, programModules), Site (siteOccurrence, siteVariant), mutantIdFor)
@@ -160,4 +162,15 @@ The copy's other files hold the program's bytes, and the program's own files sta
 The result is the program with the copy as its directory.
 -}
 patchedCopy :: Workspace -> Program -> FilePath -> MutantRecord -> IO Program
-patchedCopy _ _ _ _ = assertFailure "the harness doesn't write a patched copy of a program yet"
+patchedCopy workspace program file record = do
+    directory <- copyFixture workspace (programDirectory program)
+    let path = directory </> file
+    bytes <- ByteString.readFile path
+    source <- maybe (assertFailure (path <> " holds no UTF-8 text, so the harness can't patch it")) pure (sourceText bytes)
+    patched <-
+        either
+            (\refusal -> assertFailure ("patchSpan refuses the mutant's replacement in " <> path <> ": " <> show refusal))
+            pure
+            (patchSpan source (mutantSpan record) (mutantOriginal record) (mutantReplacement record))
+    ByteString.writeFile path (encodeUtf8 patched)
+    pure program{programDirectory = directory}
