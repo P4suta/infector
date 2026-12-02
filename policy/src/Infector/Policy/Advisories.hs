@@ -180,10 +180,13 @@ scanArguments further freezeFile =
         <> ["--format", "json", "--all-packages", "--lockfile", "cabal.project.freeze:" <> freezeFile]
 
 {- | The version that @mise.toml@ pins for the scanner, or the reason why it pins none.
-The pin is a line @osv-scanner = "V"@ in the table @tools@, where @V@ is an exact version of numbers separated by dots.
-No such line, a line in another table, and a version with any other character, such as a range or a channel name, are no pin.
-Any other form counts as no pin either.
-Such forms are a quoted key, the full name @aqua:google/osv-scanner@ as the key, an inline table, and a table of its own.
+The reader splits the file at line feeds and compares whole lines, with nothing stripped.
+The table @tools@ starts at a line that reads exactly @[tools]@ and ends before the next line that starts with @[@.
+The pin is the first line of the table that reads exactly @osv-scanner = "V"@.
+@V@ is exact when it's three numbers of ASCII digits separated by two dots, and any other @V@ gives the reason that names it.
+Every other spelling is no pin: other spacing, whitespace before or after the line, a comment after the value, and a carriage return.
+Nor is a line in another table, a quoted key, or the full name @aqua:google/osv-scanner@ as the key.
+An inline table and a table of its own are no pin either.
 -}
 pinnedVersion :: ByteString -> Either Text Text
 pinnedVersion bytes = case mapMaybe pinOf (toolsTable (Text.lines (decodeUtf8Lenient bytes))) of

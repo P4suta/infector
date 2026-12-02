@@ -19,6 +19,7 @@ import Data.List (isInfixOf, nub)
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Text.Encoding (encodeUtf8)
 import Harness (locateEnvironment)
 import Hedgehog (Gen, Property, cover, evalIO, forAll, property, (===))
 import Hedgehog.Gen qualified as Gen
@@ -116,6 +117,34 @@ pinTests =
                 @?= [ Left "mise.toml pins osv-scanner to 2.7, which is no exact version"
                     , Left "mise.toml pins osv-scanner to latest, which is no exact version"
                     ]
+        , testCase "takes three numbers of ASCII digits separated by two dots as exact, and names any other version" $
+            [pinnedVersion (miseFile (encodeUtf8 ("osv-scanner = \"" <> version <> "\"\n"))) | version <- ["10.0.12", "2.7.1.0", "v2.7.1", "2.7.", ".2.7", "2..7", "2.7.1-rc1", "\xFF12.7.1"]]
+                @?= Right "10.0.12" : [Left ("mise.toml pins osv-scanner to " <> version <> ", which is no exact version") | version <- ["2.7.1.0", "v2.7.1", "2.7.", ".2.7", "2..7", "2.7.1-rc1", "\xFF12.7.1"]]
+        , testCase "reads only a line that is exactly the pin, split at line feeds with nothing stripped" $
+            map
+                (pinnedVersion . miseFile)
+                [ "osv-scanner=\"2.7.1\"\n"
+                , "osv-scanner  = \"2.7.1\"\n"
+                , " osv-scanner = \"2.7.1\"\n"
+                , "\tosv-scanner = \"2.7.1\"\n"
+                , "osv-scanner = \"2.7.1\" \n"
+                , "osv-scanner = \"2.7.1\" # the scanner\n"
+                , "osv-scanner = \"2.7.1\"\r\n"
+                ]
+                @?= replicate 7 (Left "mise.toml pins no version of osv-scanner")
+        , testCase "starts the table at a line that is exactly [tools] and ends it before the next line that starts with a bracket" $
+            map
+                pinnedVersion
+                [ "[tools] \nosv-scanner = \"2.7.1\"\n"
+                , "[tools]\r\nosv-scanner = \"2.7.1\"\n"
+                , " [tools]\nosv-scanner = \"2.7.1\"\n"
+                , "[tools]\n[settings]\nosv-scanner = \"2.7.1\"\n"
+                , "[tools]\n# The scanner of advisories.\n\n [aside]\nosv-scanner = \"2.7.1\"\n"
+                ]
+                @?= replicate 4 (Left "mise.toml pins no version of osv-scanner") <> [Right "2.7.1"]
+        , testCase "takes the first pin line of the table" $
+            map (pinnedVersion . miseFile) ["osv-scanner = \"2.7.1\"\nosv-scanner = \"2.6.0\"\n", "osv-scanner = \"2.7\"\nosv-scanner = \"2.7.1\"\n"]
+                @?= [Right "2.7.1", Left "mise.toml pins osv-scanner to 2.7, which is no exact version"]
         , testCase "passes the scanner's version line that names the pinned version" $
             versionStep "2.7.1" (ToolEnded ExitSuccess "osv-scanner version: 2.7.1\nosv-scalibr version: 0.5.3\ncommit: n/a\n")
                 @?= StepPassed "osv-scanner 2.7.1"
