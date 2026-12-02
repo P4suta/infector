@@ -177,12 +177,15 @@ reportedAlike harness optimisation = withWorkspace $ \first -> withWorkspace $ \
         buildPlain harness workspace optimisation Program{programDirectory = directory, programModules = ["Main.hs", "Report.hs"], programBaseline = reportedLines}
         observeRun comparisonDeadline (executableIn workspace) [] []
 
--- | The lines that the fixture prints in every build: a value, an exception's type, and the message of an error call alone.
+{- | The lines that the fixture prints in every build: a value, an exception's type, and the message of an error call alone.
+An error call whose message throws while the report forces it gives its type alone, and the reports after it still run.
+-}
 reportedLines :: [String]
 reportedLines =
     [ "sum: 6"
     , "quotient: threw ArithException"
     , "failure: threw ErrorCall: no value"
+    , "nested: threw ErrorCall"
     , "first: threw PatternMatchFail"
     , "pairs: threw ErrorCall: late element"
     ]
