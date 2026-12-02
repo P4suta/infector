@@ -1636,10 +1636,14 @@ Another links an executable with the plugin and runs it with exactly the environ
 A session can also ask GHC to write each module's simplified Core to a file, which the harness reads back.
 Its plugin tests cover the manifest of a mutable module at `-O0` and `-O1`, module identity by real path, the atomic write of a manifest, and the fatal failures.
 They also cover the recompilation fingerprint and the plugin identity.
-The harness observes the run of a linked program with a deadline, as a finished run with its exit code and both streams or as a run past its deadline.
+The harness observes the run of a linked program with a deadline, as a finished run or as a run past its deadline.
+A finished run holds its exit code and the bytes of both streams.
+The deadline covers the reading of both streams, so a process that the child started and that holds a stream open makes the run pass its deadline.
 When the deadline passes, it ends the child and waits for it, and its oracle names the first difference of two observations.
 A run past its deadline differs from every observation, another such run included.
+The oracle compares each stream's bytes apart, so it can't tell the order between writes to the two streams.
 The fixture `fixtures/switch/reported` reports each value, or the exception that rendering it throws by its type, with the message of an `ErrorCall` alone.
+A report forces its whole line before it prints, and an error call whose message throws gives its type alone.
 Its lines thus hold no source position, and two plain builds in workspaces with other unit ids and source paths print the same lines.
 The fast plugin suite tests `patchSpan`, which puts a replacement text at a span of a source with the column rule of `spanText`.
 Later work adds the product's other unit tests, property tests, and contract tests to the same command.
@@ -1861,7 +1865,6 @@ Each has its manifest entry and its activation at `-O0` and `-O1`.
 The activation tests run every site at `-O0` and `-O1`.
 The sites include a function that another module inlines at `-O1`, a function with a `Num` constraint used at `Int` and at `Double`, both variants, and two sites in one function.
 An unknown id and an empty `INFECTOR_ACTIVE` change nothing.
-Without variables, the instrumented executable prints what the executable built without the plugin prints at both levels.
 The rejection tests expect the exact entries of `span-text-mismatch`, `section-minus-ambiguity`, and `other-file` beside an accepted site of the same module, and a rejected site never switches.
 Two of those entries come from `LINE` pragmas that name the module's own file by another spelling, one beyond the file's end and one on other text.
 Unary negation, a module's own operator named `+`, and a module outside the mutable set yield no candidate.
@@ -1874,6 +1877,15 @@ That test expects the plugin to drop every switch of the module.
 The behaviour tests of the rejections, the non-candidates, the uncovered forms, and the absorbed failures run at `-O0` and `-O1`.
 Every test that expects nothing to change also expects a change in the same session, so a plugin that switches nothing fails it.
 
+The sweeps compile every switch program with every module mutable, at `-O0` and `-O1`, and compare runs through the oracle.
+In the neutrality sweep, the run without variables doesn't differ from the run of the plain build.
+Each case also activates the program's first site that changes a line and expects that line, except for the unrepresentable program, which keeps no mutant.
+The fidelity sweep first expects every module's manifest to equal the encoder's output for the expected records.
+For each of the 38 accepted mutants, it then builds a copy of the program's sources without the plugin, patched at the expected record's span with its replacement.
+The run with the mutant active doesn't differ from the run of that copy, and it differs from the run without variables wherever the site changes a line.
+The run of the trace program never reaches two of its mutants, so the sweep can't tell a wrong replacement or a patch elsewhere at those sites.
+The manifests of one program compiled in two units list the same mutants byte for byte, ids included.
+
 The trace tests compare the whole listing of a trace directory, which holds the name and the bytes of each file.
 Their trace program calls one function, takes one branch of another, never calls a third, and calls a fourth a thousand and one times.
 Without an active mutant, the run leaves exactly the empty files of the three sites that it evaluates, at `-O0` and `-O1`.
@@ -1885,8 +1897,10 @@ The program removes the file of its repeated site after the first call, and the 
 Every test that expects no file also expects a file in the same session, so a plugin that writes nothing fails it.
 
 The laziness program holds a plus sign that ignores its operand `undefined`, and its mutant forces that operand.
-Without variables, the instrumented program prints what the plain program prints at both levels, and the mutant in the same build fails the run.
-With the mutant active and a trace directory, the run fails and still leaves exactly the mutant's file.
+Its minus sign divides by zero, while that mutant doesn't, and the program reports both values with a copy of the reporting fixture's module.
+The sweeps thus compare an exception with an exception on either side of a switch.
+With `FIXTURE_UNCAUGHT` set, the program prints the first value without the report, so the plus sign's mutant fails the run.
+With that mutant active and a trace directory, the run fails and still leaves exactly the mutant's file.
 At `-O1`, the simplified Core of the activation program's `Main` names the guard of the inlined function's mutant, and at `-O0` it doesn't.
 The run of the inlined site at `-O1` thus exercises a switch that `Main` inlined, not a call into the other module.
 
@@ -1906,9 +1920,10 @@ It refuses leftover arguments and flag warnings.
 A Template Haskell splice in the suite records the library directory of the compiling GHC.
 Before a session starts, the harness refuses to run unless that directory holds `settings` and `package.conf.d/<cProjectUnitId>.conf`.
 There `cProjectUnitId` comes from `GHC.Settings.Config` and names the linked `ghc` library.
-The differential oracle compares forced values, exceptions, and termination within a deadline, and a timeout always counts as a failure, never as agreement.
-The neutrality test compares the instrumented binary without variables with the plain binary.
-The fidelity test compares the binary with a mutant active with the patched source compiled without instrumentation.
+The differential oracle compares exit codes and the bytes of both streams within a deadline, and a run past its deadline always counts as a difference, never as agreement.
+The fixtures report forced values and exceptions on standard output, so the comparison covers values, exceptions, and termination.
+The neutrality sweep compares the instrumented binary without variables with the plain binary.
+The fidelity sweep compares the binary with a mutant active with the patched source compiled without instrumentation.
 
 Experiment 5 measured such a harness with a prototype plugin and the Lint flags on.
 The static plugin behaved like the dynamically loaded prototype for activation, trace files, and inlining across modules at `-O1`.
@@ -1931,7 +1946,7 @@ The first plugin tests check that a mutant id depends deterministically on every
 The manifest tests cover a module without candidates.
 The switch tests cover a switch in a top-level constant, neutrality, activation, and optimization levels.
 They also cover inlining across modules and polymorphic functions with dictionaries.
-Later tests add fidelity, preserved laziness, and rejection of out-of-scope or shadowed spellings.
+Later tests add preserved laziness and rejection of out-of-scope or shadowed spellings.
 The inlining tests compile at `-O1` or higher, because at `-O0` the interface carries no unfolding.
 A coverage test expects the mix entries and the `hpc report` output of an instrumented build to equal those of the plain build.
 Exclusion fixtures cover Template Haskell, `deriving`, record selectors, linear types, and a `-Wall -Werror` file pragma.
