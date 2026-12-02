@@ -35,7 +35,7 @@ import Infector.Protocol.MutantIdentity (
     parseOperatorId,
     sourceSpan,
  )
-import Infector.Protocol.SourceText (SourceText, spanText)
+import Infector.Protocol.SourceText (SourceText, spanOffsets, spanText)
 
 -- | The two variants of @arithmetic-operator@, one for each operator that a candidate uses.
 type Variant :: Type
@@ -113,6 +113,8 @@ decideCandidate operator path text facts =
     decided site
         | not (candidateInOwnFile facts) = rejected site "" Nothing OtherFile (candidateFile facts)
         | found /= Just (originalText variant) = rejected site (fromMaybe "" found) Nothing SpanTextMismatch ""
+        | not (candidateLexedSource facts) = rejected site (originalText variant) Nothing SpanTextMismatch "preprocessed"
+        | not inPlace = rejected site (originalText variant) Nothing SpanTextMismatch "displaced"
         | candidateRightSectionOperator facts && variant == PlusToMinus = rejected site (originalText variant) (Just (replacementText variant)) SectionMinusAmbiguity ""
         | otherwise =
             Switch
@@ -128,6 +130,12 @@ decideCandidate operator path text facts =
       where
         found :: Maybe Text
         found = spanText text site
+
+        -- Whether the occurrence's span in the buffer that GHC lexed holds the offsets of the reported span.
+        inPlace :: Bool
+        inPlace = case candidateBufferSpan facts of
+            Just offsets -> Just offsets == spanOffsets text site
+            Nothing -> False
 
     rejected :: SourceSpan -> Text -> Maybe Text -> RejectionReason -> Text -> CandidateDecision
     rejected site original replacement reason detail =
