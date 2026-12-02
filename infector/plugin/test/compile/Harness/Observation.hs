@@ -73,4 +73,10 @@ It compares in a fixed order: a passed deadline, then the exit code, standard ou
 A run that passed its deadline differs from every observation, another such run included.
 -}
 firstDifference :: Observation -> Observation -> Maybe Difference
-firstDifference _ _ = Nothing
+firstDifference PassedDeadline _ = Just (DeadlinePassed FirstRun)
+firstDifference _ PassedDeadline = Just (DeadlinePassed SecondRun)
+firstDifference (Finished code output errors) (Finished otherCode otherOutput otherErrors)
+    | code /= otherCode = Just (ExitCodesDiffer code otherCode)
+    | output /= otherOutput = Just (OutputsDiffer output otherOutput)
+    | errors /= otherErrors = Just (ErrorsDiffer errors otherErrors)
+    | otherwise = Nothing
