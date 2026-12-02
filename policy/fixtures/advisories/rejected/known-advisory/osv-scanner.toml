@@ -1,0 +1,6 @@
+# A stray configuration beside the control's freeze file, which the scanner would load by itself.
+# Every control passes --config /dev/null, so this ignore never applies and the control still finds the advisory.
+
+[[IgnoredVulns]]
+id = "HSEC-2023-0004"
+reason = "a stray configuration that the empty one replaces"

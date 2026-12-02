@@ -18,7 +18,7 @@ module Infector.Policy.Advisories (
     controlFreezeFile,
     controlAdvisory,
     repositoryFreezeFile,
-    ignoreConfiguration,
+    emptyConfiguration,
     versionInvocation,
     refreshInvocation,
     controlInvocation,
@@ -127,29 +127,36 @@ controlAdvisory = "HSEC-2023-0004"
 repositoryFreezeFile :: FilePath
 repositoryFreezeFile = "cabal.project.freeze"
 
--- | The repository's ignore configuration of the scanner, relative to the repository root.
-ignoreConfiguration :: FilePath
-ignoreConfiguration = "osv-scanner.toml"
+{- | The configuration that every scan names after @--config@: an empty file, so no configuration of the scanner decides a result.
+The scanner loads an @osv-scanner.toml@ beside a scanned file by itself, and @--config@ replaces that file.
+The policy list of guarded ignores is thus the one definition of an ignore.
+The path exists on POSIX systems alone, which limits the command to them.
+-}
+emptyConfiguration :: FilePath
+emptyConfiguration = "/dev/null"
 
 {- | The query of the scanner's version, @--version@ and then @--offline@, so every run of the scanner passes @--offline@.
 The scanner refuses @--offline@ before @--version@ and accepts it after.
 If a later version refuses this order as well, the query fails, and so does the pin step, which runs nothing more.
+The query scans nothing, so it names no configuration.
 -}
 versionInvocation :: ScannerInvocation
 versionInvocation = ScannerInvocation PinStep []
 
-{- | The refresh of the database: a scan of the rejecting fixture with @--offline@ and @--download-offline-databases@.
+{- | The refresh of the database: a scan of the rejecting fixture with @--download-offline-databases@.
 The download asks for the ecosystem's whole database alone and names no package of the project.
-Every scan runs as @scan source --offline@ with JSON output, every package in it, and the freeze file's parser named in @--lockfile@.
+Every scan runs as @scan source --offline --config /dev/null@, with JSON output, every package in it, and the freeze file's parser named in @--lockfile@.
 -}
 refreshInvocation :: ScannerInvocation
 refreshInvocation = ScannerInvocation RefreshStep []
 
--- | The control: the same scan of the rejecting fixture with the refreshed database, without the download.
+{- | The control: the same scan of the rejecting fixture with the refreshed database, without the download.
+The fixture's directory holds an @osv-scanner.toml@ that ignores 'controlAdvisory', so every control shows that the empty configuration replaces it.
+-}
 controlInvocation :: ScannerInvocation
 controlInvocation = ScannerInvocation ControlStep []
 
--- | The scan of the repository's freeze file with the repository's ignore configuration.
+-- | The scan of the repository's freeze file with the empty configuration, so the policy list alone decides which findings to ignore.
 scanInvocation :: ScannerInvocation
 scanInvocation = ScannerInvocation ScanStep []
 

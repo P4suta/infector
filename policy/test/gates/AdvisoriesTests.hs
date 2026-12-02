@@ -8,6 +8,7 @@ module AdvisoriesTests (advisoriesTests) where
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.IORef (modifyIORef, newIORef, readIORef)
+import Data.List (isInfixOf)
 import Data.Maybe (fromMaybe)
 import Harness (locateEnvironment)
 import Infector.Policy.Advisories (
@@ -50,22 +51,28 @@ advisoryFixture name = do
 
 -- | The arguments of every scan, before the ones of its step.
 scanPrefix :: [String]
-scanPrefix = ["scan", "source", "--offline"]
+scanPrefix = ["scan", "source", "--offline", "--config", "/dev/null"]
 
 invocationTests :: TestTree
 invocationTests =
     testGroup
         "invocations"
-        [ testCase "asks for the version with --version and then --offline, and runs every scan offline with JSON, every package, and the freeze file's parser" $
+        [ testCase "asks for the version with --version and then --offline, and runs every scan offline and with the empty configuration" $
             map invocationArguments [versionInvocation, refreshInvocation, controlInvocation, scanInvocation]
                 @?= [ ["--version", "--offline"]
                     , scanPrefix <> ["--download-offline-databases", "--format", "json", "--all-packages", "--lockfile", "cabal.project.freeze:policy/fixtures/advisories/rejected/known-advisory/cabal.project.freeze"]
                     , scanPrefix <> ["--format", "json", "--all-packages", "--lockfile", "cabal.project.freeze:policy/fixtures/advisories/rejected/known-advisory/cabal.project.freeze"]
-                    , scanPrefix <> ["--format", "json", "--all-packages", "--config", "osv-scanner.toml", "--lockfile", "cabal.project.freeze:cabal.project.freeze"]
+                    , scanPrefix <> ["--format", "json", "--all-packages", "--lockfile", "cabal.project.freeze:cabal.project.freeze"]
                     ]
         , testCase "passes --offline to every run, the query of the version included" $
             ["--offline" `elem` invocationArguments invocation | invocation <- [versionInvocation, refreshInvocation, controlInvocation, scanInvocation]]
                 @?= [True, True, True, True]
+        , testCase "passes --config /dev/null to every scan, and no configuration to the query of the version" $
+            [ (["--config", "/dev/null"] `isInfixOf` arguments, "--config" `elem` arguments)
+            | invocation <- [versionInvocation, refreshInvocation, controlInvocation, scanInvocation]
+            , let arguments = invocationArguments invocation
+            ]
+                @?= [(False, False), (True, True), (True, True), (True, True)]
         ]
 
 -- | The table @tools@ of a @mise.toml@ with these further lines.

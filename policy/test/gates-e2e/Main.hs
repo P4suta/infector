@@ -8,7 +8,7 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Foldable (for_, traverse_)
 import Data.Kind (Type)
-import Data.List (intercalate, sort)
+import Data.List (intercalate, isInfixOf, sort)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8Lenient, encodeUtf8)
@@ -242,6 +242,7 @@ main =
                     invocations <- scannerInvocations root
                     map snd invocations @?= map invocationArguments [versionInvocation, refreshInvocation, controlInvocation, scanInvocation]
                     assertOffline invocations
+                    assertEmptyConfiguration invocations
                     assertDatabaseBelow root invocations
                 , testCase "fails with each advisory that the scan finds, with its package, its version, and its fixed version, and still counts" . withScratch $ \scratch -> do
                     (root, tools) <- standInScanner scratch pinnedScanner repositoryFreeze (StandInScanner "2.7.1" ("control-match.json", 1) ("repository-with-ignore.json", 1))
@@ -250,6 +251,7 @@ main =
                     assertContains StandardOutput ["scan: failed\n  HSEC-2026-0018: unordered-containers 0.2.21, fixed in 0.2.21.1\n", "count: passed, 105 packages for 105 pins\n"] run
                     invocations <- scannerInvocations root
                     assertOffline invocations
+                    assertEmptyConfiguration invocations
                     assertDatabaseBelow root invocations
                 , testCase "runs neither the scan nor the count when the control finds no advisory, and fails" . withScratch $ \scratch -> do
                     (root, tools) <- standInScanner scratch pinnedScanner acceptedFreeze (StandInScanner "2.7.1" ("no-match.json", 0) ("no-match.json", 0))
@@ -265,6 +267,7 @@ main =
                     invocations <- scannerInvocations root
                     map snd invocations @?= map invocationArguments [versionInvocation, refreshInvocation, controlInvocation]
                     assertOffline invocations
+                    assertEmptyConfiguration invocations
                 , testCase "runs no scanner when mise.toml pins no version of it, and names every later step as not run" . withScratch $ \scratch -> do
                     (root, tools) <- standInScanner scratch "[tools]\nghc = \"ref:9.14.1\"\n" acceptedFreeze (StandInScanner "2.7.1" ("control-match.json", 1) ("no-match.json", 0))
                     run <- runRepositoryGatesOn (Just [tools, "/usr/bin", "/bin"]) root ["advisories"]
@@ -295,6 +298,7 @@ main =
                     invocations <- scannerInvocations root
                     map snd invocations @?= map invocationArguments [versionInvocation, refreshInvocation, controlInvocation, scanInvocation]
                     assertOffline invocations
+                    assertEmptyConfiguration invocations
                 ]
             , testGroup
                 "guarded restrictions"
@@ -474,6 +478,7 @@ The stand-in appends a line to the file @scanner-invocations@ in that root for e
 It answers @--version --offline@ with the version line, a run that names the rejecting fixture with the control's answer, and any other run with the scan's answer.
 An answer prints a recorded JSON fixture and ends with its status, and the stand-in writes nowhere but that file.
 Like the real scanner, it ends a scan with status 127 and prints nothing when the root holds no freeze file.
+Before it answers, it ends any run that holds @scan@ without @--config /dev/null@ with status 97.
 -}
 standInScanner :: FilePath -> Text -> FilePath -> StandInScanner -> IO (FilePath, FilePath)
 standInScanner scratch mise freeze (StandInScanner version (controlJson, controlStatus) (scanJson, scanStatus)) = do
@@ -492,6 +497,7 @@ standInScanner scratch mise freeze (StandInScanner version (controlJson, control
     ByteString.writeFile stand . encodeUtf8 . Text.unlines $
         [ "#!/bin/sh"
         , "printf '%s|%s\\n' \"$OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY\" \"$*\" >> " <> quoted (root </> "scanner-invocations")
+        , "case \" $* \" in *' scan '*) case \" $* \" in *' --config /dev/null '*) ;; *) exit 97 ;; esac ;; esac"
         , "case \"$*\" in"
         , "  '--version --offline') printf 'osv-scanner version: " <> version <> "\\n'; exit 0 ;;"
         , "  *known-advisory*) /bin/cat " <> quoted (fixtures </> "scans" </> controlJson) <> "; exit " <> Text.pack (show controlStatus) <> " ;;"
@@ -519,6 +525,13 @@ assertOffline invocations =
     for_ invocations $ \(_, arguments) ->
         unless ("--offline" `elem` arguments) . assertFailure $
             "the scanner ran without --offline: " <> unwords arguments
+
+-- | Asserts that every recorded scan passed @--config /dev/null@, and that the query of the version passed no configuration.
+assertEmptyConfiguration :: [(FilePath, [String])] -> Assertion
+assertEmptyConfiguration invocations =
+    for_ invocations $ \(_, arguments) ->
+        unless (if "scan" `elem` arguments then ["--config", "/dev/null"] `isInfixOf` arguments else "--config" `notElem` arguments) . assertFailure $
+            "the scanner ran with another configuration: " <> unwords arguments
 
 -- | Asserts that every recorded run of the scanner named the directory @dist-newstyle/advisories@ below the scratch root as its database.
 assertDatabaseBelow :: FilePath -> [(FilePath, [String])] -> Assertion
