@@ -21,7 +21,6 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Foldable (traverse_)
 import Data.Kind (Type)
-import Data.Text.Encoding (decodeUtf8Lenient, encodeUtf8)
 import System.Exit (ExitCode)
 import System.IO (Handle, hClose)
 import System.Process (CreateProcess (env, std_err, std_in, std_out), StdStream (CreatePipe), proc, terminateProcess, waitForProcess, withCreateProcess)
@@ -67,7 +66,7 @@ observeRun (Deadline limit) executable arguments environment =
                 hClose inputHandle
                 outputReader <- readToEnd outputHandle
                 errorReader <- readToEnd errorHandle
-                ended <- timeout limit (Finished <$> waitForProcess process <*> awaitText outputReader <*> awaitText errorReader)
+                ended <- timeout limit (Finished <$> waitForProcess process <*> awaitBytes outputReader <*> awaitBytes errorReader)
                 case ended of
                     Just observation -> pure observation
                     Nothing -> do
@@ -77,18 +76,18 @@ observeRun (Deadline limit) executable arguments environment =
                         pure PassedDeadline
             _ -> ioError (userError "the observer got no pipe to the child")
 
-{- | A thread that reads a handle to its end and decodes the bytes as UTF-8, with the variable that receives the text or the reader's exception.
+{- | A thread that reads the bytes of a handle to its end with no decoding, with the variable that receives the bytes or the reader's exception.
 Each stream gets a reader of its own, so a child that fills one pipe can't block the reading of the other.
 -}
 readToEnd :: Handle -> IO (ThreadId, MVar (Either SomeException ByteString))
 readToEnd handle = do
     result <- newEmptyMVar
-    thread <- forkFinally (encodeUtf8 . decodeUtf8Lenient <$> ByteString.hGetContents handle) (putMVar result)
+    thread <- forkFinally (ByteString.hGetContents handle) (putMVar result)
     pure (thread, result)
 
--- | The text that a reader read, or its exception again.
-awaitText :: (ThreadId, MVar (Either SomeException ByteString)) -> IO ByteString
-awaitText (_, result) = takeMVar result >>= either throwIO pure
+-- | The bytes that a reader read, or its exception again.
+awaitBytes :: (ThreadId, MVar (Either SomeException ByteString)) -> IO ByteString
+awaitBytes (_, result) = takeMVar result >>= either throwIO pure
 
 -- | One of the two runs that 'firstDifference' compares, in the order of its arguments.
 type RunInPair :: Type
