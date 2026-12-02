@@ -69,7 +69,10 @@ observeRun (Deadline limit) executable arguments environment =
                 hClose inputHandle
                 outputReader <- readToEnd outputHandle
                 errorReader <- readToEnd errorHandle
-                ended <- timeout limit (Finished <$> waitForProcess process <*> awaitBytes outputReader <*> awaitBytes errorReader)
+                ended <-
+                    if limit > 0
+                        then timeout limit (Finished <$> waitForProcess process <*> awaitBytes outputReader <*> awaitBytes errorReader)
+                        else pure Nothing
                 case ended of
                     Just observation -> pure observation
                     Nothing -> do
