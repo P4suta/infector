@@ -19,6 +19,7 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Foldable (toList)
 import Data.Kind (Type)
+import Data.List (scanl')
 import Data.Maybe (fromMaybe)
 import Data.Sequence (Seq)
 import Data.Sequence qualified as Seq
@@ -27,16 +28,21 @@ import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8')
 import Infector.Protocol.MutantIdentity (SourceSpan, spanEndColumn, spanEndLine, spanStartColumn, spanStartLine)
 
--- | A source file's text, prepared for lookups by line, so that finding the text of a span never scans the whole file.
+{- | A source file's text, prepared for lookups by line, so that finding the text or the offsets of a span never scans the whole file.
+It holds the lines without their line feeds, and for each line the number of code points before the line's first position.
+-}
 type SourceText :: Type
-newtype SourceText = SourceText (Seq Text)
+data SourceText = SourceText (Seq Text) (Seq Int)
 
 {- | The text of a source file's bytes, without a UTF-8 byte order mark at the start, which isn't part of the text.
 Nothing when the bytes aren't UTF-8.
 -}
 sourceText :: ByteString -> Maybe SourceText
-sourceText bytes = either (const Nothing) (Just . SourceText . Seq.fromList . Text.split (== '\n')) (decodeUtf8' unmarked)
+sourceText bytes = either (const Nothing) (Just . prepared . Seq.fromList . Text.split (== '\n')) (decodeUtf8' unmarked)
   where
+    prepared :: Seq Text -> SourceText
+    prepared textLines = SourceText textLines (Seq.fromList (scanl' (\before line -> before + Text.length line + 1) 0 (toList textLines)))
+
     unmarked :: ByteString
     unmarked = fromMaybe bytes (ByteString.stripPrefix (ByteString.pack [0xEF, 0xBB, 0xBF]) bytes)
 
@@ -47,7 +53,7 @@ Nothing when the start or the end position belongs to no code point and isn't th
 A column inside a tab's expansion, a column beyond the end of its line, and a line beyond the file are such positions.
 -}
 spanText :: SourceText -> SourceSpan -> Maybe Text
-spanText (SourceText textLines) site = do
+spanText (SourceText textLines _) site = do
     (first, start, final, end) <- spanBounds textLines site
     pure $
         if spanStartLine site == spanEndLine site
@@ -64,13 +70,11 @@ Nothing when 'spanText' gives nothing for the span.
 The plugin compares these offsets with the span that GHC gave an occurrence in the buffer that it lexed.
 -}
 spanOffsets :: SourceText -> SourceSpan -> Maybe (Int, Int)
-spanOffsets (SourceText textLines) site = do
+spanOffsets (SourceText textLines lineStarts) site = do
     (_, start, _, end) <- spanBounds textLines site
-    pure (lineOffset (spanStartLine site) + start, lineOffset (spanEndLine site) + end)
-  where
-    -- The number of code points before the line's first position: those of the earlier lines, each with its line feed.
-    lineOffset :: Int -> Int
-    lineOffset line = sum (fmap ((+ 1) . Text.length) (Seq.take (line - 1) textLines))
+    startOffset <- Seq.lookup (spanStartLine site - 1) lineStarts
+    endOffset <- Seq.lookup (spanEndLine site - 1) lineStarts
+    pure (startOffset + start, endOffset + end)
 
 -- | Why a replacement can't take the place of the stated original at a span of a source text.
 type PatchRefusal :: Type
@@ -90,7 +94,7 @@ A source whose bytes began with a byte order mark gives a result without it, sin
 An empty span whose stated original is empty inserts the replacement at its position.
 -}
 patchSpan :: SourceText -> SourceSpan -> Text -> Text -> Either PatchRefusal Text
-patchSpan source@(SourceText textLines) site original replacement =
+patchSpan source@(SourceText textLines _) site original replacement =
     case (spanText source site, spanBounds textLines site) of
         (Just covered, Just (first, start, final, end))
             | covered == original ->
