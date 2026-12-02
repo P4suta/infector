@@ -281,7 +281,8 @@ The plugin turns off the fixed-representation check `lf_check_fixed_rep`, as GHC
 It then requires `eqType` to hold between the two Core types.
 The plugin wraps every step in `try`, and a diagnostic or an exception at any step rejects the candidate with a recorded reason.
 Comparing types with `hsWrapperType` alone isn't enough, because the source shows that it ignores dictionary arguments.
-When one mutant id occurs at more than one place, every occurrence must pass, or the plugin rewrites none of them.
+A displaced occurrence gets its own rejection, and an occurrence of the same id in its place still switches.
+Occurrences of one mutant id that all stand in their place can only be one source occurrence that the tree holds twice, so they share one guard.
 
 Experiment 2 showed that each check catches what the other misses.
 Replacing `+` with `/` or `==` with `<` failed Lint through a dictionary mismatch while `eqType` held.
@@ -300,8 +301,10 @@ Only the name inside changes, so `P.+` becomes `P.-` and `(+)` becomes `(-)`.
 
 Before accepting a candidate, the plugin checks that the replacement name, with the occurrence's qualifier, resolves to the intended name in the module's scope.
 It also checks that no binding in the enclosing declaration shadows that name.
-Finally, it checks that the source text at the span equals the expected occurrence, adornment included.
-That last check also filters code that comes from `deriving` clauses, positions that the C preprocessor shifted, and splices.
+Finally, it checks that the source text at the span equals the expected occurrence, adornment included, and that the occurrence stands at that span.
+The patch edits the source file at the span while the switch sits at the occurrence, so the two must be one place.
+The text check also filters code that comes from `deriving` clauses and splices.
+The place check rejects an occurrence that a line pragma reported at another occurrence of the same text, and every occurrence of a module under the C preprocessor.
 When the two operators share a fixity, the patch replaces the text of the whole occurrence span.
 When their fixities differ, the patch replaces the whole expression and adds parentheses, so the displayed patch and the compiled mutant agree.
 
@@ -344,6 +347,17 @@ It accepts a candidate only when the text at the occurrence span is exactly the 
 The patch contract provides for adorned replacements, but until they arrive, that check rejects a prefix use `(+)` and a qualified use `P.+` as `span-text-mismatch`.
 Such an entry carries the operator, the variant, the span, the text at the span as its original text, no replacement, and an empty detail.
 
+A candidate that passes the text check must also stand in its place.
+The buffer that GHC lexed must equal the source text that the plugin read again, without a leading byte order mark.
+The start and the end of the occurrence's span in that buffer must equal the offsets of the reported start and end in that text.
+Each offset counts the code points before its position, a tab as one, and the column rule of the section on source positions gives that position.
+A candidate out of its place gets `span-text-mismatch` with the text at the span as its original text and no replacement.
+Its detail is `preprocessed` when the buffer differs from the text, and `displaced` when the offsets differ or the occurrence has no span in the buffer.
+No decision looks at another candidate, so an occurrence in its place switches also when a displaced candidate reports the same span.
+A module under the C preprocessor thus loses every mutant, also when nothing expands, because the preprocessor's output starts with line markers.
+A project with `CPP` among its default extensions gets no mutant at all.
+Its manifests list the candidates as rejected, so a reader can tell that case from a module without candidates.
+
 The plugin resolves the file that a span names from GHC's working directory and takes its real path.
 A span belongs to the module's own file when that path equals the module's canonical source path, whatever spelling the span holds.
 Every other span names another file.
@@ -355,6 +369,7 @@ In GHC 9.14.1, the path that such a span holds keeps the pragma's spelling, a le
 GHC's diagnostics and its dump of the parsed syntax tree print that path without the leading `./`, so only the span itself shows the spelling.
 The plus sign of a right section such as `(+ 1)` gets `section-minus-ambiguity` with the original text `+`, the replacement `-`, and an empty detail.
 The patched text `(- 1)` would be a negative number and not a section, and a left section such as `(1 +)` stays a candidate.
+The plugin checks the span's file first, then the text at the span, then the place, and the right section last, and the first check that fails decides.
 
 The plugin switches each accepted occurrence at the occurrence itself, and the manifest lists its mutant with the declaration path and one occurrence.
 Its guards read `INFECTOR_ACTIVE` and `INFECTOR_TRACE` as the section on guards and the environment protocol describes.
@@ -364,8 +379,9 @@ Adorned replacements, the other operators, and instance methods arrive later as 
 That work leaves five limits unpinned on purpose.
 Until the scope check arrives, the plugin still accepts a replacement that the module's scope resolves to another entity, and no test pins such a mutant.
 For that reason, a fixture module never binds or hides the name of a replacement next to an occurrence that the tests expect as a mutant.
-Accepted occurrences that share one key share one guard and one manifest entry that counts them, and no fixture yields such a key yet.
-A span that a pragma shifted onto the same operator text passes the text check.
+Accepted occurrences that share one key stand in one place, so they're one source occurrence that the tree holds twice.
+They share one guard and one manifest entry that counts them, and no fixture yields such a key yet.
+A literate module loses its mutants like a module under the C preprocessor, and no test pins that before the next unit adds literate sources.
 No test evaluates one guard for the first time from two threads at once, and that case rests on experiment 2 with the prototype plugin.
 One source file compiled in two units gives two guards with one id in one process.
 If two threads force both guards for the first time at once, their files could collide on GHC's lock of file handles, and no test pins that case either.
@@ -571,7 +587,7 @@ The same held with `\v` or a lone `\r` in place of `\f`.
 On line 1 of a file that starts with a byte order mark, a `+` at code point 59 after the mark had column 59.
 
 The plugin reads the module's source file again at its canonical path and checks that the digest of its bytes equals the source hash.
-It maps spans on that text and never on the preprocessed buffer `ms_hspp_buf`.
+It maps spans on that text, and it reads the preprocessed buffer `ms_hspp_buf` only to compare it with that text.
 Experiment 8 found that `ms_hspp_buf` holds the file's bytes without a byte order mark when `CPP` is off, and the preprocessor's output when `CPP` is on.
 A source file that the plugin can't read again, or whose digest differs from the source hash, is a failure while the plugin inspects the module.
 A source file that isn't UTF-8 is such a failure as well.
@@ -586,8 +602,8 @@ Under `CPP`, line numbers stayed those of the original file, but a column after 
 Code inside a removed `#if 0` block yielded no site.
 
 The plugin rejects a candidate whose span names another file as `other-file`.
-Under `CPP`, the span-text check rejects a site whose columns the preprocessor shifted as `span-text-mismatch`.
-No experiment ran that rejection.
+Under `CPP`, the buffer that GHC lexed isn't the source text, so the place check rejects every candidate of the module as `span-text-mismatch` with the detail `preprocessed`.
+The compile suite runs that rejection for a module that expands a macro before a plus sign and for one in which nothing expands.
 
 ### Recompilation
 
@@ -1888,6 +1904,13 @@ A helper plugin removes or changes a copy of a fixture's source file after GHC h
 A copy with a comment that isn't UTF-8 gives the same result without the helper.
 A module in which a `LINE` pragma puts a plus sign at line 0 after the plugin switched another one gives it as well.
 That test expects the plugin to drop every switch of the module.
+The collision program puts two plus signs on one reported position with line pragmas, in either order, and moves a third onto a plus sign that isn't a candidate.
+Its manifests list each moved sign as `displaced` beside the mutant of the sign in its place.
+The preprocessed program holds a module under the C preprocessor that expands a macro before a plus sign and one in which nothing expands.
+Both list each plus sign as `preprocessed`, while a module of the same program without the preprocessor keeps its mutant.
+The run with the id that a displaced or preprocessed candidate would have prints the baseline, and the program's accepted site changes its line in the same session.
+The positions program holds plus signs after tabs, in a file with a byte order mark, and after characters beyond ASCII on their own lines and on earlier lines.
+Each of them stays a mutant.
 The behaviour tests of the rejections, the non-candidates, the uncovered forms, and the absorbed failures run at `-O0` and `-O1`.
 Every test that expects nothing to change also expects a change in the same session, so a plugin that switches nothing fails it.
 
@@ -1896,7 +1919,7 @@ In the neutrality sweep, the run without variables doesn't differ from the run o
 The neutrality sweep also runs the sessions that make `Forms.hs`, `Arithmetic.hs`, or `Lazy.hs` mutable alone.
 Each case also activates the program's first site that changes a line and expects that line, except for the unrepresentable program, which keeps no mutant.
 The fidelity sweep first expects every module's manifest to equal the encoder's output for the expected records.
-For each of the 38 accepted mutants, it then builds a copy of the program's sources without the plugin, patched at the expected record's span with its replacement.
+For each of the 51 accepted mutants, it then builds a copy of the program's sources without the plugin, patched at the expected record's span with its replacement.
 The run with the mutant active doesn't differ from the run of that copy, and it differs from the run without variables wherever the site changes a line.
 The run of the trace program never reaches two of its mutants, so the sweep can't tell a wrong replacement at those sites.
 Cases of the patched copy give it expected records directly, those two among them, so a patch elsewhere or an ignored refusal fails there.
