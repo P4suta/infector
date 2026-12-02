@@ -1355,8 +1355,13 @@ The record [write project automation in Haskell](adr/write-project-automation-in
 `repository-gates check` runs ten gates in a fixed order.
 `format-haskell` refuses a Haskell source that Fourmolu would reformat under `fourmolu.yaml`, and `format-cabal` refuses a package description that cabal-gild would lay out differently.
 `lint` refuses any HLint finding under `.hlint.yaml`.
-Besides HLint's default hints, the file refuses `Numeric.readFloat`, the module `Text.Read.Lex`, and every parser of the class `Read`, such as `read` and `readMaybe`, in project code.
-HLint can't see the type that such a parser reads, so the rule refuses the whole family, and `Data.Text.Read` parses numbers instead.
+Besides HLint's default hints, the file refuses by name `Numeric.readFloat`, `numberToRational`, the module `Text.Read.Lex`, and the parsers of base that go through the class `Read`.
+Those parsers are the functions and methods of `Text.Read`, such as `read`, `readMaybe`, and `readListPrec`, and the forms `readsPrec1`, `readPrec1`, `readsPrec2`, and `readPrec2` of `Data.Functor.Classes`.
+HLint can't see the type that a parser reads, so the rule names the whole family, and `Data.Text.Read` parses numbers instead.
+The rule acts on the files with the extension `.hs` below the default targets of `lint`, the sources and test suites of `policy` and of both packages of `infector`.
+The fixtures stay outside it, and so would a literate source, a source of a preprocessor, or a `Setup.hs` beside a package description, none of which exists today.
+A parser outside base that goes through `Read`, such as `auto` of a command line library, stays outside the rule as well.
+A function of base that parses through `Read` without one of the names stays outside it too.
 `core-purity` applies the rules in `policy/core-purity.yaml` to modules under an `Infector/Core/` directory.
 It refuses imports of effect modules such as `System.IO`, `Data.IORef`, and `Control.Exception`, and uses of `Prelude` IO actions such as `putStrLn` and `readFile`.
 Outside the fixtures, the rule checks the library of `infector` below `infector/src`, whose first such module is `Infector.Core.ManifestFile`.

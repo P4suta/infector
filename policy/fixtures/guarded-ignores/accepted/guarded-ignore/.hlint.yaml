@@ -4,7 +4,9 @@
 # The advisory `HSEC-2023-0007` has no fixed release of base, and `osv-scanner.toml` ignores it because of these restrictions.
 # The functions `Numeric.readFloat` and `Text.Read.Lex.numberToRational` take time and memory linear in the number that the input denotes.
 # The advisory names `read` as the mitigation, since the Read instances of Float and Double bound the exponent.
-# HLint can't see the type that a Read-based parser reads, so this project's policy refuses the whole family.
+# HLint can't see the type that a parser reads, so this project's policy names every parser of base that goes through the class `Read`.
+# The names include the list parsers of `Read` and the forms of `Data.Functor.Classes`, and they act in the sources that the lint gate checks.
+# A parser outside base that goes through `Read`, such as `auto` of a command line library, stays outside them.
 - functions:
     - name:
         - numberToRational

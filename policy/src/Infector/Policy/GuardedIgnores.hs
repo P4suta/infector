@@ -42,7 +42,9 @@ data GuardedIgnore = GuardedIgnore
 
 {- | The closed list of the advisories that the project ignores.
 The one listed advisory concerns @Numeric.readFloat@ in base, which no release fixes.
-HLint can't see the type that a parser of the class @Read@ reads, so the restrictions refuse that whole family and the lexer of @Read@.
+HLint can't see the type that a parser reads, so the restrictions name every parser of base that goes through the class @Read@, and the lexer of @Read@.
+The parsers include the list parsers of @Read@ and their lifted forms for the classes @Read1@ and @Read2@.
+The restrictions act by name in the sources that the lint gate checks, and a parser outside base that goes through @Read@ stays outside them.
 -}
 guardedAdvisories :: [GuardedIgnore]
 guardedAdvisories =
