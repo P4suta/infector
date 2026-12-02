@@ -290,6 +290,7 @@ ghcFreeComponentsCases =
             , RejectedCase "plugin-executable-named-ghc-api-lists-ghc" ["infector-plugin.cabal", "executable ghc-api lists ghc"]
             , RejectedCase "plugin-benchmark-named-compile-suite-lists-ghc-and-plugin" ["infector-plugin.cabal", "benchmark infector-plugin-compile-test lists ghc"]
             , RejectedCase "tool-benchmark-named-end-to-end-suite-lists-plugin" ["infector.cabal", "benchmark infector-e2e lists infector-plugin"]
+            , RejectedCase "tool-executable-named-like-a-suite-lists-plugin-protocol" ["infector.cabal", "executable infector-test lists infector-plugin:protocol"]
             ]
         , acceptedCases =
             "plugin-ghc-only-where-allowed"

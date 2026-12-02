@@ -49,6 +49,7 @@ ghcFreeComponentsTests =
                 , ("tool-benchmark-lists-plugin", "infector.cabal", "benchmark infector-bench lists infector-plugin")
                 , ("plugin-executable-named-ghc-api-lists-ghc", "infector-plugin.cabal", "executable ghc-api lists ghc")
                 , ("tool-benchmark-named-end-to-end-suite-lists-plugin", "infector.cabal", "benchmark infector-e2e lists infector-plugin")
+                , ("tool-executable-named-like-a-suite-lists-plugin-protocol", "infector.cabal", "executable infector-test lists infector-plugin:protocol")
                 ]
             <> [ refusedWithLines
                     ( "plugin-benchmark-named-compile-suite-lists-ghc-and-plugin"
