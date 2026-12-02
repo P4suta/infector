@@ -14,8 +14,18 @@ module Harness.Observation (
     firstDifference,
 ) where
 
+import Control.Concurrent (ThreadId, forkFinally, killThread)
+import Control.Concurrent.MVar (MVar, newEmptyMVar, putMVar, takeMVar)
+import Control.Exception (SomeException, throwIO)
+import Data.ByteString qualified as ByteString
+import Data.Foldable (traverse_)
 import Data.Kind (Type)
+import Data.Text qualified as Text
+import Data.Text.Encoding (decodeUtf8Lenient)
 import System.Exit (ExitCode)
+import System.IO (Handle, hClose)
+import System.Process (CreateProcess (env, std_err, std_in, std_out), StdStream (CreatePipe), proc, terminateProcess, waitForProcess, withCreateProcess)
+import System.Timeout (timeout)
 
 {- | How a run of an executable ended for its observer.
 The type has no 'Eq' instance, so two observations compare through 'firstDifference' alone, which never calls a run that passed its deadline equal to anything.
@@ -48,7 +58,35 @@ The observer ends the child alone, and a process that the child started stays ou
 A child that ignores the termination signal is outside this contract as well, and the observer may then wait for it without end.
 -}
 observeRun :: Deadline -> FilePath -> [String] -> [(String, String)] -> IO Observation
-observeRun _ _ _ _ = pure PassedDeadline
+observeRun (Deadline limit) executable arguments environment =
+    withCreateProcess (proc executable arguments){env = Just environment, std_in = CreatePipe, std_out = CreatePipe, std_err = CreatePipe} $
+        \input output errors process -> case (input, output, errors) of
+            (Just inputHandle, Just outputHandle, Just errorHandle) -> do
+                hClose inputHandle
+                outputReader <- readToEnd outputHandle
+                errorReader <- readToEnd errorHandle
+                ended <- timeout limit (Finished <$> waitForProcess process <*> awaitText outputReader <*> awaitText errorReader)
+                case ended of
+                    Just observation -> pure observation
+                    Nothing -> do
+                        terminateProcess process
+                        _ <- waitForProcess process
+                        traverse_ (killThread . fst) [outputReader, errorReader]
+                        pure PassedDeadline
+            _ -> ioError (userError "the observer got no pipe to the child")
+
+{- | A thread that reads a handle to its end and decodes the bytes as UTF-8, with the variable that receives the text or the reader's exception.
+Each stream gets a reader of its own, so a child that fills one pipe can't block the reading of the other.
+-}
+readToEnd :: Handle -> IO (ThreadId, MVar (Either SomeException String))
+readToEnd handle = do
+    result <- newEmptyMVar
+    thread <- forkFinally (Text.unpack . decodeUtf8Lenient <$> ByteString.hGetContents handle) (putMVar result)
+    pure (thread, result)
+
+-- | The text that a reader read, or its exception again.
+awaitText :: (ThreadId, MVar (Either SomeException String)) -> IO String
+awaitText (_, result) = takeMVar result >>= either throwIO pure
 
 -- | One of the two runs that 'firstDifference' compares, in the order of its arguments.
 type RunInPair :: Type
