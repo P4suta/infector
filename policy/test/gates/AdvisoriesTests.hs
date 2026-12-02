@@ -8,7 +8,7 @@ The scans ended with these statuses: @control-match@ 1, @no-match@ 0, @ignored-b
 -}
 module AdvisoriesTests (advisoriesTests) where
 
-import Data.Aeson (Key, Value (Array, Object, String), decodeStrict, encode, object, toJSON, (.=))
+import Data.Aeson (Key, Value (Array, Null, Object, String), decodeStrict, encode, object, toJSON, (.=))
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Aeson.Types (Pair)
 import Data.ByteString (ByteString)
@@ -236,6 +236,13 @@ scanTests =
                     , Right [Advisory "HSEC-2023-0004" "xml-conduit" "1.9.0.0" ["1.9.1.0"]]
                     , Right []
                     ]
+        , testCase "reads missing or null vulnerabilities as none, and a missing or null affected as one that names no package" $ do
+            recorded <- recordedScan "ignored-base"
+            noMatch <- recordedScan "no-match"
+            ( map scanAdvisories [noMatch, rewriteJson (nulledMember "vulnerabilities") recorded]
+                , map scanAdvisories [rewriteJson (removedMember "affected") recorded, rewriteJson (nulledMember "affected") recorded]
+                )
+                @?= (replicate 2 (Right []), replicate 2 (refusedBase "no affected entry names the package"))
         , testCase "compares package names and ecosystems as exact strings, case included" $ do
             recorded <- recordedScan "ignored-base"
             let otherCases = [entryOf "hackage" "base" [[introducedAt "3.0.3.1", fixedAt "4.22.1.0"]], entryOf "Hackage" "Base" [[introducedAt "3.0.3.1", fixedAt "4.23.0.0"]]]
@@ -440,6 +447,16 @@ doubledMember key (Object fields) = Object (KeyMap.mapWithKey (\name value -> if
     doubledArray (Array values) = toJSON (toList values <> toList values)
     doubledArray other = other
 doubledMember _ other = other
+
+-- | A change of every object that holds a member of this name, with @null@ in its place.
+nulledMember :: Key -> Value -> Value
+nulledMember key (Object fields) | KeyMap.member key fields = Object (KeyMap.insert key Null fields)
+nulledMember _ other = other
+
+-- | A change of every object without its member of this name.
+removedMember :: Key -> Value -> Value
+removedMember key (Object fields) = Object (KeyMap.delete key fields)
+removedMember _ other = other
 
 -- | A change of every string that equals the first text into the second text.
 renamedString :: Text -> Text -> Value -> Value

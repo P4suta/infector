@@ -270,6 +270,8 @@ controlStep (ToolEnded status output)
 {- | The advisories that the scanner's JSON names, each with its package and the version pinned, in ascending order.
 The ids come from @.results[].packages[].vulnerabilities[].id@.
 Findings equal in every field count once, even when the JSON lists them more than once.
+A package without @vulnerabilities@, or with @null@ there, has no finding.
+The decoder refuses a finding without @affected@, or with @null@ there, as one that no entry names.
 
 The fixed releases of a finding quantify over every entry of the record's @affected@ whose package is the finding's own, the same name in the same ecosystem.
 Names and ecosystems compare as exact strings, case included.
