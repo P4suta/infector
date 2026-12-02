@@ -248,7 +248,17 @@ statusNumber (ExitFailure status) = status
 Otherwise nobody can trust the database, and the step says so.
 -}
 controlStep :: ToolRun -> StepResult
-controlStep _ = StepPassed ""
+controlStep ToolMissing = StepFailed [missingScanner]
+controlStep (ToolEnded status output)
+    | statusNumber status /= 1 = untrusted ("the control exited with status " <> number (statusNumber status) <> ", not 1")
+    | otherwise = case scanAdvisories output of
+        Left reason -> untrusted ("the control couldn't run, since " <> reason)
+        Right advisories
+            | any ((== controlAdvisory) . advisoryId) advisories -> StepPassed (controlAdvisory <> " in the rejecting fixture")
+            | otherwise -> untrusted ("the control found no " <> controlAdvisory)
+  where
+    untrusted :: Text -> StepResult
+    untrusted reason = StepFailed [reason <> ", so the database can't be trusted"]
 
 {- | The advisories that the scanner's JSON names, each with its package and the version pinned, in ascending order.
 The ids come from @.results[].packages[].vulnerabilities[].id@.
