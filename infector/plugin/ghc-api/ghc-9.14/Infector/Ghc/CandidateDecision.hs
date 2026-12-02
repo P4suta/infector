@@ -139,9 +139,10 @@ The order compares the names as text, and a module that defines two of the entit
 Last, the enclosing top-level declaration must bind no name with the replacement's spelling anywhere inside it.
 A top-level declaration is one element of the module's typechecked bindings.
 Declarations that call each other without type signatures thus form one declaration, and their bindings count together.
+The rule over-rejects there on purpose, since a binding of one member rejects a candidate of the other.
 The rule is conservative on purpose, so a binding counts also where its scope doesn't cover the candidate.
-The plugin counts the spelling of every local variable inside the declaration and of every variable that the module defines.
-It counts them also inside types and evidence, so it may count more than the bindings.
+The plugin counts the spelling of every local variable inside the declaration, and a use of an entity that the module defines binds nothing.
+Where such an entity has the replacement's spelling as a variable, the scope check rejects already.
 Every binding counts, also one in a form that the traversal doesn't enter, such as a statement of a @do@ block, or one that a record wildcard makes.
 A candidate that fails gives @replacement-shadowed@ with the same original text and replacement and an empty detail.
 Every other candidate switches.

@@ -1,7 +1,9 @@
 module Main (main) where
 
 import Fields (Ops (Ops))
+import Mutual (first)
 import Nested (nested, plusArgument)
+import OwnField (Pair (Pair), fieldSum)
 import Shadowing
 
 main :: IO ()
@@ -26,4 +28,6 @@ main =
         , "branch: " <> show (branch True 3 4)
         , "nested: " <> show (nested max 3 4)
         , "plus argument: " <> show (plusArgument max 3 4)
+        , "own field: " <> show (fieldSum (Pair max) 3 4)
+        , "mutual: " <> show (first (3 :: Int) True)
         ]

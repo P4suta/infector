@@ -33,6 +33,7 @@ module SwitchPrograms (
     shadowedPluses,
     nestedPlus,
     plusArgumentMinus,
+    mutualPlus,
     earlySite,
     movedPlus,
     keptSite,
@@ -309,7 +310,7 @@ shadowing :: Program
 shadowing =
     Program
         { programDirectory = "fixtures/switch/shadowing"
-        , programModules = ["Fields.hs", "Main.hs", "Nested.hs", "Shadowing.hs"]
+        , programModules = ["Fields.hs", "Main.hs", "Mutual.hs", "Nested.hs", "OwnField.hs", "Shadowing.hs"]
         , programBaseline =
             [ "untouched: 7"
             , "other operator: 7"
@@ -329,6 +330,8 @@ shadowing =
             , "branch: 7"
             , "nested: 7"
             , "plus argument: -1"
+            , "own field: 7"
+            , "mutual: 4"
             ]
         }
 
@@ -713,11 +716,24 @@ A check that looked for the minus sign's spelling alone would keep it.
 plusArgumentMinus :: Occurrence
 plusArgumentMinus = operatorAt "Nested.hs" MinusToPlus 9 26
 
+{- | The accepted site of 'shadowing' in a declaration that names its module's field @-@ in a record pattern under @NoFieldSelectors@.
+The field's name there is a use of an entity of the module and binds nothing, so the declaration binds no minus sign.
+-}
+ownFieldSite :: Site
+ownFieldSite = Site "the plus sign beside a record pattern that names the module's field spelled like the replacement" PlusToMinus (operatorAt "OwnField.hs" PlusToMinus 9 35) ("fieldSum" :| []) [(18, "own field: 0")]
+
+{- | The plus sign of 'shadowing' in one of two mutually recursive declarations without type signatures, whose other member binds the minus sign.
+GHC types the two as one element of the bindings, so they count as one declaration, and the rule rejects the sign although the binding doesn't cover it.
+-}
+mutualPlus :: Occurrence
+mutualPlus = operatorAt "Mutual.hs" PlusToMinus 3 25
+
 -- | The candidates of 'shadowing' as their manifests list them, each with the operator as the original, the replacement's text as the replacement, and an empty detail.
 shadowedCandidates :: [(FilePath, [IO RejectedCandidate])]
 shadowedCandidates =
     [ ("Shadowing.hs", [rejectedCandidate PlusToMinus occurrence "+" (Just "-") ReplacementShadowed "" | occurrence <- shadowedPluses])
     , ("Nested.hs", [rejectedCandidate PlusToMinus nestedPlus "+" (Just "-") ReplacementShadowed "", rejectedCandidate MinusToPlus plusArgumentMinus "-" (Just "+") ReplacementShadowed ""])
+    , ("Mutual.hs", [rejectedCandidate PlusToMinus mutualPlus "+" (Just "-") ReplacementShadowed ""])
     ]
 
 {- | A program whose plus signs stand right before their right operand under @LexicalNegation@ or @NegativeLiterals@.
@@ -845,7 +861,7 @@ sweptPrograms =
     , everyModule preprocessed [keptSite] preprocessedCandidates
     , everyModule positions positionSites []
     , everyModule scope [listedSite, reexportedSite, qualifiedSite, dashFieldSite, quietFieldSite] (outOfScopeCandidates <> orderCandidates <> [(occurrenceFile hiddenPlusMinus, [rejectedCandidate MinusToPlus hiddenPlusMinus "-" (Just "+") ReplacementNotInScope ""])])
-    , everyModule shadowing [untouchedSite, otherOperatorSite] shadowedCandidates
+    , everyModule shadowing [untouchedSite, otherOperatorSite, ownFieldSite] shadowedCandidates
     , everyModule negation negationSites negationCandidates
     ]
   where
@@ -872,7 +888,7 @@ namedOccurrences =
     , (preprocessed, siteOccurrence keptSite : preprocessedPluses)
     , (positions, map siteOccurrence positionSites)
     , (scope, map siteOccurrence [listedSite, reexportedSite, qualifiedSite, dashFieldSite, quietFieldSite] <> map fst outOfScopePluses <> [occurrence | (occurrence, _, _) <- orderPluses] <> [hiddenPlusMinus])
-    , (shadowing, map siteOccurrence [untouchedSite, otherOperatorSite] <> shadowedPluses <> [nestedPlus, plusArgumentMinus])
+    , (shadowing, map siteOccurrence [untouchedSite, otherOperatorSite, ownFieldSite] <> shadowedPluses <> [nestedPlus, plusArgumentMinus, mutualPlus])
     , (negation, map siteOccurrence negationSites <> map fst negationPluses)
     ]
 
