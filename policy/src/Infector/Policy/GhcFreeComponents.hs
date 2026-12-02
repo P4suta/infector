@@ -38,6 +38,8 @@ import Distribution.PackageDescription (
  )
 import Distribution.PackageDescription.Parsec (parseGenericPackageDescription, runParseResult)
 import Distribution.Parsec (PError (PError), Position (Position))
+import Distribution.Types.Dependency (depLibraries)
+import Distribution.Types.LibraryName (LibraryName (LMainLibName, LSubLibName))
 import Infector.Policy.Gate (Diagnostic (Diagnostic))
 
 {- | The diagnostic of a package description that lists a package where the rule forbids it, or nothing when the description passes the rule.
@@ -94,15 +96,30 @@ forbiddenDependencies description = case Text.pack (unPackageName (pkgName (pack
         , forbidden component listedPackage
         ]
 
--- | Whether the rule forbids a component of @infector-plugin@ to list a package.
+-- | Whether the rule forbids a component of @infector-plugin@ to list an entry.
 forbiddenInPlugin :: Component -> Text -> Bool
-forbiddenInPlugin component listedPackage =
-    listedPackage == "ghc" && componentHeader component `notElem` ["library ghc-api", "test-suite infector-plugin-compile-test"]
+forbiddenInPlugin component entry = case entry of
+    "ghc" -> header `notElem` ["library ghc-api", compileSuite]
+    "infector-plugin:ghc-api" -> header `notElem` ["library", compileSuite]
+    "infector-plugin" -> header /= compileSuite
+    _ -> False
+  where
+    header :: Text
+    header = componentHeader component
 
--- | Whether the rule forbids a component of @infector@ to list a package.
+    compileSuite :: Text
+    compileSuite = "test-suite infector-plugin-compile-test"
+
+{- | Whether the rule forbids a component of @infector@ to list an entry.
+Neither @ghc@ nor @infector-plugin:ghc-api@ may stand anywhere, and the public library only in @test-suite infector-e2e@.
+Another library of @infector-plugin@ may stand only in a component of a kind for which 'mayListPlugin' holds.
+-}
 forbiddenInTool :: Component -> Text -> Bool
-forbiddenInTool (Component kind _ _) listedPackage =
-    listedPackage == "ghc" || (listedPackage == "infector-plugin" && not (mayListPlugin kind))
+forbiddenInTool component@(Component kind _ _) entry = case entry of
+    "ghc" -> True
+    "infector-plugin:ghc-api" -> True
+    "infector-plugin" -> componentHeader component /= "test-suite infector-e2e"
+    _ -> "infector-plugin:" `Text.isPrefixOf` entry && not (mayListPlugin kind)
 
 {- | Whether a component of this kind in @infector@ may list a library of @infector-plugin@.
 Test suites and benchmarks may list one.
@@ -140,7 +157,7 @@ componentPackages (Component _ _ packages) = packages
 -- | Every component of the description, in the order of the kinds and, within a kind, in the order of the description.
 components :: GenericPackageDescription -> [Component]
 components description =
-    [Component LibraryKind Nothing (listedPackages libBuildInfo tree) | tree <- toList (condLibrary description)]
+    [Component LibraryKind Nothing (listedEntries libBuildInfo tree) | tree <- toList (condLibrary description)]
         <> named LibraryKind libBuildInfo (condSubLibraries description)
         <> named ForeignLibraryKind foreignLibBuildInfo (condForeignLibs description)
         <> named ExecutableKind buildInfo (condExecutables description)
@@ -148,8 +165,21 @@ components description =
         <> named BenchmarkKind benchmarkBuildInfo (condBenchmarks description)
   where
     named :: ComponentKind -> (stanza -> BuildInfo) -> [(UnqualComponentName, CondTree variable constraint stanza)] -> [Component]
-    named kind info stanzas = [Component kind (Just (Text.pack (unUnqualComponentName name))) (listedPackages info tree) | (name, tree) <- stanzas]
+    named kind info stanzas = [Component kind (Just (Text.pack (unUnqualComponentName name))) (listedEntries info tree) | (name, tree) <- stanzas]
 
--- | The packages that the @build-depends@ of a component lists in any branch of its tree, each once.
-listedPackages :: (stanza -> BuildInfo) -> CondTree variable constraint stanza -> [Text]
-listedPackages info tree = nub [Text.pack (unPackageName (depPkgName dependency)) | stanza <- toList tree, dependency <- targetBuildDepends (info stanza)]
+{- | The entries that the @build-depends@ of a component lists in any branch of its tree, each once, one for each library that an entry names.
+A package's public library reads as the package's name, and another library as the package's name and the library's joined by a colon.
+-}
+listedEntries :: (stanza -> BuildInfo) -> CondTree variable constraint stanza -> [Text]
+listedEntries info tree =
+    nub
+        [ entryOf (Text.pack (unPackageName (depPkgName dependency))) library
+        | stanza <- toList tree
+        , dependency <- targetBuildDepends (info stanza)
+        , library <- toList (depLibraries dependency)
+        ]
+  where
+    entryOf :: Text -> LibraryName -> Text
+    entryOf packageName library = case library of
+        LMainLibName -> packageName
+        LSubLibName name -> packageName <> ":" <> Text.pack (unUnqualComponentName name)
