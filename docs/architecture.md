@@ -611,8 +611,10 @@ With the same sources and session file, the later session type-checks no module,
 A session file that names another mutable set makes it type-check every module and write every manifest under the new session.
 An edit that keeps one module's interface makes it type-check that module alone.
 That module's manifest then shows the new source hash and mutant, and every other manifest keeps its bytes.
+Another build of the plugin with the same session file makes the later session type-check every module.
 In an export, a plugin whose answer forced recompilation failed the unchanged and the edited case, and a fingerprint without the option failed the case of another mutable set.
 A plugin that left an existing manifest in place failed the case of another mutable set and the edited case on their manifests.
+A fingerprint without the build digest failed the case of another build.
 No test claims that a later session removes the manifest of a module that left the mutable set.
 The CLI ignores such a manifest, because its session digest isn't the session's.
 
@@ -1654,7 +1656,8 @@ When the deadline passes, it ends the child and waits for it, and its oracle nam
 A run past its deadline differs from every observation, another such run included.
 The oracle compares each stream's bytes apart, so it can't tell the order between writes to the two streams.
 The fixture `fixtures/switch/reported` reports each value, or the exception that rendering it throws by its type, with the message of an `ErrorCall` alone.
-A report forces its whole line before it prints, and an error call whose message throws gives its type alone.
+A report forces every character of its line before it prints, so a rendered text whose one character throws gives that exception.
+An error call whose message throws gives its type alone.
 Its lines thus hold no source position, and two plain builds in workspaces with other unit ids and source paths print the same lines.
 The fast plugin suite tests `patchSpan`, which puts a replacement text at a span of a source with the column rule of `spanText`.
 Later work adds the product's other unit tests, property tests, and contract tests to the same command.
@@ -1923,12 +1926,13 @@ A temporary edit broke the target branch of each test that passed on its first r
 The compile suite runs GHC in-process through the `ghc` library and registers `Infector.Plugin.plugin` as a static plugin.
 Besides `ghc-api`, the compile suite is thus the one component that lists the `ghc` library as a direct dependency.
 Each session gets a fresh output directory and its own unit id, and it compiles fixture modules with `-dcore-lint`, `-dstg-lint`, and `-dcmm-lint` at `-O0` or `-O1`.
-A later session may reuse the output directory and the unit id of one earlier session, so a test can observe GHC's recompilation check.
+A later session through `compileAgain` compiles as `compile` does, over the output directory and the unit id of one earlier session, so a test can observe GHC's recompilation check.
 Every fixture compiles at both levels in separate sessions.
 The session links a standalone executable, and the test runs that executable with different environment variables.
 A test that needs no executable passes `-no-link`, and a test that needs only type checking passes `-fno-code`.
 The harness captures every diagnostic as a value, so a test can assert that an ill-typed rewrite fails Core Lint.
-A canary plugin in the suite puts `/` of `Fractional` in place of each `+` of `Num` and keeps the occurrence's wrapper with its `Num` dictionary.
+A canary plugin in the suite walks the type-checked bindings with a generic traversal and puts `/` of `Fractional` in each `HsVar` node of `+` of `Num`.
+Each occurrence thus keeps its wrapper with its type arguments and its `Num` dictionary.
 With the canary, the session over the activation program doesn't compile at `-O0` and `-O1`.
 One of its messages is an information message without a location that starts with `*** Core Lint errors : in result of Desugar (before optimization) ***`.
 Its text shows that `/` expected a `Fractional` dictionary and got a `Num` one.
