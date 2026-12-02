@@ -302,16 +302,16 @@ main =
                 ]
             , testGroup
                 "guarded restrictions"
-                [ testCase "HLint with the repository's configuration reports each guard of the closed list once, in a probe that uses that guard alone" . withScratch $ \scratch -> do
+                [ testCase "HLint with the repository's configuration reports each guard of the closed list once, in each probe that uses that guard alone" . withScratch $ \scratch -> do
                     environment <- locateEnvironment
                     counts <- guardHints scratch (repositoryRoot environment </> ".hlint.yaml")
-                    counts @?= [(rule, 1) | advisory <- guardedAdvisories, rule <- guardRules advisory]
+                    counts @?= [(probe, 1) | advisory <- guardedAdvisories, rule <- guardRules advisory, probe <- probesOf rule]
                 ]
             , testGroup
                 "suppressed restrictions"
-                [ rejectsWith lint "suppressed-by-comment" ["Setting.hs", "readMaybe"]
-                , rejectsWith lint "suppressed-by-pragma" ["Setting.hs", "readMaybe"]
-                , rejectsWith lint "suppressed-by-annotation" ["Setting.hs", "readMaybe"]
+                [ rejectsWith lint "suppressed-by-comment" ["Measurement.hs", "readFloat"]
+                , rejectsWith lint "suppressed-by-pragma" ["Measurement.hs", "readFloat"]
+                , rejectsWith lint "suppressed-by-annotation" ["Measurement.hs", "readFloat"]
                 , acceptsWith lint "bracket-hint-only"
                 , rejectsWith corePurity "suppressed-effect-import" ["ConsoleReport.hs", "System.IO"]
                 , rejectsWith corePurity "parse-error" ["Total.hs", "Parse error"]
@@ -335,30 +335,38 @@ acceptsWith gate name =
         verdict <- runGate environment gate [Target directory]
         assertBool ("expected an acceptance, got " <> show verdict) (verdict == Accepted)
 
-{- | The number of restriction hints that HLint reports with this configuration for each guard of 'guardedAdvisories', in the list's order.
-Each guard gets a probe module of its own in the scratch directory, so a count belongs to that guard alone.
-The probe of a function uses its name, qualified in every second probe, and the probe of a module imports it.
+-- | A probe of one guard: a function used by its bare name or under a qualifier, or a module imported.
+type GuardProbe :: Type
+data GuardProbe = BareUse Text | QualifiedUse Text | ModuleImport Text
+    deriving stock (Eq, Show)
+
+-- | The probes of a guard: a function gets a bare and a qualified use, and a module an import.
+probesOf :: GuardRule -> [GuardProbe]
+probesOf (RestrictedFunction name) = [BareUse name, QualifiedUse name]
+probesOf (RestrictedModule name) = [ModuleImport name]
+
+{- | The number of restriction hints that HLint reports with this configuration for each probe of each guard of 'guardedAdvisories', in the list's order.
+Each probe is a module of its own in the scratch directory, so a count belongs to that probe alone.
 Only the hint of the guard's kind counts, so a probe can't pass on a hint of the other kind.
 -}
-guardHints :: FilePath -> FilePath -> IO [(GuardRule, Int)]
+guardHints :: FilePath -> FilePath -> IO [(GuardProbe, Int)]
 guardHints scratch configuration =
-    for (zip [0 :: Int ..] [rule | advisory <- guardedAdvisories, rule <- guardRules advisory]) $ \(index, rule) -> do
-        let probe = scratch </> ("Probe" <> show index <> ".hs")
-        ByteString.writeFile probe (encodeUtf8 (probeSource index rule))
-        (_, output, errors) <- readProcessWithExitCode "hlint" ["--hint=" <> configuration, "--", probe] ""
-        pure (rule, length (filter (hintName rule `Text.isInfixOf`) (Text.lines (Text.pack (output <> errors)))))
+    for (zip [0 :: Int ..] [probe | advisory <- guardedAdvisories, rule <- guardRules advisory, probe <- probesOf rule]) $ \(index, probe) -> do
+        let file = scratch </> ("Probe" <> show index <> ".hs")
+        ByteString.writeFile file (encodeUtf8 (probeSource probe))
+        (_, output, errors) <- readProcessWithExitCode "hlint" ["--hint=" <> configuration, "--", file] ""
+        pure (probe, length (filter (hintName probe `Text.isInfixOf`) (Text.lines (Text.pack (output <> errors)))))
   where
-    hintName :: GuardRule -> Text
-    hintName (RestrictedFunction _) = "Avoid restricted function"
-    hintName (RestrictedModule _) = "Avoid restricted module"
+    hintName :: GuardProbe -> Text
+    hintName (ModuleImport _) = "Avoid restricted module"
+    hintName _ = "Avoid restricted function"
 
--- | The source of the probe with this index for a guard.
-probeSource :: Int -> GuardRule -> Text
-probeSource index rule = Text.unlines $ case rule of
-    RestrictedFunction name
-        | even index -> ["module Probe (probe) where", "", "import Data.Function qualified as Guarded", "", "probe = Guarded." <> name]
-        | otherwise -> ["module Probe (probe) where", "", "probe = " <> name]
-    RestrictedModule name -> ["module Probe () where", "", "import " <> name <> " ()"]
+-- | The source of a probe module.
+probeSource :: GuardProbe -> Text
+probeSource probe = Text.unlines $ case probe of
+    BareUse name -> ["module Probe (probe) where", "", "probe = " <> name]
+    QualifiedUse name -> ["module Probe (probe) where", "", "import Data.Function qualified as Guarded", "", "probe = Guarded." <> name]
+    ModuleImport name -> ["module Probe () where", "", "import " <> name <> " ()"]
 
 -- | The path, relative to the repository root, at which git passes the message to the hook for commit messages.
 commitMessageFile :: FilePath

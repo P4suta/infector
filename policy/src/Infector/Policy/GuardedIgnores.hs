@@ -42,9 +42,11 @@ data GuardedIgnore = GuardedIgnore
     deriving stock (Eq, Show)
 
 {- | The closed list of the advisories that the project ignores.
-The one listed advisory concerns @Numeric.readFloat@ in base, which no release fixes.
-HLint can't see the type that a parser reads, so the restrictions name the lexer of @Read@ and the parsers of base that go through the class @Read@.
-They name those parsers as the list below holds them, and a function that the list leaves out stays outside them.
+The one listed advisory names two functions of base, which has no fixed release: @readFloat@ of the numeric module and @numberToRational@ of the lexer of @Read@.
+In the pinned base, the one caller of @numberToRational@ is @readFloatP@ in the internal numeric module, which doesn't export it.
+The instances of @Read@ convert through @numberToInteger@ and @numberToRangedRational@, and the advisory names @read@ as its mitigation.
+The restrictions thus name the two functions and the lexer's module, and no parser of @Read@.
+A dependency that calls @readFloat@ itself stays outside them, unless an advisory names that dependency.
 -}
 guardedAdvisories :: [GuardedIgnore]
 guardedAdvisories =
@@ -52,11 +54,7 @@ guardedAdvisories =
         "HSEC-2023-0007"
         "base"
         "base has no fixed release, and the lint gate refuses the functions that the advisory names"
-        ( map
-            RestrictedFunction
-            ["numberToRational", "read", "readEither", "readFloat", "readIO", "readList", "readListDefault", "readListPrec", "readListPrecDefault", "readLn", "readMaybe", "readPrec", "readPrec1", "readPrec2", "readSigned", "reads", "readsBinary1", "readsPrec", "readsPrec1", "readsPrec2", "readsUnary", "readsUnary1"]
-            <> [RestrictedModule "Text.Read.Lex"]
-        )
+        [RestrictedFunction "numberToRational", RestrictedFunction "readFloat", RestrictedModule "Text.Read.Lex"]
     ]
 
 {- | The findings of an HLint configuration under a list of guarded ignores, one line each, or none for an accepted file.

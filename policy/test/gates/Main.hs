@@ -219,10 +219,9 @@ lintCases =
         { rejectedCases =
             [ RejectedCase "concat-of-map" ["Wordlist.hs"]
             , RejectedCase "read-float" ["Measurement.hs", "readFloat", "HSEC-2023-0007"]
-            , RejectedCase "read-maybe" ["Setting.hs", "readMaybe", "HSEC-2023-0007"]
             , RejectedCase "number-lexer" ["Exponent.hs", "Text.Read.Lex", "numberToRational", "HSEC-2023-0007"]
             ]
-        , acceptedCases = "concat-map" :| ["text-decimal"]
+        , acceptedCases = "concat-map" :| ["text-decimal", "read-maybe"]
         , uncoveredFile = plainNotes
         , requiredTool = Just (Executable "hlint")
         }
@@ -420,16 +419,16 @@ guardedIgnoresCases =
         { rejectedCases =
             [ RejectedCase "missing-guard" [".hlint.yaml", "HSEC-2023-0007", "readFloat"]
             , RejectedCase "commented-guard" [".hlint.yaml", "HSEC-2023-0007", "Text.Read.Lex"]
-            , RejectedCase "second-entry-without-within" [".hlint.yaml", "line 32"]
-            , RejectedCase "second-entry-with-exceptions" [".hlint.yaml", "line 33"]
-            , RejectedCase "ignore-item" [".hlint.yaml", "line 31"]
-            , RejectedCase "arguments-item" [".hlint.yaml", "line 31"]
-            , RejectedCase "severity-item" [".hlint.yaml", "line 31"]
-            , RejectedCase "flow-map-guard" [".hlint.yaml", "line 28"]
-            , RejectedCase "shifted-within" [".hlint.yaml", "line 30"]
-            , RejectedCase "repeated-within" [".hlint.yaml", "line 30"]
-            , RejectedCase "continued-message" [".hlint.yaml", "line 31"]
-            , RejectedCase "quoted-name" [".hlint.yaml", "line 6"]
+            , RejectedCase "second-entry-without-within" [".hlint.yaml", "line 12"]
+            , RejectedCase "second-entry-with-exceptions" [".hlint.yaml", "line 13"]
+            , RejectedCase "ignore-item" [".hlint.yaml", "line 11"]
+            , RejectedCase "arguments-item" [".hlint.yaml", "line 11"]
+            , RejectedCase "severity-item" [".hlint.yaml", "line 11"]
+            , RejectedCase "flow-map-guard" [".hlint.yaml", "line 8"]
+            , RejectedCase "shifted-within" [".hlint.yaml", "line 10"]
+            , RejectedCase "repeated-within" [".hlint.yaml", "line 10"]
+            , RejectedCase "continued-message" [".hlint.yaml", "line 11"]
+            , RejectedCase "quoted-name" [".hlint.yaml", "line 4"]
             ]
         , acceptedCases = "guarded-ignore" :| ["inline-guards"]
         , uncoveredFile = plainNotes

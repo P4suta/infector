@@ -1,39 +1,14 @@
 # HLint's default hints apply, with the restrictions below.
 # The lint gate passes this file explicitly, so a .hlint.yaml in a parent directory can't change the result.
 
-# The advisory `HSEC-2023-0007` has no fixed release of base, and `osv-scanner.toml` ignores it because of these restrictions.
-# The functions `Numeric.readFloat` and `Text.Read.Lex.numberToRational` take time and memory linear in the number that the input denotes.
-# The advisory names `read` as the mitigation, since the Read instances of Float and Double bound the exponent.
-# HLint can't see the type that a parser reads, so this project's policy names the parsers of base that go through the class `Read`, as listed below.
-# The list holds the parsers of `Text.Read` and `System.IO`, their list forms, and the forms of `Data.Functor.Classes`, and it acts in the sources that the lint gate checks.
-# A parser outside base that goes through `Read`, such as `auto` of a command line library, stays outside it, and so does any function that the list leaves out.
+# The advisory `HSEC-2023-0007` names `Numeric.readFloat` and `Text.Read.Lex.numberToRational` in base, which has no fixed release.
+# Both take time and memory linear in the number that the input denotes, and the advisory names `read` as the mitigation.
+# The policy list in `Infector.Policy.GuardedIgnores` ignores the advisory on base because of these restrictions.
 - functions:
-    - name:
-        - numberToRational
-        - read
-        - readEither
-        - readFloat
-        - readIO
-        - readList
-        - readListDefault
-        - readListPrec
-        - readListPrecDefault
-        - readLn
-        - readMaybe
-        - readPrec
-        - readPrec1
-        - readPrec2
-        - readSigned
-        - reads
-        - readsBinary1
-        - readsPrec
-        - readsPrec1
-        - readsPrec2
-        - readsUnary
-        - readsUnary1
+    - name: [numberToRational, readFloat]
       within: []
-      message: HSEC-2023-0007 leaves base without a fix, so parse numbers with Data.Text.Read instead of a Read-based parser.
+      message: HSEC-2023-0007 leaves base without a fix, so parse numbers with read, whose instances for Float and Double bound the exponent.
 - modules:
     - name: [Text.Read.Lex]
       within: []
-      message: HSEC-2023-0007 leaves base without a fix, so parse numbers with Data.Text.Read instead of the lexer of Read.
+      message: HSEC-2023-0007 leaves base without a fix, so parse numbers with read instead of the lexer of Read.

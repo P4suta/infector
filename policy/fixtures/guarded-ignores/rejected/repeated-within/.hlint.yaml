@@ -1,29 +1,9 @@
 - functions:
     - name:
         - numberToRational
-        - read
-        - readEither
         - readFloat
-        - readIO
-        - readList
-        - readListDefault
-        - readListPrec
-        - readListPrecDefault
-        - readLn
-        - readMaybe
-        - readPrec
-        - readPrec1
-        - readPrec2
-        - readSigned
-        - reads
-        - readsBinary1
-        - readsPrec
-        - readsPrec1
-        - readsPrec2
-        - readsUnary
-        - readsUnary1
       within: []
-      message: Parse numbers with Data.Text.Read instead of a Read-based parser.
+      message: Parse numbers with read, whose instances for Float and Double bound the exponent.
 - modules:
     - name: [Text.Read.Lex]
       within: []
