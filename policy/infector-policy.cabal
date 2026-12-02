@@ -79,7 +79,10 @@ test-suite gates
     SuiteListTests
     SuiteRunTests
 
-  build-depends: bytestring ^>=0.12.2
+  build-depends:
+    bytestring ^>=0.12.2,
+    hedgehog ^>=1.7,
+    tasty-hedgehog ^>=1.4.0.2,
 
 test-suite gates-e2e
   import: suite

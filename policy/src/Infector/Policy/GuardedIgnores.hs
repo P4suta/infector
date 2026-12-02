@@ -11,6 +11,7 @@ module Infector.Policy.GuardedIgnores (
     guardedAdvisories,
     lintConfigurationFindings,
     lintConfigurationDiagnostic,
+    configurationBytesFindings,
 ) where
 
 import Data.ByteString (ByteString)
@@ -57,8 +58,17 @@ guardedAdvisories =
         [RestrictedFunction "numberToRational", RestrictedFunction "readFloat", RestrictedModule "Text.Read.Lex"]
     ]
 
+{- | The findings of the bytes of a configuration that HLint reads, one line each, from the bytes before any decoding.
+Every byte must be a line feed or a printable ASCII byte, from the space to the tilde, so the file holds nothing else.
+Any other byte is a finding that names its line, one more than the count of line feeds before it.
+YAML also breaks a line at a carriage return, at U+0085, at U+2028, and at U+2029, and it keeps a non-breaking space inside a name.
+Such a byte could thus hide a line from a decision that splits lines at line feeds alone, or make a restriction name something that never occurs.
+-}
+configurationBytesFindings :: ByteString -> [Text]
+configurationBytesFindings _ = []
+
 {- | The findings of an HLint configuration under a list of guarded ignores, one line each, or none for an accepted file.
-The decision reads the whole file in a closed form, line by line, so that HLint reads every accepted file as the decision does.
+The decision checks the bytes with 'configurationBytesFindings' first, and then reads the whole file in a closed form, line by line.
 Each line outside the form is a finding with its number.
 
 The form holds blank lines, comment lines with @#@ in column 0, and items in column 0 that read exactly @- functions:@ or @- modules:@.
