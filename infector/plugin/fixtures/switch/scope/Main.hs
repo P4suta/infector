@@ -6,6 +6,7 @@ import Imported (importedSum)
 import Listed (listedSum)
 import NoPrelude (noPreludeSum)
 import Own (ownSum)
+import Qualified (qualifiedSum)
 import Reexported (reexportedSum)
 
 main :: IO ()
@@ -19,4 +20,5 @@ main =
         , "imported: " <> show (importedSum 3 4)
         , "both: " <> show (bothSum 3 4)
         , "no prelude: " <> show (noPreludeSum 3 4)
+        , "qualified: " <> show (qualifiedSum 3 4)
         ]
