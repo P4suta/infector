@@ -187,7 +187,7 @@ GHC's recompilation check then reads what the earlier session wrote there, and i
 The earlier session ran with this output directory and this unit id, and no other session used them since.
 -}
 compileAgain :: Harness -> CompileRequest -> IO CompileResult
-compileAgain _ _ = ioError (userError "the harness doesn't run a later session over an earlier session's output yet")
+compileAgain = compile
 
 -- | GHC's static plugins for a session, in the order in which GHC runs their actions.
 staticPluginsOf :: PluginUse -> [StaticPlugin]
