@@ -13,7 +13,6 @@ import Data.Foldable (find, fold, for_)
 import Data.List (isInfixOf, isPrefixOf)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Maybe (isJust, isNothing)
-import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
 import Data.Traversable (for)
 import Harness.Observation (Observation (Finished), comparisonDeadline, firstDifference, observeRun)
@@ -21,10 +20,10 @@ import Harness.Session (Harness, Optimisation)
 import Harness.Workspace (Workspace (workspaceRoot), withWorkspace)
 import Infector.Protocol.Manifest (MutantRecord (mutantOriginal, mutantReplacement, mutantSpan))
 import Infector.Protocol.SourceText (PatchRefusal (OriginalDiffers, SpanOutsideSource))
-import PluginSessions (SessionFile, assertOnlyManifests)
-import SwitchBuilds (activeEnvironment, buildInstrumented, buildPlain, executableIn, moduleManifest, patchedCopy, siteId)
+import PluginSessions (assertOnlyManifests)
+import SwitchBuilds (activeEnvironment, buildInstrumented, buildPlain, executableIn, expectedModuleManifest, patchedCopy, siteId)
 import SwitchPrograms (
-    ExpectedModule (expectedFile, expectedRejected, expectedSites),
+    ExpectedModule (expectedFile, expectedSites),
     Occurrence (Occurrence, occurrenceEndColumn, occurrenceFile, occurrenceLine, occurrenceStartColumn),
     Program (programDirectory, programModules),
     Site (Site, siteChanges, siteDescription, siteOccurrence),
@@ -41,7 +40,7 @@ import SwitchPrograms (
     untakenBranchSite,
  )
 import System.Exit (ExitCode (ExitSuccess))
-import System.FilePath (dropExtension, (</>))
+import System.FilePath ((</>))
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, HUnitFailure (HUnitFailure), assertBool, assertEqual, assertFailure, testCase, (@?=))
 
@@ -111,7 +110,7 @@ fidelityCase harness swept optimisation =
         . withWorkspace
         $ \workspace -> do
             (result, session) <- buildInstrumented harness workspace optimisation program (programModules program)
-            assertOnlyManifests workspace result =<< traverse (expectedManifest workspace session program) modules
+            assertOnlyManifests workspace result =<< traverse (expectedModuleManifest workspace session program) modules
             inactive <- observe workspace []
             failures <- for [(expectedFile expected, site) | expected <- modules, site <- expectedSites expected] $ \(file, site) -> do
                 record <- mutantRecord site
@@ -191,16 +190,6 @@ refusedPatches = do
         case outcome of
             Left (HUnitFailure _ message) -> assertBool ("the failure doesn't show " <> show refusal <> ": " <> message) (show refusal `isInfixOf` message)
             Right copy -> assertFailure ("the patched copy accepted a record that patchSpan refuses with " <> show refusal <> ", in " <> programDirectory copy)
-
--- | The name of the module in the expected module's file, and the manifest that the encoder gives for the module's expected records.
-expectedManifest :: Workspace -> SessionFile -> Program -> ExpectedModule -> IO (String, ByteString)
-expectedManifest workspace session program expected = do
-    mutants <- traverse mutantRecord (expectedSites expected)
-    rejected <- sequence (expectedRejected expected)
-    (moduleName,) <$> moduleManifest workspace session program (Text.pack moduleName) (expectedFile expected) mutants rejected
-  where
-    moduleName :: String
-    moduleName = dropExtension (expectedFile expected)
 
 -- | The first site in these mutable files of the program that changes a printed line, whose activation the neutrality case checks.
 controlSite :: SweptProgram -> [FilePath] -> Maybe Site

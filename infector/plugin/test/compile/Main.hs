@@ -37,7 +37,7 @@ main = do
             , manifestTests harness
             , moduleIdentityTests harness
             , fatalFailureTests harness
-            , recompilationTests
+            , recompilationTests harness
             , pluginIdentityTests
             , traversalTests harness
             , separateFormTests harness

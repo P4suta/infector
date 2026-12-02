@@ -11,6 +11,7 @@ module SwitchBuilds (
     printing,
     activeEnvironment,
     moduleManifest,
+    expectedModuleManifest,
     siteId,
     traceDirectory,
     listing,
@@ -46,10 +47,10 @@ import Infector.Protocol.Manifest (
 import Infector.Protocol.SourceText (patchSpan, sourceText)
 import Outcomes (assertCompiled)
 import PluginSessions (SessionFile (sessionPath), manifestOf, writeSessionFile)
-import SwitchPrograms (Program (programDirectory, programModules), Site (siteOccurrence, siteVariant), mutantIdFor)
+import SwitchPrograms (ExpectedModule (expectedFile, expectedRejected, expectedSites), Program (programDirectory, programModules), Site (siteOccurrence, siteVariant), mutantIdFor, mutantRecord)
 import System.Directory (createDirectory, listDirectory)
 import System.Exit (ExitCode (ExitSuccess))
-import System.FilePath ((</>))
+import System.FilePath (dropExtension, (</>))
 import Test.Tasty.HUnit (Assertion, assertFailure)
 
 -- | Compiles the program and links its executable without the plugin, and expects the compilation to succeed.
@@ -125,6 +126,16 @@ moduleManifest workspace session program moduleName file mutants rejected = do
         source
         (Text.pack file)
         (Instrumented Instrumentation{instrumentationMutants = mutants, instrumentationRejected = rejected, instrumentationSkippedRegions = []})
+
+-- | The name of the module in the expected module's file, and the manifest that the encoder gives for the module's expected records.
+expectedModuleManifest :: Workspace -> SessionFile -> Program -> ExpectedModule -> IO (String, ByteString)
+expectedModuleManifest workspace session program expected = do
+    mutants <- traverse mutantRecord (expectedSites expected)
+    rejected <- sequence (expectedRejected expected)
+    (moduleName,) <$> moduleManifest workspace session program (Text.pack moduleName) (expectedFile expected) mutants rejected
+  where
+    moduleName :: String
+    moduleName = dropExtension (expectedFile expected)
 
 -- | The id that the site's mutant has, derived the way that the manifest's encoder derives it.
 siteId :: Site -> IO String

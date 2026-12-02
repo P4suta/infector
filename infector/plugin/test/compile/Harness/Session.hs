@@ -11,6 +11,7 @@ module Harness.Session (
     PluginUse (..),
     CompileRequest (..),
     compile,
+    compileAgain,
     simplifiedCore,
     CompileResult (..),
     Outcome (..),
@@ -102,9 +103,9 @@ data CompileRequest = CompileRequest
     , requestPlugin :: PluginUse
     , requestOutput :: Output
     , requestOutputDirectory :: FilePath
-    -- ^ An absolute directory that no other session uses.
+    -- ^ An absolute directory that no other session uses, except a later session through 'compileAgain'.
     , requestUnitId :: String
-    -- ^ A unit id that no other session of this process uses.
+    -- ^ A unit id that no other session of this process uses, except a later session through 'compileAgain'.
     , requestTargets :: [FilePath]
     -- ^ The fixture source files, each the only way for GHC to find its module.
     , requestCoreDump :: Bool
@@ -180,6 +181,13 @@ compile harness request = withMVar (harnessLock harness) $ \() -> do
         pure (loaded, map compiledModule (mgModSummaries graph))
     diagnostics <- reverse <$> readIORef captured
     pure CompileResult{resultOutcome = outcomeOf loaded diagnostics, resultModules = modules}
+
+{- | Compiles the request's targets in a fresh GHC session over the output directory and the unit id of one earlier session, as 'compile' does otherwise.
+GHC's recompilation check then reads what the earlier session wrote there, and it skips each module that it finds up to date.
+The earlier session ran with this output directory and this unit id, and no other session used them since.
+-}
+compileAgain :: Harness -> CompileRequest -> IO CompileResult
+compileAgain _ _ = ioError (userError "the harness doesn't run a later session over an earlier session's output yet")
 
 -- | GHC's static plugins for a session, in the order in which GHC runs their actions.
 staticPluginsOf :: PluginUse -> [StaticPlugin]
