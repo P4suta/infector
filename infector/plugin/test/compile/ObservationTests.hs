@@ -1,8 +1,12 @@
+{-# LANGUAGE OverloadedStrings #-}
+
 {- | The observations of runs, the oracle that compares them, and the fixture that reports its values.
 The oracle's cases build observations by hand, and the cases of the observer run @\/bin\/sh@ with a script.
 -}
 module ObservationTests (observationTests) where
 
+import Data.ByteString (ByteString)
+import Data.ByteString.Char8 qualified as Char8
 import Data.Char (isSpace)
 import Data.List (dropWhileEnd)
 import Harness.Observation (
@@ -57,6 +61,11 @@ oracleTests =
             (firstDifference PassedDeadline PassedDeadline, firstDifference (Finished ExitSuccess "" "") (Finished ExitSuccess "" ""))
                 @?= (Just (DeadlinePassed FirstRun), Nothing)
         , testProperty "gives the one component in which two finished runs differ, with both values" oneComponentDiffers
+        , testCase "compares both streams as bytes, so streams that differ in bytes that aren't UTF-8 alone differ" $
+            [ firstDifference (Finished ExitSuccess "a\xFF" "") (Finished ExitSuccess "a\xFE" "")
+            , firstDifference (Finished ExitSuccess "" "\x80") (Finished ExitSuccess "" "\xC3")
+            ]
+                @?= [Just (OutputsDiffer "a\xFF" "a\xFE"), Just (ErrorsDiffer "\x80" "\xC3")]
         ]
 
 {- | Two finished runs that differ in one component give that component, with the first and the second value, as the difference.
@@ -80,15 +89,16 @@ oneComponentDiffers = property $ do
 genExitCode :: Gen ExitCode
 genExitCode = Gen.element [ExitSuccess, ExitFailure 1, ExitFailure 2, ExitFailure 3]
 
--- | The text of a stream, with line feeds among its characters.
-genStream :: Gen String
-genStream = Gen.string (Range.linear 0 12) (Gen.frequency [(8, Gen.alphaNum), (2, pure '\n'), (1, pure ' ')])
+-- | The bytes of a stream, any byte among them.
+genStream :: Gen ByteString
+genStream = Gen.bytes (Range.linear 0 12)
 
 runTests :: TestTree
 runTests =
     testGroup
         "runs"
         [ testCase "observes a finished run with its arguments, exactly its environment, its exit code, and both streams" finishedRun
+        , testCase "observes the bytes that a run writes to each stream, with no decoding" rawBytes
         , testCase "observes a run that outlives its deadline as past it within a bound, and the child's process is gone afterwards" endlessRun
         ]
 
@@ -106,6 +116,17 @@ finishedRun = do
   where
     script :: String
     script = "printf '%s|%s|%s' \"$1\" \"$PROBE\" \"${HOME+set}\"; printf 'to standard error' >&2; exit 3"
+
+{- | A script that writes bytes that aren't UTF-8 to standard output and to standard error.
+An observer that decodes them, also with replacement characters, gives other bytes.
+-}
+rawBytes :: Assertion
+rawBytes = do
+    observed <- timeout bound (observeRun comparisonDeadline "/bin/sh" ["-c", "printf '\\377\\376a'; printf '\\200' >&2"] [])
+    case observed of
+        Just (Finished code output errors) -> (code, output, errors) @?= (ExitSuccess, "\xFF\xFE\&a", "\x80")
+        Just PassedDeadline -> assertFailure "expected a finished run, got one past its deadline"
+        Nothing -> assertFailure "the observer didn't return within the bound"
 
 {- | A script that writes its process id to a file and loops, and that takes a second more to exit after the termination signal.
 An observer that sends the signal and returns without waiting thus returns while the child still exists.
@@ -146,7 +167,7 @@ reportedAlike harness optimisation = withWorkspace $ \first -> withWorkspace $ \
     one <- buildAndObserve first
     other <- buildAndObserve second
     case one of
-        Finished code output errors -> (code, output, errors) @?= (ExitSuccess, unlines reportedLines, "")
+        Finished code output errors -> (code, output, errors) @?= (ExitSuccess, Char8.pack (unlines reportedLines), "")
         PassedDeadline -> assertFailure "expected a finished run of the fixture, got one past its deadline"
     firstDifference one other @?= Nothing
   where

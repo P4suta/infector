@@ -17,11 +17,11 @@ module Harness.Observation (
 import Control.Concurrent (ThreadId, forkFinally, killThread)
 import Control.Concurrent.MVar (MVar, newEmptyMVar, putMVar, takeMVar)
 import Control.Exception (SomeException, throwIO)
+import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Foldable (traverse_)
 import Data.Kind (Type)
-import Data.Text qualified as Text
-import Data.Text.Encoding (decodeUtf8Lenient)
+import Data.Text.Encoding (decodeUtf8Lenient, encodeUtf8)
 import System.Exit (ExitCode)
 import System.IO (Handle, hClose)
 import System.Process (CreateProcess (env, std_err, std_in, std_out), StdStream (CreatePipe), proc, terminateProcess, waitForProcess, withCreateProcess)
@@ -32,8 +32,8 @@ The type has no 'Eq' instance, so two observations compare through 'firstDiffere
 -}
 type Observation :: Type
 data Observation
-    = -- | The run ended by itself with this exit code, this standard output, and this standard error.
-      Finished ExitCode String String
+    = -- | The run ended by itself with this exit code, and the bytes that it wrote to standard output and to standard error, with no decoding.
+      Finished ExitCode ByteString ByteString
     | -- | The run passed its deadline, and the observer ended it.
       PassedDeadline
     deriving stock (Show)
@@ -50,7 +50,7 @@ comparisonDeadline :: Deadline
 comparisonDeadline = Deadline 60000000
 
 {- | Runs the executable with these arguments and exactly this environment, and observes how the run ends.
-The child inherits no variable, gets the suite's working directory and an empty standard input, and the observer reads both of its output streams in full.
+The child inherits no variable and gets an empty standard input, and the observer reads the bytes of both of its output streams in full, with no decoding.
 A run that ends by itself before the deadline gives 'Finished' with its exit code and both streams.
 When the deadline passes first, the observer sends the child the termination signal and waits until the child has ended.
 The observation is then 'PassedDeadline', and the child's own process no longer exists when the function returns.
@@ -78,14 +78,14 @@ observeRun (Deadline limit) executable arguments environment =
 {- | A thread that reads a handle to its end and decodes the bytes as UTF-8, with the variable that receives the text or the reader's exception.
 Each stream gets a reader of its own, so a child that fills one pipe can't block the reading of the other.
 -}
-readToEnd :: Handle -> IO (ThreadId, MVar (Either SomeException String))
+readToEnd :: Handle -> IO (ThreadId, MVar (Either SomeException ByteString))
 readToEnd handle = do
     result <- newEmptyMVar
-    thread <- forkFinally (Text.unpack . decodeUtf8Lenient <$> ByteString.hGetContents handle) (putMVar result)
+    thread <- forkFinally (encodeUtf8 . decodeUtf8Lenient <$> ByteString.hGetContents handle) (putMVar result)
     pure (thread, result)
 
 -- | The text that a reader read, or its exception again.
-awaitText :: (ThreadId, MVar (Either SomeException String)) -> IO String
+awaitText :: (ThreadId, MVar (Either SomeException ByteString)) -> IO ByteString
 awaitText (_, result) = takeMVar result >>= either throwIO pure
 
 -- | One of the two runs that 'firstDifference' compares, in the order of its arguments.
@@ -101,13 +101,15 @@ data Difference
     | -- | The exit codes of the first and the second run.
       ExitCodesDiffer ExitCode ExitCode
     | -- | The standard outputs of the first and the second run.
-      OutputsDiffer String String
+      OutputsDiffer ByteString ByteString
     | -- | The standard errors of the first and the second run.
-      ErrorsDiffer String String
+      ErrorsDiffer ByteString ByteString
     deriving stock (Eq, Show)
 
 {- | Nothing for two equal observations, or else their first difference.
-It compares in a fixed order: a passed deadline, then the exit code, standard output, and standard error.
+It compares in a fixed order: a passed deadline, then the exit code, the bytes of standard output, and the bytes of standard error.
+Two outputs that differ in bytes that aren't UTF-8 alone thus differ.
+The oracle holds the two streams apart, so it can't tell the order between a write to standard output and a write to standard error.
 A run that passed its deadline differs from every observation, another such run included.
 -}
 firstDifference :: Observation -> Observation -> Maybe Difference
