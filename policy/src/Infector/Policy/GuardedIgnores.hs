@@ -79,6 +79,8 @@ An item reads exactly @- functions:@ or @- modules:@ in column 0, and its entrie
 An entry starts with @    - name: [a, b]@, an inline list with a comma and one space between the names and no padding.
 It can instead start with @    - name:@ alone, with each name below it on a line @        - a@.
 Every entry holds at least one name.
+Every item holds at least one entry.
+An item line that no entry follows before the next item or the end of the file is a finding that names its line.
 A function's name matches @[a-z_][A-Za-z0-9_']*@, and a module's name joins components that match @[A-Z][A-Za-z0-9_']*@ with dots.
 The keys of an entry follow, each on a line of its own: @      within: []@ exactly once, and @      message: @ with its text at most once.
 The text of a message starts with an ASCII letter or digit and holds no colon followed by a space and no space followed by @#@.

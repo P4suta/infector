@@ -441,6 +441,8 @@ guardedIgnoresCases =
             , RejectedCase "trailing-spaces" [".hlint.yaml", "line 5"]
             , RejectedCase "key-case" [".hlint.yaml", "line 5"]
             , RejectedCase "core-purity-with-a-tab" ["core-purity.yaml", "line 3"]
+            , RejectedCase "item-without-entry" [".hlint.yaml", "line 7"]
+            , RejectedCase "item-without-entry-at-end" [".hlint.yaml", "line 11"]
             , RejectedCase "within-without-space" [".hlint.yaml", "line 5"]
             , RejectedCase "name-without-space" [".hlint.yaml", "line 8"]
             , RejectedCase "padded-inline-list" [".hlint.yaml", "line 8"]
