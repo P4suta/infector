@@ -15,7 +15,7 @@ The decisive constraint is that the switch never copies an operand.
 The switch replaces the smallest function-valued piece, the occurrence node, so `a + b` becomes `(if g then (-) else (+)) a b`.
 A generated-span parenthesis around the original keeps coverage data unchanged.
 Condition negation uses `not` or `id`, statement deletion puts `const id` at the head, and literals switch as leaves.
-Two or more mutants at one site nest their conditionals.
+Mutants that share a site nest their conditionals.
 Each operand appears once, so evaluation order and sharing stay as written.
 
 ## Alternatives
@@ -30,6 +30,6 @@ Every catalog operator needs a function-valued head or, like `negation-removal` 
 ## Confirmation
 
 Experiment 2 switched `+` to `-` in infix, prefix, section, and point-free uses, kept an unused operand unevaluated, and left coverage unchanged.
-Nine programs pass the neutrality sweep.
+Eight switched programs pass the neutrality sweep.
 Other forms remain unbuilt.
-Reconsider if a desired operator has no function-valued form.
+Reconsider if a desired operator lacks a function-valued form.

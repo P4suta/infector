@@ -612,6 +612,7 @@ A session file that names another mutable set makes it type-check every module a
 An edit that keeps one module's interface makes it type-check that module alone.
 That module's manifest then shows the new source hash and mutant, and every other manifest keeps its bytes.
 In an export, a plugin whose answer forced recompilation failed the unchanged and the edited case, and a fingerprint without the option failed the case of another mutable set.
+A plugin that left an existing manifest in place failed the case of another mutable set and the edited case on their manifests.
 No test claims that a later session removes the manifest of a module that left the mutable set.
 The CLI ignores such a manifest, because its session digest isn't the session's.
 
@@ -1929,9 +1930,11 @@ A test that needs no executable passes `-no-link`, and a test that needs only ty
 The harness captures every diagnostic as a value, so a test can assert that an ill-typed rewrite fails Core Lint.
 A canary plugin in the suite puts `/` of `Fractional` in place of each `+` of `Num` and keeps the occurrence's wrapper with its `Num` dictionary.
 With the canary, the session over the activation program doesn't compile at `-O0` and `-O1`.
-One of its messages has no location and starts with `*** Core Lint errors : in result of Desugar (before optimization) ***`.
-The product's plugin compiles the same program in the same test.
-In an export without `-dcore-lint`, the canary's program compiled, so the canary's test fails when Core Lint is off.
+One of its messages is an information message without a location that starts with `*** Core Lint errors : in result of Desugar (before optimization) ***`.
+Its text shows that `/` expected a `Fractional` dictionary and got a `Num` one.
+With the canary, the smoke fixture, which holds no plus sign, compiles, and the product's plugin compiles the activation program in the same test.
+In an export with a throwaway canary and without `-dcore-lint`, the activation program compiled, so the test fails when Core Lint is off.
+A canary that threw Lint's header as an error failed the test there too.
 The harness parses the fixture flags with `parseDynamicFlagsCmdLine`, because `parseDynamicFlags` also reads package environment files.
 It refuses leftover arguments and flag warnings.
 A Template Haskell splice in the suite records the library directory of the compiling GHC.
