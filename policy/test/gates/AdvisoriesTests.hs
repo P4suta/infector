@@ -448,12 +448,16 @@ ignoredBaseFreeze = "accepted" </> "ignored-base" </> "cabal.project.freeze"
 A step that the table leaves out would find no scanner.
 -}
 runWith :: ByteString -> ByteString -> [(ScannerInvocation, ToolRun)] -> IO ([(AdvisoryStep, StepResult)], [ScannerInvocation])
-runWith mise freeze answers = do
+runWith = runWithList guardedAdvisories
+
+-- | The steps and the invocations of a run as in 'runWith', under this list of guarded ignores.
+runWithList :: [GuardedIgnore] -> ByteString -> ByteString -> [(ScannerInvocation, ToolRun)] -> IO ([(AdvisoryStep, StepResult)], [ScannerInvocation])
+runWithList ignores mise freeze answers = do
     received <- newIORef []
     let runner invocation = do
             modifyIORef received (<> [invocation])
             pure (fromMaybe ToolMissing (lookup invocation answers))
-    results <- runAdvisories guardedAdvisories runner mise freeze
+    results <- runAdvisories ignores runner mise freeze
     (,) results <$> readIORef received
 
 runTests :: TestTree
@@ -542,6 +546,16 @@ runTests =
             control <- recordedScan "control-match"
             (results, _) <- runWith pinned "" (passing control (ToolEnded (ExitFailure 127) ""))
             drop 3 results @?= [(ScanStep, StepFailed ["the scan couldn't run, status 127"]), (CountStep, StepNotRun "because the scan couldn't run")]
+        , testCase "keeps the control's own rule under a list that ignores the control's advisory" $ do
+            control <- recordedScan "control-match"
+            ignored <- recordedScan "ignored-base"
+            freeze <- advisoryFixture ignoredBaseFreeze
+            (results, _) <- runWithList [GuardedIgnore "HSEC-2023-0004" "xml-conduit" "a reason" [RestrictedFunction "readFloat"]] pinned freeze (passing control (ToolEnded (ExitFailure 1) ignored))
+            take 3 results
+                @?= [ (PinStep, StepPassed "osv-scanner 2.7.1")
+                    , (RefreshStep, StepPassed "the scanner refreshed its database")
+                    , (ControlStep, StepPassed "HSEC-2023-0004 in the rejecting fixture")
+                    ]
         , testCase "says that the scan couldn't run with the decoder's reason for a shape that it doesn't read, and leaves the count out" $ do
             control <- recordedScan "control-match"
             refused <- withAffected [ownEntry [[introducedAt "3.0.3.1", object ["last_affected" .= ("4.22.0.0" :: Text)]]]] <$> recordedScan "ignored-base"
