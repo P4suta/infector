@@ -29,6 +29,7 @@ Each candidate costs a desugaring and a Lint pass.
 ## Confirmation
 
 In experiment 2, only Lint rejected the `/` and `<` replacements of `+` and `==`, only `eqType` rejected `negate`, and `-` passed.
-An unvalidated ill-typed rewrite failed only under `-dcore-lint`, also in experiment 5's in-process session, and 10,000 validations took under 40 ms.
-The plugin tests and the canary test must still repeat these checks.
+An unvalidated ill-typed rewrite failed only under `-dcore-lint`, also in experiment 5 and in the compile suite's canary.
+Validating 10,000 candidates took under 40 ms.
+Plugin tests must still repeat the `eqType` checks.
 Reconsider if validation breaks the compile-time budget.

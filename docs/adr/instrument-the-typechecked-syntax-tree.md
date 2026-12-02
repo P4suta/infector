@@ -29,5 +29,5 @@ It must recognize expanded forms such as infix applications, sections, and `do` 
 
 Experiment 1 on 2026-11-30 dumped the GHC 9.14.1 shapes with `-ddump-tc-ast`.
 In experiment 2, a prototype that rewrote `tcg_binds` in this hook passed Core Lint at `-O0` and `-O1` and ran.
-Conformance tests must still compile every fixture that way.
+Compile-suite fixtures pass Lint that way, and mutants match patched builds.
 Reconsider if a supported GHC release stops passing the typechecked tree to plugins.

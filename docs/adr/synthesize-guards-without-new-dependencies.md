@@ -14,7 +14,7 @@ The decisive constraint is that the user's packages gain no dependency and no `.
 
 Each guard is a top-level `Bool` binding that GHC never inlines and evaluates at most once.
 Its right-hand side refers only to `ghc-internal` entities such as `lookupEnv`, `unsafePerformIO`, and `writeFile`.
-In GHC 9.14.1, `ghc-pkg field base depends` lists `ghc-internal`, so no package gains a dependency.
+In GHC 9.14.1, `ghc-pkg field base depends` lists `ghc-internal`, so no package gains one.
 The module `Infector.Ghc.Switch` owns the synthesis.
 
 ## Alternatives
@@ -25,11 +25,11 @@ Both stay fallbacks behind the same module.
 
 ## Consequences
 
-The plugin builds Core by hand and relies on `ghc-internal` names that can move between GHC releases.
+The plugin builds Core by hand and relies on `ghc-internal` names that can move between releases.
 
 ## Confirmation
 
 In experiment 2, `VarBind` guards passed `-dcore-lint`, `-dstg-lint`, and `-dcmm-lint` at `-O0` and `-O1`, also with exposed unfoldings, were never copied into importers, linked, and ran.
 A module built with `-hide-all-packages -package base` depended only on `base`.
-Plugin tests must repeat both checks.
-Reconsider if a step fails, and switch the synthesis to a fallback.
+The compile suite repeats both, and its canary proves Lint active.
+Reconsider if a step fails, and switch to a fallback.

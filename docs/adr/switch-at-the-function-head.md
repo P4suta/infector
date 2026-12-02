@@ -30,5 +30,6 @@ Every catalog operator needs a function-valued head or, like `negation-removal` 
 ## Confirmation
 
 Experiment 2 switched `+` to `-` in infix, prefix, section, and point-free uses, kept an unused operand unevaluated, and left coverage unchanged.
-Other forms and the neutrality test remain unbuilt.
+Nine programs pass the neutrality sweep.
+Other forms remain unbuilt.
 Reconsider if a desired operator has no function-valued form.
