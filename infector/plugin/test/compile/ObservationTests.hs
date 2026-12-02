@@ -240,6 +240,7 @@ reportedAlike harness optimisation = withWorkspace $ \first -> withWorkspace $ \
 
 {- | The lines that the fixture prints in every build: a value, an exception's type, and the message of an error call alone.
 An error call whose message throws while the report forces it gives its type alone, and the reports after it still run.
+A rendered text whose spine holds while one character throws gives that character's exception, so the report forces every character.
 -}
 reportedLines :: [String]
 reportedLines =
@@ -247,6 +248,7 @@ reportedLines =
     , "quotient: threw ArithException"
     , "failure: threw ErrorCall: no value"
     , "nested: threw ErrorCall"
+    , "glyph: threw ErrorCall: glyph"
     , "first: threw PatternMatchFail"
     , "pairs: threw ErrorCall: late element"
     ]
