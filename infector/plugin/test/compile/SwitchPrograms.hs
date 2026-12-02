@@ -17,6 +17,8 @@ module SwitchPrograms (
     laziness,
     absorbed,
     collision,
+    earlySite,
+    movedPlus,
     Variant (..),
     Occurrence (..),
     operatorAt,
@@ -227,13 +229,14 @@ absorbed =
 The pragma of the first pair moves the later sign onto the earlier one's place.
 The pragma of the second pair moves the earlier sign onto the later one's place.
 In each pair, the sign in its place is the mutant, and the moved sign is a rejected candidate with the same span.
+Another module's pragma moves a sign onto a plus sign inside a string, so that moved sign is a rejected candidate beside no mutant.
 -}
 collision :: Program
 collision =
     Program
         { programDirectory = "fixtures/switch/collision"
-        , programModules = ["Collision.hs", "Main.hs"]
-        , programBaseline = ["early: 3", "later: 7", "front: 11", "after: 15"]
+        , programModules = ["Collision.hs", "Displaced.hs", "Main.hs"]
+        , programBaseline = ["early: 3", "later: 7", "front: 11", "after: 15", "shifted: 7"]
         }
 
 -- | The two variants of the operator @arithmetic-operator@.
@@ -505,12 +508,19 @@ earlySite = Site "the plus sign in its place onto which a later sign is moved" P
 afterSite :: Site
 afterSite = Site "the plus sign in its place onto which an earlier sign is moved" PlusToMinus (operatorAt "Collision.hs" PlusToMinus 10 15) ("after" :| []) [(3, "after: -1")]
 
+{- | The plus sign of 'collision' that a line pragma moves onto a plus sign inside a string, which is no candidate.
+GHC reports it at the string's sign, so the text at its span is the operator while the occurrence stands two lines further down.
+-}
+movedPlus :: Occurrence
+movedPlus = operatorAt "Displaced.hs" PlusToMinus 3 17
+
 {- | The candidates that the manifest of each module of the programs with moved occurrences lists as rejected, with the module's file.
 A moved plus sign has the span of the occurrence in whose place GHC reports it, the text @+@ there as its original, and no replacement.
 -}
 displacedCandidates :: [(FilePath, [IO RejectedCandidate])]
 displacedCandidates =
     [ ("Collision.hs", [displaced (operatorAt "Collision.hs" PlusToMinus 4 15), displaced (operatorAt "Collision.hs" PlusToMinus 10 15)])
+    , ("Displaced.hs", [displaced movedPlus])
     ]
   where
     displaced :: Occurrence -> IO RejectedCandidate
@@ -568,7 +578,7 @@ namedOccurrences =
     , (traced, map siteOccurrence [tracedTaken, tracedBranch, tracedRepeated] <> [untakenBranchPlus, neverCalledMinus])
     , (laziness, map siteOccurrence [ignoringSite, dividedSite])
     , (absorbed, [siteOccurrence absorbedSite])
-    , (collision, map siteOccurrence [earlySite, afterSite])
+    , (collision, map siteOccurrence [earlySite, afterSite] <> [movedPlus])
     ]
 
 -- | The lines that the program prints when the site's mutant is active.

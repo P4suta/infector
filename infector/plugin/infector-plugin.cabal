@@ -134,6 +134,7 @@ test-suite infector-plugin-compile-test
     Outcomes
     PluginIdentityTests
     PluginSessions
+    PositionTests
     RecompilationTests
     RejectionTests
     SeparateFormTests

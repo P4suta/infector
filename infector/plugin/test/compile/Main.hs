@@ -16,6 +16,7 @@ import ModuleIdentityTests (moduleIdentityTests)
 import NonCandidateTests (nonCandidateTests)
 import ObservationTests (observationTests)
 import PluginIdentityTests (pluginIdentityTests)
+import PositionTests (positionTests)
 import RecompilationTests (recompilationTests)
 import RejectionTests (rejectionTests)
 import SeparateFormTests (separateFormTests)
@@ -43,6 +44,7 @@ main = do
             , separateFormTests harness
             , activationTests harness
             , rejectionTests harness
+            , positionTests harness
             , nonCandidateTests harness
             , uncoveredTests harness
             , absorbedFailureTests harness
