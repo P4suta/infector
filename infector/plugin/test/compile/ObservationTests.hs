@@ -6,6 +6,7 @@ The oracle's cases build observations by hand, and the cases of the observer run
 module ObservationTests (observationTests) where
 
 import Data.ByteString (ByteString)
+import Data.ByteString qualified as ByteString
 import Data.ByteString.Char8 qualified as Char8
 import Data.Char (isSpace)
 import Data.List (dropWhileEnd)
@@ -100,6 +101,7 @@ runTests =
         [ testCase "observes a finished run with its arguments, exactly its environment, its exit code, and both streams" finishedRun
         , testCase "observes the bytes that a run writes to each stream, with no decoding" rawBytes
         , testCase "gives the child a standard input at its end, so a child that reads it to the end finishes at once" inputAtEnd
+        , testCase "reads both streams in full while the child writes more than a pipe holds to each in turn" largeOutput
         , testCase "observes a run that outlives its deadline as past it within a bound, and the child's process is gone afterwards" endlessRun
         ]
 
@@ -139,6 +141,21 @@ inputAtEnd = do
         Just (Finished code output errors) -> (code, output, errors) @?= (ExitSuccess, "read", "")
         Just PassedDeadline -> assertFailure "expected a finished run, got one past its deadline, so the input stayed open"
         Nothing -> assertFailure "the observer didn't return within the bound"
+
+{- | A script that writes 200000 zero bytes to standard error and then as many to standard output, far more than a pipe holds.
+An observer that reads one stream only after the other ended, or after the run ended, leaves the script blocked on a full pipe until the deadline.
+The run needs a fraction of a second, so the observer must return within half of its deadline.
+-}
+largeOutput :: Assertion
+largeOutput = do
+    observed <- timeout 2500000 (observeRun (Deadline 5000000) "/bin/sh" ["-c", "head -c 200000 /dev/zero >&2; head -c 200000 /dev/zero"] searchPath)
+    case observed of
+        Just (Finished code output errors) -> (code, output == zeros, errors == zeros) @?= (ExitSuccess, True, True)
+        Just PassedDeadline -> assertFailure "expected a finished run, got one past its deadline, so a full pipe blocked the child"
+        Nothing -> assertFailure "the observer didn't return within half of its deadline, so a full pipe blocked the child"
+  where
+    zeros :: ByteString
+    zeros = ByteString.replicate 200000 0
 
 -- | An environment with the search path of the system's commands alone.
 searchPath :: [(String, String)]
