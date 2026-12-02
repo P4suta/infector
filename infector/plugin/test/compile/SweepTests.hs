@@ -5,33 +5,48 @@ Each case builds a program with the plugin and compares observed runs of its exe
 -}
 module SweepTests (sweepTests) where
 
+import Control.Exception (try)
 import Data.ByteString (ByteString)
+import Data.ByteString qualified as ByteString
 import Data.ByteString.Char8 qualified as Char8
 import Data.Foldable (find, fold, for_)
+import Data.List (isInfixOf, isPrefixOf)
+import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Maybe (isJust, isNothing)
 import Data.Text qualified as Text
+import Data.Text.Encoding (encodeUtf8)
 import Data.Traversable (for)
 import Harness.Observation (Observation (Finished), comparisonDeadline, firstDifference, observeRun)
 import Harness.Session (Harness, Optimisation)
-import Harness.Workspace (Workspace, withWorkspace)
+import Harness.Workspace (Workspace (workspaceRoot), withWorkspace)
+import Infector.Protocol.Manifest (MutantRecord (mutantOriginal, mutantReplacement, mutantSpan))
+import Infector.Protocol.SourceText (PatchRefusal (OriginalDiffers, SpanOutsideSource))
 import PluginSessions (SessionFile, assertOnlyManifests)
 import SwitchBuilds (activeEnvironment, buildInstrumented, buildPlain, executableIn, moduleManifest, patchedCopy, siteId)
 import SwitchPrograms (
     ExpectedModule (expectedFile, expectedRejected, expectedSites),
+    Occurrence (Occurrence, occurrenceEndColumn, occurrenceFile, occurrenceLine, occurrenceStartColumn),
     Program (programDirectory, programModules),
-    Site (siteChanges, siteDescription),
+    Site (Site, siteChanges, siteDescription, siteOccurrence),
     SweptProgram (sweptModules, sweptProgram),
+    Variant (PlusToMinus),
     activeLines,
+    forms,
     mutantRecord,
+    neverCalledSite,
+    occurrenceSpan,
+    operatorAt,
     sweptPrograms,
+    traced,
+    untakenBranchSite,
  )
 import System.Exit (ExitCode (ExitSuccess))
-import System.FilePath (dropExtension)
+import System.FilePath (dropExtension, (</>))
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (assertEqual, testCase)
+import Test.Tasty.HUnit (Assertion, HUnitFailure (HUnitFailure), assertBool, assertEqual, assertFailure, testCase, (@?=))
 
 sweepTests :: Harness -> TestTree
-sweepTests harness = testGroup "sweeps" [neutralitySweep harness, fidelitySweep harness]
+sweepTests harness = testGroup "sweeps" [neutralitySweep harness, fidelitySweep harness, patchedCopyTests]
 
 {- | Neutrality: with every module mutable and no variable, the run of the instrumented build doesn't differ from the run of the build without the plugin.
 A case whose program has a site that changes a printed line also activates the first such site's mutant in the same build.
@@ -106,6 +121,63 @@ fidelityCase harness swept optimisation =
 
     modules :: [ExpectedModule]
     modules = fold (sweptModules swept)
+
+{- | The patched copy that the fidelity sweep builds for each mutant, given expected records directly.
+A copy that patches elsewhere or ignores a refusal thus fails here, also for a mutant whose site the run never reaches.
+-}
+patchedCopyTests :: TestTree
+patchedCopyTests =
+    testGroup
+        "patched copy"
+        ( [ testCase ("puts the replacement of " <> siteDescription site <> " at its span and keeps every other byte of the program's files") (patchedBytes program site)
+          | (program, site) <- [(forms, topLevelVariableSite), (traced, untakenBranchSite), (traced, neverCalledSite)]
+          ]
+            <> [testCase "fails the test with the refusal for another original at the span or a span outside the file" refusedPatches]
+        )
+
+-- | The site of @40 + 2@ in the top-level variable of 'forms', as 'formSites' holds it.
+topLevelVariableSite :: Site
+topLevelVariableSite = Site "the plus sign of 40 + 2" PlusToMinus (operatorAt "Forms.hs" PlusToMinus 25 18) ("variableSum" :| []) []
+
+{- | The copy lies in the workspace, and its file of the site holds the program's bytes with the replacement in place of the span's bytes.
+Its other files hold the program's bytes.
+The program's own files stay as they were.
+The fixtures hold ASCII alone, so a column counts bytes.
+-}
+patchedBytes :: Program -> Site -> Assertion
+patchedBytes program site = withWorkspace $ \workspace -> do
+    before <- traverse (ByteString.readFile . (programDirectory program </>)) (programModules program)
+    record <- mutantRecord site
+    patched <- patchedCopy workspace program file record
+    after <- traverse (ByteString.readFile . (programDirectory program </>)) (programModules program)
+    assertBool "the patched copy changed the program's own files" (after == before)
+    assertBool ("the copy " <> programDirectory patched <> " lies outside the workspace") ((workspaceRoot workspace <> "/") `isPrefixOf` programDirectory patched)
+    copies <- traverse (ByteString.readFile . (programDirectory patched </>)) (programModules program)
+    copies @?= [if name == file then spliced (encodeUtf8 (mutantReplacement record)) bytes else bytes | (name, bytes) <- zip (programModules program) before]
+  where
+    file :: FilePath
+    file = occurrenceFile (siteOccurrence site)
+
+    spliced :: ByteString -> ByteString -> ByteString
+    spliced replacement bytes = ByteString.take start bytes <> replacement <> ByteString.drop end bytes
+      where
+        lineStart, start, end :: Int
+        lineStart = ByteString.length (Char8.unlines (take (occurrenceLine (siteOccurrence site) - 1) (Char8.lines bytes)))
+        start = lineStart + occurrenceStartColumn (siteOccurrence site) - 1
+        end = lineStart + occurrenceEndColumn (siteOccurrence site) - 1
+
+{- | A record whose original isn't the text at its span, and a record whose span lies beyond the file's end, each fail the test.
+The failure's message shows the refusal of @patchSpan@.
+-}
+refusedPatches :: Assertion
+refusedPatches = do
+    record <- mutantRecord topLevelVariableSite
+    beyond <- occurrenceSpan (Occurrence "Forms.hs" 200 1 2 "")
+    for_ [(record{mutantOriginal = "*"}, OriginalDiffers "+"), (record{mutantSpan = beyond}, SpanOutsideSource)] $ \(refused, refusal) -> withWorkspace $ \workspace -> do
+        outcome <- try (patchedCopy workspace forms "Forms.hs" refused)
+        case outcome of
+            Left (HUnitFailure _ message) -> assertBool ("the failure doesn't show " <> show refusal <> ": " <> message) (show refusal `isInfixOf` message)
+            Right copy -> assertFailure ("the patched copy accepted a record that patchSpan refuses with " <> show refusal <> ", in " <> programDirectory copy)
 
 -- | The name of the module in the expected module's file, and the manifest that the encoder gives for the module's expected records.
 expectedManifest :: Workspace -> SessionFile -> Program -> ExpectedModule -> IO (String, ByteString)

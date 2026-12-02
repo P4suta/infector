@@ -155,7 +155,8 @@ executableIn workspace = workspaceRoot workspace </> "program"
 {- | Copies the program's directory into the workspace with @copyFixture@, and puts the mutant's replacement in place of its original in the copy of this file of the program.
 The patch is @patchSpan@ on the file's text, with the record's span, original text, and replacement text.
 The copy of the file holds the result as UTF-8.
-A file that isn't UTF-8 or a refused patch fails the test.
+A file that isn't UTF-8 or a refused patch fails the test, and the failure's message shows the refusal.
+The copy's other files hold the program's bytes, and the program's own files stay as they were.
 The result is the program with the copy as its directory.
 -}
 patchedCopy :: Workspace -> Program -> FilePath -> MutantRecord -> IO Program
