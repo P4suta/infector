@@ -1367,7 +1367,8 @@ The fixtures stay outside it, and so would a literate source, a source of a prep
 A dependency that calls `readFloat` itself stays outside the rule, unless an advisory names that dependency.
 `core-purity` applies the rules in `policy/core-purity.yaml` to modules under an `Infector/Core/` directory, in the same two runs.
 Only the first run reports a parse error, so the gate keeps it.
-The two restriction hints are the only ones that today's `policy/core-purity.yaml` gives, though no gate holds that file to a closed form.
+The two restriction hints cover that file while it holds restrictions of functions and modules without `as:`, `importStyle:`, or `- extensions:`, as a comment at its restrictions states.
+No gate holds that file to a closed form, though `guarded-ignores` holds its bytes to the rule of `.hlint.yaml`.
 It refuses imports of effect modules such as `System.IO`, `Data.IORef`, and `Control.Exception`, and uses of `Prelude` IO actions such as `putStrLn` and `readFile`.
 Outside the fixtures, the rule checks the library of `infector` below `infector/src`, whose first such module is `Infector.Core.ManifestFile`.
 `ghc-free-components` reads the package descriptions of `infector` and `infector-plugin` with Cabal-syntax and decides about their direct dependencies.
@@ -1409,9 +1410,18 @@ Cabal's progress, its own `Warning:` and `Error:` lines, a line of the linker, a
 `guarded-ignores` holds `.hlint.yaml` to the closed list of ignores in the module `Infector.Policy.GuardedIgnores`.
 Each entry of the list is an ignore: an advisory, a package, a reason, and the restrictions that keep the reason true.
 The list is the one definition of an ignore, and the advisory command reads it.
-`.hlint.yaml` must restrict every name that a listed ignore names, and the gate reads the whole file in a closed form.
-The form holds blank lines, comment lines, the items `- functions:` and `- modules:`, and their entries, each with `within: []` exactly once.
+`.hlint.yaml` must restrict every name that a listed ignore names.
+The gate first holds every byte of the file to a line feed or printable ASCII from the space to the tilde.
+A finding of another byte names its line, one more than the number of line feeds before the byte.
+The gate then splits the file at line feeds and matches each line to one of a few exact forms, with nothing stripped.
+A blank line holds no byte, a comment holds `#` in column 0, and the indentation is the one that the repository's file uses.
+One space follows each dash and each colon, an inline list reads `[a, b]` with no padding, and no line ends in a space.
+A function's name matches `[a-z_][A-Za-z0-9_']*`, and a module's name joins components that match `[A-Z][A-Za-z0-9_']*` with dots.
+Each entry holds a name and `within: []` exactly once, and a message starts with an ASCII letter or digit on the line of its key.
 Any other line is a finding with its number, so an item `- ignore:` or `- arguments:`, a second entry for a name without `within`, or a flow map can't weaken a restriction unseen.
+A name that YAML reads as another type, such as `on`, passes the gate, and so does a message that YAML can't read as text.
+HLint then can't read the file, and `lint` fails.
+The gate holds `policy/core-purity.yaml` to the same rule of bytes, but not to the forms.
 A name in a comment doesn't count, and the developer command decides the file itself, offline.
 
 `advisories` matches the pinned dependencies with a local copy of the published advisories.
@@ -1487,11 +1497,18 @@ The stand-in ends any scan without that configuration with status 97.
 The suite gives the command a synthetic value of the database's variable, which the adapter must replace.
 No record thus shows a value of the environment that runs the suite.
 Without a pin, or with another version on the search path, nothing may run after the query of the version.
-Fixtures that hide a restriction behind each of the three forms of suppression must fail `lint` with the real HLint, and a source with a redundant bracket alone must pass it.
-A core module with a suppressed effect import and one with a parse error must fail `core-purity`.
+Fixtures that hide a restriction from `lint` must fail it with the real HLint, and a source with a redundant bracket alone must pass it.
+They hide `readFloat` behind an ignore comment, an ignore pragma, a module annotation, a comment that ignores every hint, an annotation of the definition, and a comment that names the definition.
+One more hides an import of `Text.Read.Lex` behind an ignore comment.
+A core module with a suppressed effect import, one with a suppressed `putStrLn`, and one with a parse error must fail `core-purity`.
 A positive control runs the real HLint with the repository's `.hlint.yaml` over one probe module for each guard of the closed list of ignored advisories.
 Each probe uses one guarded function, qualified in every second probe, or imports one guarded module.
 HLint must report exactly one restriction hint of the guard's kind for each probe.
+A hint counts by its header, the line that starts with the probe's path and ends with the hint's name.
+A configuration whose messages name the hint must still give one hint for each probe.
+One that lacks the guard of `readFloat` must give other counts, even when another entry's message names the hint.
+Two configurations that `guarded-ignores` accepts and HLint can't read must make `lint` refuse a source with no hint.
+One holds an entry for the name `on`, which YAML reads as a boolean, and the other a message that ends in a colon.
 It runs `commit-message` on a message file in a scratch directory that holds the files of the repository root.
 It doesn't drive the Lefthook job, because Lefthook isn't one of the repository's pinned tools.
 The job's mise task would also need a trusted mise configuration in the scratch directory.
