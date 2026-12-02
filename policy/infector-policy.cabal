@@ -80,6 +80,7 @@ test-suite gates
     SuiteRunTests
 
   build-depends:
+    aeson ^>=2.3.3,
     bytestring ^>=0.12.2,
     hedgehog ^>=1.7,
     tasty-hedgehog ^>=1.4.0.2,

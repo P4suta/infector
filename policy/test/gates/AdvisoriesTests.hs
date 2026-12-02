@@ -1,3 +1,4 @@
+{-# LANGUAGE DerivingStrategies #-}
 {-# LANGUAGE OverloadedStrings #-}
 
 {- | The pure steps of the command that matches the pinned dependencies with the published advisories.
@@ -7,12 +8,20 @@ The scans ended with these statuses: @control-match@ 1, @no-match@ 0, @ignored-b
 -}
 module AdvisoriesTests (advisoriesTests) where
 
+import Data.Aeson (Value (Array, Object), decodeStrict, encode, object, toJSON, (.=))
+import Data.Aeson.KeyMap qualified as KeyMap
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.IORef (modifyIORef, newIORef, readIORef)
-import Data.List (isInfixOf)
+import Data.Kind (Type)
+import Data.List (isInfixOf, nub)
 import Data.Maybe (fromMaybe)
+import Data.Text (Text)
+import Data.Text qualified as Text
 import Harness (locateEnvironment)
+import Hedgehog (Gen, Property, cover, evalIO, forAll, property, (===))
+import Hedgehog.Gen qualified as Gen
+import Hedgehog.Range qualified as Range
 import Infector.Policy.Advisories (
     Advisory (Advisory),
     AdvisoryStep (ControlStep, CountStep, PinStep, RefreshStep, ScanStep),
@@ -42,6 +51,7 @@ import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath ((</>))
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
+import Test.Tasty.Hedgehog (testProperty)
 
 advisoriesTests :: TestTree
 advisoriesTests = testGroup "advisories" [invocationTests, pinTests, stepTests, scanTests, countTests, runTests, reportTests]
@@ -162,12 +172,12 @@ scanTests :: TestTree
 scanTests =
     testGroup
         "scan"
-        [ testCase "takes each advisory with its package, the pinned version, and the first fixed version of that package, in ascending order" $ do
+        [ testCase "takes each advisory with its package, the pinned version, and the fixed versions of that package, in ascending order" $ do
             scans <- traverse recordedScan ["second-package", "unfixed-dependency", "control-match", "no-match"]
             map scanAdvisories scans
-                @?= [ Right [Advisory "HSEC-2023-0007" "base" "4.22.0.0" Nothing, Advisory "HSEC-2023-0007" "toml-reader" "0.1.0.0" (Just "0.2.0.0")]
-                    , Right [Advisory "HSEC-2023-0007" "base" "4.22.0.0" Nothing, Advisory "HSEC-2026-0018" "unordered-containers" "0.2.21" (Just "0.2.21.1")]
-                    , Right [Advisory "HSEC-2023-0004" "xml-conduit" "1.9.0.0" (Just "1.9.1.0")]
+                @?= [ Right [Advisory "HSEC-2023-0007" "base" "4.22.0.0" [], Advisory "HSEC-2023-0007" "toml-reader" "0.1.0.0" ["0.2.0.0"]]
+                    , Right [Advisory "HSEC-2023-0007" "base" "4.22.0.0" [], Advisory "HSEC-2026-0018" "unordered-containers" "0.2.21" ["0.2.21.1"]]
+                    , Right [Advisory "HSEC-2023-0004" "xml-conduit" "1.9.0.0" ["1.9.1.0"]]
                     , Right []
                     ]
         , testCase "passes status 1 whose findings the list all ignores, and names each ignored finding" $ do
@@ -204,7 +214,152 @@ scanTests =
                     , StepFailed ["the scan couldn't run, since its JSON doesn't decode"]
                     , StepFailed ["osv-scanner isn't on the tool search path"]
                     ]
+        , fixedReleaseTests
         ]
+
+{- | The fixed releases of a finding, over JSON constructed in the test from the recorded scan @ignored-base@.
+That scan's one finding is the advisory on base 4.22.0.0 that the list ignores, and each case replaces the finding's @affected@ entries.
+-}
+fixedReleaseTests :: TestTree
+fixedReleaseTests =
+    testGroup
+        "fixed releases"
+        [ testCase "counts a fixed event in the second range of the package's entry alone" $
+            constructedFinding [ownEntry [[introducedAt "3.0.3.1"], [introducedAt "4.22.0.0", fixedAt "4.22.1.0"]]]
+                >>= (@?= ignoreRefused ["4.22.1.0"])
+        , testCase "counts a fixed event in the second entry of the package's name alone" $
+            constructedFinding [ownEntry [[introducedAt "3.0.3.1"]], ownEntry [[introducedAt "4.22.0.0", fixedAt "4.22.1.0"]]]
+                >>= (@?= ignoreRefused ["4.22.1.0"])
+        , testCase "takes the fixed events of an entry with the package's name in another ecosystem as another package's" $
+            constructedFinding [ownEntry [[introducedAt "3.0.3.1"]], entryOf "PyPI" "base" [[introducedAt "1.0", fixedAt "1.1"]]]
+                >>= (@?= (Right [baseFinding []], StepPassed "only ignored advisories match: HSEC-2023-0007 on base 4.22.0.0"))
+        , testCase "names several fixed releases in the record's order, each once, also for a finding outside the list" $ do
+            scanned <- withAffected [ownEntry [[introducedAt "3.0.3.1", fixedAt "4.23.0.0"], [fixedAt "4.22.1.0"]], ownEntry [[fixedAt "4.23.0.0"]]] <$> recordedScan "ignored-base"
+            (scanAdvisories scanned, scanStep guardedAdvisories (ToolEnded (ExitFailure 1) scanned), scanStep [] (ToolEnded (ExitFailure 1) scanned))
+                @?= ( Right [baseFinding ["4.23.0.0", "4.22.1.0"]]
+                    , StepFailed ["the policy list ignores HSEC-2023-0007 on base, but base 4.22.0.0 has fixed releases, 4.23.0.0, 4.22.1.0"]
+                    , StepFailed ["HSEC-2023-0007: base 4.22.0.0, fixed in 4.23.0.0, 4.22.1.0"]
+                    )
+        , testProperty "holds the fixed versions of every range of every entry of the package's own, and lets the ignore stand exactly without one" fixedReleaseProperty
+        ]
+
+-- | The finding of the recorded scan @ignored-base@ with these fixed releases.
+baseFinding :: [Text] -> Advisory
+baseFinding = Advisory "HSEC-2023-0007" "base" "4.22.0.0"
+
+-- | The findings and the scan step under 'guardedAdvisories' when the recorded scan @ignored-base@ holds these entries in its finding's @affected@.
+constructedFinding :: [Value] -> IO (Either Text [Advisory], StepResult)
+constructedFinding entries = do
+    scanned <- withAffected entries <$> recordedScan "ignored-base"
+    pure (scanAdvisories scanned, scanStep guardedAdvisories (ToolEnded (ExitFailure 1) scanned))
+
+-- | The findings and the scan step when the ignore of base meets a finding with these fixed releases.
+ignoreRefused :: [Text] -> (Either Text [Advisory], StepResult)
+ignoreRefused releases = (Right [baseFinding releases], StepFailed ["the policy list ignores HSEC-2023-0007 on base, but base 4.22.0.0 " <> releasesText releases])
+
+-- | The words after the finding's package and version in the line of an ignore that a fixed release refuses.
+releasesText :: [Text] -> Text
+releasesText [release] = "has a fixed release, " <> release
+releasesText releases = "has fixed releases, " <> Text.intercalate ", " releases
+
+{- | Scanner JSON with these entries in place of every @affected@ of the recorded bytes.
+The test constructs such JSON from a recording, and no scanner wrote it.
+Bytes that don't decode stay unchanged.
+-}
+withAffected :: [Value] -> ByteString -> ByteString
+withAffected entries recorded = maybe recorded (ByteString.toStrict . encode . replace) (decodeStrict recorded)
+  where
+    replace :: Value -> Value
+    replace (Object fields) = Object (KeyMap.mapWithKey (\key value -> if key == "affected" then toJSON entries else replace value) fields)
+    replace (Array values) = Array (fmap replace values)
+    replace other = other
+
+-- | An entry of @affected@ for a package of base's name in Hackage, the finding's own, with these ranges of events.
+ownEntry :: [[Value]] -> Value
+ownEntry = entryOf "Hackage" "base"
+
+-- | An entry of @affected@ for the package of this name in this ecosystem, with these ranges of events, each of the type @ECOSYSTEM@.
+entryOf :: Text -> Text -> [[Value]] -> Value
+entryOf ecosystem name ranges =
+    object
+        [ "package" .= object ["ecosystem" .= ecosystem, "name" .= name]
+        , "ranges" .= [object ["type" .= ("ECOSYSTEM" :: Text), "events" .= events] | events <- ranges]
+        ]
+
+-- | An event that introduces the advisory at this version.
+introducedAt :: Text -> Value
+introducedAt version = object ["introduced" .= version]
+
+-- | An event that names this version as fixed.
+fixedAt :: Text -> Value
+fixedAt version = object ["fixed" .= version]
+
+-- | An event of a range of the finding's own package, which the decoder reads.
+type OwnEvent :: Type
+data OwnEvent = Introduced Text | Fixed Text
+    deriving stock (Eq, Show)
+
+-- | An entry of @affected@: the finding's own package with ranges of events, or another package with any JSON.
+type GeneratedEntry :: Type
+data GeneratedEntry = OwnEntry [[OwnEvent]] | OtherEntry Value
+    deriving stock (Eq, Show)
+
+-- | The JSON of a generated entry.
+generatedValue :: GeneratedEntry -> Value
+generatedValue (OwnEntry ranges) = ownEntry [map eventValue events | events <- ranges]
+  where
+    eventValue :: OwnEvent -> Value
+    eventValue (Introduced version) = introducedAt version
+    eventValue (Fixed version) = fixedAt version
+generatedValue (OtherEntry value) = value
+
+-- | One or more entries of the finding's own package, each with one or more ranges of one or more events, shuffled among entries of other packages.
+generatedEntries :: Gen [GeneratedEntry]
+generatedEntries = do
+    own <- Gen.list (Range.linear 1 3) (OwnEntry <$> Gen.list (Range.linear 1 3) (Gen.list (Range.linear 1 4) ownEvent))
+    others <- Gen.list (Range.linear 0 3) (OtherEntry <$> otherEntry)
+    Gen.shuffle (own <> others)
+  where
+    version :: Gen Text
+    version = Gen.element ["3.0.3.1", "4.22.0.0", "4.22.1.0", "4.23.0.0"]
+
+    ownEvent :: Gen OwnEvent
+    ownEvent = Gen.choice [Introduced <$> version, Fixed <$> version]
+
+    otherEntry :: Gen Value
+    otherEntry = do
+        (ecosystem, name) <- Gen.element [("Hackage", "toml-reader"), ("Hackage", "base-orphans"), ("PyPI", "base")]
+        ranges <- Gen.list (Range.linear 0 2) (Gen.list (Range.linear 0 3) otherEvent)
+        pure (entryOf ecosystem name ranges)
+
+    otherEvent :: Gen Value
+    otherEvent =
+        Gen.choice
+            [ introducedAt <$> version
+            , fixedAt <$> version
+            , (\at -> object ["last_affected" .= at]) <$> version
+            , (\at -> object ["limit" .= at]) <$> version
+            , (\at -> object ["introduced" .= at, "fixed" .= at]) <$> version
+            , pure (toJSON (1 :: Int))
+            ]
+
+{- | For any such entries, the finding's fixed releases are the @fixed@ versions of its own entries in their order, each once.
+The ignore of base stands exactly when there's none, and otherwise its line names them.
+-}
+fixedReleaseProperty :: Property
+fixedReleaseProperty = property $ do
+    recorded <- evalIO (recordedScan "ignored-base")
+    entries <- forAll generatedEntries
+    let releases = nub [release | OwnEntry ranges <- entries, events <- ranges, Fixed release <- events]
+        firstRange = [release | OwnEntry (events : _) <- take 1 [entry | entry@(OwnEntry _) <- entries], Fixed release <- events]
+        scanned = withAffected (map generatedValue entries) recorded
+    cover 5 "no fixed release" (null releases)
+    cover 5 "a fixed release outside the first range of the first own entry" (any (`notElem` firstRange) releases)
+    scanAdvisories scanned === Right [baseFinding releases]
+    scanStep guardedAdvisories (ToolEnded (ExitFailure 1) scanned)
+        === if null releases
+            then StepPassed "only ignored advisories match: HSEC-2023-0007 on base 4.22.0.0"
+            else StepFailed ["the policy list ignores HSEC-2023-0007 on base, but base 4.22.0.0 " <> releasesText releases]
 
 countTests :: TestTree
 countTests =

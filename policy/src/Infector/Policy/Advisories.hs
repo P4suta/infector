@@ -92,8 +92,8 @@ data Advisory = Advisory
     { advisoryId :: Text
     , advisoryPackage :: Text
     , advisoryVersion :: Text
-    , advisoryFixed :: Maybe Text
-    -- ^ The first version that the advisory names as fixed, or nothing when it names none.
+    , advisoryFixed :: [Text]
+    -- ^ Every version that a @fixed@ event names for the finding's own package, in the record's order, each once, and empty when the record names none.
     }
     deriving stock (Eq, Ord, Show)
 
@@ -187,8 +187,12 @@ controlStep :: ToolRun -> StepResult
 controlStep _ = StepPassed ""
 
 {- | The advisories that the scanner's JSON names, each with its package and the version pinned, in ascending order.
-The ids come from @.results[].packages[].vulnerabilities[].id@, and the fixed version is the first @fixed@ event of the advisory's range for that package.
-JSON that doesn't decode gives the reason.
+The ids come from @.results[].packages[].vulnerabilities[].id@.
+
+The fixed releases of a finding quantify over every entry of the record's @affected@ whose package is the finding's own, the same name in the same ecosystem.
+They hold every version that a @fixed@ event names in any range of such an entry, in the record's order, each once.
+The entries of other packages have no say, whatever they hold.
+The command compares no versions, so a fixed release below the pinned version, on another line of releases, still counts.
 -}
 scanAdvisories :: ByteString -> Either Text [Advisory]
 scanAdvisories _ = Right []
@@ -202,8 +206,9 @@ The step passes when the list ignores every finding and every ignore matches a f
 It reads @no advisory matches@ without one, and @only ignored advisories match: @ and the findings otherwise.
 Otherwise it fails with one line for each finding outside the list and then for each ignore that matches no finding.
 Last comes a line for each ignore whose finding has a fixed release.
-A finding outside the list names the advisory's id, its package, the version, and the fixed version when there is one.
-An ignore whose finding has a fixed release names that release.
+A finding outside the list names the advisory's id, its package, and the version.
+It ends in @no fixed version@ without a fixed release, and otherwise in @fixed in A@, or @fixed in A, B@ for two or more, in the order of 'advisoryFixed'.
+An ignore whose finding has fixed releases names them the same way, after @has a fixed release, @ or @has fixed releases, @.
 -}
 scanStep :: [GuardedIgnore] -> ToolRun -> StepResult
 scanStep _ _ = StepPassed ""
