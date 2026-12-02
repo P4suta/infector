@@ -269,6 +269,7 @@ controlStep (ToolEnded status output)
 
 {- | The advisories that the scanner's JSON names, each with its package and the version pinned, in ascending order.
 The ids come from @.results[].packages[].vulnerabilities[].id@.
+Findings equal in every field count once, even when the JSON lists them more than once.
 
 The fixed releases of a finding quantify over every entry of the record's @affected@ whose package is the finding's own, the same name in the same ecosystem.
 They hold every version that a @fixed@ event names in any range of such an entry, in the record's order, each once.

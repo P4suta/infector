@@ -236,6 +236,11 @@ scanTests =
                     , Right [Advisory "HSEC-2023-0004" "xml-conduit" "1.9.0.0" ["1.9.1.0"]]
                     , Right []
                     ]
+        , testCase "counts a finding once when the scan lists two findings equal in every field" $ do
+            recorded <- recordedScan "ignored-base"
+            let listedTwice = [rewriteJson (doubledMember "packages") recorded, rewriteJson (doubledMember "vulnerabilities") recorded]
+            (map scanAdvisories listedTwice, map (scanStep guardedAdvisories . ToolEnded (ExitFailure 1)) listedTwice)
+                @?= (replicate 2 (Right [baseFinding []]), replicate 2 (StepPassed "only ignored advisories match: HSEC-2023-0007 on base 4.22.0.0"))
         , testCase "passes status 1 whose findings the list all ignores, and names each ignored finding" $ do
             ignored <- recordedScan "ignored-base"
             scanStep guardedAdvisories (ToolEnded (ExitFailure 1) ignored) @?= StepPassed "only ignored advisories match: HSEC-2023-0007 on base 4.22.0.0"
@@ -415,6 +420,15 @@ reversedMember key (Object fields) = Object (KeyMap.mapWithKey (\name value -> i
     reversedArray (Array values) = toJSON (reverse (toList values))
     reversedArray other = other
 reversedMember _ other = other
+
+-- | A change of every object's member of this name that holds an array, with the elements listed twice.
+doubledMember :: Key -> Value -> Value
+doubledMember key (Object fields) = Object (KeyMap.mapWithKey (\name value -> if name == key then doubledArray value else value) fields)
+  where
+    doubledArray :: Value -> Value
+    doubledArray (Array values) = toJSON (toList values <> toList values)
+    doubledArray other = other
+doubledMember _ other = other
 
 -- | A change of every string that equals the first text into the second text.
 renamedString :: Text -> Text -> Value -> Value
