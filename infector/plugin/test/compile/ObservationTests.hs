@@ -102,6 +102,7 @@ runTests =
         , testCase "observes the bytes that a run writes to each stream, with no decoding" rawBytes
         , testCase "gives the child a standard input at its end, so a child that reads it to the end finishes at once" inputAtEnd
         , testCase "reads both streams in full while the child writes more than a pipe holds to each in turn" largeOutput
+        , testCase "observes a child that exits while a process it started holds the streams open as past its deadline" heldStreams
         , testCase "observes a run that outlives its deadline as past it within a bound, and the child's process is gone afterwards" endlessRun
         ]
 
@@ -156,6 +157,18 @@ largeOutput = do
   where
     zeros :: ByteString
     zeros = ByteString.replicate 200000 0
+
+{- | A script that starts a process in the background, which holds both streams open for three seconds, and then exits at once.
+The deadline covers the reading of the streams, so the observer must give a run past its deadline before the background process ends.
+An observer that applies the deadline to the child's exit alone waits for the streams' end and gives a finished run.
+-}
+heldStreams :: Assertion
+heldStreams = do
+    observed <- timeout 2000000 (observeRun (Deadline 500000) "/bin/sh" ["-c", "sleep 3 & printf started"] searchPath)
+    case observed of
+        Just PassedDeadline -> pure ()
+        Just finished -> assertFailure ("expected a run past its deadline, got " <> show finished)
+        Nothing -> assertFailure "the observer didn't return before the background process ended"
 
 -- | An environment with the search path of the system's commands alone.
 searchPath :: [(String, String)]
