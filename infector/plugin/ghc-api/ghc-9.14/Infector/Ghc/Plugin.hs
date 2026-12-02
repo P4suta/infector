@@ -10,10 +10,13 @@ import Control.Monad.IO.Class (liftIO)
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
+import Data.Data (Data, cast, gmapQ)
 import Data.Kind (Type)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, isJust)
+import Data.Set (Set)
+import Data.Set qualified as Set
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8Lenient)
 import GHC.Builtin.Names (gHC_INTERNAL_NUM)
@@ -22,7 +25,7 @@ import GHC.Data.IOEnv (getEnv, runIOEnv)
 import GHC.Data.Strict qualified as Strict
 import GHC.Data.StringBuffer (StringBuffer (cur, len), lexemeToString)
 import GHC.Driver.Plugins (CommandLineOption, Plugin (pluginRecompile, typeCheckResultAction), PluginRecompile (MaybeRecompile), defaultPlugin)
-import GHC.Hs (GhcTc, LHsExpr)
+import GHC.Hs (GhcTc, LHsBind, LHsExpr)
 import GHC.Iface.Env (lookupOrig)
 import GHC.Parser.Annotation (getLocA)
 import GHC.Tc.Errors.Types (TcRnMessage)
@@ -31,8 +34,8 @@ import GHC.Tc.Types.TcRef (TcRef)
 import GHC.Tc.Utils.Env (tcLookupId)
 import GHC.Tc.Utils.Monad (newTcRef, readTcRef, tryTc, updTcRef)
 import GHC.Types.Error (Messages, getErrorMessages)
-import GHC.Types.Name (Name, nameModule_maybe)
-import GHC.Types.Name.Occurrence (mkVarOcc)
+import GHC.Types.Name (Name, getOccName, nameIsLocalOrFrom, nameModule_maybe)
+import GHC.Types.Name.Occurrence (mkVarOcc, occNameString)
 import GHC.Types.Name.Reader (LookupGRE (LookupRdrName), WhichGREs (SameNameSpace), greName, lookupGRE, mkRdrUnqual)
 import GHC.Types.SrcLoc (BufPos (bufPos), BufSpan (bufSpanEnd, bufSpanStart), SrcSpan (RealSrcSpan, UnhelpfulSpan), srcSpanEndCol, srcSpanEndLine, srcSpanFile, srcSpanStartCol, srcSpanStartLine, unLoc)
 import GHC.Types.Var (Id, varName)
@@ -55,6 +58,7 @@ import Infector.Ghc.CandidateDecision (
         candidateFile,
         candidateInOwnFile,
         candidateLexedSource,
+        candidateReplacementBound,
         candidateReplacementEntities,
         candidateRightSectionOperator,
         candidateStartColumn,
@@ -155,7 +159,11 @@ inspect target lexed env = do
                 , inspectionDecisions = decisions
                 , inspectionGuards = guards
                 }
-    rewritten <- rewriteOccurrences (visitOccurrence inspection) (tcg_binds env)
+    rewritten <-
+        concat
+            <$> traverse
+                (\declaration -> rewriteOccurrences (visitOccurrence inspection (declarationSpellings (tcg_mod env) declaration)) [declaration])
+                (tcg_binds env)
     switched <- Map.toList <$> readTcRef guards
     result <-
         if null switched
@@ -196,8 +204,8 @@ data Inspection = Inspection
 A use of @+@ or @-@ with a real source span is a candidate, and the plugin records its decision about it.
 The switch of an accepted candidate replaces its node.
 -}
-visitOccurrence :: Inspection -> Occurrence -> TcM (LHsExpr GhcTc)
-visitOccurrence inspection occurrence = case arithmeticVariant inspection (unLoc (occurrenceIdentifier occurrence)) of
+visitOccurrence :: Inspection -> Set String -> Occurrence -> TcM (LHsExpr GhcTc)
+visitOccurrence inspection spellings occurrence = case arithmeticVariant inspection (unLoc (occurrenceIdentifier occurrence)) of
     Nothing -> pure node
     Just variant -> case getLocA node of
         UnhelpfulSpan _ -> pure node
@@ -220,6 +228,7 @@ visitOccurrence inspection occurrence = case arithmeticVariant inspection (unLoc
                         , candidateReplacementEntities = case variant of
                             PlusToMinus -> inspectionMinusEntities inspection
                             MinusToPlus -> inspectionPlusEntities inspection
+                        , candidateReplacementBound = Set.member (replacementSpelling variant) spellings
                         , candidateDeclarations = occurrenceDeclarations occurrence
                         }
             decision <- orAbsorb (first (unrepresentable facts) (decideCandidate (inspectionOperator inspection) (sourceFilePath (mutableSourceFile (inspectionModule inspection))) (inspectionText inspection) facts))
@@ -251,6 +260,25 @@ lexedSource bytes buffer = Text.pack (lexemeToString buffer (len buffer - cur bu
   where
     unmarked :: Text.Text
     unmarked = let decoded = decodeUtf8Lenient bytes in fromMaybe decoded (Text.stripPrefix (Text.singleton '\xFEFF') decoded)
+
+-- | The spelling of the operator that the mutant of the variant calls.
+replacementSpelling :: Variant -> String
+replacementSpelling variant = case variant of
+    PlusToMinus -> "-"
+    MinusToPlus -> "+"
+
+{- | The spellings of the variables in a top-level declaration that are local or defined in the module that GHC compiles.
+The declaration itself binds every local variable that it uses, so the set holds every spelling that the declaration binds, and it may hold more.
+The query walks every node of the declaration, also the forms that the rewrite doesn't enter, such as a statement of a @do@ block.
+It also finds the variable that a record wildcard binds, which has no text in the declaration.
+-}
+declarationSpellings :: Module -> LHsBind GhcTc -> Set String
+declarationSpellings owner = Set.fromList . spellingsIn
+  where
+    spellingsIn :: (Data node) => node -> [String]
+    spellingsIn node = case cast node of
+        Just variable -> [occNameString (getOccName variable) | nameIsLocalOrFrom owner (varName variable)]
+        Nothing -> concat (gmapQ spellingsIn node)
 
 {- | The entities that the spelling names, unqualified, in the module's top-level scope, each marked when it's the method with this name.
 Each entity carries the name of the module that defines it, or an empty name for an entity without a module.

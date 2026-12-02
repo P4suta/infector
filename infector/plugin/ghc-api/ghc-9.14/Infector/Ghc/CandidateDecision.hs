@@ -25,7 +25,7 @@ import Infector.Protocol.Manifest (
     Instrumentation (Instrumentation, instrumentationMutants, instrumentationRejected, instrumentationSkippedRegions),
     MutantRecord (MutantRecord, mutantDeclarationPath, mutantOccurrences, mutantOperator, mutantOriginal, mutantReplacement, mutantSpan, mutantVariant),
     RejectedCandidate (RejectedCandidate, candidateDetail, candidateOperator, candidateOriginal, candidateReason, candidateReplacement, candidateSpan, candidateVariant),
-    RejectionReason (OtherFile, ReplacementNotInScope, SectionMinusAmbiguity, SpanTextMismatch),
+    RejectionReason (OtherFile, ReplacementNotInScope, ReplacementShadowed, SectionMinusAmbiguity, SpanTextMismatch),
  )
 import Infector.Protocol.MutantIdentity (
     MutantKey (MutantKey, keyOperator, keyOriginal, keyPath, keyReplacement, keySpan, keyVariant),
@@ -73,6 +73,8 @@ data CandidateFacts = CandidateFacts
     -- ^ The start and the end of the occurrence's span in that buffer, in code points, or nothing when the span has none.
     , candidateReplacementEntities :: [ScopedEntity]
     -- ^ The entities that the replacement's spelling names, unqualified, in the module's top-level scope.
+    , candidateReplacementBound :: Bool
+    -- ^ Whether the enclosing top-level declaration binds a name with the replacement's spelling anywhere inside it.
     , candidateDeclarations :: NonEmpty Text
     -- ^ The names of the declarations that enclose the candidate, outermost first.
     }
@@ -147,6 +149,7 @@ decideCandidate operator path text facts =
         | candidateRightSectionOperator facts && variant == PlusToMinus = rejected site (originalText variant) (Just (replacementText variant)) SectionMinusAmbiguity ""
         | not resolvesToReplacement =
             rejected site (originalText variant) (Just (replacementText variant)) ReplacementNotInScope (Text.intercalate ", " (sort (map entityModule entities)))
+        | candidateReplacementBound facts = rejected site (originalText variant) (Just (replacementText variant)) ReplacementShadowed ""
         | otherwise =
             Switch
                 MutantKey
