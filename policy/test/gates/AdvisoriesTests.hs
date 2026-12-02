@@ -148,6 +148,21 @@ pinTests =
         , testCase "passes the scanner's version line that names the pinned version" $
             versionStep "2.7.1" (ToolEnded ExitSuccess "osv-scanner version: 2.7.1\nosv-scalibr version: 0.5.3\ncommit: n/a\n")
                 @?= StepPassed "osv-scanner 2.7.1"
+        , testCase "reads only a first line that is exactly the version line with an exact version" $
+            ( versionStep "2.7.1" (ToolEnded ExitSuccess "osv-scanner version: 2.7.1")
+            , map
+                (versionStep "2.7.1" . ToolEnded ExitSuccess)
+                [ "osv-scanner version: 2.7.1\r\nosv-scalibr version: 0.5.3\n"
+                , "osv-scanner version: 2.7.1 \n"
+                , " osv-scanner version: 2.7.1\n"
+                , "osv-scanner version:  2.7.1\n"
+                , "osv-scanner version: 2.7\n"
+                , "osv-scanner version: v2.7.1\n"
+                , "\nosv-scanner version: 2.7.1\n"
+                , "commit: n/a\nosv-scanner version: 2.7.1\n"
+                ]
+            )
+                @?= (StepPassed "osv-scanner 2.7.1", replicate 8 (StepFailed ["osv-scanner --version printed no version line"]))
         , testCase "compares the whole version, so a line of 2.7.10 fails a pin of 2.7.1, and the reverse" $
             [ versionStep "2.7.1" (ToolEnded ExitSuccess "osv-scanner version: 2.7.10\n")
             , versionStep "2.7.10" (ToolEnded ExitSuccess "osv-scanner version: 2.7.1\n")

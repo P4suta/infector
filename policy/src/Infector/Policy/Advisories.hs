@@ -212,6 +212,8 @@ exactVersion version = case Text.splitOn "." version of
     _ -> False
 
 {- | The pin step: the scanner's version line, the first line of its output to @--version@, must be @osv-scanner version: V@ with the pinned version.
+The step splits the output at the first line feed, and that line must read exactly @osv-scanner version: V@ with an exact @V@.
+Anything else, such as a carriage return, another spacing, or a version line further down, means that the output holds no version line.
 A missing scanner, a failed run, and another version all fail the step, and a passed step names the version.
 -}
 versionStep :: Text -> ToolRun -> StepResult
