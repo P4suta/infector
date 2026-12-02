@@ -1341,11 +1341,10 @@ One test invocation of all the fast suites in a fresh build directory without a 
 Cabal ran the plugin's pure suite before it had registered the plugin's library, which another listed suite needed.
 A build of the listed targets first made that invocation pass, and so did one test invocation per suite without a build.
 The build first keeps a failed build apart from a failed suite, and it ran faster from a cold build directory.
-`mise run check` runs `repository-gates check` and then the `test` task.
-That task runs the fast policy suite, the fast suites of the plugin and of `infector`, and the plugin's compile suite.
-It runs them in one cabal invocation that keeps going after a failing suite.
-The task still names those suites by hand and leaves out the contract suite of `infector`, until `mise.toml` calls `repository-gates test` and `e2e`.
-`mise run e2e` runs the end-to-end policy suite and the end-to-end suite of the `infector` package in one cabal invocation that keeps going after a failing suite.
+Each task of `mise.toml` is a call of `repository-gates`, and `mise run check` runs `repository-gates check` and then the `test` task.
+`mise run test` runs `repository-gates test` over the fast suites, the contract suite of `infector` among them.
+`mise run e2e` runs `repository-gates e2e` over the slow suites, the end-to-end policy suite and the acceptance suite of `infector`.
+`mise run advisories` runs `repository-gates advisories`, which stays out of `check`.
 The end-to-end policy suite performs real Cabal builds and runs the compiled `repository-gates` as a separate process.
 The Lefthook pre-commit hook runs `mise run check:staged` on the staged files.
 The commit-msg hook runs `mise run check:commit-message` on the message file that git passes to it.
@@ -1737,7 +1736,7 @@ Others pin the code alone for six names with a control character, and the line `
 
 The contract suite `infector-contract-test` checks the `infector` executable as cabal's test wrapper from outside the process.
 It names the executable in `build-tool-depends` and starts it from its own search path.
-The `test` task doesn't list the suite yet, so `cabal test infector:test:infector-contract-test` runs it.
+The `test` task runs it with the other fast suites, and so does `mise run check`.
 Every process starts through one helper that takes the complete environment.
 That environment is synthetic, built from a synthetic snapshot through cabal's environment and cabal's changes.
 The suite sets its file-system and foreign encodings to UTF-8 with round trips.
@@ -1765,7 +1764,7 @@ In a check on macOS, a throwaway executable that set no encoding passed every en
 The encoding tests thus bite only where the locale decides the encoding, and Linux stays unverified.
 The test of a working directory that isn't valid Unicode runs only where the file system accepts such a name.
 A run of the suite on Linux covers it, and macOS skips it.
-No hosted job runs the contract suite yet.
+The hosted gate runs the suite through `mise run check` on Ubuntu 24.04.
 No test can see a write outside the temporary root.
 
 The tests of the first campaign's decisions live in `infector-test`, and every environment in them is synthetic.

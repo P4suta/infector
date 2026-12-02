@@ -6,6 +6,7 @@ cabal = "3.16.1.0"
 "github:tfausak/cabal-gild" = "1.8.4.2"
 actionlint = "1.7.12"
 zizmor = "1.33.1"
+osv-scanner = "2.7.1"
 
 [tools.hlint]
 version = "3.10"
@@ -38,11 +39,13 @@ description = "Rewrite the files whose defects a formatter repairs"
 run = "cabal run -v0 infector-policy:exe:repository-gates -- format"
 
 [tasks.test]
-description = "Run the fast policy, plugin, and tool test suites and the plugin's compile suite"
-# Keep going so that a failing suite never hides the result of another.
-run = "cabal test --keep-going infector-policy:test:gates infector-plugin:test:infector-plugin-test infector:test:infector-test infector-plugin:test:infector-plugin-compile-test"
+description = "Build the fast test suites and run each of them, also after a failing one"
+run = "cabal run -v0 infector-policy:exe:repository-gates -- test"
 
 [tasks.e2e]
-description = "Run the end-to-end policy and infector test suites on copies of the repository and fixture projects"
-# Keep going so that a failing suite never hides the result of the other.
-run = "cabal test --keep-going infector-policy:test:gates-e2e infector:test:infector-e2e"
+description = "Build the end-to-end test suites and run each of them, also after a failing one"
+run = "cabal run -v0 infector-policy:exe:repository-gates -- e2e"
+
+[tasks.advisories]
+description = "Match the pinned dependencies with a local copy of the published advisories"
+run = "cabal run -v0 infector-policy:exe:repository-gates -- advisories"
