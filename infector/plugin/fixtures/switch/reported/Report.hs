@@ -14,13 +14,17 @@ The module needs @base@ alone.
 module Report (report) where
 
 import Control.Exception (ErrorCall (ErrorCall), SomeException (SomeException), evaluate, fromException, try)
+import Data.Either (fromRight)
 import Data.Typeable (typeOf)
 
 -- | Prints one line for this label and value, or for the exception that rendering the value throws.
 report :: Show a => String -> a -> IO ()
 report label value = do
-    rendered <- rendering (show value)
-    putStrLn (label <> ": " <> either threw id rendered)
+    rendered <- rendering (label <> ": " <> show value)
+    line <- case rendered of
+        Right complete -> pure complete
+        Left exception -> fromRight (label <> ": threw " <> typeName exception) <$> rendering (label <> ": " <> threw exception)
+    putStrLn line
 
 -- | The text with every character evaluated, or the exception that the evaluation throws.
 rendering :: String -> IO (Either SomeException String)
@@ -30,5 +34,8 @@ rendering text = try (text <$ evaluate (foldr seq () text))
 threw :: SomeException -> String
 threw exception = "threw " <> case fromException exception of
     Just (ErrorCall message) -> "ErrorCall: " <> message
-    Nothing -> case exception of
-        SomeException inner -> show (typeOf inner)
+    Nothing -> typeName exception
+
+-- | The name of the exception's type.
+typeName :: SomeException -> String
+typeName (SomeException inner) = show (typeOf inner)
