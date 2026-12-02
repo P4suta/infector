@@ -132,14 +132,21 @@ lint =
         , gateScope = ReceivedFiles
         , gateCovers = const isHaskellSource
         , gateChecks = runningTools $ \environment sources ->
-            [ Invocation
-                (Executable "hlint")
-                (["--hint=" <> repositoryRoot environment </> ".hlint.yaml", "--"] <> toList sources)
-                (repositoryRoot environment)
-                ToolNamesFiles
-            ]
+            hlintRuns environment ".hlint.yaml" (toList sources)
         , gateRepairInvocations = Nothing
         }
+
+{- | The two runs of HLint with a configuration below the repository root over these sources.
+The first reports every hint of the configuration, and the second shows the two restriction hints alone, also where a source suppresses them.
+-}
+hlintRuns :: Environment -> FilePath -> [FilePath] -> [Invocation]
+hlintRuns environment configuration sources =
+    [ Invocation (Executable "hlint") ([hints] <> flags <> ["--"] <> sources) (repositoryRoot environment) ToolNamesFiles
+    | flags <- [[], ["--show", "--only=Avoid restricted function", "--only=Avoid restricted module"]]
+    ]
+  where
+    hints :: String
+    hints = "--hint=" <> repositoryRoot environment </> configuration
 
 {- | Refuses effect imports and effectful functions in modules under an @Infector/Core/@ directory, the modules of the core.
 It runs HLint twice with @policy/core-purity.yaml@, as @lint@ does with its own configuration.
@@ -156,13 +163,7 @@ corePurity =
         , gateChecks = runningTools $ \environment sources ->
             case filter isCoreModule (toList sources) of
                 [] -> []
-                coreModules ->
-                    [ Invocation
-                        (Executable "hlint")
-                        (["--hint=" <> repositoryRoot environment </> "policy" </> "core-purity.yaml", "--"] <> coreModules)
-                        (repositoryRoot environment)
-                        ToolNamesFiles
-                    ]
+                coreModules -> hlintRuns environment ("policy" </> "core-purity.yaml") coreModules
         , gateRepairInvocations = Nothing
         }
 
