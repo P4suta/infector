@@ -57,7 +57,7 @@ Every other line, such as cabal's progress, a line of the linker, or cabal's own
 The location may follow other text on the line, since the parallel jobs of a build can print into each other's lines.
 -}
 compilerDiagnostics :: Text -> [CompilerDiagnostic]
-compilerDiagnostics = concatMap lineDiagnostics . Text.lines
+compilerDiagnostics = concatMap (lineDiagnostics . withoutEscapes) . Text.lines
 
 -- | The headers on one line in the order of their places.
 lineDiagnostics :: Text -> [CompilerDiagnostic]
@@ -81,7 +81,7 @@ header severity before rest = case [placeholder | placeholder <- placeholders, p
     placeholder : _ -> Just (CompilerDiagnostic placeholder Nothing severity flags)
     [] -> do
         let (file, afterFile) = Text.breakOn ":" (Text.takeWhileEnd (not . isSpace) before)
-        if any (`Text.isSuffixOf` file) haskellExtensions && file `notElem` haskellExtensions
+        if any (`Text.isSuffixOf` file) sourceExtensions && file `notElem` sourceExtensions
             then (\firstLine -> CompilerDiagnostic file firstLine severity flags) <$> spanLine afterFile
             else Nothing
   where
@@ -92,8 +92,37 @@ header severity before rest = case [placeholder | placeholder <- placeholders, p
 placeholders :: [Text]
 placeholders = ["<no location info>", "on the commandline"]
 
+-- | The extensions of a diagnostic's file: those of a Haskell source, and those of a preprocessor's source.
+sourceExtensions :: [Text]
+sourceExtensions = haskellExtensions <> preprocessorExtensions
+
 haskellExtensions :: [Text]
 haskellExtensions = [".hs", ".lhs", ".hsig", ".lhsig", ".hs-boot", ".lhs-boot"]
+
+-- | The extensions of the preprocessors' sources, stated once in the policy.
+preprocessorExtensions :: [Text]
+preprocessorExtensions = [".hsc", ".chs", ".x", ".y", ".ly", ".cpphs", ".gc"]
+
+{- | The text without its terminal escape sequences.
+A control sequence is the escape, @[@, its parameter and intermediate bytes, and one final byte.
+An operating system command is the escape, @]@, and its text up to a bell or to the escape and a backslash.
+Any other escape sequence is the escape and the character after it.
+-}
+withoutEscapes :: Text -> Text
+withoutEscapes text = case Text.breakOn "\ESC" text of
+    (before, rest)
+        | Text.null rest -> before
+        | otherwise -> before <> withoutEscapes (afterEscape (Text.drop 1 rest))
+  where
+    afterEscape :: Text -> Text
+    afterEscape sequenceText = case Text.uncons sequenceText of
+        Just ('[', control) -> Text.drop 1 (Text.dropWhile (\character -> character >= ' ' && character <= '?') control)
+        Just (']', command) -> case Text.uncons (Text.dropWhile (\character -> character /= '\a' && character /= '\ESC') command) of
+            Just ('\ESC', terminator) -> Text.drop 1 terminator
+            Just (_, after) -> after
+            Nothing -> ""
+        Just (_, after) -> after
+        Nothing -> ""
 
 {- | The diagnostic's line from the text that follows the file, which is empty or a colon and a span, or nothing when it's neither.
 A span is a line and a column, a line and two columns, or two pairs of a line and a column in parentheses.
