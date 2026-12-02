@@ -12,12 +12,13 @@ module Infector.Policy.CompilerDiagnostics (
     buildOutputDiagnostic,
 ) where
 
+import Control.Applicative ((<|>))
 import Data.Char (isDigit, isSpace)
 import Data.Foldable (toList)
 import Data.Kind (Type)
 import Data.List (sortOn)
 import Data.List.NonEmpty (nonEmpty)
-import Data.Maybe (mapMaybe)
+import Data.Maybe (fromMaybe, mapMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Infector.Policy.Gate (Diagnostic (Diagnostic), Output (Output))
@@ -124,12 +125,15 @@ withoutEscapes text = case Text.breakOn "\ESC" text of
     afterEscape :: Text -> Text
     afterEscape sequenceText = case Text.uncons sequenceText of
         Just ('[', control) -> Text.drop 1 (Text.dropWhile (\character -> character >= ' ' && character <= '?') control)
-        Just (']', command) -> case Text.uncons (Text.dropWhile (\character -> character /= '\a' && character /= '\ESC') command) of
-            Just ('\ESC', terminator) -> Text.drop 1 terminator
-            Just (_, after) -> after
-            Nothing -> ""
+        Just (']', command) -> fromMaybe command (afterTerminator command)
         Just (_, after) -> after
         Nothing -> ""
+
+    afterTerminator :: Text -> Maybe Text
+    afterTerminator command = case Text.uncons (Text.dropWhile (\character -> character /= '\a' && character /= '\ESC') command) of
+        Just ('\ESC', after) -> Text.stripPrefix "\\" after <|> afterTerminator after
+        Just (_, after) -> Just after
+        Nothing -> Nothing
 
 {- | The diagnostic's line from the text that follows the file, which is empty or a colon and a span, or nothing when it's neither.
 A span is a line and a column, a line and two columns, or two pairs of a line and a column in parentheses.
