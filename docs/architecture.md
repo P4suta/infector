@@ -300,12 +300,15 @@ A mutant's span is that whole occurrence span, and the mutant id covers it.
 The replacement text reproduces the occurrence's adornment, so backticks, prefix parentheses, and a module qualifier stay as the source wrote them.
 Only the name inside changes, so `P.+` becomes `P.-` and `(+)` becomes `(-)`.
 
-Before accepting a candidate, the plugin checks that the replacement name, with the occurrence's qualifier, resolves to the intended name in the module's scope.
-It also checks that no binding in the enclosing declaration shadows that name.
-Finally, it checks that the source text at the span equals the expected occurrence, adornment included, and that the occurrence stands at that span.
+Before accepting a candidate, the plugin runs six checks in a fixed order, and the first one that fails decides.
+It checks that the span names the module's own file and that the source text at the span equals the expected occurrence, adornment included.
+It checks that the occurrence stands at that span.
 The patch edits the source file at the span while the switch sits at the occurrence, so the two must be one place.
 The text check also filters code that comes from `deriving` clauses and splices.
 The place check rejects an occurrence that a line pragma reported at another occurrence of the same text, and every occurrence of a module under the C preprocessor.
+It then rejects the plus sign of a right section, whose patched text would be a negative number.
+Next, the replacement's spelling must resolve in the module's top-level scope to exactly the intended name.
+Last, no binding inside the enclosing top-level declaration may bind that spelling, so the patched source can't call a local binding.
 When the two operators share a fixity, the patch replaces the text of the whole occurrence span.
 When their fixities differ, the patch replaces the whole expression and adds parentheses, so the displayed patch and the compiled mutant agree.
 
@@ -371,16 +374,27 @@ In GHC 9.14.1, the path that such a span holds keeps the pragma's spelling, a le
 GHC's diagnostics and its dump of the parsed syntax tree print that path without the leading `./`, so only the span itself shows the spelling.
 The plus sign of a right section such as `(+ 1)` gets `section-minus-ambiguity` with the original text `+`, the replacement `-`, and an empty detail.
 The patched text `(- 1)` would be a negative number and not a section, and a left section such as `(1 +)` stays a candidate.
-The plugin checks the span's file first, then the text at the span, then the place, and the right section last, and the first check that fails decides.
+
+The replacement's spelling, unqualified, must resolve in the module's top-level scope to exactly one entity, the method of `Num`.
+A candidate that fails gets `replacement-not-in-scope` with the operator as its original text and the replacement's text as its replacement.
+Its detail is empty when no entity has the spelling.
+Otherwise it names the modules that define the entities found, in ascending order and joined by a comma and a space, such as `GHC.Internal.Num, Ops`.
+An explicit import list, a re-export of another module, and another module's operator imported qualified alone leave the method as the one entity.
+The enclosing top-level declaration must bind no name with the replacement's spelling anywhere inside it.
+The rule is conservative on purpose, so a binding counts also where its scope doesn't cover the candidate.
+A binding in a form that the traversal doesn't enter counts as well, and so does one that a record wildcard makes.
+A candidate that fails gets `replacement-shadowed` with the same original text and replacement and an empty detail.
+
+The plugin checks the span's file first, then the text at the span, the place, the right section, the replacement's scope, and the declaration's bindings last.
+The first check that fails decides.
 
 The plugin switches each accepted occurrence at the occurrence itself, and the manifest lists its mutant with the declaration path and one occurrence.
 Its guards read `INFECTOR_ACTIVE` and `INFECTOR_TRACE` as the section on guards and the environment protocol describes.
-Candidate validation through desugaring and Core Lint and the scope and shadowing checks of a replacement arrive in later work.
+Candidate validation through desugaring and Core Lint arrives in later work.
 Adorned replacements, the other operators, and instance methods arrive later as well.
 
 That work leaves six limits unpinned on purpose.
-Until the scope check arrives, the plugin still accepts a replacement that the module's scope resolves to another entity, and no test pins such a mutant.
-For that reason, a fixture module never binds or hides the name of a replacement next to an occurrence that the tests expect as a mutant.
+A module summary without the buffer that GHC lexed counts as preprocessed, and no fixture yields such a summary.
 By the position rule, accepted occurrences that share one key come from one written occurrence that the tree holds twice.
 They share one guard and one manifest entry that counts them, and no fixture yields such a key yet.
 A literate module loses its mutants like a module under the C preprocessor, and no test pins that before the next unit adds literate sources.
@@ -1922,6 +1936,17 @@ Both list each plus sign as `preprocessed`, while a module of the same program w
 The run with the id that a displaced or preprocessed candidate would have prints the baseline, and the program's accepted site changes its line in the same session.
 The positions program holds plus signs after tabs, in a file with a byte order mark, and after characters beyond ASCII on their own lines and on earlier lines.
 Each of them stays a mutant.
+The scope program gives the replacement's spelling another meaning in each of six modules, and their candidates get `replacement-not-in-scope` with the expected details.
+One of the six hides the plus sign, the replacement of a minus sign.
+Its three controls keep their mutants through an explicit import list, a re-export, and another module's operator imported qualified alone.
+The shadowing program binds the replacement's spelling in sixteen declarations, each with a binding of its own form, and each candidate gets `replacement-shadowed`.
+One of them holds the plus sign in a `where` binding that binds nothing, while its top-level declaration binds the minus sign.
+Another binds the plus sign beside a minus sign.
+At eleven of them the binding covers the candidate, and a copy patched there printed another line than the mutant.
+Two controls keep their mutants: a declaration that binds another operator and one that binds nothing.
+Two further modules of the scope program pin the order of the checks: a right section whose module hides the replacement, and an argument that binds the hidden replacement.
+For each rejected candidate of the two programs, the run with the id that it would have prints the baseline.
+An accepted site of the same session changes its line.
 The behaviour tests of the rejections, the non-candidates, the uncovered forms, and the absorbed failures run at `-O0` and `-O1`.
 Every test that expects nothing to change also expects a change in the same session, so a plugin that switches nothing fails it.
 
@@ -1930,7 +1955,7 @@ In the neutrality sweep, the run without variables doesn't differ from the run o
 The neutrality sweep also runs the sessions that make `Forms.hs`, `Arithmetic.hs`, or `Lazy.hs` mutable alone.
 Each case also activates the program's first site that changes a line and expects that line, except for the unrepresentable program, which keeps no mutant.
 The fidelity sweep first expects every module's manifest to equal the encoder's output for the expected records.
-For each of the 51 accepted mutants, it then builds a copy of the program's sources without the plugin, patched at the expected record's span with its replacement.
+For each of the 56 accepted mutants, it then builds a copy of the program's sources without the plugin, patched at the expected record's span with its replacement.
 The run with the mutant active doesn't differ from the run of that copy, and it differs from the run without variables wherever the site changes a line.
 The run of the trace program never reaches two of its mutants, so the sweep can't tell a wrong replacement at those sites.
 Cases of the patched copy give it expected records directly, those two among them, so a patch elsewhere or an ignored refusal fails there.
