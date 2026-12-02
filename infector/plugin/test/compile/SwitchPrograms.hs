@@ -18,6 +18,7 @@ module SwitchPrograms (
     absorbed,
     collision,
     preprocessed,
+    positions,
     earlySite,
     movedPlus,
     keptSite,
@@ -251,6 +252,18 @@ preprocessed =
         { programDirectory = "fixtures/switch/preprocessed"
         , programModules = ["Kept.hs", "Macro.hs", "Main.hs", "NoMacro.hs"]
         , programBaseline = ["sum: 3", "plus one: 5", "shifted: 5", "kept: 7"]
+        }
+
+{- | A program whose plus signs stand after a tab, in a file with a byte order mark, and after characters beyond ASCII.
+Those characters stand before the sign on its own line and on an earlier line, and the lines repeat the files of the first experiment of this unit.
+Every sign stays in its place, since GHC's span in the buffer that it lexed counts each code point as one, a tab included.
+-}
+positions :: Program
+positions =
+    Program
+        { programDirectory = "fixtures/switch/positions"
+        , programModules = ["Bom.hs", "Main.hs", "NonAscii.hs", "Tabs.hs"]
+        , programBaseline = ["t1: 3", "t3: 7", "t5: 11", "t6: 22", "marked: 2", "m1: 2", "m3: 3", "m4: 5", "m5: 8"]
         }
 
 -- | The two variants of the operator @arithmetic-operator@.
@@ -528,6 +541,21 @@ GHC reports it at the string's sign, so the text at its span is the operator whi
 movedPlus :: Occurrence
 movedPlus = operatorAt "Displaced.hs" PlusToMinus 3 17
 
+-- | The sites of 'positions', each at the column that GHC reported for it in the first experiment of this unit.
+positionSites :: [Site]
+positionSites =
+    [ Site "the plus sign after a tab" PlusToMinus (operatorAt "Tabs.hs" PlusToMinus 4 17) ("t1" :| []) [(0, "t1: -1")]
+    , Site "the plus sign between tabs after a tab at the start of the right-hand side" PlusToMinus (operatorAt "Tabs.hs" PlusToMinus 7 25) ("t3" :| []) [(1, "t3: -1")]
+    , Site "the plus sign after two tabs inside parentheses" PlusToMinus (operatorAt "Tabs.hs" PlusToMinus 10 28) ("t5" :| []) [(2, "t5: -1")]
+    , Site "the plus sign before a tab" PlusToMinus (operatorAt "Tabs.hs" PlusToMinus 13 12) ("t6" :| []) [(3, "t6: 6")]
+    , Site "the plus sign after a tab later on its line" PlusToMinus (operatorAt "Tabs.hs" PlusToMinus 13 19) ("t6" :| []) [(3, "t6: 8")]
+    , Site "the plus sign of a file with a byte order mark" PlusToMinus (operatorAt "Bom.hs" PlusToMinus 4 9) ("f" :| []) [(4, "marked: 0")]
+    , Site "the plus sign after a letter beyond ASCII" PlusToMinus (operatorAt "NonAscii.hs" PlusToMinus 8 10) ("m1" :| []) [(5, "m1: 0")]
+    , Site "the plus sign after a letter beyond the Basic Multilingual Plane" PlusToMinus (operatorAt "NonAscii.hs" PlusToMinus 11 10) ("m3" :| []) [(6, "m3: 1")]
+    , Site "the plus sign after a string of emoji" PlusToMinus (operatorAt "NonAscii.hs" PlusToMinus 14 20) ("m4" :| []) [(7, "m4: -1")]
+    , Site "the plus sign after a string with a combining mark" PlusToMinus (operatorAt "NonAscii.hs" PlusToMinus 17 22) ("m5" :| []) [(8, "m5: 0")]
+    ]
+
 -- | The accepted site of 'preprocessed', in the module without the C preprocessor.
 keptSite :: Site
 keptSite = Site "the plus sign of the module without the C preprocessor" PlusToMinus (operatorAt "Kept.hs" PlusToMinus 4 15) ("addTo" :| []) [(3, "kept: -1")]
@@ -589,6 +617,7 @@ sweptPrograms =
     , everyModule absorbed [absorbedSite] []
     , everyModule collision [earlySite, afterSite] displacedCandidates
     , everyModule preprocessed [keptSite] preprocessedCandidates
+    , everyModule positions positionSites []
     ]
   where
     everyModule :: Program -> [Site] -> [(FilePath, [IO RejectedCandidate])] -> SweptProgram
@@ -612,6 +641,7 @@ namedOccurrences =
     , (absorbed, [siteOccurrence absorbedSite])
     , (collision, map siteOccurrence [earlySite, afterSite] <> [movedPlus])
     , (preprocessed, siteOccurrence keptSite : preprocessedPluses)
+    , (positions, map siteOccurrence positionSites)
     ]
 
 -- | The lines that the program prints when the site's mutant is active.
