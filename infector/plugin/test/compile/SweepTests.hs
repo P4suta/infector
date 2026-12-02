@@ -5,34 +5,30 @@ Each case builds a program with the plugin and compares observed runs of its exe
 -}
 module SweepTests (sweepTests) where
 
-import Control.Monad (unless)
 import Data.ByteString (ByteString)
 import Data.ByteString.Char8 qualified as Char8
 import Data.Foldable (find, fold, for_)
-import Data.Maybe (isJust)
+import Data.Maybe (isJust, isNothing)
 import Data.Text qualified as Text
+import Data.Traversable (for)
 import Harness.Observation (Observation (Finished), comparisonDeadline, firstDifference, observeRun)
-import Harness.Session (Harness, Optimisation (O0))
+import Harness.Session (Harness, Optimisation)
 import Harness.Workspace (Workspace, withWorkspace)
 import PluginSessions (SessionFile, assertOnlyManifests)
 import SwitchBuilds (activeEnvironment, buildInstrumented, buildPlain, executableIn, moduleManifest, patchedCopy, siteId)
 import SwitchPrograms (
     ExpectedModule (expectedFile, expectedRejected, expectedSites),
-    Occurrence,
     Program (programDirectory, programModules),
-    Site (siteChanges, siteDescription, siteOccurrence),
+    Site (siteChanges, siteDescription),
     SweptProgram (sweptModules, sweptProgram),
-    Variant (PlusToMinus),
     activeLines,
-    forms,
     mutantRecord,
-    operatorAt,
     sweptPrograms,
  )
 import System.Exit (ExitCode (ExitSuccess))
 import System.FilePath (dropExtension)
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (assertBool, assertEqual, testCase)
+import Test.Tasty.HUnit (assertEqual, testCase)
 
 sweepTests :: Harness -> TestTree
 sweepTests harness = testGroup "sweeps" [neutralitySweep harness, fidelitySweep harness]
@@ -71,30 +67,25 @@ The patched build compiles a copy of the program's sources with that mutant's re
 The copy's patch takes the span, the original, and the replacement from the expected record.
 The case first expects the manifest of each module to be the encoder's output for the module's expected records.
 Where the site changes a printed line, the active run must also differ from the run without a variable, so a plugin that switches nothing fails the case.
-This cycle checks one site, the plus sign of @40 + 2@ in @Forms.hs@, at @-O0@.
+The case covers every accepted mutant of the program, and it names each mutant that fails at once.
+A mutant whose site the run never reaches runs like the program without a variable, whatever the plugin puts at its site.
+The unrepresentable program keeps no mutant, so the sweep has no case for it.
 -}
 fidelitySweep :: Harness -> TestTree
 fidelitySweep harness =
     testGroup
         "fidelity"
-        [ fidelityCase harness swept O0 ((== topLevelVariablePlus) . siteOccurrence)
-        | swept <- sweptPrograms
-        , programDirectory (sweptProgram swept) == programDirectory forms
-        ]
+        [fidelityCase harness swept optimisation | swept <- sweptPrograms, isJust (sweptModules swept), optimisation <- [minBound .. maxBound]]
 
--- | The plus sign of @40 + 2@ in the top-level variable of 'forms'.
-topLevelVariablePlus :: Occurrence
-topLevelVariablePlus = operatorAt "Forms.hs" PlusToMinus 25 18
-
-fidelityCase :: Harness -> SweptProgram -> Optimisation -> (Site -> Bool) -> TestTree
-fidelityCase harness swept optimisation chosen =
+fidelityCase :: Harness -> SweptProgram -> Optimisation -> TestTree
+fidelityCase harness swept optimisation =
     testCase ("runs each mutant like the build without the plugin of the patched sources, with every module mutable, for " <> programDirectory program <> " at " <> show optimisation)
         . withWorkspace
         $ \workspace -> do
             (result, session) <- buildInstrumented harness workspace optimisation program (programModules program)
             assertOnlyManifests workspace result =<< traverse (expectedManifest workspace session program) modules
             inactive <- observe workspace []
-            for_ [(expectedFile expected, site) | expected <- modules, site <- expectedSites expected, chosen site] $ \(file, site) -> do
+            failures <- for [(expectedFile expected, site) | expected <- modules, site <- expectedSites expected] $ \(file, site) -> do
                 record <- mutantRecord site
                 mutant <- siteId site
                 active <- observe workspace (activeEnvironment mutant)
@@ -102,14 +93,13 @@ fidelityCase harness swept optimisation chosen =
                     patched <- patchedCopy patchedWorkspace program file record
                     buildPlain harness patchedWorkspace optimisation patched
                     observe patchedWorkspace []
-                assertEqual
-                    ("the first difference of the run with the mutant of " <> siteDescription site <> " active and the run of the patched build")
-                    Nothing
-                    (firstDifference active reference)
-                unless (null (siteChanges site)) $
-                    assertBool
-                        ("the run with the mutant of " <> siteDescription site <> " active doesn't differ from the run without a variable")
-                        (isJust (firstDifference inactive active))
+                pure $
+                    [siteDescription site <> ": the active run and the patched run differ: " <> show difference | Just difference <- [firstDifference active reference]]
+                        <> [ siteDescription site <> ": the active run doesn't differ from the run without a variable"
+                           | not (null (siteChanges site))
+                           , isNothing (firstDifference inactive active)
+                           ]
+            assertEqual "the mutants whose active runs differ from their patched builds' runs, or change nothing that their sites change" [] (concat failures)
   where
     program :: Program
     program = sweptProgram swept
