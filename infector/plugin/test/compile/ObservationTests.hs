@@ -5,6 +5,9 @@ The oracle's cases build observations by hand, and the cases of the observer run
 -}
 module ObservationTests (observationTests) where
 
+import Control.Concurrent (forkIO)
+import Control.Concurrent.MVar (newEmptyMVar, putMVar, takeMVar)
+import Control.Monad (when)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.ByteString.Char8 qualified as Char8
@@ -105,6 +108,8 @@ runTests =
         , testCase "reads both streams in full while the child writes more than a pipe holds to each in turn" largeOutput
         , testCase "observes a child that exits while a process it started holds the streams open as past its deadline" heldStreams
         , testCase "observes a run that outlives its deadline as past it within a bound, and the child's process is gone afterwards" endlessRun
+        , testCase "observes a run under a deadline of zero as past it at once, and the child's process is gone afterwards" (nonPositiveDeadline 0)
+        , testCase "observes a run under a negative deadline as past it at once, and the child's process is gone afterwards" (nonPositiveDeadline (-1))
         ]
 
 {- | A script that prints its argument, a variable of its environment, and the word @set@ when the environment holds the home directory.
@@ -174,6 +179,30 @@ heldStreams = do
 -- | An environment with the search path of the system's commands alone.
 searchPath :: [(String, String)]
 searchPath = [("PATH", "/usr/bin:/bin")]
+
+{- | A deadline of this many microseconds, zero or less, has passed when the run starts.
+The script writes its process id to a file and loops for fifteen seconds, so the observer must end it.
+The observer must give a run past its deadline within the bound, and no child that wrote its process id may exist afterward.
+The observation runs in a thread of its own, so an observer that waits without end fails the case at the bound and can't hang the suite.
+-}
+nonPositiveDeadline :: Int -> Assertion
+nonPositiveDeadline limit = withSystemTempDirectory "infector-observation" $ \directory -> do
+    let processFile = directory </> "child.pid"
+    result <- newEmptyMVar
+    _ <- forkIO (observeRun (Deadline limit) "/bin/sh" ["-c", script, "sh", processFile] searchPath >>= putMVar result)
+    observed <- timeout bound (takeMVar result)
+    case observed of
+        Just PassedDeadline -> pure ()
+        Just finished -> assertFailure ("expected a run past its deadline, got " <> show finished)
+        Nothing -> assertFailure "the observer didn't return within the bound, so it waited for a deadline that had passed"
+    started <- doesFileExist processFile
+    when started $ do
+        processId <- dropWhileEnd isSpace <$> readFile processFile
+        (status, _, _) <- readProcessWithExitCode "/bin/sh" ["-c", "kill -0 \"$1\" 2>/dev/null", "sh", processId] ""
+        assertBool "the child's process still exists after the observer returned" (status /= ExitSuccess)
+  where
+    script :: String
+    script = "echo $$ > \"$1\"; i=0; while [ $i -lt 15 ]; do sleep 1; i=$((i + 1)); done"
 
 {- | A script that writes its process id to a file and loops, and that takes a second more to exit after the termination signal.
 An observer that sends the signal and returns without waiting thus returns while the child still exists.

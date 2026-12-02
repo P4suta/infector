@@ -37,7 +37,9 @@ data Observation
       PassedDeadline
     deriving stock (Show)
 
--- | How long a run may take, in microseconds, before its observer ends it.
+{- | How long a run may take, in microseconds, before its observer ends it.
+A deadline of zero or less has passed when the run starts.
+-}
 type Deadline :: Type
 newtype Deadline = Deadline Int
     deriving stock (Eq, Show)
@@ -53,6 +55,7 @@ The child inherits no variable and gets an empty standard input, and the observe
 A run that ends by itself before the deadline gives 'Finished' with its exit code and both streams.
 When the deadline passes first, the observer sends the child the termination signal and waits until the child has ended.
 The observation is then 'PassedDeadline', and the child's own process no longer exists when the function returns.
+A deadline that isn't positive has passed at once, so the observer ends the child at once and gives 'PassedDeadline' the same way.
 The deadline covers the reading of both streams too.
 A child that exits while a process that it started holds a stream open thus gives 'PassedDeadline' once the deadline passes.
 The observer ends the child alone and never a process that the child started.
