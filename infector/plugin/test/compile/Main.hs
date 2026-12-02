@@ -15,6 +15,7 @@ import ManifestTests (manifestTests)
 import ModuleIdentityTests (moduleIdentityTests)
 import NeutralityTests (neutralityTests)
 import NonCandidateTests (nonCandidateTests)
+import ObservationTests (observationTests)
 import PluginIdentityTests (pluginIdentityTests)
 import RecompilationTests (recompilationTests)
 import RejectionTests (rejectionTests)
@@ -31,6 +32,7 @@ main = do
         testGroup
             "infector-plugin compile"
             [ harnessTests harness
+            , observationTests
             , baselineTests harness
             , manifestTests harness
             , moduleIdentityTests harness

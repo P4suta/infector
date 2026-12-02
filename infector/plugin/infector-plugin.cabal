@@ -119,6 +119,7 @@ test-suite infector-plugin-compile-test
     FixedSeed
     Harness.FindLibDir
     Harness.LibDir
+    Harness.Observation
     Harness.Refusal
     Harness.Session
     Harness.SourceChange
@@ -129,6 +130,7 @@ test-suite infector-plugin-compile-test
     ModuleIdentityTests
     NeutralityTests
     NonCandidateTests
+    ObservationTests
     Outcomes
     PluginIdentityTests
     PluginSessions
