@@ -20,6 +20,7 @@ import PluginIdentityTests (pluginIdentityTests)
 import RecompilationTests (recompilationTests)
 import RejectionTests (rejectionTests)
 import SeparateFormTests (separateFormTests)
+import SweepTests (sweepTests)
 import Test.Tasty (adjustOption, defaultMain, testGroup)
 import TraceTests (traceTests)
 import TraversalTests (traversalTests)
@@ -49,4 +50,5 @@ main = do
             , absorbedFailureTests harness
             , traceTests harness
             , lazinessTests harness
+            , sweepTests harness
             ]

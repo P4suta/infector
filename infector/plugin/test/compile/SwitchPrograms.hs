@@ -35,6 +35,8 @@ module SwitchPrograms (
     tracedRepeated,
     untakenBranchPlus,
     neverCalledMinus,
+    untakenBranchSite,
+    neverCalledSite,
     ignoringSite,
     absorbedSite,
     prefixPlus,
@@ -42,8 +44,14 @@ module SwitchPrograms (
     rightSectionPlus,
     beyondFilePlus,
     shiftedPlus,
+    afterPragmaPlus,
     ownPlus,
     outsidePlus,
+    outsideSite,
+    rejectedCandidates,
+    ExpectedModule (..),
+    SweptProgram (..),
+    sweptPrograms,
     namedOccurrences,
     activeLines,
     mutantRecord,
@@ -60,7 +68,7 @@ import Data.Text qualified as Text
 import Infector.Protocol.Manifest (
     MutantRecord (MutantRecord, mutantDeclarationPath, mutantOccurrences, mutantOperator, mutantOriginal, mutantReplacement, mutantSpan, mutantVariant),
     RejectedCandidate (RejectedCandidate, candidateDetail, candidateOperator, candidateOriginal, candidateReason, candidateReplacement, candidateSpan, candidateVariant),
-    RejectionReason,
+    RejectionReason (OtherFile, SectionMinusAmbiguity, SpanTextMismatch),
  )
 import Infector.Protocol.MutantIdentity (
     MutantKey (MutantKey, keyOperator, keyOriginal, keyPath, keyReplacement, keySpan, keyVariant),
@@ -391,6 +399,14 @@ untakenBranchPlus = operatorAt "Traced.hs" PlusToMinus 7 41
 neverCalledMinus :: Occurrence
 neverCalledMinus = operatorAt "Traced.hs" MinusToPlus 10 19
 
+-- | The site of 'traced' at 'untakenBranchPlus', whose activation changes no line, since the run never takes its branch.
+untakenBranchSite :: Site
+untakenBranchSite = Site "the plus sign of the branch that the run never takes" PlusToMinus untakenBranchPlus ("branched" :| []) []
+
+-- | The site of 'traced' at 'neverCalledMinus', whose activation changes no line, since the run never calls its function.
+neverCalledSite :: Site
+neverCalledSite = Site "the minus sign of the function that the run never calls" MinusToPlus neverCalledMinus ("neverCalled" :| []) []
+
 -- | The site of 'laziness', whose mutant forces the operand that the original ignores, so its activation fails the program.
 ignoringSite :: Site
 ignoringSite = Site "the plus sign that ignores its right operand" PlusToMinus (operatorAt "Lazy.hs" PlusToMinus 15 16) ("ignoring" :| []) []
@@ -427,9 +443,69 @@ shiftedPlus = Occurrence "SameFile.hs" 1 19 20 "e"
 ownPlus :: Occurrence
 ownPlus = operatorAt "OwnPlus.hs" PlusToMinus 9 16
 
--- | The plus sign of the module of 'notCandidates' that no session makes mutable.
+{- | The plus sign after the line pragma of 'rejections', at the line and the columns that GHC reported for it in the file that the pragma names.
+Its physical position in @OtherFile.hs@ is line 7 and column 19.
+-}
+afterPragmaPlus :: Occurrence
+afterPragmaPlus = Occurrence "other.hs" 101 19 20 ""
+
+-- | The plus sign of the module of 'notCandidates' that the sessions of the tests of candidates leave out of the mutable set.
 outsidePlus :: Occurrence
 outsidePlus = operatorAt "Outside.hs" PlusToMinus 4 20
+
+-- | The site at 'outsidePlus', which a session that makes every module of 'notCandidates' mutable accepts.
+outsideSite :: Site
+outsideSite = Site "the plus sign of the module that the other sessions leave immutable" PlusToMinus outsidePlus ("outsideSum" :| []) [(3, "outside sum: -1")]
+
+{- | The candidates that the manifest of each module of 'rejections' lists as rejected, with the module's file.
+Each has the variant, the occurrence, the original text, the replacement if any, the reason, and the detail.
+-}
+rejectedCandidates :: [(FilePath, [IO RejectedCandidate])]
+rejectedCandidates =
+    [ ("OtherFile.hs", [rejectedCandidate PlusToMinus afterPragmaPlus "" Nothing OtherFile "other.hs"])
+    , ("RightSection.hs", [rejectedCandidate PlusToMinus rightSectionPlus "+" (Just "-") SectionMinusAmbiguity ""])
+    , ("SameFile.hs", [rejectedCandidate PlusToMinus beyondFilePlus "" Nothing SpanTextMismatch "", rejectedCandidate PlusToMinus shiftedPlus "e" Nothing SpanTextMismatch ""])
+    , ("TextMismatch.hs", [rejectedCandidate PlusToMinus prefixPlus "(+)" Nothing SpanTextMismatch "", rejectedCandidate PlusToMinus qualifiedPlus "P.+" Nothing SpanTextMismatch ""])
+    ]
+
+-- | A module of a program with the accepted sites and the rejected candidates that its manifest lists when a session makes every module of the program mutable.
+type ExpectedModule :: Type
+data ExpectedModule = ExpectedModule
+    { expectedFile :: FilePath
+    , expectedSites :: [Site]
+    , expectedRejected :: [IO RejectedCandidate]
+    }
+
+-- | A program that the sweeps compile with every module of it mutable.
+type SweptProgram :: Type
+data SweptProgram = SweptProgram
+    { sweptProgram :: Program
+    , sweptModules :: Maybe [ExpectedModule]
+    -- ^ What the manifest of each module lists, or nothing for a program whose module records @internal-error@ with a detail that no test fixes.
+    }
+
+{- | Every switch program, each with every module mutable.
+The manifest of a module without any of these sites or rejected candidates lists no mutant and no rejected candidate.
+-}
+sweptPrograms :: [SweptProgram]
+sweptPrograms =
+    [ everyModule forms (formSites <> [monomorphicSite, lexicalSectionSite]) []
+    , everyModule activation activationSites []
+    , everyModule rejections rejectionSites rejectedCandidates
+    , everyModule notCandidates (nonCandidateSites <> [outsideSite]) []
+    , everyModule uncovered [uncoveredSite] []
+    , SweptProgram unrepresentable Nothing
+    , everyModule traced [tracedTaken, tracedBranch, untakenBranchSite, neverCalledSite, tracedRepeated] []
+    , everyModule laziness [ignoringSite] []
+    , everyModule absorbed [absorbedSite] []
+    ]
+  where
+    everyModule :: Program -> [Site] -> [(FilePath, [IO RejectedCandidate])] -> SweptProgram
+    everyModule program sites rejected =
+        SweptProgram program . Just $
+            [ ExpectedModule file [site | site <- sites, occurrenceFile (siteOccurrence site) == file] (fromMaybe [] (lookup file rejected))
+            | file <- programModules program
+            ]
 
 -- | Every occurrence that a test names, with the program whose sources hold it.
 namedOccurrences :: [(Program, [Occurrence])]

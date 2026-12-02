@@ -7,14 +7,14 @@ The plus sign of a right section gives @section-minus-ambiguity@.
 module RejectionTests (rejectionTests) where
 
 import Data.Foldable (for_)
+import Data.Maybe (fromMaybe)
 import Data.Text qualified as Text
 import Harness.Session (Harness, Optimisation (O0))
 import Harness.Workspace (withWorkspace)
-import Infector.Protocol.Manifest (RejectedCandidate, RejectionReason (OtherFile, SectionMinusAmbiguity, SpanTextMismatch))
 import PluginSessions (assertOnlyManifest)
 import SwitchBuilds (activeEnvironment, buildInstrumented, moduleManifest, printing, runProgram)
 import SwitchPrograms (
-    Occurrence (Occurrence, occurrenceFile),
+    Occurrence (occurrenceFile),
     Program (programBaseline),
     Site (siteOccurrence, siteVariant),
     Variant (PlusToMinus),
@@ -22,9 +22,7 @@ import SwitchPrograms (
     beyondFilePlus,
     mutantIdFor,
     mutantRecord,
-    prefixPlus,
-    qualifiedPlus,
-    rejectedCandidate,
+    rejectedCandidates,
     rejectionSites,
     rejections,
     rightSectionPlus,
@@ -36,30 +34,13 @@ import Test.Tasty.HUnit (assertEqual, testCase, (@?=))
 rejectionTests :: Harness -> TestTree
 rejectionTests harness =
     testGroup "rejections" $
-        [ manifestTest
-            harness
-            "rejects a prefix use and a qualified use as span-text-mismatch with the text at the span, beside an accepted plus sign"
-            "TextMismatch"
-            [ rejectedCandidate PlusToMinus prefixPlus "(+)" Nothing SpanTextMismatch ""
-            , rejectedCandidate PlusToMinus qualifiedPlus "P.+" Nothing SpanTextMismatch ""
-            ]
-        , manifestTest
-            harness
-            "rejects the plus sign of a right section as section-minus-ambiguity and accepts the one of a left section"
-            "RightSection"
-            [rejectedCandidate PlusToMinus rightSectionPlus "+" (Just "-") SectionMinusAmbiguity ""]
-        , manifestTest
-            harness
-            "rejects a plus sign whose span names another file as other-file with that file as the detail, beside an accepted plus sign"
-            "OtherFile"
-            [rejectedCandidate PlusToMinus afterPragmaPlus "" Nothing OtherFile "other.hs"]
+        [ manifestTest harness "rejects a prefix use and a qualified use as span-text-mismatch with the text at the span, beside an accepted plus sign" "TextMismatch"
+        , manifestTest harness "rejects the plus sign of a right section as section-minus-ambiguity and accepts the one of a left section" "RightSection"
+        , manifestTest harness "rejects a plus sign whose span names another file as other-file with that file as the detail, beside an accepted plus sign" "OtherFile"
         , manifestTest
             harness
             "rejects a plus sign whose span in the module's own file covers no text or other text as span-text-mismatch, beside an accepted plus sign"
             "SameFile"
-            [ rejectedCandidate PlusToMinus beyondFilePlus "" Nothing SpanTextMismatch ""
-            , rejectedCandidate PlusToMinus shiftedPlus "e" Nothing SpanTextMismatch ""
-            ]
         ]
             <> [behaviourTest harness optimisation | optimisation <- [minBound .. maxBound]]
 
@@ -83,21 +64,15 @@ behaviourTest harness optimisation =
             run <- runProgram workspace (activeEnvironment mutant)
             run @?= printing (activeLines rejections site)
 
-{- | The plus sign after the line pragma of 'rejections', at the line and the columns that GHC reported for it in the file that the pragma names.
-Its physical position in @OtherFile.hs@ is line 7 and column 19.
--}
-afterPragmaPlus :: Occurrence
-afterPragmaPlus = Occurrence "other.hs" 101 19 20 ""
-
-{- | The session makes only the module with this name mutable, and its manifest lists its accepted site and exactly these rejected candidates.
+{- | The session makes only the module with this name mutable, and its manifest lists its accepted site and exactly the module's rejected candidates in 'rejectedCandidates'.
 Each rejected candidate has the operator, the variant, the span, the original text, the replacement if any, the reason, and the detail.
 -}
-manifestTest :: Harness -> String -> String -> [IO RejectedCandidate] -> TestTree
-manifestTest harness description moduleName rejected =
+manifestTest :: Harness -> String -> String -> TestTree
+manifestTest harness description moduleName =
     testCase description . withWorkspace $ \workspace -> do
         (result, session) <- buildInstrumented harness workspace O0 rejections [file]
         mutants <- traverse mutantRecord [site | site <- rejectionSites, occurrenceFile (siteOccurrence site) == file]
-        candidates <- sequence rejected
+        candidates <- sequence (fromMaybe [] (lookup file rejectedCandidates))
         assertOnlyManifest workspace result moduleName =<< moduleManifest workspace session rejections (Text.pack moduleName) file mutants candidates
   where
     file :: FilePath
