@@ -310,16 +310,22 @@ main =
                     ByteString.writeFile (scratch </> "naming.yaml") "- functions:\n    - name: [numberToRational, readFloat]\n      within: []\n      message: see Avoid restricted function\n- modules:\n    - name: [Text.Read.Lex]\n      within: []\n      message: see Avoid restricted module\n"
                     counts <- guardHints scratch (scratch </> "naming.yaml")
                     counts @?= expectedHints
-                , testCase "fails without one guard, also when another entry's message names the hint" . withScratch $ \scratch -> do
+                , testCase "counts no hint for the probes of a missing guard, also when another entry's message names the hint" . withScratch $ \scratch -> do
                     ByteString.writeFile (scratch </> "missing.yaml") "- functions:\n    - name: [numberToRational]\n      within: []\n      message: see Avoid restricted function\n- modules:\n    - name: [Text.Read.Lex]\n      within: []\n      message: see Avoid restricted function\n"
                     counts <- guardHints scratch (scratch </> "missing.yaml")
-                    assertBool ("expected a count that differs, got " <> show counts) (counts /= expectedHints)
+                    counts @?= [(probe, if probe `elem` [BareUse "readFloat", QualifiedUse "readFloat"] then 0 else 1) | (probe, _) <- expectedHints]
                 ]
             , testGroup
                 "configurations that HLint can't read"
-                [ unreadableConfiguration
+                [ testCase "the run in a scratch root accepts a source with no hint under a configuration of the closed form" . withScratch $ \scratch -> do
+                    verdict <- lintInScratch scratch "- functions:\n    - name: [numberToRational, readFloat]\n      within: []\n- modules:\n    - name: [Text.Read.Lex]\n      within: []\n"
+                    assertBool ("expected an acceptance, got " <> show verdict) (verdict == Accepted)
+                , unreadableConfiguration
                     "an entry whose name YAML reads as a boolean"
                     "- functions:\n    - name: [numberToRational, readFloat]\n      within: []\n    - name: [on]\n      within: []\n- modules:\n    - name: [Text.Read.Lex]\n      within: []\n"
+                , unreadableConfiguration
+                    "an entry whose name YAML reads as null"
+                    "- functions:\n    - name: [numberToRational, readFloat]\n      within: []\n    - name: [null]\n      within: []\n- modules:\n    - name: [Text.Read.Lex]\n      within: []\n"
                 , unreadableConfiguration
                     "a message that ends in a colon"
                     "- functions:\n    - name: [numberToRational, readFloat]\n      within: []\n      message: Parse numbers with read:\n- modules:\n    - name: [Text.Read.Lex]\n      within: []\n"
@@ -341,17 +347,22 @@ main =
             ]
 
 {- | A case in which the closed form of @guarded-ignores@ accepts a configuration that HLint can't read.
-The lint gate runs with that configuration in a scratch root over a source with no hint, and it must refuse, so such a file can't pass unseen.
+The lint gate runs with that configuration in a scratch root over a source with no hint.
+It must refuse with HLint's failure to read the file, so such a file can't pass unseen.
 -}
 unreadableConfiguration :: String -> ByteString -> TestTree
 unreadableConfiguration label configuration =
     testCase ("the closed form accepts " <> label <> ", which HLint can't read, so lint refuses every source") . withScratch $ \scratch -> do
-        environment <- locateEnvironment
-        ByteString.writeFile (scratch </> ".hlint.yaml") configuration
-        ByteString.writeFile (scratch </> "Probe.hs") "module Probe (probe) where\n\nprobe :: Int\nprobe = 1\n"
         lintConfigurationFindings guardedAdvisories configuration @?= []
-        verdict <- runGate environment{repositoryRoot = scratch} lint [Target "Probe.hs"]
-        assertBool ("expected lint to refuse, got " <> show verdict) (verdict /= Accepted)
+        lintInScratch scratch configuration >>= assertFindings ["Failed to read YAML configuration file"]
+
+-- | The verdict of the lint gate with this configuration as the @.hlint.yaml@ of a scratch root, over a source there with no hint.
+lintInScratch :: FilePath -> ByteString -> IO Verdict
+lintInScratch scratch configuration = do
+    environment <- locateEnvironment
+    ByteString.writeFile (scratch </> ".hlint.yaml") configuration
+    ByteString.writeFile (scratch </> "Probe.hs") "module Probe (probe) where\n\nprobe :: Int\nprobe = 1\n"
+    runGate environment{repositoryRoot = scratch} lint [Target "Probe.hs"]
 
 -- | A case that runs a gate with the real tool over one of its rejecting fixtures and expects findings with these fragments.
 rejectsWith :: Gate -> FilePath -> [Text] -> TestTree
