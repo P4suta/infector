@@ -6,6 +6,9 @@ The oracle names the first difference of two observations, and it never calls a 
 -}
 module Harness.Observation (
     Observation (..),
+    Deadline (..),
+    comparisonDeadline,
+    observeRun,
     RunInPair (..),
     Difference (..),
     firstDifference,
@@ -24,6 +27,28 @@ data Observation
     | -- | The run passed its deadline, and the observer ended it.
       PassedDeadline
     deriving stock (Show)
+
+-- | How long a run may take, in microseconds, before its observer ends it.
+type Deadline :: Type
+newtype Deadline = Deadline Int
+    deriving stock (Eq, Show)
+
+{- | The deadline of every run that a comparison observes: one minute, far more than a fixture's run needs at either optimisation level.
+The tests of the deadline itself use a deadline of their own, a fraction of a second.
+-}
+comparisonDeadline :: Deadline
+comparisonDeadline = Deadline 60000000
+
+{- | Runs the executable with these arguments and exactly this environment, and observes how the run ends.
+The child inherits no variable, gets the suite's working directory and an empty standard input, and the observer reads both of its output streams in full.
+A run that ends by itself before the deadline gives 'Finished' with its exit code and both streams.
+When the deadline passes first, the observer sends the child the termination signal and waits until the child has ended.
+The observation is then 'PassedDeadline', and the child's own process no longer exists when the function returns.
+The observer ends the child alone, and a process that the child started stays outside this contract.
+A child that ignores the termination signal is outside this contract as well, and the observer may then wait for it without end.
+-}
+observeRun :: Deadline -> FilePath -> [String] -> [(String, String)] -> IO Observation
+observeRun _ _ _ _ = pure PassedDeadline
 
 -- | One of the two runs that 'firstDifference' compares, in the order of its arguments.
 type RunInPair :: Type

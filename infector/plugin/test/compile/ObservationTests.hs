@@ -1,24 +1,34 @@
 {- | The observations of runs and the oracle that compares them.
-The oracle's cases build observations by hand, so they need no run.
+The oracle's cases build observations by hand, and the cases of the observer run @\/bin\/sh@ with a script.
 -}
 module ObservationTests (observationTests) where
 
+import Data.Char (isSpace)
+import Data.List (dropWhileEnd)
 import Harness.Observation (
+    Deadline (Deadline),
     Difference (DeadlinePassed, ErrorsDiffer, ExitCodesDiffer, OutputsDiffer),
     Observation (Finished, PassedDeadline),
     RunInPair (FirstRun, SecondRun),
+    comparisonDeadline,
     firstDifference,
+    observeRun,
  )
 import Hedgehog (Gen, Property, forAll, property, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
+import System.Directory (doesFileExist)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
+import System.FilePath ((</>))
+import System.IO.Temp (withSystemTempDirectory)
+import System.Process (readProcessWithExitCode)
+import System.Timeout (timeout)
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (testCase, (@?=))
+import Test.Tasty.HUnit (Assertion, assertBool, assertFailure, testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
 
 observationTests :: TestTree
-observationTests = testGroup "observations" [oracleTests]
+observationTests = testGroup "observations" [oracleTests, runTests]
 
 oracleTests :: TestTree
 oracleTests =
@@ -69,3 +79,51 @@ genExitCode = Gen.element [ExitSuccess, ExitFailure 1, ExitFailure 2, ExitFailur
 -- | The text of a stream, with line feeds among its characters.
 genStream :: Gen String
 genStream = Gen.string (Range.linear 0 12) (Gen.frequency [(8, Gen.alphaNum), (2, pure '\n'), (1, pure ' ')])
+
+runTests :: TestTree
+runTests =
+    testGroup
+        "runs"
+        [ testCase "observes a finished run with its arguments, exactly its environment, its exit code, and both streams" finishedRun
+        , testCase "observes a run that outlives its deadline as past it within a bound, and the child's process is gone afterwards" endlessRun
+        ]
+
+{- | A script that prints its argument, a variable of its environment, and the word @set@ when the environment holds the home directory.
+It also writes to standard error and exits with status 3.
+The script never prints the value of a variable that the suite's own environment holds.
+-}
+finishedRun :: Assertion
+finishedRun = do
+    observed <- timeout bound (observeRun comparisonDeadline "/bin/sh" ["-c", script, "sh", "an argument"] [("PROBE", "a value")])
+    case observed of
+        Just (Finished code output errors) -> (code, output, errors) @?= (ExitFailure 3, "an argument|a value|", "to standard error")
+        Just PassedDeadline -> assertFailure "expected a finished run, got one past its deadline"
+        Nothing -> assertFailure "the observer didn't return within the bound"
+  where
+    script :: String
+    script = "printf '%s|%s|%s' \"$1\" \"$PROBE\" \"${HOME+set}\"; printf 'to standard error' >&2; exit 3"
+
+{- | A script that writes its process id to a file and loops, and that takes a second more to exit after the termination signal.
+An observer that sends the signal and returns without waiting thus returns while the child still exists.
+The file shows that the child started, and the null signal shows whether its process still exists.
+-}
+endlessRun :: Assertion
+endlessRun = withSystemTempDirectory "infector-observation" $ \directory -> do
+    let processFile = directory </> "child.pid"
+    observed <- timeout bound (observeRun (Deadline 500000) "/bin/sh" ["-c", script, "sh", processFile] [("PATH", "/usr/bin:/bin")])
+    case observed of
+        Just PassedDeadline -> pure ()
+        Just finished -> assertFailure ("expected a run past its deadline, got " <> show finished)
+        Nothing -> assertFailure "the observer didn't return within the bound, so it waited past the deadline"
+    started <- doesFileExist processFile
+    assertBool "the child never wrote its process id, so the observer started no child" started
+    processId <- dropWhileEnd isSpace <$> readFile processFile
+    (status, _, _) <- readProcessWithExitCode "/bin/sh" ["-c", "kill -0 \"$1\" 2>/dev/null", "sh", processId] ""
+    assertBool "the child's process still exists after the observer returned" (status /= ExitSuccess)
+  where
+    script :: String
+    script = "echo $$ > \"$1\"; trap 'sleep 1; exit 0' TERM; while :; do sleep 1; done"
+
+-- | The bound within which every observation of these cases must return, in microseconds: ten seconds.
+bound :: Int
+bound = 10000000
