@@ -1421,6 +1421,8 @@ One space follows each dash and each colon, an inline list reads `[a, b]` with n
 A function's name matches `[a-z_][A-Za-z0-9_']*`, and a module's name joins components that match `[A-Z][A-Za-z0-9_']*` with dots.
 Each entry holds a name and `within: []` exactly once, and a message starts with an ASCII letter or digit on the line of its key.
 Any other line is a finding with its number, so an item `- ignore:` or `- arguments:`, a second entry for a name without `within`, or a flow map can't weaken a restriction unseen.
+An item without an entry is a finding, and so is a key before the first entry of an item.
+A name line counts only directly below `- name:` alone or below another name line, and only comment and blank lines may stand between.
 A name that YAML reads as another type, such as `on`, passes the gate, and so does a message that YAML can't read as text.
 HLint then can't read the file, and `lint` fails.
 The gate holds `policy/core-purity.yaml` to the same rule of bytes, but not to the forms.
@@ -1436,6 +1438,7 @@ The refresh step scans the rejecting fixture with `--download-offline-databases`
 The download fetches the whole database of the ecosystem into `dist-newstyle/advisories` below the repository root, never into the home directory.
 The control step scans the same fixture without the download and must find `HSEC-2023-0004` with status 1, or else nobody can trust the database.
 The fixture's directory holds an `osv-scanner.toml` that ignores that advisory, so every control shows that `--config /dev/null` replaces a configuration beside the scanned file.
+The control reads its JSON with the decoder of the scan step, so JSON that the decoder refuses fails the control as well.
 The scan step reads `cabal.project.freeze` and decides from the findings in the scanner's JSON, not from the status alone.
 Status 0 or 1 makes it read the JSON, any other status means that the scan couldn't run, and the step fails when the status and the findings disagree.
 A finding counts as ignored only if an entry of the policy list names its advisory and its package, and the finding has no fixed release for its own package.

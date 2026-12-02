@@ -31,5 +31,5 @@ The database ages between online refreshes, and `/dev/null` limits the command t
 
 ## Confirmation
 
-Recorded scans pin each step, and a stand-in pins both flags and the order.
-Reconsider when a release of that `cabal-audit` reads freeze files.
+Recorded scans pin each step, a stand-in pins the flags and order, and osv-scanner 2.7.1 passed them.
+Reconsider when a `cabal-audit` release reads freeze files.
