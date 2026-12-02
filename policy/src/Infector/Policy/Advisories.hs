@@ -487,7 +487,33 @@ A scan that couldn't run leaves the count out, and otherwise the count runs.
 The list of guarded ignores applies to the repository's scan alone, and the control keeps its own rule.
 -}
 runAdvisories :: (Monad m) => [GuardedIgnore] -> (ScannerInvocation -> m ToolRun) -> ByteString -> ByteString -> m [(AdvisoryStep, StepResult)]
-runAdvisories _ _ _ _ = pure []
+runAdvisories ignores runner mise freeze = case pinnedVersion mise of
+    Left reason -> pure ((PinStep, StepFailed [reason]) : notRun "because the pin failed" [RefreshStep ..])
+    Right pinned -> do
+        pin <- versionStep pinned <$> runner versionInvocation
+        ((PinStep, pin) :) <$> if passed pin then afterPin else pure (notRun "because the pin failed" [RefreshStep ..])
+  where
+    afterPin = do
+        refresh <- refreshStep <$> runner refreshInvocation
+        control <- controlStep <$> runner controlInvocation
+        ([(RefreshStep, refresh), (ControlStep, control)] <>) <$> if passed control then scanAndCount else pure (notRun "because the control failed" [ScanStep, CountStep])
+
+    scanAndCount = do
+        scanned <- runner scanInvocation
+        pure [(ScanStep, scanStep ignores scanned), (CountStep, countAfter scanned)]
+
+    countAfter :: ToolRun -> StepResult
+    countAfter scanned = case readScan scanned of
+        ScanRead _ _ -> countStep freeze scanned
+        _ -> StepNotRun "because the scan couldn't run"
+
+    notRun :: Text -> [AdvisoryStep] -> [(AdvisoryStep, StepResult)]
+    notRun reason steps = [(step, StepNotRun reason) | step <- steps]
+
+-- | Whether a step passed.
+passed :: StepResult -> Bool
+passed (StepPassed _) = True
+passed _ = False
 
 {- | The report: one line for each step in order, with its name and result, and an indented line for each reason or finding of a failed step.
 After the step's name, a passed step reads @: passed, @ and its note, a failed one @: failed@, and a step that didn't run @: not run, @ and the reason.
