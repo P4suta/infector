@@ -1,4 +1,4 @@
-module Lazy (Lazy (..), ignoring) where
+module Lazy (Lazy (..), divided, ignoring) where
 
 newtype Lazy = Lazy Int
     deriving (Show)
@@ -13,3 +13,6 @@ instance Num Lazy where
 
 ignoring :: Lazy -> Lazy
 ignoring a = a + undefined
+
+divided :: Int -> Int -> Int
+divided a b = 7 `div` (a - b)

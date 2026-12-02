@@ -38,6 +38,7 @@ module SwitchPrograms (
     untakenBranchSite,
     neverCalledSite,
     ignoringSite,
+    dividedSite,
     absorbedSite,
     prefixPlus,
     qualifiedPlus,
@@ -200,13 +201,17 @@ traced =
         , programBaseline = ["taken: 42", "branched: 4", "repeated once: 3", "repeated many: 503500"]
         }
 
--- | A program whose plus sign ignores its operand @undefined@, while its mutant forces that operand.
+{- | A program whose plus sign ignores its operand @undefined@, while its mutant forces that operand.
+Its minus sign divides by zero, while its mutant doesn't.
+It reports both values through its copy of @Report.hs@, so an exception on either side of a switch gives a line of its own.
+With @FIXTURE_UNCAUGHT@ set, it prints the first value alone without the report, so the plus sign's mutant ends the run with its exception.
+-}
 laziness :: Program
 laziness =
     Program
         { programDirectory = "fixtures/switch/laziness"
-        , programModules = ["Lazy.hs", "Main.hs"]
-        , programBaseline = ["Lazy 7"]
+        , programModules = ["Lazy.hs", "Main.hs", "Report.hs"]
+        , programBaseline = ["ignoring: Lazy 7", "divided: threw ArithException"]
         }
 
 absorbed :: Program
@@ -407,9 +412,19 @@ untakenBranchSite = Site "the plus sign of the branch that the run never takes" 
 neverCalledSite :: Site
 neverCalledSite = Site "the minus sign of the function that the run never calls" MinusToPlus neverCalledMinus ("neverCalled" :| []) []
 
--- | The site of 'laziness', whose mutant forces the operand that the original ignores, so its activation fails the program.
+-- | The site of 'laziness' whose mutant forces the operand that the original ignores, so the report of its value names the exception of @undefined@.
 ignoringSite :: Site
-ignoringSite = Site "the plus sign that ignores its right operand" PlusToMinus (operatorAt "Lazy.hs" PlusToMinus 15 16) ("ignoring" :| []) []
+ignoringSite =
+    Site
+        "the plus sign that ignores its right operand"
+        PlusToMinus
+        (operatorAt "Lazy.hs" PlusToMinus 15 16)
+        ("ignoring" :| [])
+        [(0, "ignoring: threw ErrorCall: Prelude.undefined")]
+
+-- | The site of 'laziness' whose original divides by zero, while its mutant divides by six.
+dividedSite :: Site
+dividedSite = Site "the minus sign whose original divides by zero" MinusToPlus (operatorAt "Lazy.hs" MinusToPlus 18 26) ("divided" :| []) [(1, "divided: 1")]
 
 -- | The site of 'absorbed', which the plugin leaves unswitched when it can't check the source file again.
 absorbedSite :: Site
@@ -496,7 +511,7 @@ sweptPrograms =
     , everyModule uncovered [uncoveredSite] []
     , SweptProgram unrepresentable Nothing
     , everyModule traced [tracedTaken, tracedBranch, untakenBranchSite, neverCalledSite, tracedRepeated] []
-    , everyModule laziness [ignoringSite] []
+    , everyModule laziness [ignoringSite, dividedSite] []
     , everyModule absorbed [absorbedSite] []
     ]
   where
@@ -517,7 +532,7 @@ namedOccurrences =
     , (uncovered, siteOccurrence uncoveredSite : map snd uncoveredPluses)
     , (unrepresentable, zeroLineNeighbours)
     , (traced, map siteOccurrence [tracedTaken, tracedBranch, tracedRepeated] <> [untakenBranchPlus, neverCalledMinus])
-    , (laziness, [siteOccurrence ignoringSite])
+    , (laziness, map siteOccurrence [ignoringSite, dividedSite])
     , (absorbed, [siteOccurrence absorbedSite])
     ]
 

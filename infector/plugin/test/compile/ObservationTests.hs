@@ -9,6 +9,7 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.ByteString.Char8 qualified as Char8
 import Data.Char (isSpace)
+import Data.Foldable (for_)
 import Data.List (dropWhileEnd)
 import Harness.Observation (
     Deadline (Deadline),
@@ -25,7 +26,7 @@ import Hedgehog (Gen, Property, forAll, property, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import SwitchBuilds (buildPlain, executableIn)
-import SwitchPrograms (Program (Program, programBaseline, programDirectory, programModules))
+import SwitchPrograms (Program (Program, programBaseline, programDirectory, programModules), SweptProgram (sweptProgram), sweptPrograms)
 import System.Directory (doesFileExist)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath ((</>))
@@ -202,10 +203,24 @@ reportingTests :: Harness -> TestTree
 reportingTests harness =
     testGroup
         "reporting fixture"
-        [ testCase ("reports values and exceptions alike in two workspaces with other unit ids and source paths, at " <> show optimisation) $
-            reportedAlike harness optimisation
-        | optimisation <- [minBound .. maxBound]
-        ]
+        ( [ testCase ("reports values and exceptions alike in two workspaces with other unit ids and source paths, at " <> show optimisation) $
+                reportedAlike harness optimisation
+          | optimisation <- [minBound .. maxBound]
+          ]
+            <> [testCase "keeps the copy of the report module in each switch program that uses it the same as the reporting fixture's" sameReportCopies]
+        )
+
+{- | A copy of the program's directory takes no other directory along, so each switch program that reports its values holds its own copy of @Report.hs@.
+Each copy must hold the bytes of the reporting fixture's module, whose cases in this group pin the report's behaviour.
+-}
+sameReportCopies :: Assertion
+sameReportCopies = do
+    let reporting = [program | swept <- sweptPrograms, let program = sweptProgram swept, "Report.hs" `elem` programModules program]
+    assertBool "no switch program reports its values" (not (null reporting))
+    original <- ByteString.readFile ("fixtures/switch/reported" </> "Report.hs")
+    for_ reporting $ \program -> do
+        copy <- ByteString.readFile (programDirectory program </> "Report.hs")
+        assertBool ("the copy of the report module in " <> programDirectory program <> " differs from the reporting fixture's") (copy == original)
 
 reportedAlike :: Harness -> Optimisation -> Assertion
 reportedAlike harness optimisation = withWorkspace $ \first -> withWorkspace $ \second -> do
