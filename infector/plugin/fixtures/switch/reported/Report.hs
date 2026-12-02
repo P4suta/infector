@@ -1,5 +1,6 @@
 {- | The report of a fixture's values, which reports an exception itself instead of letting it end the program.
 Each report prints one line on standard output: the label, a colon, a space, and the value's rendered text.
+A label is a string literal of the fixture, so no exception comes from it, and the report doesn't handle one that does.
 For an exception, the line holds @threw@ and the exception's type after the colon and the space.
 An 'ErrorCall' adds a colon, a space, and its message, and no other exception adds its text, since other texts can hold a source position.
 The report forces the complete line, the message of an 'ErrorCall' included, before it prints anything.
