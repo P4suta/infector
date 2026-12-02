@@ -16,12 +16,15 @@ module Infector.Policy.GuardedIgnores (
 ) where
 
 import Data.ByteString (ByteString)
+import Data.ByteString qualified as ByteString
 import Data.Foldable (toList)
 import Data.Kind (Type)
 import Data.List.NonEmpty (nonEmpty)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Word (Word8)
 import Infector.Policy.Gate (Diagnostic (Diagnostic))
+import Numeric (showHex)
 
 -- | A restriction of the HLint configuration that refuses a name everywhere, with an empty list of exceptions.
 type GuardRule :: Type
@@ -68,7 +71,23 @@ YAML also breaks a line at a carriage return, at U+0085, at U+2028, and at U+202
 Such a byte could thus hide a line from a decision that splits lines at line feeds alone, or make a restriction name something that never occurs.
 -}
 configurationBytesFindings :: ByteString -> [Text]
-configurationBytesFindings _ = []
+configurationBytesFindings bytes =
+    [ "line " <> number lineNumber <> ": bytes outside printable ASCII and the line feed: " <> Text.unwords (map hexByte outside)
+    | (lineNumber, segment) <- zip [1 :: Int ..] (ByteString.split lineFeed bytes)
+    , let outside = filter (\byte -> byte < 0x20 || byte > 0x7E) (ByteString.unpack segment)
+    , not (null outside)
+    ]
+  where
+    hexByte :: Word8 -> Text
+    hexByte byte = "0x" <> Text.justifyRight 2 '0' (Text.toUpper (Text.pack (showHex byte "")))
+
+-- | The byte of a line feed, the one byte at which the decisions split a configuration into lines.
+lineFeed :: Word8
+lineFeed = 0x0A
+
+-- | A number in decimal.
+number :: Int -> Text
+number = Text.pack . show
 
 {- | The findings of an HLint configuration under a list of guarded ignores, one line each, or none for an accepted file.
 The decision checks the bytes with 'configurationBytesFindings' first, and then reads the file line by line, split at line feeds.
@@ -106,7 +125,7 @@ The name @_@ passes it, HLint 3.10 reads the file, and the probe @probeValue = _
 A measurement with HLint 3.10 found that it reads comment and blank lines alike at every position of the forms.
 -}
 lintConfigurationFindings :: [GuardedIgnore] -> ByteString -> [Text]
-lintConfigurationFindings _ _ = []
+lintConfigurationFindings _ = configurationBytesFindings
 
 -- | The diagnostic of an HLint configuration that lacks a restriction of 'guardedAdvisories', or nothing for an accepted one.
 lintConfigurationDiagnostic :: ByteString -> Maybe Diagnostic
