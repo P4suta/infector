@@ -1958,6 +1958,14 @@ The experiments of 2026-11-30 then tested the assumptions that the reading left 
 Each assumption that follows remains unverified and comes with its fallback or the work that checks it.
 Every experiment ran on macOS arm64, and Linux stays unverified until the hosted gate or a container run exercises it.
 That run also checks how GHC loads the shared libraries of the plugin's internal libraries, which it loaded by absolute path on macOS in experiment 6.
+On 2026-12-02, a container of the image `ubuntu:24.04` on `linux/amd64` ran the four `run` steps of the gate job on an export of commit `14f55dc`.
+`mise x -- cabal update` passed there.
+Each of `mise run check`, `mise run e2e`, and `mise run advisories` failed within seconds.
+None of the three reached a gate or a suite.
+cabal-install 3.16.1.0 couldn't move a built package into its store, whose path held `..` through the workflow's `CABAL_DIR`.
+A control in the same container built a scratch project with one dependency under a `CABAL_DIR` without `..` and failed the same way under one with `..`.
+The workflow now puts cabal's directory below the runner's temporary directory, whose path holds no `..`.
+No suite ran in that container, and the hosted job itself hasn't run yet, so Linux stays unverified.
 
 Only the swaps between `+` and `-` ran as head switches, the swap of `+` to `-` in experiment 2 and both swaps in the plugin's switch tests.
 The condition switch, `const id` at the head of a statement deletion or an operand selection, the rule for `NegApp`, literal leaves, and two or more mutants at one site remain unbuilt.

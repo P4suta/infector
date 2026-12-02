@@ -17,18 +17,19 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: read
-    env:
-      CABAL_DIR: ${{ github.workspace }}/../cabal
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+      # cabal-install 3.16.1.0 can't move a built package into a store whose path holds `..`.
+      # The runner's temporary directory lies outside the workspace and its path holds no `..`, so cabal's directory goes there.
+      - run: echo "CABAL_DIR=${RUNNER_TEMP}/cabal" >> "$GITHUB_ENV"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            ${{ github.workspace }}/../cabal/packages
-            ${{ github.workspace }}/../cabal/store
+            ${{ runner.temp }}/cabal/packages
+            ${{ runner.temp }}/cabal/store
           key: cabal-${{ runner.os }}-${{ hashFiles('cabal.project.freeze', 'mise.toml') }}
           restore-keys: cabal-${{ runner.os }}-
       - run: mise x -- cabal update
