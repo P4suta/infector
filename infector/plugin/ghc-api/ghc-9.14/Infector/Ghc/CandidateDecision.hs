@@ -61,6 +61,10 @@ data CandidateFacts = CandidateFacts
     -- ^ Whether the real path of that file is the module's canonical source path.
     , candidateRightSectionOperator :: Bool
     -- ^ Whether the candidate is the operator of a right section.
+    , candidateLexedSource :: Bool
+    -- ^ Whether the buffer that GHC lexed equals the source text that the plugin read again, without a leading byte order mark.
+    , candidateBufferSpan :: Maybe (Int, Int)
+    -- ^ The start and the end of the occurrence's span in that buffer, in code points, or nothing when the span has none.
     , candidateDeclarations :: NonEmpty Text
     -- ^ The names of the declarations that enclose the candidate, outermost first.
     }

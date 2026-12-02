@@ -15,9 +15,12 @@ import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, isJust)
 import Data.Text qualified as Text
+import Data.Text.Encoding (decodeUtf8Lenient)
 import GHC.Builtin.Names (gHC_INTERNAL_NUM)
 import GHC.Data.FastString (unpackFS)
 import GHC.Data.IOEnv (getEnv, runIOEnv)
+import GHC.Data.Strict qualified as Strict
+import GHC.Data.StringBuffer (StringBuffer (cur, len), lexemeToString)
 import GHC.Driver.Plugins (CommandLineOption, Plugin (pluginRecompile, typeCheckResultAction), PluginRecompile (MaybeRecompile), defaultPlugin)
 import GHC.Hs (GhcTc, LHsExpr)
 import GHC.Iface.Env (lookupOrig)
@@ -30,10 +33,10 @@ import GHC.Tc.Utils.Monad (newTcRef, readTcRef, tryTc, updTcRef)
 import GHC.Types.Error (Messages, getErrorMessages)
 import GHC.Types.Name (Name)
 import GHC.Types.Name.Occurrence (mkVarOcc)
-import GHC.Types.SrcLoc (SrcSpan (RealSrcSpan, UnhelpfulSpan), srcSpanEndCol, srcSpanEndLine, srcSpanFile, srcSpanStartCol, srcSpanStartLine, unLoc)
+import GHC.Types.SrcLoc (BufPos (bufPos), BufSpan (bufSpanEnd, bufSpanStart), SrcSpan (RealSrcSpan, UnhelpfulSpan), srcSpanEndCol, srcSpanEndLine, srcSpanFile, srcSpanStartCol, srcSpanStartLine, unLoc)
 import GHC.Types.Var (Id, varName)
 import GHC.Unit.Module.Location (ml_hs_file)
-import GHC.Unit.Module.ModSummary (ModSummary (ms_hs_hash, ms_location), msHiFilePath, ms_mod_name, ms_unitid)
+import GHC.Unit.Module.ModSummary (ModSummary (ms_hs_hash, ms_hspp_buf, ms_location), msHiFilePath, ms_mod_name, ms_unitid)
 import GHC.Unit.Types (Module, unitIdString)
 import GHC.Utils.Error (pprMsgEnvelopeBagWithLocDefault)
 import GHC.Utils.Outputable (defaultSDocContext, renderWithContext)
@@ -43,12 +46,14 @@ import Infector.Ghc.CandidateDecision (
     CandidateDecision (Reject, Switch),
     CandidateFacts (
         CandidateFacts,
+        candidateBufferSpan,
         candidateDeclarations,
         candidateEndColumn,
         candidateEndLine,
         candidateFactVariant,
         candidateFile,
         candidateInOwnFile,
+        candidateLexedSource,
         candidateRightSectionOperator,
         candidateStartColumn,
         candidateStartLine
@@ -112,17 +117,18 @@ recordModule identity options summary env = do
     case moduleAction identity instructions facts of
         LeaveUnchanged -> pure env
         Inspect target -> do
-            inspected <- absorbing (inspect target env)
+            inspected <- absorbing (inspect target (ms_hspp_buf summary) env)
             let (result, manifest) = either (\failure -> (env, encodeManifest (mutableManifest target (InternalError (renderInspectionFailure failure))))) id inspected
             liftIO (writeManifest (manifestPath (msHiFilePath summary)) manifest)
             pure result
 
 {- | The module after the plugin's inspection, and the bytes of its manifest, both evaluated.
 The plugin reads the module's source file again and checks it before it looks at the module.
+It compares the buffer that GHC lexed, when the summary holds one, with that text.
 It switches each accepted candidate, and it adds the module's probe and the guard of each mutant when it switched any.
 -}
-inspect :: MutableModule -> TcGblEnv -> TcM (TcGblEnv, ByteString)
-inspect target env = do
+inspect :: MutableModule -> Maybe StringBuffer -> TcGblEnv -> TcM (TcGblEnv, ByteString)
+inspect target lexed env = do
     bytes <- liftIO (readSource (mutableFile target))
     text <- orAbsorb (checkedSource target bytes)
     operator <- orAbsorb (first InvalidOperator arithmeticOperator)
@@ -136,6 +142,7 @@ inspect target env = do
                 { inspectionModule = target
                 , inspectionOwner = tcg_mod env
                 , inspectionText = text
+                , inspectionLexedSource = maybe False (lexedSource bytes) lexed
                 , inspectionOperator = operator
                 , inspectionPlus = plus
                 , inspectionMinus = minus
@@ -161,6 +168,8 @@ data Inspection = Inspection
     -- ^ The module that GHC compiles, which owns every binding that the plugin adds.
     , inspectionText :: SourceText
     -- ^ The text of the module's source file.
+    , inspectionLexedSource :: Bool
+    -- ^ Whether the buffer that GHC lexed equals that text, and false when the summary holds no buffer.
     , inspectionOperator :: OperatorId
     , inspectionPlus :: Name
     -- ^ The name of the class method @+@ of @Num@.
@@ -183,7 +192,7 @@ visitOccurrence inspection occurrence = case arithmeticVariant inspection (unLoc
     Nothing -> pure node
     Just variant -> case getLocA node of
         UnhelpfulSpan _ -> pure node
-        RealSrcSpan site _ -> do
+        RealSrcSpan site buffered -> do
             own <- inOwnFile inspection (unpackFS (srcSpanFile site))
             let facts =
                     CandidateFacts
@@ -195,6 +204,10 @@ visitOccurrence inspection occurrence = case arithmeticVariant inspection (unLoc
                         , candidateFile = Text.pack (unpackFS (srcSpanFile site))
                         , candidateInOwnFile = own
                         , candidateRightSectionOperator = occurrenceRightSectionOperator occurrence
+                        , candidateLexedSource = inspectionLexedSource inspection
+                        , candidateBufferSpan = case buffered of
+                            Strict.Just span' -> Just (bufPos (bufSpanStart span'), bufPos (bufSpanEnd span'))
+                            Strict.Nothing -> Nothing
                         , candidateDeclarations = occurrenceDeclarations occurrence
                         }
             decision <- orAbsorb (first (unrepresentable facts) (decideCandidate (inspectionOperator inspection) (sourceFilePath (mutableSourceFile (inspectionModule inspection))) (inspectionText inspection) facts))
@@ -217,6 +230,15 @@ visitOccurrence inspection occurrence = case arithmeticVariant inspection (unLoc
 
     unrepresentable :: CandidateFacts -> SpanRejection -> InspectionFailure
     unrepresentable facts = UnrepresentableSpan (candidateFile facts) (candidateStartLine facts) (candidateStartColumn facts) (candidateEndLine facts) (candidateEndColumn facts)
+
+{- | Whether the buffer, from its current position on, holds the text of the source file's bytes without a leading byte order mark.
+GHC moves the buffer's current position past a byte order mark, and with the C preprocessor on, the buffer holds the preprocessor's output.
+-}
+lexedSource :: ByteString -> StringBuffer -> Bool
+lexedSource bytes buffer = Text.pack (lexemeToString buffer (len buffer - cur buffer)) == unmarked
+  where
+    unmarked :: Text.Text
+    unmarked = let decoded = decodeUtf8Lenient bytes in fromMaybe decoded (Text.stripPrefix (Text.singleton '\xFEFF') decoded)
 
 -- | The variant of a candidate that uses this identifier, and nothing for an identifier that names neither @+@ nor @-@ of @Num@.
 arithmeticVariant :: Inspection -> Id -> Maybe Variant
