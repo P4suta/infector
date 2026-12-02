@@ -376,12 +376,13 @@ Its guards read `INFECTOR_ACTIVE` and `INFECTOR_TRACE` as the section on guards 
 Candidate validation through desugaring and Core Lint and the scope and shadowing checks of a replacement arrive in later work.
 Adorned replacements, the other operators, and instance methods arrive later as well.
 
-That work leaves five limits unpinned on purpose.
+That work leaves six limits unpinned on purpose.
 Until the scope check arrives, the plugin still accepts a replacement that the module's scope resolves to another entity, and no test pins such a mutant.
 For that reason, a fixture module never binds or hides the name of a replacement next to an occurrence that the tests expect as a mutant.
 Accepted occurrences that share one key stand in one place, so they're one source occurrence that the tree holds twice.
 They share one guard and one manifest entry that counts them, and no fixture yields such a key yet.
 A literate module loses its mutants like a module under the C preprocessor, and no test pins that before the next unit adds literate sources.
+No fixture yields an occurrence without a span in the lexed buffer, so no test pins its rejection as `displaced`.
 No test evaluates one guard for the first time from two threads at once, and that case rests on experiment 2 with the prototype plugin.
 One source file compiled in two units gives two guards with one id in one process.
 If two threads force both guards for the first time at once, their files could collide on GHC's lock of file handles, and no test pins that case either.
@@ -1402,8 +1403,13 @@ No gate holds that file to a closed form, though `guarded-ignores` holds its byt
 It refuses imports of effect modules such as `System.IO`, `Data.IORef`, and `Control.Exception`, and uses of `Prelude` IO actions such as `putStrLn` and `readFile`.
 Outside the fixtures, the rule checks the library of `infector` below `infector/src`, whose first such module is `Infector.Core.ManifestFile`.
 `ghc-free-components` reads the package descriptions of `infector` and `infector-plugin` with Cabal-syntax and decides about their direct dependencies.
+The public library of `infector-plugin` bundles its internal library `ghc-api`, so an entry of either counts like an entry of `ghc`.
 In `infector-plugin`, only `library ghc-api` and `test-suite infector-plugin-compile-test` may list `ghc`.
-In `infector`, no component may list `ghc`, and no library or executable may list `infector-plugin`, so the CLI never links the `ghc` library.
+Only the public library and that suite may list `infector-plugin:ghc-api`.
+Only that suite and `test-suite infector-e2e` of `infector` may list the public library.
+In `infector`, no library, foreign library, or executable may list any library of `infector-plugin`, so the CLI never links the `ghc` library.
+Its test suites and benchmarks may list `infector-plugin:protocol`.
+A diagnostic line names the component by its stanza header and the forbidden entry, and an entry that names two libraries can give two lines.
 The gate takes the union over conditional branches, and it refuses a description that it can't read or that names another package.
 `listed-test-suites` reads `cabal.project`, the package directories that its field `packages` names, and the one package description in each of them.
 The module `Infector.Policy.Suites` holds two lists of Cabal targets, the fast suites and the slow suites, each defined once.
@@ -1905,7 +1911,7 @@ A copy with a comment that isn't UTF-8 gives the same result without the helper.
 A module in which a `LINE` pragma puts a plus sign at line 0 after the plugin switched another one gives it as well.
 That test expects the plugin to drop every switch of the module.
 The collision program puts two plus signs on one reported position with line pragmas, in either order, and moves a third onto a plus sign that isn't a candidate.
-Its manifests list each moved sign as `displaced` beside the mutant of the sign in its place.
+Its manifests list each moved sign as `displaced`, and each sign that a moved one collides with stays a mutant.
 The preprocessed program holds a module under the C preprocessor that expands a macro before a plus sign and one in which nothing expands.
 Both list each plus sign as `preprocessed`, while a module of the same program without the preprocessor keeps its mutant.
 The run with the id that a displaced or preprocessed candidate would have prints the baseline, and the program's accepted site changes its line in the same session.
@@ -1943,7 +1949,7 @@ With that mutant active and a trace directory, the run fails and still leaves ex
 At `-O1`, the simplified Core of the activation program's `Main` names the guard of the inlined function's mutant, and at `-O0` it doesn't.
 The run of the inlined site at `-O1` thus exercises a switch that `Main` inlined, not a call into the other module.
 
-The tests pin none of the five limits that the scope section names.
+The tests pin none of the six limits that the scope section names.
 A temporary edit broke the target branch of each test that passed on its first run, and the test then failed.
 
 The compile suite runs GHC in-process through the `ghc` library and registers `Infector.Plugin.plugin` as a static plugin.
