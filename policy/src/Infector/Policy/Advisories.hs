@@ -535,7 +535,7 @@ The status is 0 only when each of the five steps is present and passed.
 It's 1 otherwise, also when a step didn't run or the list lacks a step, so a report without a step can't pass in silence.
 -}
 advisoryReport :: [(AdvisoryStep, StepResult)] -> Report
-advisoryReport results = Report (foldMap stepLines results) "" (if all (passed . snd) results then ExitSuccess else ExitFailure 1)
+advisoryReport results = Report (foldMap stepLines results) "" (if all (passed . snd) results && all (`elem` map fst results) [minBound .. maxBound] then ExitSuccess else ExitFailure 1)
   where
     stepLines :: (AdvisoryStep, StepResult) -> Text
     stepLines (step, result) =
