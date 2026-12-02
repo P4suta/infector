@@ -732,6 +732,14 @@ reportTests =
                 , [(step, if step == CountStep then StepNotRun "because the scan couldn't run" else StepPassed "fine") | step <- [PinStep, RefreshStep, ControlStep, ScanStep, CountStep]]
                 ]
                 @?= [ExitSuccess, ExitFailure 1]
+        , testCase "exits 0 only when each of the five steps is present and passed" $
+            map
+                (\results -> let Report _ _ status = advisoryReport results in status)
+                [ []
+                , [(step, StepPassed "fine") | step <- [PinStep, RefreshStep, ControlStep, ScanStep]]
+                , [(step, StepPassed "fine") | step <- [PinStep, RefreshStep, ControlStep, ScanStep, CountStep]]
+                ]
+                @?= [ExitFailure 1, ExitFailure 1, ExitSuccess]
         , testCase "says why a step didn't run" $
             advisoryReport [(PinStep, StepFailed ["mise.toml pins no version of osv-scanner"]), (RefreshStep, StepNotRun "because the pin failed")]
                 @?= Report "pin: failed\n  mise.toml pins no version of osv-scanner\nrefresh: not run, because the pin failed\n" "" (ExitFailure 1)

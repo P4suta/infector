@@ -528,7 +528,8 @@ passed _ = False
 
 {- | The report: one line for each step in order, with its name and result, and an indented line for each reason or finding of a failed step.
 After the step's name, a passed step reads @: passed, @ and its note, a failed one @: failed@, and a step that didn't run @: not run, @ and the reason.
-The status is 0 when every step passed and 1 otherwise, also when a step didn't run.
+The status is 0 only when each of the five steps is present and passed.
+It's 1 otherwise, also when a step didn't run or the list lacks a step, so a report without a step can't pass in silence.
 -}
 advisoryReport :: [(AdvisoryStep, StepResult)] -> Report
 advisoryReport results = Report (foldMap stepLines results) "" (if all (passed . snd) results then ExitSuccess else ExitFailure 1)
