@@ -59,11 +59,12 @@ import GHC.Unit.Types (Module, moduleName, unitIdString)
 import GHC.Utils.Error (pprMsgEnvelopeBagWithLocDefault)
 import GHC.Utils.Outputable (defaultSDocContext, renderWithContext)
 import GHC.Utils.Panic (GhcException (ProgramError), throwGhcExceptionIO)
-import Infector.Ghc.Ast (Occurrence (occurrenceDeclarations, occurrenceIdentifier, occurrenceNode, occurrenceRightSectionOperator), rewriteOccurrences)
+import Infector.Ghc.Ast (Occurrence (occurrenceAdjacentInfix, occurrenceDeclarations, occurrenceIdentifier, occurrenceNode, occurrenceRightSectionOperator), rewriteOccurrences)
 import Infector.Ghc.CandidateDecision (
     CandidateDecision (Reject, Switch),
     CandidateFacts (
         CandidateFacts,
+        candidateAdjacentInfix,
         candidateBufferSpan,
         candidateDeclarations,
         candidateEndColumn,
@@ -283,6 +284,7 @@ visitOccurrence inspection spellings occurrence = case find ((== varName (unLoc 
                         , candidateEndColumn = srcSpanEndCol site
                         , candidateFile = Text.pack (unpackFS (srcSpanFile site))
                         , candidateInOwnFile = own
+                        , candidateAdjacentInfix = occurrenceAdjacentInfix occurrence
                         , candidateRightSectionOperator = occurrenceRightSectionOperator occurrence
                         , candidateLexicalNegation = inspectionLexicalNegation inspection
                         , candidateNegativeLiterals = inspectionNegativeLiterals inspection

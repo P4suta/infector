@@ -13,8 +13,9 @@ module Infector.Ghc.Catalog (
 
 import Data.Kind (Type)
 import Data.Text (Text)
-import GHC.Builtin.Names (gHC_CLASSES, gHC_INTERNAL_NUM)
-import GHC.Unit.Types (Module)
+import GHC.Builtin.Names (gHC_CLASSES, gHC_INTERNAL_LIST, gHC_INTERNAL_NUM)
+import GHC.Unit.Types (Module, ghcInternalUnit, mkModule)
+import Language.Haskell.Syntax.Module.Name (mkModuleName)
 
 {- | One operator with the variants that the plugin embeds for it.
 When two variants share an original method, the first in the list applies, so one occurrence gets at most one variant.
@@ -63,6 +64,9 @@ productCatalog =
     , Catalog "comparison-boundary" $
         swaps gHC_CLASSES ("less", "<") ("less-equal", "<=")
             <> swaps gHC_CLASSES ("greater", ">") ("greater-equal", ">=")
+    , Catalog "boolean-connective" (swaps gHC_CLASSES ("and", "&&") ("or", "||"))
+    , Catalog "fold-monoid" (swaps (mkModule ghcInternalUnit (mkModuleName "GHC.Internal.Data.Foldable")) ("all", "all") ("any", "any"))
+    , Catalog "list-slice" (swaps gHC_INTERNAL_LIST ("take", "take") ("drop", "drop"))
     ]
 
 swaps :: Module -> (Text, Text) -> (Text, Text) -> [CatalogVariant]

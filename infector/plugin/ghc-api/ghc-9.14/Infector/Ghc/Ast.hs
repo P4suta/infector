@@ -99,6 +99,7 @@ data Occurrence = Occurrence
     , occurrenceIdentifier :: LIdOccP GhcTc
     , occurrenceDeclarations :: NonEmpty Text
     -- ^ The names of the function bindings that enclose the use, outermost first.
+    , occurrenceAdjacentInfix :: Bool
     , occurrenceRightSectionOperator :: Bool
     -- ^ Whether the use is the operator of the right section that the traversal last entered.
     }
@@ -107,6 +108,7 @@ data Occurrence = Occurrence
 type Context :: Type
 data Context = Context
     { contextDeclarations :: NonEmpty Text
+    , contextAdjacentOperators :: [SrcSpan]
     , contextSectionOperator :: Maybe SrcSpan
     -- ^ The span of the operator of the right section that the traversal last entered, if it entered one since the last expansion of an infix operator or a left section.
     }
@@ -141,7 +143,7 @@ abstracted visit enclosing (L location bind) =
 function :: (Occurrence -> TcM (LHsExpr GhcTc)) -> [Text] -> Id -> MatchGroup GhcTc (LHsExpr GhcTc) -> TcM (MatchGroup GhcTc (LHsExpr GhcTc))
 function visit enclosing identifier matches
     | isDerivedOccName name = pure matches
-    | otherwise = matchGroup visit Context{contextDeclarations = NonEmpty.prependList enclosing (Text.pack (occNameString name) :| []), contextSectionOperator = Nothing} matches
+    | otherwise = matchGroup visit Context{contextDeclarations = NonEmpty.prependList enclosing (Text.pack (occNameString name) :| []), contextSectionOperator = Nothing, contextAdjacentOperators = []} matches
   where
     name :: OccName
     name = getOccName identifier
@@ -270,6 +272,7 @@ expression visit context node@(L location body) = case body of
                     , occurrenceWrappers = wrappers
                     , occurrenceIdentifier = identifier
                     , occurrenceDeclarations = contextDeclarations context
+                    , occurrenceAdjacentInfix = getLocA node `elem` contextAdjacentOperators context
                     , occurrenceRightSectionOperator = contextSectionOperator context == Just (getLocA node)
                     }
 
@@ -278,9 +281,9 @@ The operator of a right section is the use whose span equals the span of the ope
 -}
 expansionContext :: Context -> HsExpr GhcRn -> Maybe Context
 expansionContext context source = case source of
-    OpApp{} -> Just context{contextSectionOperator = Nothing}
-    SectionL{} -> Just context{contextSectionOperator = Nothing}
-    SectionR _ operator _ -> Just context{contextSectionOperator = Just (getLocA operator)}
+    OpApp _ left operator right -> infixContext Nothing operator [left, right]
+    SectionL _ left operator -> infixContext Nothing operator [left]
+    SectionR _ operator right -> infixContext (Just (getLocA operator)) operator [right]
     HsVar{} -> Nothing
     HsOverLabel{} -> Nothing
     HsIPVar{} -> Nothing
@@ -321,6 +324,13 @@ expansionContext context source = case source of
         ExpandedThingRn{} -> Nothing
         PopErrCtxt{} -> Nothing
         HsRecSelRn{} -> Nothing
+  where
+    -- An unparenthesized infix operand shares its grouping with the enclosing operator.
+    infixContext :: Maybe SrcSpan -> LHsExpr GhcRn -> [LHsExpr GhcRn] -> Maybe Context
+    infixContext section operator operands =
+        let neighbours = [getLocA child | L _ (OpApp _ _ child _) <- operands]
+            adjacent = [getLocA operator | not (null neighbours)] <> neighbours <> contextAdjacentOperators context
+         in Just context{contextSectionOperator = section, contextAdjacentOperators = adjacent}
 
 -- | The wrappers, outermost first, and the identifier of an expression that uses an identifier, and nothing for any other expression.
 usedIdentifier :: HsExpr GhcTc -> Maybe ([HsWrapper], LIdOccP GhcTc)

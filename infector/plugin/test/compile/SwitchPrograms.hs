@@ -352,6 +352,7 @@ data Variant
     = PlusToMinus
     | MinusToPlus
     | GreaterToGreaterEqual
+    | Swap Text Text Text Text
     | -- | A test variant that puts @negate@ of @Num@ in place of @+@, so the two Core types differ.
       PlusToNegate
     | -- | A test variant that puts @/@ of @Fractional@ in place of @+@, so Core Lint rejects the dictionary.
@@ -995,12 +996,41 @@ data SweptProgram = SweptProgram
     -- ^ What the manifest of each module lists, or nothing for a program whose module records @internal-error@ with a detail that no test fixes.
     }
 
+operations :: Program
+operations = Program "fixtures/switch/operators" ["Operations.hs", "Main.hs"] ["True", "False", "True", "False", "False", "True", "False", "True", "True", "exception", "True", "True"]
+
+operationSites :: [Site]
+operationSites =
+    [ site "inclusive" 3 32 (Swap "comparison-boundary" "greater-equal-to-greater" ">=" ">") "False"
+    , site "lower" 4 15 (Swap "comparison-boundary" "less-to-less-equal" "<" "<=") "True"
+    , site "upper" 5 15 (Swap "comparison-boundary" "less-equal-to-less" "<=" "<") "False"
+    , site "strict" 6 16 (Swap "comparison-boundary" "greater-to-greater-equal" ">" ">=") "True"
+    , site "both" 7 24 (Swap "boolean-connective" "and-to-or" "&&" "||") "exception"
+    , site "eitherOne" 8 29 (Swap "boolean-connective" "or-to-and" "||" "&&") "exception"
+    , site "every" 9 22 (Swap "fold-monoid" "all-to-any" "all" "any") "exception"
+    , site "some" 10 21 (Swap "fold-monoid" "any-to-all" "any" "all") "exception"
+    , site "prefix" 11 19 (Swap "list-slice" "take-to-drop" "take" "drop") "exception"
+    , site "suffix" 12 19 (Swap "list-slice" "drop-to-take" "drop" "take") "True"
+    ]
+  where
+    site binding line column variant changed =
+        Site (Text.unpack binding) variant (operatorAt "Operations.hs" variant line column) (binding :| []) [(line - 3, changed)]
+
+operationRefusals :: [(FilePath, [IO RejectedCandidate])]
+operationRefusals =
+    [("Operations.hs", [rejection "and-to-or" "&&" "||" 17, rejection "or-to-and" "||" "&&" 22])]
+  where
+    rejection name from to column =
+        let variant = Swap "boolean-connective" name from to
+         in rejectedCandidate variant (operatorAt "Operations.hs" variant 15 column) from (Just to) ReplacementReadsDifferently "fixity"
+
 {- | Every switch program, each with every module mutable.
 The manifest of a module without any of these sites or rejected candidates lists no mutant and no rejected candidate.
 -}
 sweptPrograms :: [SweptProgram]
 sweptPrograms =
-    [ everyModule forms (formSites <> formBoundaries <> [monomorphicSite, lexicalSectionSite]) []
+    [ everyModule operations operationSites operationRefusals
+    , everyModule forms (formSites <> formBoundaries <> [monomorphicSite, lexicalSectionSite]) []
     , everyModule activation activationSites []
     , everyModule rejections rejectionSites rejectedCandidates
     , everyModule notCandidates (nonCandidateSites <> [outsideSite]) []
@@ -1116,6 +1146,7 @@ operatorOf variant = either (\rejection -> assertFailure ("the test expects a re
   where
     name :: Text
     name = case variant of
+        Swap family _ _ _ -> family
         GreaterToGreaterEqual -> "comparison-boundary"
         PlusToTimes -> "renamed-operator"
         RenamedMinusToPlus -> "renamed-operator"
@@ -1123,6 +1154,7 @@ operatorOf variant = either (\rejection -> assertFailure ("the test expects a re
 
 variantName :: Variant -> Text
 variantName variant = case variant of
+    Swap _ name _ _ -> name
     PlusToMinus -> "plus-to-minus"
     MinusToPlus -> "minus-to-plus"
     GreaterToGreaterEqual -> "greater-to-greater-equal"
@@ -1133,6 +1165,7 @@ variantName variant = case variant of
 
 original :: Variant -> Text
 original variant = case variant of
+    Swap _ _ from _ -> from
     PlusToMinus -> "+"
     MinusToPlus -> "-"
     GreaterToGreaterEqual -> ">"
@@ -1143,6 +1176,7 @@ original variant = case variant of
 
 replacement :: Variant -> Text
 replacement variant = case variant of
+    Swap _ _ _ to -> to
     PlusToMinus -> "-"
     MinusToPlus -> "+"
     GreaterToGreaterEqual -> ">="
