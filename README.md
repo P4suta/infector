@@ -39,6 +39,7 @@ infector run --mutant 3675ea67442a428a
 
 Paste the example into GHCi to see `(True,False)` at the age boundary.
 Each example uses Prelude values to show how the built-in replacement changes a result.
+For example, swapping `sum` and `product` changes the result on an empty list from 0 to 1.
 
 Add `eligible 18 18` to the conjunction in `test/Main.hs` and rerun the same mutant.
 

@@ -753,10 +753,10 @@ Fixture projects live under the `fixtures` directory of their package and never 
 
 The record [support one compiler release behind a compatibility library](adr/support-one-compiler-release-behind-a-compatibility-library.md) explains the single-series start.
 
-### Operator catalog
+### Planned operator extensions
 
 Each operator has a stable kebab-case id that names the property it changes.
-The default selection covers seventeen operators.
+The proposed default selection covers seventeen operators.
 `arithmetic-operator` swaps `+` and `-`, and `integral-division` swaps `div` with `mod` and `quot` with `rem`.
 `comparison-boundary` swaps `<` with `<=` and `>` with `>=`, and `comparison-negation` swaps `<` with `>=`, `>` with `<=`, and `==` with `/=`.
 `boolean-connective` swaps `&&` and `||`, and `boolean-constant` swaps `True` and `False`.
@@ -1337,7 +1337,7 @@ Files follow their paths, a file without mutants stays listed with an empty arra
 A mutant carries its `id`, `operator`, `variant`, `span`, `original`, `replacement`, and `status`.
 When at least one suite runs the mutant, the `runs` object maps each executed suite's Cabal target to its verdict.
 Suites skipped after detection have no entry.
-Readers can also read reports from earlier versions that omit `runs`.
+An absent `runs` field means that the report contains no per-suite verdicts for the mutant.
 The `variant` distinguishes the replacements that one operator offers at one site.
 The `span` object holds `start-line`, `start-column`, `end-line`, and `end-column`, which count from 1 as GHC reports them, with the end column one past the last character.
 The `status` names one of the seven results as `killed`, `survived`, `not-reached`, `not-activated`, `timeout`, `output-limit`, or `ignored`.
@@ -1727,7 +1727,8 @@ The acceptance test also searches its campaign's outputs for a marker variable a
 ### Planned product verification
 
 The rest of this section describes the verification of the plugin and of the `infector` executable.
-The plugin supports arithmetic, comparison boundaries, Boolean connectives, `all` and `any`, and `take` and `drop`.
+The plugin supports `+` and `-`, strict and inclusive comparison boundaries, `&&` and `||`, and `take` and `drop`.
+Its fold replacements swap `all` with `any`, `and` with `or`, and `sum` with `product`.
 The compile suite compares the active mutations with independently compiled source changes at `-O0` and `-O1`.
 The gates already cover the sources of the product packages.
 `mise run check` already runs the fast suite `infector-plugin-test`, which tests the `protocol` library.
