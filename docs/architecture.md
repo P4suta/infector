@@ -1306,9 +1306,10 @@ The first campaign's report takes each suite's executable, working directory, an
 
 ## Reports
 
-The terminal output shows, for each surviving mutant, the source line, the original and replacement text, the reaching suites, and a command that reproduces the run.
-The native JSON report carries a format number and full provenance.
-Provenance covers tool versions, the source identity, the selection, runner bounds, suites and their baselines, and every run of every mutant.
+The terminal lists findings in source order with the change, the reaching suites, and a replay command.
+For a surviving built-in replacement, a GHCi expression evaluates the original and replacement on the same Prelude values.
+A focused replay names the suite that detected the mutant and gives the paths to its captured output.
+An inconclusive result names the suites whose runs produced that result and gives their output paths.
 
 The first implementation of the native report writes the subset that the following paragraphs describe.
 The end-to-end acceptance test reads every member of that subset apart from `cabal-search-paths` and `cabal-removed`.
@@ -1334,6 +1335,9 @@ The encoder derives the counters and the exit code from the statuses of the list
 Each element of `files` names a mutable source file by its `path` relative to the project root and lists its `mutants`.
 Files follow their paths, a file without mutants stays listed with an empty array, and mutants follow the order of a manifest's mutants.
 A mutant carries its `id`, `operator`, `variant`, `span`, `original`, `replacement`, and `status`.
+When at least one suite runs the mutant, the `runs` object maps each executed suite's Cabal target to its verdict.
+Suites skipped after detection have no entry.
+Readers can also read reports from earlier versions that omit `runs`.
 The `variant` distinguishes the replacements that one operator offers at one site.
 The `span` object holds `start-line`, `start-column`, `end-line`, and `end-column`, which count from 1 as GHC reports them, with the end column one past the last character.
 The `status` names one of the seven results as `killed`, `survived`, `not-reached`, `not-activated`, `timeout`, `output-limit`, or `ignored`.

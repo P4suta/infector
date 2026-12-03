@@ -25,15 +25,30 @@ cd "$sample/eligibility"
 
 # The suite checks ages 17 and 19 with a minimum age of 18.
 infector run
-# src/Eligibility.hs:4:31  survived 3675ea67442a428a
-# - eligible age minimumAge = age >= minimumAge
-# + eligible age minimumAge = age > minimumAge
-# Reached by: eligibility:test:ages
-
-# Add eligible 18 18 to the conjunction in test/Main.hs and rerun the same mutation.
-infector run --mutant 3675ea67442a428a
-# src/Eligibility.hs:4:31  killed 3675ea67442a428a
 ```
+
+```text
+src/Eligibility.hs:4:31  survived 3675ea67442a428a
+- eligible age minimumAge = age >= minimumAge
++ eligible age minimumAge = age > minimumAge
+Reached by: eligibility:test:ages
+GHCi example (original, mutant):
+((18 :: Int) >= 18, (18 :: Int) > 18)
+infector run --mutant 3675ea67442a428a
+```
+
+Paste the example into GHCi to see `(True,False)` at the age boundary.
+Each example uses Prelude values to show how the built-in replacement changes a result.
+
+Add `eligible 18 18` to the conjunction in `test/Main.hs` and rerun the same mutant.
+
+```sh
+infector run --mutant 3675ea67442a428a
+```
+
+The replay now reports `killed`, names `eligibility:test:ages`, and prints its standard output and standard error paths.
+If a QuickCheck property fails, open the captured output to read its counterexample before the next campaign replaces the files.
+Use `infector run --report json=report.json` to save each mutant's status and the verdict of each suite that ran it.
 
 ## License
 
