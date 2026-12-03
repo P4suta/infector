@@ -7,20 +7,21 @@ date: 2026-12-04
 
 ## Context
 
-GHC loads the plugin through a package database whose registrations can contain absolute build paths.
-Concurrent first runs and a terminated build must leave a usable path for the next campaign.
+GHC package registrations can contain absolute build paths.
+Concurrent or interrupted builds must leave a usable cache.
 
 ## Decision
 
-Read `compiler.path` and `compiler.abi-tag` from the output of `cabal path --compiler-info --output-format=json`.
-Key the cache by the tag and bundled sources, and build in a private directory under the key.
-Use an operating system lock for the key and publish a link to the completed attempt after checking its registration.
-Build offline with a repository-free configuration and the selected compiler.
+Read `compiler.path` and `compiler.abi-tag` with `cabal path --compiler-info --output-format=json`.
+Lock the cache entry for the compiler tag and bundled sources.
+Check the plan, registration, and package cache before reuse.
+Build offline in a fresh directory with the selected compiler and a repository-free configuration.
+Publish the verified registration by atomically replacing the link.
 
 ## Alternatives
 
 Renaming the completed build directory can invalidate the absolute paths recorded by Cabal.
-Using a single directory for every attempt lets a child of an interrupted process write into its successor's build.
+Sharing a build directory lets an interrupted process's child overwrite a later build.
 
 ## Consequences
 
@@ -30,5 +31,6 @@ Reconsider the directory layout if Cabal provides relocatable in-place registrat
 
 ## Confirmation
 
-Use Cabal to test cold and warm runs, concurrent builds, and a retry after interruption.
-Verify that the installed executable can load the published registration in an independent project.
+Exercise cold, concurrent, and warm runs with Cabal.
+Repeat after interruption and after removing cache metadata.
+Load the registration from an independent project.

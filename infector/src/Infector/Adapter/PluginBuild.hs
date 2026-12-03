@@ -3,8 +3,8 @@
 
 module Infector.Adapter.PluginBuild (provisionPlugin) where
 
-import Control.Exception (onException)
-import Control.Monad (forM_)
+import Control.Exception (mask, onException, tryJust)
+import Control.Monad (forM_, guard)
 import Data.Aeson (eitherDecodeStrict, withObject, (.:))
 import Data.Aeson.Types (Parser, Value, parseEither)
 import Data.ByteString (ByteString)
@@ -20,10 +20,11 @@ import Infector.Core.CommandLine (PluginLocation (PluginLocation))
 import Infector.Core.Workspace (buildDirectory)
 import Infector.Protocol.Digest (digestOf, renderDigest)
 import Infector.Protocol.SourceTree (sourceTreeDigest)
-import System.Directory (XdgDirectory (XdgCache), canonicalizePath, createDirectoryIfMissing, createDirectoryLink, doesDirectoryExist, doesFileExist, getXdgDirectory, removeDirectoryRecursive)
+import System.Directory (XdgDirectory (XdgCache), canonicalizePath, createDirectoryIfMissing, createDirectoryLink, doesFileExist, getXdgDirectory, removeDirectoryRecursive, renameFile)
 import System.Exit (ExitCode (ExitSuccess))
 import System.FilePath (takeDirectory, (<.>), (</>))
 import System.IO (IOMode (ReadWriteMode), withFile)
+import System.IO.Error (isDoesNotExistError)
 import System.Posix.Temp (mkdtemp)
 import System.Process (CreateProcess (cwd), proc, readCreateProcessWithExitCode)
 
@@ -46,17 +47,19 @@ cachedPlugin compiler abi = do
     createDirectoryIfMissing True key
     withFile (key </> "build.lock") ReadWriteMode $ \lock -> do
         hLock lock ExclusiveLock
-        published <- doesDirectoryExist ready
-        if published
-            then do
-                attempt <- canonicalizePath ready
-                registration (attempt </> "dist")
-            else do
+        cached <- tryJust (guard . isDoesNotExistError) $ do
+            attempt <- canonicalizePath ready
+            registration (attempt </> "dist")
+        case cached of
+            Right (Right location) -> pure (Right location)
+            _ -> mask $ \restore -> do
                 attempt <- mkdtemp (key </> "build-XXXXXX")
-                result <- buildPlugin compiler attempt `onException` removeDirectoryRecursive attempt
+                result <- restore (buildPlugin compiler attempt) `onException` removeDirectoryRecursive attempt
                 case result of
                     Left _ -> removeDirectoryRecursive attempt
-                    Right _ -> createDirectoryLink attempt ready
+                    Right _ -> do
+                        let pending = attempt </> "ready"
+                        (createDirectoryLink attempt pending >> renameFile pending ready) `onException` removeDirectoryRecursive attempt
                 pure result
 
 compilerInfo :: Value -> Parser (FilePath, Text)
@@ -91,6 +94,6 @@ registration dist = do
             | [unit] <- [unitId u | u <- planUnits plan, unitPackageName u == "infector-plugin", unitStyle u == Just "local", any ((== LibraryComponent) . componentName) (unitComponents u)] -> do
                 let db = dist </> "packagedb" </> Text.unpack (planCompilerId plan)
                     UnitId name = unit
-                registered <- doesFileExist (db </> Text.unpack name <.> "conf")
+                registered <- and <$> traverse doesFileExist [db </> Text.unpack name <.> "conf", db </> "package.cache"]
                 pure $ if registered then Right (PluginLocation db unit) else Left "missing plugin package registration"
         _ -> pure (Left "the offline build plan did not identify one plugin library")
