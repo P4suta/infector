@@ -1,5 +1,5 @@
 {- | The traversal of a typechecked module that reaches each use of an identifier in the forms that the plugin covers.
-It enters the function bindings with a user-written name, top-level and in @where@ and @let@ clauses, and their right-hand sides and boolean guards.
+It visits the guards and right-hand sides of named function bindings, including local functions in @where@ clauses, @let@ expressions, and @let@ guards.
 Inside an expression it descends into function applications, infix applications, list and tuple elements, parentheses, and @if@ expressions.
 It also descends into the scrutinee and the alternatives of @case@ expressions, @let@ expressions, the bodies of all three lambda variants, and both sections.
 It follows ordinary do blocks and overloaded list expansions and matches each use to a written identifier by name and span.
@@ -192,7 +192,7 @@ guard visit context statement = case statement of
     BodyStmt extension condition sequencing guarding -> (\rewritten -> BodyStmt extension rewritten sequencing guarding) <$!> expression visit context condition
     LastStmt{} -> pure statement
     BindStmt extension pattern_ value -> BindStmt extension pattern_ <$!> expression visit context value
-    LetStmt{} -> pure statement
+    LetStmt extension binds -> LetStmt extension <$!> localBinds visit (toList (contextDeclarations context)) binds
     ParStmt{} -> pure statement
     TransStmt{} -> pure statement
     RecStmt{} -> pure statement

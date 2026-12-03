@@ -522,6 +522,7 @@ uncoveredModuleSites =
     , doSite
     , listElementSite
     , Site "the expression matched by a pattern guard" PlusToMinus (operatorAt "Uncovered.hs" PlusToMinus 24 25) ("patternGuarded" :| []) [(5, "pattern guard: 40")]
+    , Site "the local binding of a let guard" PlusToMinus (operatorAt "Uncovered.hs" PlusToMinus 29 17) ("letGuarded" :| ["y"]) [(6, "let guard: 40")]
     ]
 
 tupleSites :: [Site]
@@ -547,7 +548,6 @@ uncoveredPluses :: [(String, Occurrence)]
 uncoveredPluses =
     [ ("an instance method", operatorAt "Uncovered.hs" PlusToMinus 6 31)
     , ("a pattern binding", operatorAt "Uncovered.hs" PlusToMinus 12 30)
-    , ("a let guard", operatorAt "Uncovered.hs" PlusToMinus 29 17)
     , ("the builder of a pattern synonym", operatorAt "Synonym.hs" PlusToMinus 8 19)
     ]
 

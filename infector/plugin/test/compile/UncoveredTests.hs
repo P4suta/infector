@@ -1,7 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 
-{- | The forms outside the traversal of this cycle: an instance method and a pattern binding.
-The other forms are a @let@ guard and the builder of a pattern synonym, whose binding has a derived name.
+{- | The traversal skips an instance method, a pattern binding, and the builder of a pattern synonym with a derived name.
 A plus sign in such a form appears nowhere in the manifest, neither as a mutant nor as a rejected candidate nor in a skipped region.
 -}
 module UncoveredTests (uncoveredTests) where

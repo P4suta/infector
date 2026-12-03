@@ -153,6 +153,13 @@ boundaryTests =
                 , "  | otherwise = False"
                 ]
                 [(">=", Survived), (">", NotReached)]
+        , testCase "preserves laziness of local guard bindings" $
+            assertOperatorStatuses
+                [ "module Eligibility (eligible) where"
+                , "eligible age minimumAge"
+                , "  | let used = age >= minimumAge, let unused = age > minimumAge = const used unused"
+                ]
+                [(">=", Survived), (">", NotReached)]
         , lazyElementTest "a lazy list" "head [age >= minimumAge, age > minimumAge]"
         , lazyElementTest "a tuple" "fst (age >= minimumAge, age > minimumAge)"
         , testCase "preserves demand through an overloaded list conversion" $

@@ -346,7 +346,7 @@ An identifier retains its type and evidence wrappers during validation and switc
 A type or evidence abstraction around a compound expression still stops the traversal, including a lambda whose expected type has rank 2.
 Instance and class declarations, pattern bindings, and the other expression forms thus stay uninstrumented until later work widens the traversal.
 The traversal visits the expression matched by a [pattern guard](https://www.haskell.org/onlinereport/haskell2010/haskellch3.html#x8-460003.13) and retains the pattern.
-Local declarations inside `let` guards still fall outside its scope.
+A named function in a `let` guard keeps its enclosing declaration path, as it does in a `where` clause.
 Inside an ordinary `do` block, the plugin follows statement expansions and switches an identifier only when its resolved name and span also occur in the renamed source.
 The same check selects written elements from GHC's expansion of an [overloaded list](https://downloads.haskell.org/ghc/9.14.1/docs/users_guide/exts/overloaded_lists.html).
 The traversal also skips a function binding whose name GHC derived, such as the builder of a pattern synonym, whose `where` clause the user wrote.
