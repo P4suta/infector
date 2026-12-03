@@ -359,6 +359,8 @@ Such an entry carries the operator, the variant, the span, the text at the span 
 A candidate that passes the text check must also stand in its place.
 For a plain module, the start and end of the occurrence must match the original code point offsets after removal of a leading byte order mark.
 For a module using the C preprocessor, the plugin follows its line markers to find the source file, line, and token offsets in GHC's buffer.
+The plugin decodes octal escapes in a line marker to find the UTF-8 source path and its adjacent include files.
+It looks up the span using [GHC's filename spelling](https://github.com/ghc/ghc/blob/ghc-9.14.1-release/compiler/GHC/Parser/Lexer.x#L2075-L2099) and retains the [preprocessor's quoted spelling](https://gcc.gnu.org/onlinedocs/cpp/Preprocessor-Output.html) for the second pass.
 It matches the token and its adjacent characters, then runs the module's preprocessor on a temporary copy with the replacement.
 The output must match the expected edit, including the locations of the other emitted lines.
 A mismatch gives `span-text-mismatch` and records the failed position or replacement check.

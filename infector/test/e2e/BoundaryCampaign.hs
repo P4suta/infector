@@ -8,10 +8,11 @@ import Data.ByteString.Char8 qualified as Bytes
 import Data.List (intercalate, isInfixOf, isPrefixOf)
 import Data.Map.Strict qualified as Map
 import Data.Text qualified as Text
+import Data.Text.IO qualified as TextIO
 import FixtureTree (copyFixture)
 import NativeReport (Mutant (mutantId, mutantOperator, mutantOriginal, mutantReplacement, mutantRuns, mutantStatus), MutantStatus (Killed, Survived), Report (reportFiles), ReportedFile (reportedMutants), readReport)
 import PluginBuild (PluginBuild (pluginPackageDb, pluginUnitId), locatePluginBuild)
-import System.Directory (canonicalizePath, createDirectory, doesFileExist, findExecutable, makeAbsolute, removeFile)
+import System.Directory (canonicalizePath, createDirectory, doesFileExist, findExecutable, makeAbsolute, removeFile, renameDirectory)
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath ((</>))
@@ -131,6 +132,18 @@ boundaryTests =
                 assertBool (describeRun result) ("span-text-mismatch" `Text.isInfixOf` runStandardError result)
                 bytes <- Bytes.readFile (project </> ".." </> "report.json")
                 mapM_ (\field -> assertBool (Bytes.unpack bytes) (field `Bytes.isInfixOf` bytes)) ["\"rejected\"", "\"3675ea67442a428a\"", "\"original\": \"GE\"", "\"exit-code\": 64"]
+        , testCase "keeps a CPP comparison and its local include in a Unicode source directory" $
+            withEligibility $ \project run -> do
+                let directory = project </> "λ source"
+                    package = project </> "eligibility.cabal"
+                    source = directory </> "Eligibility.hs"
+                renameDirectory (project </> "src") directory
+                description <- TextIO.readFile package
+                TextIO.writeFile package (Text.replace "hs-source-dirs: src" "hs-source-dirs: \"λ source\"" description)
+                Bytes.writeFile (directory </> "limit.h") "#define LIMIT minimumAge\n"
+                Bytes.writeFile source (Bytes.unlines ["{-# LANGUAGE CPP #-}", "module Eligibility (eligible) where", "#include \"limit.h\"", "eligible age minimumAge = age >= LIMIT"])
+                (result, selected) <- run []
+                assertEqual (describeRun result) (ExitFailure 1, [Survived]) (runExitCode result, map mutantStatus selected)
         , testCase "replays only the requested mutant" $
             withEligibility $ \project run -> do
                 Bytes.appendFile (project </> "src/Eligibility.hs") "\nextra :: Int -> Int\nextra n = n + 1\n"

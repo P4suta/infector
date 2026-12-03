@@ -106,7 +106,7 @@ import Infector.Ghc.ModuleAction (
     renderPluginFailure,
     sessionFileOption,
  )
-import Infector.Ghc.Preprocessed (SourceBuffer, confirmsReplacement, sourceBuffer)
+import Infector.Ghc.Preprocessed (SourceBuffer, confirmsReplacement, sourceBuffer, sourceFileAt)
 import Infector.Ghc.Switch (guardBindings, newGuard, replacementUse, switchOccurrence)
 import Infector.Protocol.Digest (fingerprintDigest)
 import Infector.Protocol.Manifest (
@@ -284,7 +284,8 @@ visitOccurrence inspection spellings occurrence = case find ((== varName (unLoc 
     Just resolved -> case getLocA node of
         UnhelpfulSpan _ -> pure node
         RealSrcSpan site buffered -> do
-            own <- inOwnFile inspection (unpackFS (srcSpanFile site))
+            let file = Text.pack (unpackFS (srcSpanFile site))
+            own <- inOwnFile inspection (Text.unpack (sourceFileAt (inspectionLexedSource inspection) file (srcSpanStartLine site)))
             let facts =
                     CandidateFacts
                         { candidateFactVariant = resolvedDecision resolved
@@ -292,7 +293,7 @@ visitOccurrence inspection spellings occurrence = case find ((== varName (unLoc 
                         , candidateStartColumn = srcSpanStartCol site
                         , candidateEndLine = srcSpanEndLine site
                         , candidateEndColumn = srcSpanEndCol site
-                        , candidateFile = Text.pack (unpackFS (srcSpanFile site))
+                        , candidateFile = file
                         , candidateInOwnFile = own
                         , candidateAdjacentInfix = occurrenceAdjacentInfix occurrence
                         , candidateRightSectionOperator = occurrenceRightSectionOperator occurrence

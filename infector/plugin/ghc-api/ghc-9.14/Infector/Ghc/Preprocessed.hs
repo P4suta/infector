@@ -2,11 +2,11 @@
 {-# LANGUAGE OverloadedStrings #-}
 
 -- | Match logical source lines to physical positions in GHC's input.
-module Infector.Ghc.Preprocessed (SourceBuffer, sourceBuffer, positionFailure, confirmsReplacement) where
+module Infector.Ghc.Preprocessed (SourceBuffer, sourceBuffer, sourceFileAt, positionFailure, confirmsReplacement) where
 
 import Control.Monad (guard)
 import Data.ByteString qualified as Bytes
-import Data.Char (isSpace)
+import Data.Char (digitToInt, isOctDigit, isSpace)
 import Data.Kind (Type)
 import Data.List (mapAccumL)
 import Data.Map.Strict (Map)
@@ -23,6 +23,7 @@ import GHC.Utils.TmpFs (TempFileLifetime (TFL_CurrentModule), newTempName)
 import Infector.Protocol.MutantIdentity (SourceSpan, sourceSpan, spanStartLine)
 import Infector.Protocol.SourceText (SourceText, patchLine, patchSpan, spanOffsets)
 import System.FilePath (takeDirectory)
+import Text.ParserCombinators.ReadP (ReadP, between, char, gather, many, munch1, readP_to_S, satisfy, (<++))
 import Text.Read (readMaybe)
 
 type SourceBuffer :: Type
@@ -31,13 +32,20 @@ data SourceBuffer = Original | Unmapped | Preprocessed [Line] LinePositions
 
 -- | A repeated logical line has no unique physical position.
 type LinePositions :: Type
-type LinePositions = Map (Text, Int) (Maybe (Int, Text))
+type LinePositions = Map (Text, Int) (Maybe (Int, MarkerFile, Text))
 
 type MappedToken :: Type
-data MappedToken = MappedToken (Int, Int) Text Text
+data MappedToken = MappedToken (Int, Int) MarkerFile Text Text
 
 type Line :: Type
-data Line = Line Text Int Text deriving stock (Eq, Show)
+data Line = Line MarkerFile Int Text deriving stock (Eq, Show)
+
+-- | GHC's span spelling, the filesystem path, and the preprocessor's quoted spelling.
+type MarkerFile :: Type
+data MarkerFile = MarkerFile {spanName :: Text, sourceName :: Text, quotedName :: Text} deriving stock (Eq, Show)
+
+noFile :: MarkerFile
+noFile = MarkerFile "" "" "\"\""
 
 sourceBuffer :: Bool -> Text -> Maybe Text -> SourceBuffer
 sourceBuffer cpp original buffer = case buffer of
@@ -45,13 +53,13 @@ sourceBuffer cpp original buffer = case buffer of
     Just contents
         | cpp ->
             let rows = locatedLines contents
-                positions = Map.fromListWith (\_ _ -> Nothing) [((file, number), Just (offset, row)) | (offset, Line file number row) <- rows]
+                positions = Map.fromListWith (\_ _ -> Nothing) [((spanName file, number), Just (offset, file, row)) | (offset, Line file number row) <- rows]
              in Preprocessed (map snd rows) positions
     _ -> Unmapped
 
 -- | Keep the actual lines in emission order, including their coordinates across includes.
 locatedLines :: Text -> [(Int, Line)]
-locatedLines = catMaybes . snd . mapAccumL step (0, "", 1) . Text.splitOn "\n"
+locatedLines = catMaybes . snd . mapAccumL step (0, noFile, 1) . Text.splitOn "\n"
   where
     step (offset, file, number) row =
         let next = offset + Text.length row + 1
@@ -59,14 +67,37 @@ locatedLines = catMaybes . snd . mapAccumL step (0, "", 1) . Text.splitOn "\n"
                 Just (n, path) -> ((next, path, n), Nothing)
                 Nothing -> ((next, file, number + 1), Just (offset, Line file number row))
 
-marker :: Text -> Maybe (Int, Text)
+marker :: Text -> Maybe (Int, MarkerFile)
 marker row = do
     directive <- Text.stripPrefix "#" row
     let (digits, rest) = Text.break isSpace (Text.stripStart directive)
     number <- readMaybe (Text.unpack digits)
-    case reads (Text.unpack (Text.stripStart rest)) of
-        [(path, _)] -> Just (number, Text.pack path)
+    case readP_to_S (gather (between (char '"') (char '"') (many filenamePart))) (Text.unpack (Text.stripStart rest)) of
+        [((quoted, parts), _)] -> do
+            path <- either (const Nothing) Just (decodeUtf8' (Bytes.concat (map snd parts)))
+            pure (number, MarkerFile (Text.concat (map fst parts)) path (Text.pack quoted))
         _ -> Nothing
+
+-- | The C preprocessor quotes UTF-8 bytes in octal, while GHC's lexer simply removes each backslash.
+filenamePart :: ReadP (Text, Bytes.ByteString)
+filenamePart = literal <++ (char '\\' *> (octal <++ escaped))
+  where
+    escapable = "\"\\" :: String
+    literal = asText <$> munch1 (`notElem` escapable)
+    escaped = asText . pure <$> satisfy (`elem` escapable)
+    asText characters = let piece = Text.pack characters in (piece, encodeUtf8 piece)
+    octal = do
+        a <- satisfy (`elem` ['0' .. '3'])
+        b <- satisfy isOctDigit
+        c <- satisfy isOctDigit
+        let byte = (digitToInt a * 8 + digitToInt b) * 8 + digitToInt c
+        pure (Text.pack [a, b, c], Bytes.singleton (fromIntegral byte))
+
+-- | Resolve the compiler spelling only when one line marker identifies its source.
+sourceFileAt :: SourceBuffer -> Text -> Int -> Text
+sourceFileAt (Preprocessed _ positions) file number
+    | Just (Just (_, name, _)) <- Map.lookup (file, number) positions = sourceName name
+sourceFileAt _ file _ = file
 
 positionFailure :: SourceBuffer -> SourceText -> Text -> SourceSpan -> Maybe (Int, Int) -> Text -> Maybe Text
 positionFailure buffer source file site offsets original = case buffer of
@@ -75,14 +106,14 @@ positionFailure buffer source file site offsets original = case buffer of
         | otherwise -> Just "displaced"
     Unmapped -> Just "preprocessed"
     Preprocessed _ positions
-        | Just (MappedToken actual _ _) <- mappedToken positions source file site original, offsets == Just actual -> Nothing
+        | Just (MappedToken actual _ _ _) <- mappedToken positions source file site original, offsets == Just actual -> Nothing
         | otherwise -> Just "preprocessed"
 
 -- | Keep the emitted text on each side of a source token with the same offsets and adjacent characters.
 mappedToken :: LinePositions -> SourceText -> Text -> SourceSpan -> Text -> Maybe MappedToken
 mappedToken positions source file site original = do
     let number = spanStartLine site
-    (offset, emitted) <- Map.findWithDefault Nothing (file, number) positions
+    (offset, name, emitted) <- Map.findWithDefault Nothing (file, number) positions
     (written, _) <- patchLine source site original original
     start <- either (const Nothing) Just (sourceSpan number 1 number 1)
     (lineStart, _) <- spanOffsets source start
@@ -94,29 +125,29 @@ mappedToken positions source file site original = do
     guard (token == original)
     guard (Text.takeEnd 1 prefix == Text.takeEnd 1 (Text.take startIndex written))
     guard (Text.take 1 suffix == Text.take 1 (Text.drop endIndex written))
-    pure (MappedToken (offset + startIndex, offset + endIndex) prefix suffix)
+    pure (MappedToken (offset + startIndex, offset + endIndex) name prefix suffix)
 
 -- | Reproduce the edit with the compiler's CPP configuration before embedding it.
 confirmsReplacement :: SourceBuffer -> HscEnv -> DynFlags -> Text -> SourceText -> SourceSpan -> Text -> Text -> IO Bool
 confirmsReplacement (Preprocessed rows positions) env flags file source site original replacement
     | Right edited <- patchSpan source site original replacement
-    , Just (MappedToken _ prefix suffix) <- mappedToken positions source file site original = do
+    , Just (MappedToken _ name prefix suffix) <- mappedToken positions source file site original = do
         let logger = hsc_logger env
             temps = hsc_tmpfs env
             temporary = newTempName logger temps (tmpDir flags) TFL_CurrentModule
             includes = includePaths flags
-            options = flags{includePaths = includes{includePathsQuote = takeDirectory (Text.unpack file) : includePathsQuote includes}}
+            options = flags{includePaths = includes{includePathsQuote = takeDirectory (Text.unpack (sourceName name)) : includePathsQuote includes}}
         input <- temporary "hs"
         output <- temporary "hspp"
-        Bytes.writeFile input (encodeUtf8 ("#line 1 " <> Text.pack (show (Text.unpack file)) <> "\n" <> edited))
+        Bytes.writeFile input (encodeUtf8 ("#line 1 " <> quotedName name <> "\n" <> edited))
         doCpp logger temps options (hsc_unit_env env) (CppOpts SCPHsCpp True) input output
         processed <- decodeUtf8' <$> Bytes.readFile output
         let patched line@(Line path number _)
-                | path == file && number == spanStartLine site = Line path number (prefix <> replacement <> suffix)
+                | path == name && number == spanStartLine site = Line path number (prefix <> replacement <> suffix)
                 | otherwise = line
         -- GHC creates a fresh macro header for each pass, with empty output lines.
         let comparable line@(Line path number row)
-                | path /= file && Text.null row = Line "" number row
+                | path /= name && Text.null row = Line noFile number row
                 | otherwise = line
         pure (fmap (map (comparable . snd) . locatedLines) processed == Right (map (comparable . patched) rows))
     | otherwise = pure False
