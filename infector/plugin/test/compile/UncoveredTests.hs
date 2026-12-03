@@ -1,7 +1,7 @@
 {-# LANGUAGE OverloadedStrings #-}
 
 {- | The forms outside the traversal of this cycle: an instance method and a pattern binding.
-They continue with a pattern guard, a @let@ guard, and the builder of a pattern synonym, whose binding has a derived name.
+The other forms are a @let@ guard and the builder of a pattern synonym, whose binding has a derived name.
 A plus sign in such a form appears nowhere in the manifest, neither as a mutant nor as a rejected candidate nor in a skipped region.
 -}
 module UncoveredTests (uncoveredTests) where
@@ -16,12 +16,10 @@ import SwitchPrograms (
     Site (siteOccurrence, siteVariant),
     Variant (PlusToMinus),
     activeLines,
-    doSite,
-    listElementSite,
     mutantIdFor,
     mutantRecord,
     uncovered,
-    uncoveredBoundary,
+    uncoveredModuleSites,
     uncoveredPluses,
     uncoveredSite,
  )
@@ -57,9 +55,9 @@ Neither lists a rejected candidate or a skipped region.
 -}
 manifestTest :: Harness -> TestTree
 manifestTest harness =
-    testCase "lists the written list and do operators and omits operators in unsupported forms" . withWorkspace $ \workspace -> do
+    testCase "lists mutations in written expressions and omits unsupported forms" . withWorkspace $ \workspace -> do
         (result, session) <- buildInstrumented harness workspace O0 uncovered mutableFiles
-        mutants <- traverse mutantRecord [uncoveredSite, uncoveredBoundary, doSite, listElementSite]
+        mutants <- traverse mutantRecord uncoveredModuleSites
         synonym <- moduleManifest workspace session uncovered "Synonym" "Synonym.hs" [] []
         accepted <- moduleManifest workspace session uncovered "Uncovered" "Uncovered.hs" mutants []
         assertOnlyManifests workspace result [("Synonym", synonym), ("Uncovered", accepted)]

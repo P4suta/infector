@@ -51,7 +51,7 @@ module SwitchPrograms (
     formSites,
     formBoundaries,
     tracedBoundary,
-    uncoveredBoundary,
+    uncoveredModuleSites,
     monomorphicSite,
     lexicalSectionSite,
     inlinedSite,
@@ -59,8 +59,6 @@ module SwitchPrograms (
     rejectionSites,
     nonCandidateSites,
     uncoveredSite,
-    doSite,
-    listElementSite,
     uncoveredPluses,
     zeroLineNeighbours,
     tracedTaken,
@@ -517,6 +515,15 @@ uncoveredSite = Site "the plus sign of the top-level function" PlusToMinus (oper
 listElementSite :: Site
 listElementSite = Site "the addition in a list literal" PlusToMinus (operatorAt "Uncovered.hs" PlusToMinus 15 17) ("listed" :| []) [(3, "list element: [1,38]")]
 
+uncoveredModuleSites :: [Site]
+uncoveredModuleSites =
+    [ uncoveredSite
+    , uncoveredBoundary
+    , doSite
+    , listElementSite
+    , Site "the expression matched by a pattern guard" PlusToMinus (operatorAt "Uncovered.hs" PlusToMinus 24 25) ("patternGuarded" :| []) [(5, "pattern guard: 40")]
+    ]
+
 tupleSites :: [Site]
 tupleSites =
     [ Site "the first tuple element" PlusToMinus (operatorAt "Main.hs" PlusToMinus 30 15) ("paired" :| []) [(8, "pair: (8,7)")]
@@ -540,7 +547,6 @@ uncoveredPluses :: [(String, Occurrence)]
 uncoveredPluses =
     [ ("an instance method", operatorAt "Uncovered.hs" PlusToMinus 6 31)
     , ("a pattern binding", operatorAt "Uncovered.hs" PlusToMinus 12 30)
-    , ("a pattern guard", operatorAt "Uncovered.hs" PlusToMinus 24 25)
     , ("a let guard", operatorAt "Uncovered.hs" PlusToMinus 29 17)
     , ("the builder of a pattern synonym", operatorAt "Synonym.hs" PlusToMinus 8 19)
     ]
@@ -1081,7 +1087,7 @@ sweptPrograms =
     , everyModule activation activationSites []
     , everyModule rejections rejectionSites rejectedCandidates
     , everyModule notCandidates (nonCandidateSites <> [outsideSite]) []
-    , everyModule uncovered ([uncoveredSite, uncoveredBoundary, doSite, listElementSite] <> tupleSites <> reversedListSites) []
+    , everyModule uncovered (uncoveredModuleSites <> tupleSites <> reversedListSites) []
     , SweptProgram unrepresentable Nothing Nothing
     , everyModule traced [tracedTaken, tracedBranch, tracedBoundary, untakenBranchSite, neverCalledSite, tracedRepeated, tracedSum] []
     , everyModule laziness [ignoringSite, dividedSite] []
@@ -1112,7 +1118,7 @@ namedOccurrences =
     , (activation, map siteOccurrence activationSites)
     , (rejections, map siteOccurrence rejectionSites <> [prefixPlus, qualifiedPlus, rightSectionPlus, shiftedPlus])
     , (notCandidates, map siteOccurrence nonCandidateSites <> [ownPlus, outsidePlus])
-    , (uncovered, map siteOccurrence ([doSite, uncoveredSite, listElementSite] <> tupleSites <> reversedListSites) <> map snd uncoveredPluses)
+    , (uncovered, map siteOccurrence (uncoveredModuleSites <> tupleSites <> reversedListSites) <> map snd uncoveredPluses)
     , (unrepresentable, zeroLineNeighbours)
     , (traced, map siteOccurrence [tracedTaken, tracedBranch, tracedRepeated, tracedSum] <> [untakenBranchPlus, neverCalledMinus])
     , (laziness, map siteOccurrence [ignoringSite, dividedSite])

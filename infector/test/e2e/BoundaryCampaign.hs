@@ -144,10 +144,19 @@ boundaryTests =
                 Bytes.writeFile source (Bytes.unlines ["{-# LANGUAGE CPP #-}", "module Eligibility (eligible) where", "#include \"limit.h\"", "eligible age minimumAge = age >= LIMIT"])
                 (result, selected) <- run []
                 assertEqual (describeRun result) (ExitFailure 1, [Survived]) (runExitCode result, map mutantStatus selected)
+        , testCase "records pattern guard expressions only when the suite evaluates them" $
+            assertOperatorStatuses
+                [ "module Eligibility (eligible) where"
+                , "eligible age minimumAge"
+                , "  | Just True <- Just (age >= minimumAge) = True"
+                , "  | False <- odd age, True <- age > minimumAge = True"
+                , "  | otherwise = False"
+                ]
+                [(">=", Survived), (">", NotReached)]
         , lazyElementTest "a lazy list" "head [age >= minimumAge, age > minimumAge]"
         , lazyElementTest "a tuple" "fst (age >= minimumAge, age > minimumAge)"
         , testCase "preserves demand through an overloaded list conversion" $
-            assertElementStatuses
+            assertOperatorStatuses
                 [ "{-# LANGUAGE OverloadedLists, TypeFamilies #-}"
                 , "module Eligibility (eligible) where"
                 , "import GHC.Exts (IsList(..))"
@@ -189,12 +198,12 @@ boundaryTests =
 lazyElementTest :: String -> String -> TestTree
 lazyElementTest form expression =
     testCase ("measures only the demanded element of " <> form) $
-        assertElementStatuses
+        assertOperatorStatuses
             ["module Eligibility (eligible) where", Bytes.pack ("eligible age minimumAge = " <> expression)]
             [(">=", Survived), (">", NotReached)]
 
-assertElementStatuses :: [Bytes.ByteString] -> [(Text.Text, MutantStatus)] -> Assertion
-assertElementStatuses source expected =
+assertOperatorStatuses :: [Bytes.ByteString] -> [(Text.Text, MutantStatus)] -> Assertion
+assertOperatorStatuses source expected =
     withEligibility $ \project run -> do
         Bytes.writeFile (project </> "src/Eligibility.hs") (Bytes.unlines source)
         (result, selected) <- run []

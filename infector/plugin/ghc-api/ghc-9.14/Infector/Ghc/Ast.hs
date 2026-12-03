@@ -186,12 +186,12 @@ guardedRightHandSide visit context (GRHS extension guards body) = do
     rewrittenBody <- expression visit context body
     pure $! GRHS extension rewrittenGuards rewrittenBody
 
--- | A statement of a guard, of which the traversal enters a boolean guard alone.
+-- | Keep each guard's pattern and syntax operators when rewriting its expressions.
 guard :: (Occurrence -> TcM (LHsExpr GhcTc)) -> Context -> StmtLR GhcTc GhcTc (LHsExpr GhcTc) -> TcM (StmtLR GhcTc GhcTc (LHsExpr GhcTc))
 guard visit context statement = case statement of
     BodyStmt extension condition sequencing guarding -> (\rewritten -> BodyStmt extension rewritten sequencing guarding) <$!> expression visit context condition
     LastStmt{} -> pure statement
-    BindStmt{} -> pure statement
+    BindStmt extension pattern_ value -> BindStmt extension pattern_ <$!> expression visit context value
     LetStmt{} -> pure statement
     ParStmt{} -> pure statement
     TransStmt{} -> pure statement
