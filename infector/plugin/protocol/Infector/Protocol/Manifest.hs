@@ -348,7 +348,7 @@ renderRejectionReason reason = case reason of
     OtherFile -> "other-file"
     SpanTextMismatch -> "span-text-mismatch"
     LiteralWitnessUnrecognized -> "literal-witness-unrecognized"
-    ReplacementReadsDifferently -> "section-minus-ambiguity"
+    ReplacementReadsDifferently -> "replacement-reads-differently"
     NoBindingId -> "no-binding-id"
     PartialOccurrence -> "partial-occurrence"
     ExpansionShapeUnrecognized -> "expansion-shape-unrecognized"
