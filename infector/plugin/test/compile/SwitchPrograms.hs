@@ -28,6 +28,7 @@ module SwitchPrograms (
     negation,
     negationSites,
     negationPluses,
+    displacedSectionPlus,
     spacedSite,
     validation,
     differenceSite,
@@ -767,7 +768,7 @@ negation :: Program
 negation =
     Program
         { programDirectory = "fixtures/switch/negation"
-        , programModules = ["BothExtensions.hs", "CarriageLiterals.hs", "CarriageReturn.hs", "HiddenNegation.hs", "Lexical.hs", "LiteralSections.hs", "Literals.hs", "Main.hs", "Plain.hs", "Sections.hs"]
+        , programModules = ["BothExtensions.hs", "CarriageLiterals.hs", "CarriageReturn.hs", "DisplacedSection.hs", "HiddenNegation.hs", "Lexical.hs", "LiteralSections.hs", "Literals.hs", "Main.hs", "Plain.hs", "Sections.hs"]
         , programBaseline =
             [ "spaced: 7"
             , "line end: 7"
@@ -793,6 +794,9 @@ negation =
             , "both spaced: [2,3]"
             , "both left: [11,12]"
             , "both minus: -1"
+            , "literal section: [2,3]"
+            , "shifted section: [2,3]"
+            , "note: abcdefghijklmn+1"
             ]
         }
 
@@ -832,18 +836,28 @@ negationPluses =
     , (operatorAt "BothExtensions.hs" PlusToMinus 10 18, "negation")
     , (operatorAt "BothExtensions.hs" PlusToMinus 13 20, "negation")
     , (operatorAt "HiddenNegation.hs" PlusToMinus 8 21, "negation")
+    , (operatorAt "LiteralSections.hs" PlusToMinus 12 23, "section")
     , (operatorAt "Lexical.hs" PlusToMinus 6 15, "negation")
     , (operatorAt "Lexical.hs" PlusToMinus 12 15, "negation")
     , (operatorAt "Lexical.hs" PlusToMinus 22 21, "negation")
     , (operatorAt "Literals.hs" PlusToMinus 6 20, "negation")
     ]
 
--- | The candidates of 'negationPluses' as their manifests list them, with the operator as the original and the replacement's text as the replacement.
+{- | The plus sign of a tight right section that a line pragma in a module under @NegativeLiterals@ moves onto a plus sign inside a string.
+It fails the place, the right section's check, and the negation rule, and the place decides, so it gets @displaced@.
+-}
+displacedSectionPlus :: Occurrence
+displacedSectionPlus = operatorAt "DisplacedSection.hs" PlusToMinus 6 23
+
+{- | The candidates of 'negationPluses' as their manifests list them, with the operator as the original and the replacement's text as the replacement.
+The moved sign of 'displacedSectionPlus' has no replacement.
+-}
 negationCandidates :: [(FilePath, [IO RejectedCandidate])]
 negationCandidates =
     [ (file, [rejectedCandidate PlusToMinus occurrence "+" (Just "-") ReplacementReadsDifferently detail | (occurrence, detail) <- negationPluses, occurrenceFile occurrence == file])
-    | file <- ["BothExtensions.hs", "HiddenNegation.hs", "Lexical.hs", "Literals.hs"]
+    | file <- ["BothExtensions.hs", "HiddenNegation.hs", "Lexical.hs", "LiteralSections.hs", "Literals.hs"]
     ]
+        <> [("DisplacedSection.hs", [rejectedCandidate PlusToMinus displacedSectionPlus "+" Nothing SpanTextMismatch "displaced"])]
 
 {- | A program with plus signs at @Int@, at @Double@, and at a polymorphic type with a dictionary, and a minus sign at @Int@.
 With the product's catalog, all four are mutants, and the test catalogs reject the plus signs through validation.
@@ -1017,7 +1031,7 @@ namedOccurrences =
     , (positions, map siteOccurrence positionSites)
     , (scope, map siteOccurrence [listedSite, reexportedSite, qualifiedSite, dashFieldSite, quietFieldSite] <> map fst outOfScopePluses <> [occurrence | (occurrence, _, _) <- orderPluses] <> [hiddenPlusMinus])
     , (shadowing, map siteOccurrence [untouchedSite, otherOperatorSite, ownFieldSite] <> shadowedPluses <> [nestedPlus, plusArgumentMinus, mutualPlus])
-    , (negation, map siteOccurrence negationSites <> map fst negationPluses)
+    , (negation, map siteOccurrence negationSites <> map fst negationPluses <> [displacedSectionPlus])
     , (validation, map siteOccurrence validationSites)
     ]
 

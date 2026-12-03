@@ -18,6 +18,7 @@ import SwitchPrograms (
     Variant (MinusToPlus, PlusToDivide, PlusToMinus, PlusToNegate),
     activeLines,
     differenceSite,
+    displacedSectionPlus,
     divideCatalog,
     hiddenPlusMinus,
     listedSite,
@@ -49,7 +50,7 @@ replacementTests harness =
         | (program, catalog, occurrences, control) <-
             [ (scope, Nothing, map ((PlusToMinus,) . fst) outOfScopePluses <> [(PlusToMinus, occurrence) | (occurrence, _, _) <- orderPluses] <> [(MinusToPlus, hiddenPlusMinus)], listedSite)
             , (shadowing, Nothing, map (PlusToMinus,) shadowedPluses <> [(PlusToMinus, nestedPlus), (MinusToPlus, plusArgumentMinus), (PlusToMinus, mutualPlus)], untouchedSite)
-            , (negation, Nothing, map ((PlusToMinus,) . fst) negationPluses, spacedSite)
+            , (negation, Nothing, map ((PlusToMinus,) . fst) negationPluses <> [(PlusToMinus, displacedSectionPlus)], spacedSite)
             , (validation, Just ("plus-to-negate", negateCatalog), map (PlusToNegate,) validationPluses, differenceSite)
             , (validation, Just ("plus-to-divide", divideCatalog), map (PlusToDivide,) validationPluses, differenceSite)
             ]

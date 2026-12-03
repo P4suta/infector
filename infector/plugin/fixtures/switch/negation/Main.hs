@@ -6,7 +6,8 @@ import Literals (spacedLiteral, tightLiteral)
 import BothExtensions (bothLeft, bothLiteral, bothMinus, bothSection, bothSpaced, bothTight)
 import CarriageLiterals (carriageLiteral)
 import CarriageReturn (carriage)
-import LiteralSections (literalLeft, literalTight)
+import DisplacedSection (note, shiftedSection)
+import LiteralSections (literalLeft, literalSection, literalTight)
 import Plain (plainLiteral, plainTight)
 import Sections (spacedSection, tightLeft, tightMinus)
 
@@ -38,4 +39,7 @@ main =
         , "both spaced: " <> show (bothSpaced [1, 2])
         , "both left: " <> show (bothLeft [1, 2])
         , "both minus: " <> show (bothMinus 3 4)
+        , "literal section: " <> show (literalSection [1, 2])
+        , "shifted section: " <> show (shiftedSection [1, 2])
+        , "note: " <> note
         ]
