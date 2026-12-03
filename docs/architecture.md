@@ -1,18 +1,11 @@
 # Architecture
 
-This document describes the intended design of infector, a mutation testing tool for Haskell projects that build with Cabal.
-The internal library `protocol` of `infector-plugin` and the plugin's plumbing hold working code, the column mapping included.
-The plugin reads its session file, writes a manifest for each mutable module, and switches the arithmetic operator within the scope that its own section describes.
-The `infector` executable acts as cabal's test wrapper for a nonempty `INFECTOR_CAPTURE_DIR` and otherwise accepts no command yet.
-The library of `infector` holds the manifest reader and the reader of the build plan with its queries.
-It also holds the two steps that find mutable source files and the arguments of the cabal invocation.
-Beside them it holds the result of a mutant from its runs, the exit status of a completed campaign, and the encoder of the native report.
-It also holds the pure half of capturing a suite's environment.
-That half covers the protocol, the observation and the resolution of cabal's changes, the capture file, and the wrapper's decision.
-It also holds the pure decisions of the first `infector run`, which the sections on build integration and the execution engine describe.
-Every other product behavior here is a design commitment and not implemented behavior.
-The repository's own gates and the product's end-to-end acceptance test do exist, and the section on verification strategy describes them as implemented.
-The design work read the GHC 9.14.1 and cabal-install 3.16 sources and their official documentation.
+Infector instruments Haskell packages and runs their Cabal test suites to identify changes the tests miss.
+`infector run` builds the bundled plugin, captures each suite's invocation, and runs two baselines before activating mutations.
+The terminal identifies missed changes and prints their replay commands.
+The native JSON report records each mutant's result and the campaign exit code.
+The design proposes parallel scheduling, journal recovery, and Stryker and GitHub reports.
+The design draws on the GHC 9.14.1 and cabal-install 3.16 sources and their official documentation.
 
 Ten throwaway experiments outside the repository then tested that reading on 2026-11-30, on macOS arm64 with GHC 9.14.1 and cabal-install 3.16.1.0.
 Experiment 1 dumped the typechecked syntax tree of eighteen small modules with `-ddump-tc-ast`.
@@ -80,18 +73,18 @@ Of the environment, the wrapper records only what cabal changed: set values, sea
 The CLI reads Cabal's `plan.json`, collects the manifests from the build directory of each local unit, and checks that every mutable file of a built component has one.
 The record [embed every mutant in one build](adr/embed-every-mutant-in-one-build.md) explains why one build carries every mutant.
 
+Selection can narrow the manifest mutants by ID, by changed lines since a Git revision, or by both.
 The baseline runs each suite twice on the instrumented binary with tracing on and no active mutant.
 Both runs must pass, and the union of the guard files they leave behind gives each suite's reached set.
-Selection then applies the operator choice, the scopes, the version-control filter, and the in-source suppression directives to the manifest mutants.
 
 The scheduler runs each selected mutant with the suites that reached it, one fresh process per run.
 Each run sets `INFECTOR_ACTIVE` to the mutant id and `INFECTOR_TRACE` to a fresh directory, and the guard file in that directory witnesses activation.
-The engine appends every event to a journal, so an interrupted campaign resumes from it.
+Each campaign starts a fresh run.
 The report stage reads the final results and writes the terminal summary and the requested report files.
 
 In the first campaign, `runCampaign` of `Infector.Core.RunCampaign` holds the whole of `infector run` as one pure program of requests.
 `Infector.Core.CampaignProgram` defines that program: it finishes with its result, or it performs one request of the closed type `Step` and continues with the answer.
-The result of `runCampaign` is a `RunOutcome`: a usage error, a campaign failure, or a completed campaign.
+The result of `runCampaign` is a help request, a usage error, a campaign failure, or a completed campaign.
 A completed campaign carries the terminal report and result counts, which `outcomeExit` uses to produce standard error and the exit status.
 Each check that can fail is a named pure function of the core that gives its result or a campaign failure, and the program only threads those results.
 The interpreter in the adapter answers each request and decides nothing, since every choice and the order of every step live in the program.
@@ -128,13 +121,13 @@ Random bytes come from `/dev/urandom`.
 A suite's standard input is `/dev/null`, and every failure before its process exists answers that the suite didn't start.
 The core also decides the end of a run, so the executable's `main` decides nothing.
 `interpretedExit` takes the interpreter's result and gives a request's fixed line alone with the status 5, or an outcome's lines and status through `outcomeExit`.
-`standardErrorBytes` writes each line with one line feed in UTF-8.
+`outputBytes` encodes each line in UTF-8 with one trailing line feed.
 `unexpectedFailureExit` gives the fixed line `infector: unexpected failure` and the status 5 for a synchronous exception that escaped the interpreter, without any text of the exception.
 `main` keeps the wrapper's mode first, which the environment decides before any argument counts.
 Otherwise it passes the arguments to `runCampaign` with the platform's search-path separator, and `interpret` runs the program.
-`interpretedExit` and `standardErrorBytes` then give the bytes for standard error and the exit status.
+Explicit help goes to standard output with exit status 0.
+Campaign reports and diagnostics go to standard error.
 A synchronous exception that escapes ends the run through `unexpectedFailureExit`.
-Nothing ever goes to standard output.
 In the command-line mode, infector's exit status never depends on whether a write to its standard error works.
 `main` drops a failed write of the lines, and the status stands.
 A broken standard error thus never turns a usage error or a failure into the status 1 of undetected mutants.
@@ -841,7 +834,7 @@ The request for a canonical path fails for a path that names no entry.
 A `bin-file` or an executable that doesn't exist thus ends the run with that request's fixed line.
 
 The campaign program takes its steps in a fixed order.
-It reads the command line, and a usage error ends the program without a request.
+Help requests and usage errors finish before the first project request.
 It reads the root's regular files, its one package description, and its test suites.
 `packageShape` gives the test suites and the component sources from one parse of the description.
 The request for the root's regular files follows symbolic links, as cabal does when it reads a package description, and a directory never counts, not even one named `x.cabal`.
@@ -875,8 +868,7 @@ Two targets that are one path after that join give one write, and the rule compa
 The files below `dist-infector/build` whose names end in `.infector.json` are the manifests.
 A manifest is current when it decodes and its session digest, source path, and source hash fit the campaign, and the campaign ignores every other manifest.
 Every mutable file needs a current manifest, and current manifests must agree on the plugin's build and, for one file, on their outcome.
-That completeness rule is too strict for a component that the plan doesn't build and for a module of a conditional branch that the build doesn't take.
-Such a mutable file never gets a manifest, so its campaign fails.
+Completeness applies to modules in the configured branches of components built for the test targets.
 
 ### Compiler flags as the only footprint
 
@@ -1001,8 +993,7 @@ The inherited list is one environment string, so the operating system's limit fo
 The pure half of the protocol lives with its tests in `Infector.Core.CaptureProtocol`, `Infector.Core.EnvironmentChange`, `Infector.Core.CaptureFile`, and `Infector.Core.CaptureWrapper`.
 
 The campaign key covers only the captured changes.
-infector reads a captured `HPCTIXFILE` only as the sign that the build has coverage turned on.
-The per-run value that process supervision sets always wins, so no run ever writes to the captured path.
+Each suite invocation receives a private `HPCTIXFILE` so that GHC can record its coverage independently.
 
 Experiment 4 confirmed the capture.
 One `cabal test` invocation configured and built everything and called the wrapper once per suite, also for the Custom package.
@@ -1066,14 +1057,14 @@ A `dist-dir` had the form `<builddir>/build/<arch>-<os>/ghc-<version>/<package>-
 ### Mutable source files
 
 Mutable files are the `.hs` and `.lhs` modules of library, sub-library, foreign-library, and executable components of local packages.
-The CLI finds them by parsing the `.cabal` files with `Cabal-syntax` and taking the union over conditional branches.
+The CLI reads each `.cabal` file with `Cabal-syntax` and uses the flags, target platform, and compiler in Cabal's plan to select the active branches.
 Test-suite and benchmark sources never mutate.
 Preprocessed sources, generated modules, and signatures stay out of the set, each with a recorded reason.
 Boot files are never candidates, so they carry no reason.
 Two pure steps in `Infector.Core.MutableSources` find the mutable files of a package.
-`componentSources` reads the package description with `Cabal-syntax` and gives each library, sub-library, foreign library, and executable with its source directories, its main files, and its modules.
-It takes the union over conditional branches, keeps the directories in the order of the tree, and keeps the autogenerated modules and the signatures apart.
-An executable's main files are the nonempty `main-is` of its own stanza and of every conditional branch, and the other kinds of components have none.
+`configuredSources` resolves the package description with Cabal's `finalizePD` before collecting its source directories, main files, and modules.
+An implicit project with a single unconditional library and an unconditional dependency from a test suite can use the declared sources directly.
+The build plan supplies the configuration for other projects.
 `mutableSources` then decides with a predicate over existing paths, so it reads no file itself.
 For each module, the first existing candidate in the order of the source directories is mutable, and within one directory the suffix `.hs` comes before `.lhs`.
 It leaves a module out as `autogenerated`, `signature`, `preprocessed` when only a file with a preprocessor's suffix exists, or `not found`.
@@ -1169,11 +1160,12 @@ The code 0 and a positive code are the status, and a negative code is the signal
 The pipeline's other decisions sit around that phase.
 `currentHashes` keys each mutable file's digest by its source path for `campaignMutants`, and a file without a digest has no entry.
 `reportedFiles` joins the campaign's mutants with the phase's statuses for the report, and a mutant without a status fails the campaign.
-`outcomeExit` turns how a run of `infector` ended into the lines for standard error and the exit status.
-Completed campaigns print survivor locations, source changes, reaching suites, replay commands, and result counts.
+`outcomeExit` produces the output lines and exit status for the command.
+Completed campaigns print locations, source changes, reaching suites, and replay commands for undetected or inconclusive mutants.
+The summary counts every status that occurred.
 A replay also prints the verdict for the requested mutant.
 A mutant that exceeds its suite's deadline receives the `timeout` verdict.
-Its runs get no `TMPDIR` or `HPCTIXFILE` of their own yet, which the section on process supervision plans for every run.
+Each invocation receives a fresh temporary directory and a separate coverage file beside its trace directory.
 `Infector.Core.SuiteRun` holds a run as a value.
 
 ### Baseline
@@ -1181,7 +1173,7 @@ Its runs get no `TMPDIR` or `HPCTIXFILE` of their own yet, which the section on 
 The baseline runs each suite twice, alone, on the instrumented binary with tracing on and no active mutant.
 Any failure, or a mix of a pass and a failure, aborts the campaign with exit status 3.
 A suite's reached set is the union over both runs, and its baseline duration is the longer run.
-When `--jobs` exceeds 1, a concurrency check also runs the suites at the same time without mutants.
+The proposed `--jobs` option would also run a concurrent baseline to identify suites that must run alone.
 A suite that fails there becomes serial, and its runs never overlap any other run.
 
 ### Deadlines
@@ -1192,20 +1184,20 @@ The native report counts expired runs under `timeout`.
 
 ### Process supervision
 
-Each run is a fresh process in its own session and process group.
-The adapter calls `createProcess_` with `new_session = True`, `close_fds = True`, and `delegate_ctlc = False`.
+Each run starts a fresh process with `close_fds = True`.
+The active mutant run also gets a process group that the adapter kills on timeout before waiting for the leader.
 Standard input comes from `/dev/null`, and standard output and standard error go to separate files, so no pipe can apply back-pressure.
 Each run gets its own `TMPDIR` and `HPCTIXFILE`.
-That `HPCTIXFILE` always replaces a captured value, which serves only as the sign that the build has coverage turned on, so no run writes to the captured path.
+The run-specific paths override the values inherited from Cabal.
 The adapter removes every inherited variable whose name starts with `INFECTOR_` and then sets the run's own values.
 
-Supervision is a pure state machine with the states running, terminating, killing, sweeping, and reaped.
+The proposed supervision state machine adds the states running, terminating, killing, sweeping, and reaped.
 A deadline, the output limit, or cancellation moves a run from running to terminating and sends `SIGTERM` to the group.
 After a grace period, the run moves to killing and the group receives `SIGKILL`.
 Sweeping signals the whole group, and only then does the adapter reap the leader.
 A leader that exits on its own also passes through sweeping, so no grandchild process outlives its run.
 
-The adapter observes the leader's exit without reaping it, through `waitid` with `WEXITED` and `WNOWAIT` in a small C shim.
+The proposed C shim would observe the leader's exit without reaping it through `waitid` with `WEXITED` and `WNOWAIT`.
 As a result, the process group id stays reserved until the group has received its signals, and `getProcessStatus` reaps the leader afterward.
 A process that the adapter can't reap is an infrastructure error, and the error names the pending condition.
 A process id, which the system can reuse, never proves ownership of a process, and neither does a lock file.
@@ -1214,7 +1206,8 @@ The record [run test suites as opaque processes](adr/run-test-suites-as-opaque-p
 
 ### Scheduler
 
-The scheduler is a deterministic pure state machine.
+The current scheduler runs one suite at a time.
+The parallel scheduler design uses a deterministic pure state machine.
 It orders mutants by file, start line, start column, and id.
 Each mutant gets a chain of the suites that reached it.
 The chain orders those suites by baseline duration and then by suite id.
@@ -1232,7 +1225,7 @@ Final results don't depend on the order in which runs complete, which tests chec
 
 ### Journal and resumption
 
-The journal is an append-only JSON Lines file.
+The proposed journal is an append-only JSON Lines file.
 The engine flushes and syncs it after every event.
 Replaying it rebuilds the scheduler state, and a torn last line counts as absent and increments a counter.
 A campaign key identifies the campaign by the tool identity, the plugin identity from the manifests, the compiler's binary interface, the plan's unit ids, and the manifest digest.
@@ -1278,10 +1271,11 @@ A zero denominator yields the value `no data` and never a sentinel number.
 The exit status summarizes the campaign, and the statuses form one closed set that `Infector.Core.ExitStatus` names.
 Status 0 means that the campaign completed, the gate passed, and nothing remained inconclusive.
 A completed campaign without mutants exits with status 0, and so does a campaign of `killed` and `ignored` mutants alone.
-Status 1 means that the campaign completed with `survived` or `not reached` mutants present, or with a score below `--min-score`.
+Status 1 means that the campaign completed with at least one `survived` or `not-reached` mutant.
 Status 2 means that the campaign completed and the definitive results pass, but inconclusive results remain.
 Status 3 means that the baseline failed or proved unstable, and status 4 means that the instrumented build failed.
-Status 5 means an infrastructure error, status 64 a usage error, and status 130 an interruption that a later run can resume.
+Status 5 means an infrastructure error and status 64 means a usage error.
+The journal design reserves status 130 for a resumable interruption.
 
 Every way the first campaign can fail before it has results is one constructor of `Infector.Core.CampaignFailure`.
 A failed build exits with status 4, a failed baseline with status 3, and every other such failure with status 5.
@@ -1347,7 +1341,7 @@ The `status` names one of the seven results as `killed`, `survived`, `not-reache
 The file [`infector/fixtures/reports/example.json`](../infector/fixtures/reports/example.json) shows a whole report with two suites and three files.
 A test keeps that file equal to the encoder's output for the example report that the test builds.
 
-The Stryker report follows `mutation-testing-report-schema` with schema version `"2"`.
+The proposed Stryker report follows `mutation-testing-report-schema` with schema version `"2"`.
 That schema defines the statuses `Killed`, `Survived`, `NoCoverage`, `CompileError`, `RuntimeError`, `Timeout`, `Ignored`, and `Pending`.
 Its positions start at 1 and have an exclusive end.
 infector maps `killed` to `Killed`, `survived` to `Survived`, `not reached` to `NoCoverage`, and `ignored` to `Ignored`.
@@ -1355,11 +1349,32 @@ The three inconclusive results map to `RuntimeError` with the reason in `statusR
 Stryker counts its own `Timeout` as detected, so this mapping keeps the schema-side score equal to the native score.
 The record [export the Stryker report schema](adr/export-the-stryker-report-schema.md) explains the mapping.
 
-The GitHub report writes GitHub Actions annotations with correct escaping and a cap on their number.
+The proposed GitHub report would write escaped GitHub Actions annotations with a limit on their number.
 
 ## Command-line surface
 
-The CLI has no configuration file, and every setting is a flag.
+The supported command is `infector run [--mutant ID] [--since REF] [--report json=PATH]...`, with an optional pair of plugin overrides.
+`infector --help`, `infector run -h`, and `infector help run` show the available options without opening a project.
+
+`--mutant` selects an ID in the current sources and runs the current test suites.
+`--since` compares the working tree with a Git commit and selects source spans that overlap added or modified lines.
+The command resolves the revision before starting Cabal or removing a previous run.
+New, untracked source files count as additions unless Git ignores them.
+Combining the options selects their intersection.
+The first argument names the command, and an option takes its value after `=` or as the next argument, whatever that argument looks like.
+An explicit plugin registration requires both plugin options, and `--report` accepts repeated JSON destinations.
+An unknown option fails whether a value follows it or not, and a bare `--` is an unknown option too.
+Each usage error has a constructor of its own and renders as one line that names the error and the offending argument.
+The argument goes through `inertText` with line feeds escaped, so a steering character in it appears as an escape that names its code point.
+A value of `--plugin-unit-id` that isn't valid Unicode fails on its own, and its line names the option and never the value.
+The package database and a report's path stay as given, since a path needs no valid Unicode.
+
+Cabal builds the bundled plugin offline with the project's compiler and reuses the completed registration.
+The override pair supplies GHC's `-package-db` and `-plugin-package-id` arguments.
+Rebuilding an override in place can change the plugin under its existing unit ID.
+Use a fresh registration for the rebuilt plugin.
+
+### Proposed command extensions
 
 ```text
 infector run [SCOPE...] [--suite NAME]... [--operators LIST] [--since REF]
@@ -1373,30 +1388,12 @@ infector show ID [--patch]
 
 A scope is a file, a directory, a module, or a package.
 `--suite` narrows the suites, `--operators` chooses the operators, and `--since` narrows the selection to changes since a version-control reference.
-`--plugin-package-db` and `--plugin-unit-id` name the package database and the unit id of an already built plugin, which the CLI passes to GHC as `-package-db` and `-plugin-package-id`.
-By default, Cabal builds the bundled plugin offline using the project's compiler and reuses the completed registration.
-Such a plugin's unit id identifies nothing, and cabal doesn't notice a plugin rebuilt in place.
-The user must not rebuild a plugin supplied this way in place.
-The check that all manifests of a campaign agree on the plugin's build fingerprint detects a violation.
+
 `infector list` builds the instrumented tree and lists the mutants without running any test.
 `infector show` prints a mutant's diff, status, reaching suites, captured output, and reproduce command.
 The output that `--patch` adds to the default diff remains an open design point.
 
-The implemented command is `infector run [--mutant ID] [--since REF] [--report json=PATH]...`, with an optional pair of plugin overrides.
-`--mutant` selects an ID in the current sources and runs the current test suites.
-`--since` compares the working tree with a Git commit and selects source spans that overlap added or modified lines.
-New, untracked source files count as additions unless Git ignores them.
-Combining the options selects their intersection.
-The first argument names the command, and an option takes its value after `=` or as the next argument, whatever that argument looks like.
-An explicit plugin registration requires both plugin options, and `--report` accepts repeated JSON destinations.
-An unknown option fails whether a value follows it or not, and a bare `--` is an unknown option too.
-Each usage error has a constructor of its own and renders as one line that names the error and the offending argument.
-The argument goes through `inertText` with line feeds escaped, so a steering character in it appears as an escape that names its code point.
-A value of `--plugin-unit-id` that isn't valid Unicode fails on its own, and its line names the option and never the value.
-The package database and a report's path stay as given, since a path needs no valid Unicode.
-Scopes, the other options, and the other report formats are later work.
-
-In-source suppression uses whole-line comments with a mandatory reason.
+The proposed in-source suppression directives use whole-line comments with a mandatory reason.
 
 ```haskell
 -- infector:ignore-next <reason>
