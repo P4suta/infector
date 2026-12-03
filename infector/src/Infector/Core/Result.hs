@@ -11,6 +11,7 @@ module Infector.Core.Result (
     RunEnding (..),
     Witness (..),
     RunObservation (..),
+    observationStatus,
     Classification (..),
     classifyMutant,
     Summary,
@@ -151,6 +152,10 @@ verdictStatus verdict = case verdict of
     OutputLimitRun -> OutputLimit
     TimeoutRun -> Timeout
     KilledRun -> Killed
+
+-- | The result of this suite's own execution.
+observationStatus :: RunObservation -> MutantStatus
+observationStatus = verdictStatus . runVerdict
 
 -- | The number of mutants with each status.
 type Summary :: Type

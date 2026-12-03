@@ -10,7 +10,7 @@ import Data.Text qualified as Text
 import FixtureTree (copyFixture)
 import NativeReport (Mutant (mutantId, mutantOperator, mutantOriginal, mutantReplacement, mutantStatus), MutantStatus (Killed, Survived), Report (reportFiles), ReportedFile (reportedMutants), readReport)
 import PluginBuild (PluginBuild (pluginPackageDb, pluginUnitId), locatePluginBuild)
-import System.Directory (canonicalizePath, doesFileExist, findExecutable, makeAbsolute, removeFile)
+import System.Directory (canonicalizePath, createDirectory, doesFileExist, findExecutable, makeAbsolute, removeFile)
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath ((</>))
@@ -44,6 +44,25 @@ boundaryTests =
                 Bytes.writeFile (project </> "test/Main.hs") (Bytes.unlines ["module Main where", "import Eligibility (eligible)", "import System.IO.Error (tryIOError)", "main :: IO ()", "main = do", "  previous <- tryIOError (readFile \"first-run\")", "  case previous of", "    Left _ -> writeFile \"first-run\" \"seen\"", "    Right _ -> print (eligible 19 18)"])
                 (result, mutants) <- run []
                 assertEqual (describeRun result) [Survived] (map mutantStatus mutants)
+        , testCase "a focused replay points to the suite and the shrunk QuickCheck counterexample that killed it" $
+            withEligibility $ \project run -> do
+                (_, initial) <- run []
+                boundary <- boundaryId initial
+                createDirectory (project </> "laws")
+                Bytes.writeFile (project </> "cabal.project") "packages: .\n"
+                Bytes.appendFile (project </> "eligibility.cabal") (Bytes.unlines ["", "test-suite laws", "  type: exitcode-stdio-1.0", "  hs-source-dirs: laws", "  main-is: Main.hs", "  build-depends: base, eligibility, QuickCheck", "  default-language: Haskell2010"])
+                Bytes.writeFile (project </> "laws/Main.hs") (Bytes.unlines ["module Main where", "import Eligibility (eligible)", "import Test.QuickCheck", "import Control.Monad (unless)", "import System.Exit (exitFailure)", "main :: IO ()", "main = do", "  result <- quickCheckResult (forAllShrink (pure (8 :: Int)) shrink (\\n -> eligible n n))", "  unless (isSuccess result) exitFailure"])
+                (result, selected) <- run ["--mutant", Text.unpack boundary]
+                assertEqual (describeRun result) (ExitSuccess, [Killed]) (runExitCode result, map mutantStatus selected)
+                let terminal = Text.lines (runStandardError result)
+                    files prefix = [Text.unpack path | line <- terminal, Just path <- [Text.stripPrefix prefix line]]
+                assertBool (describeRun result) ("Killed by: eligibility:test:laws" `elem` terminal)
+                case (files "Test stdout: ", files "Test stderr: ") of
+                    ([output], [errors]) -> do
+                        recorded <- Bytes.readFile output
+                        assertBool (Bytes.unpack recorded) ("shrink" `Bytes.isInfixOf` recorded && "0" `elem` Bytes.lines recorded)
+                        assertBool "stderr belongs to the same run" =<< doesFileExist errors
+                    _ -> assertFailure (describeRun result)
         , testCase "a failure in the second baseline stops mutant testing" $
             withEligibility $ \project run -> do
                 Bytes.writeFile (project </> "test/Main.hs") (Bytes.unlines ["module Main where", "import System.IO.Error (tryIOError)", "import System.Exit (exitFailure)", "main :: IO ()", "main = do", "  previous <- tryIOError (readFile \"first-run\")", "  case previous of", "    Left _ -> writeFile \"first-run\" \"seen\"", "    Right _ -> exitFailure"])

@@ -19,7 +19,7 @@ Keep framework output in the captured files.
 
 ## Alternatives
 
-Baseline reach includes suites that the scheduler skips after a witnessed failure.
+Baseline reach includes suites that the scheduler skips once a test detects the mutant.
 Parsing test output would couple the runner to each framework's presentation.
 
 ## Consequences

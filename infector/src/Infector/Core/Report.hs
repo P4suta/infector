@@ -8,8 +8,11 @@ module Infector.Core.Report (
     Report (..),
     SuiteRecord (..),
     ReportedMutant (..),
+    SuiteExecution (..),
+    SuiteExecutions,
     encodeReport,
     terminalReport,
+    terminalReportWithRuns,
 ) where
 
 import Data.ByteString (ByteString)
@@ -26,7 +29,8 @@ import Infector.Core.EnvironmentChange (
  )
 import Infector.Core.ExitStatus (completedExitStatus, exitStatusCode)
 import Infector.Core.InertText (LineFeeds (EscapeLineFeeds), inertText)
-import Infector.Core.Result (MutantStatus (Ignored, Killed), Summary, renderMutantStatus, summarize, summaryCount)
+import Infector.Core.Result (MutantStatus (Ignored, Killed), RunObservation, Summary, observationStatus, renderMutantStatus, summarize, summaryCount)
+import Infector.Core.Workspace (MutantRunPaths (mutantRunStandardError, mutantRunStandardOutput))
 import Infector.Protocol.Json (Json (JsonArray, JsonNumber, JsonObject, JsonString), renderJson)
 import Infector.Protocol.Manifest (MutantRecord (mutantOriginal, mutantReplacement, mutantSpan), mutantKeyMembers, mutantOrder, mutantRecordId)
 import Infector.Protocol.MutantIdentity (MutantId, SourcePath, renderMutantId, renderSourcePath, spanStartColumn, spanStartLine)
@@ -62,9 +66,19 @@ data ReportedMutant = ReportedMutant
     }
     deriving stock (Eq, Show)
 
+-- | One actual execution and its captured streams.
+type SuiteExecution :: Type
+data SuiteExecution = SuiteExecution RunObservation MutantRunPaths
+
+type SuiteExecutions :: Type
+type SuiteExecutions = Map MutantId (Map Text SuiteExecution)
+
 -- | Show undetected and inconclusive changes, and any result requested by ID.
 terminalReport :: Maybe MutantId -> Map SourcePath SourceText -> Map MutantId (Map Text suite) -> Report -> [Text]
-terminalReport requested sources reach report =
+terminalReport = terminalReportWithRuns Map.empty
+
+terminalReportWithRuns :: SuiteExecutions -> Maybe MutantId -> Map SourcePath SourceText -> Map MutantId (Map Text suite) -> Report -> [Text]
+terminalReportWithRuns executions requested sources reach report =
     concat
         [ details path record status
         | (path, mutants) <- Map.toAscList (reportFiles report)
@@ -83,9 +97,15 @@ terminalReport requested sources reach report =
         , "- " <> safe before
         , "+ " <> safe after
         , "Reached by: " <> if null suites then "none" else Text.intercalate ", " (map safe suites)
-        , "infector run --mutant " <> identifier
         ]
+            <> concat
+                [ ["Killed by: " <> safe suite, "Test stdout: " <> pathText (mutantRunStandardOutput paths), "Test stderr: " <> pathText (mutantRunStandardError paths)]
+                | (suite, SuiteExecution observation paths) <- Map.toAscList (Map.findWithDefault Map.empty mutant executions)
+                , observationStatus observation == Killed
+                ]
+            <> ["infector run --mutant " <> identifier]
       where
+        pathText = inertText EscapeLineFeeds
         site = mutantSpan record
         mutant = mutantRecordId path record
         identifier = renderMutantId mutant

@@ -84,7 +84,7 @@ import Infector.Core.Pipeline (
     usableManifest,
     writtenFile,
  )
-import Infector.Core.Report (encodeReport, terminalReport)
+import Infector.Core.Report (SuiteExecution (SuiteExecution), SuiteExecutions, encodeReport, terminalReportWithRuns)
 import Infector.Core.Result (MutantStatus, Summary, summarize)
 import Infector.Core.SuiteRun (SuiteSetup (setupExecutable), baselineRun, deadlineMicroseconds, mutantRun, observeRunEnding)
 import Infector.Core.Workspace (
@@ -253,7 +253,7 @@ campaign separator options = do
     let deadlines = fmap deadlineMicroseconds (Map.unionWith max firstDurations secondDurations)
         scheduled = Map.intersectionWith (,) numbered deadlines
         reach = fmap (Map.intersection scheduled) (Map.restrictKeys (Map.unionWith Map.union firstReach secondReach) (foldMap Map.keysSet selected))
-    statuses <- mutantPhase run (startMutantPhase reach)
+    (statuses, executions) <- mutantPhase run Map.empty (startMutantPhase reach)
     reported <- decided (reportedFiles selected statuses)
     let finished = campaignReport setups reported
         report = encodeReport finished
@@ -261,7 +261,7 @@ campaign separator options = do
     -- Every target gets its write before the first failed one ends the campaign.
     writes <- traverse (\target -> writtenFile target <$> ask (WriteFileAtomically target report id)) (reportTargets root (optionReports options))
     decided (sequence_ writes)
-    pure (summarize statuses, terminalReport (optionMutant options) sources reach finished)
+    pure (summarize statuses, terminalReportWithRuns executions (optionMutant options) sources reach finished)
 
 -- | GHC's end column is exclusive, including at the start of the next line.
 overlaps :: [(Int, Int)] -> SourceSpan -> Bool
@@ -333,9 +333,9 @@ baseline run suite (number, setup) = do
     pure (BaselineRun ending traced output, end - start)
 
 -- | The statuses that the mutant phase gives from this step on, where each run gets a trace directory made just before it.
-mutantPhase :: FilePath -> MutantPhase ((Int, SuiteSetup), Int) -> Campaign (Map MutantId MutantStatus)
-mutantPhase run step = case step of
-    PhaseComplete statuses -> pure statuses
+mutantPhase :: FilePath -> SuiteExecutions -> MutantPhase ((Int, SuiteSetup), Int) -> Campaign (Map MutantId MutantStatus, SuiteExecutions)
+mutantPhase run executions step = case step of
+    PhaseComplete statuses -> pure (statuses, executions)
     RunNext mutant suite ((number, setup), deadline) continue -> do
         let paths :: MutantRunPaths
             paths = mutantRunPaths run mutant number
@@ -344,7 +344,8 @@ mutantPhase run step = case step of
         prepareSuiteDirectories trace
         ending <- decided . startedSuite suite (setupExecutable setup) =<< ask (RunWithDeadline deadline (mutantRun setup trace mutant) (mutantRunStandardOutput paths) (mutantRunStandardError paths) id)
         observation <- decided . observeRunEnding mutant suite ending =<< ask (DirectoryEntries trace id)
-        mutantPhase run (continue observation)
+        let executed = Map.insertWith Map.union mutant (Map.singleton suite (SuiteExecution observation paths)) executions
+        mutantPhase run executed (continue observation)
 
 prepareSuiteDirectories :: FilePath -> Campaign ()
 prepareSuiteDirectories trace = ask (MakeDirectories [trace, suiteTemporaryDirectory trace] ())
