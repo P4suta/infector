@@ -22,6 +22,7 @@ import Data.Text qualified as Text
 import Infector.Core.BuildPlan (UnitId (UnitId))
 import Infector.Core.EnvironmentChange (unicodeText)
 import Infector.Core.InertText (LineFeeds (EscapeLineFeeds), inertText)
+import Infector.Protocol.MutantIdentity (MutantId, parseMutantId)
 
 -- | What the command line asks @infector@ to do.
 type Command :: Type
@@ -34,6 +35,7 @@ newtype Command
 type RunOptions :: Type
 data RunOptions = RunOptions
     { optionPlugin :: Maybe PluginLocation
+    , optionMutant :: Maybe MutantId
     , optionReports :: [ReportRequest]
     -- ^ The reports to write, from each @--report@ in their order.
     }
@@ -73,7 +75,7 @@ parseCommandLine arguments = case arguments of
 
 -- | An option of @run@.
 type RunOption :: Type
-data RunOption = PluginPackageDb | PluginUnitId | Report
+data RunOption = PluginPackageDb | PluginUnitId | Mutant | Report
     deriving stock (Bounded, Enum, Eq)
 
 -- | The name of an option on the command line.
@@ -81,6 +83,7 @@ optionName :: RunOption -> String
 optionName option = case option of
     PluginPackageDb -> "--plugin-package-db"
     PluginUnitId -> "--plugin-unit-id"
+    Mutant -> "--mutant"
     Report -> "--report"
 
 -- | Each option of @run@ by its name on the command line.
@@ -113,6 +116,7 @@ runOptions :: [(RunOption, String)] -> Either UsageError RunOptions
 runOptions values =
     RunOptions
         <$> plugin
+        <*> (traverse mutantId =<< optionalValue Mutant)
         <*> traverse reportRequest (valuesOf Report)
   where
     plugin :: Either UsageError (Maybe PluginLocation)
@@ -126,6 +130,14 @@ runOptions values =
     -- A unit id is text, so a value with a lone surrogate has none.
     unitIdOf :: String -> Either UsageError UnitId
     unitIdOf value = maybe (Left UnitIdNotUnicode) (Right . UnitId) (unicodeText value)
+
+    mutantId :: String -> Either UsageError MutantId
+    mutantId value = either (const (Left (InvalidMutantId value))) Right (parseMutantId (Text.pack value))
+
+    optionalValue :: RunOption -> Either UsageError (Maybe String)
+    optionalValue option = case valuesOf option of
+        [] -> Right Nothing
+        _ -> Just <$> exactlyOnce option
 
     exactlyOnce :: RunOption -> Either UsageError String
     exactlyOnce option = case valuesOf option of
@@ -166,6 +178,7 @@ data UsageError
       UnexpectedArgument String
     | -- | The value of @--plugin-unit-id@ isn't valid Unicode, and the error holds no value, so no rendering can print it.
       UnitIdNotUnicode
+    | InvalidMutantId String
     deriving stock (Eq, Show)
 
 {- | The usage error as one line that starts with @infector: @, names the error, and then names the offending argument after a colon.
@@ -174,6 +187,7 @@ The argument goes through @inertText@ with line feeds escaped, so the line never
 -}
 renderUsageError :: UsageError -> Text
 renderUsageError failure = case failure of
+    InvalidMutantId value -> naming "expected a mutant ID of 16 lowercase hexadecimal digits" value
     NoCommand -> "infector: no command"
     UnknownCommand argument -> naming "unknown command" argument
     UnknownOption argument -> naming "unknown option" argument
@@ -194,9 +208,10 @@ renderUsageError failure = case failure of
 usageText :: Text
 usageText =
     Text.unlines
-        [ "Usage: infector run [--plugin-package-db DIR --plugin-unit-id ID] [--report json=PATH]..."
+        [ "Usage: infector run [--plugin-package-db DIR --plugin-unit-id ID] [--mutant ID] [--report json=PATH]..."
         , ""
         , "  --plugin-package-db DIR  the package database that holds the plugin's package"
         , "  --plugin-unit-id ID      the unit id of the plugin's package"
+        , "  --mutant ID              run only this mutant against the current tests"
         , "  --report json=PATH       write the native report in JSON to PATH, once for each option"
         ]

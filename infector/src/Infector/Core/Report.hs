@@ -63,9 +63,9 @@ data ReportedMutant = ReportedMutant
     deriving stock (Eq, Show)
 
 -- | The missed changes, their reaching suites and the command to reproduce each result.
-terminalReport :: Map SourcePath SourceText -> Map MutantId (Map Text suite) -> Report -> [Text]
-terminalReport sources reach report =
-    concat [details path record status | (path, mutants) <- Map.toAscList (reportFiles report), ReportedMutant record status <- mutants, status == Survived]
+terminalReport :: Maybe MutantId -> Map SourcePath SourceText -> Map MutantId (Map Text suite) -> Report -> [Text]
+terminalReport requested sources reach report =
+    concat [details path record status | (path, mutants) <- Map.toAscList (reportFiles report), ReportedMutant record status <- mutants, status == Survived || Just (mutantRecordId path record) == requested]
         <> ["infector: " <> if null counts then "no mutants selected" else Text.intercalate ", " counts]
   where
     summary = summarize [reportedStatus mutant | mutants <- Map.elems (reportFiles report), mutant <- mutants]

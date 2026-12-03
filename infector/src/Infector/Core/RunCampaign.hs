@@ -30,7 +30,7 @@ import Infector.Core.Campaign (
     packageDescriptionFile,
     packageShape,
  )
-import Infector.Core.CampaignFailure (CampaignFailure (PluginProvisionFailed))
+import Infector.Core.CampaignFailure (CampaignFailure (MissingRequestedMutant, PluginProvisionFailed))
 import Infector.Core.CampaignProgram (
     Program (Finish),
     Step (
@@ -56,7 +56,7 @@ import Infector.Core.CampaignProgram (
  )
 import Infector.Core.CaptureFile (CaptureFile (captureExecutable), CaptureFileFailure, decodeCaptureFile)
 import Infector.Core.CaptureProtocol (runIdOf, saltLength, snapshotOf)
-import Infector.Core.CommandLine (Command (RunCommand), RunOptions (optionPlugin, optionReports), parseCommandLine)
+import Infector.Core.CommandLine (Command (RunCommand), RunOptions (optionMutant, optionPlugin, optionReports), parseCommandLine)
 import Infector.Core.MutableSources (MutableSources (mutablePaths), candidatePaths, mutableSources)
 import Infector.Core.MutantPhase (MutantPhase (PhaseComplete, RunNext), startMutantPhase)
 import Infector.Core.Pipeline (
@@ -219,17 +219,23 @@ campaign separator options = do
     manifests <- traverse manifestOf . sort . filter isManifestFile =<< ask (RegularFilesBelow (manifestDirectory root) id)
     contents <- traverse readBytes files
     mutants <- decided (campaignMutants projectSession (currentHashes projectSession (fmap digestOf contents)) manifests)
+    selected <- case optionMutant options of
+        Nothing -> pure mutants
+        Just mutant
+            | any (Map.member mutant) mutants -> pure (fmap (`Map.restrictKeys` Set.singleton mutant) mutants)
+            | otherwise -> decided (Left (MissingRequestedMutant mutant))
     baselines <- Map.traverseWithKey (baseline run) (numberedSuites setups)
-    reach <- decided (baselineReach (foldMap Map.keysSet mutants) baselines)
+    allReach <- decided (baselineReach (foldMap Map.keysSet mutants) baselines)
+    let reach = Map.restrictKeys allReach (foldMap Map.keysSet selected)
     statuses <- mutantPhase run (startMutantPhase reach)
-    reported <- decided (reportedFiles mutants statuses)
+    reported <- decided (reportedFiles selected statuses)
     let finished = campaignReport setups reported
         report = encodeReport finished
         sources = Map.fromList [(file, source) | (path, bytes) <- Map.toList contents, Just file <- [mutableSourcePath projectSession path], Just source <- [sourceText bytes]]
     -- Every target gets its write before the first failed one ends the campaign.
     writes <- traverse (\target -> writtenFile target <$> ask (WriteFileAtomically target report id)) (reportTargets root (optionReports options))
     decided (sequence_ writes)
-    pure (summarize statuses, terminalReport sources reach finished)
+    pure (summarize statuses, terminalReport (optionMutant options) sources reach finished)
 
 -- | A capture file with its capture or its decoding failure, where a capture file that the interpreter can't read ends the campaign.
 captureOf :: FilePath -> Campaign (FilePath, Either CaptureFileFailure CaptureFile)

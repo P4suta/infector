@@ -28,7 +28,7 @@ import Infector.Core.BuildPlan (BuildPlanDecodeFailure)
 import Infector.Core.CaptureFile (CaptureFileFailure)
 import Infector.Core.CaptureProtocol (saltLength)
 import Infector.Core.EnvironmentChange (ResolutionFailure)
-import Infector.Core.ExitStatus (ExitStatus (BaselineFailed, BuildFailed, InfrastructureError))
+import Infector.Core.ExitStatus (ExitStatus (BaselineFailed, BuildFailed, InfrastructureError, UsageError))
 import Infector.Core.InertText (LineFeeds (EscapeLineFeeds, KeepLineFeeds), inertText)
 import Infector.Core.MutableSources (DescriptionError (DescriptionError), PackageDescriptionFailure (UnreadablePackageDescription))
 import Infector.Core.ProcessEnding (ProcessEnding (ExitedWith, KilledBy))
@@ -94,6 +94,7 @@ data CampaignFailure
       UnexpectedCaptureEntry FilePath
     | -- | The mutant phase gave this mutant of the campaign no status.
       MutantWithoutStatus MutantId
+    | MissingRequestedMutant MutantId
     | {- | More than one local test suite has this @bin-file@, with the suites' ids in ascending order.
       One capture names one executable, so it can't tell which of those suites it came from.
       -}
@@ -153,6 +154,7 @@ campaignExitStatus failure = case failure of
     UnknownTracedMutant _ _ -> InfrastructureError
     ForeignTracedName{} -> InfrastructureError
     UnexpectedCaptureEntry _ -> InfrastructureError
+    MissingRequestedMutant _ -> UsageError
     MutantWithoutStatus _ -> InfrastructureError
     SharedSuiteExecutable _ _ -> InfrastructureError
     PlanWithoutLocalTestSuite -> InfrastructureError
@@ -210,6 +212,7 @@ renderCampaignFailure failure = case failure of
     ForeignTracedName mutant suite name ->
         line ("the run of the mutant " <> renderMutantId mutant <> " in the suite " <> inertOf suite <> " left " <> inert name <> " in its trace directory, where only the active mutant writes")
     UnexpectedCaptureEntry name -> line ("the capture directory holds " <> inert name <> ", which is neither a capture nor a failure marker")
+    MissingRequestedMutant mutant -> line ("mutant " <> renderMutantId mutant <> " is absent from the current sources")
     MutantWithoutStatus mutant -> line ("the mutant phase gave the mutant " <> renderMutantId mutant <> " no status")
     SharedSuiteExecutable executable suites -> line ("more than one suite has the executable " <> inert executable <> ": " <> Text.intercalate ", " (map inertOf suites))
     PlanWithoutLocalTestSuite -> line "the build plan holds no local test suite"
