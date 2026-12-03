@@ -185,6 +185,7 @@ mutantRecord members =
                 <*> member "replacement" string members
                 <*> member "declaration-path" declarationPath members
                 <*> member "occurrences" integer members
+                <*> optionalMember "boundary-operand" string members
            )
 
 -- | A rejected candidate, whose member @replacement@ alone may be absent.

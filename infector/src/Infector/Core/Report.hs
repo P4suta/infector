@@ -33,7 +33,7 @@ import Infector.Core.InertText (LineFeeds (EscapeLineFeeds), inertText)
 import Infector.Core.Result (MutantStatus (Ignored, Killed, NotActivated, NotReached, OutputLimit, Survived, Timeout), RunObservation, Summary, observationStatus, renderMutantStatus, summarize, summaryCount)
 import Infector.Core.Workspace (MutantRunPaths (mutantRunStandardError, mutantRunStandardOutput))
 import Infector.Protocol.Json (Json (JsonArray, JsonNumber, JsonObject, JsonString), renderJson)
-import Infector.Protocol.Manifest (MutantRecord (mutantOperator, mutantOriginal, mutantReplacement, mutantSpan, mutantVariant), mutantKeyMembers, mutantOrder, mutantRecordId)
+import Infector.Protocol.Manifest (MutantRecord (mutantBoundaryOperand, mutantOperator, mutantOriginal, mutantReplacement, mutantSpan, mutantVariant), mutantKeyMembers, mutantOrder, mutantRecordId)
 import Infector.Protocol.MutantIdentity (MutantId, SourcePath, renderMutantId, renderOperatorId, renderSourcePath, spanStartColumn, spanStartLine)
 import Infector.Protocol.OperatorCatalog (exampleFor)
 import Infector.Protocol.SourceText (SourceText, patchLine)
@@ -106,7 +106,7 @@ terminalReportWithRuns executions requested sources reach report =
                 , (suite, SuiteExecution observation paths) <- Map.toAscList (Map.findWithDefault Map.empty mutant executions)
                 , observationStatus observation == status
                 ]
-            <> concat [["GHCi example (original, mutant):", example] | status == Survived, Just example <- [exampleFor (renderOperatorId (mutantOperator record)) (mutantVariant record) original replacement]]
+            <> concat [exampleLines example | status == Survived, Just example <- [exampleFor (renderOperatorId (mutantOperator record)) (mutantVariant record) original replacement]]
             <> ["infector run --mutant " <> identifier]
       where
         pathText = inertText EscapeLineFeeds
@@ -114,6 +114,12 @@ terminalReportWithRuns executions requested sources reach report =
         mutant = mutantRecordId path record
         identifier = renderMutantId mutant
         suites = maybe [] Map.keys (Map.lookup mutant reach)
+        exampleLines generic = case mutantBoundaryOperand record of
+            Just operand
+                | renderOperatorId (mutantOperator record) == "comparison-boundary" ->
+                    let comparison sign = safe operand <> " " <> sign <> " " <> safe operand
+                     in ["GHCi boundary (original, mutant):", "(" <> comparison original <> ", " <> comparison replacement <> ")"]
+            _ -> ["Generic GHCi operator example (original, mutant):", generic]
         original = mutantOriginal record
         replacement = mutantReplacement record
         (before, after) = fromMaybe (original, replacement) (Map.lookup path sources >>= \source -> patchLine source site original replacement)

@@ -204,7 +204,7 @@ fourMutants :: IO [MutantRecord]
 fourMutants = do
     operator <- either (assertFailure . show) pure (parseOperatorId "arithmetic-operator")
     spans <- traverse (\line -> either (assertFailure . show) pure (sourceSpan line 9 line 10)) [4, 7, 10, 13]
-    pure [MutantRecord operator "plus-to-minus" siteSpan "+" "-" ("add" :| []) 1 | siteSpan <- spans]
+    pure [MutantRecord operator "plus-to-minus" siteSpan "+" "-" ("add" :| []) 1 Nothing | siteSpan <- spans]
 
 -- | The digits of a mutant's id, as a suite traces it and as @INFECTOR_ACTIVE@ names it.
 digitsOf :: SourcePath -> MutantRecord -> String

@@ -25,6 +25,7 @@ import Infector.Protocol.Manifest (
     ModuleOutcome (Instrumented, InternalError),
     MutantRecord (
         MutantRecord,
+        mutantBoundaryOperand,
         mutantDeclarationPath,
         mutantOccurrences,
         mutantOperator,
@@ -325,6 +326,7 @@ buildMutant raw = do
             , mutantReplacement = rawMutantReplacement raw
             , mutantDeclarationPath = rawMutantDeclarationPath raw
             , mutantOccurrences = rawMutantOccurrences raw
+            , mutantBoundaryOperand = Nothing
             }
 
 buildCandidate :: RawCandidate -> PropertyT IO RejectedCandidate

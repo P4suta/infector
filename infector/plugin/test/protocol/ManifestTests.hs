@@ -23,6 +23,7 @@ import Infector.Protocol.Manifest (
     ModuleOutcome (Instrumented, InternalError),
     MutantRecord (
         MutantRecord,
+        mutantBoundaryOperand,
         mutantDeclarationPath,
         mutantOccurrences,
         mutantOperator,
@@ -177,6 +178,7 @@ mutantAt (siteBounds, operatorText, variant, original, replacement) = do
             , mutantReplacement = replacement
             , mutantDeclarationPath = "layout" :| []
             , mutantOccurrences = 1
+            , mutantBoundaryOperand = Nothing
             }
 
 -- | A rejected candidate with an empty detail.
@@ -399,6 +401,7 @@ mutantOf golden declarationPath occurrences = do
             , mutantReplacement = goldenReplacement golden
             , mutantDeclarationPath = declarationPath
             , mutantOccurrences = occurrences
+            , mutantBoundaryOperand = Nothing
             }
 
 spanOf :: (Int, Int, Int, Int) -> IO SourceSpan

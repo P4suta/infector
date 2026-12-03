@@ -30,7 +30,7 @@ infector run
 # + eligible age minimumAge = age > minimumAge
 # Reached by: eligibility:test:ages
 
-# Evaluate the reported GHCi example to compare the original and the mutant.
+# Both operands are variables, so Infector labels the GHCi example as a generic operator example.
 ghc -ignore-dot-ghci -e '((18 :: Int) >= 18, (18 :: Int) > 18)'
 # (True,False)
 

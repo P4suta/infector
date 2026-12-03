@@ -31,7 +31,7 @@ import Infector.Protocol.Manifest (
     Instrumentation (Instrumentation),
     Manifest (Manifest, manifestModule, manifestOutcome, manifestPlugin, manifestSession, manifestSource, manifestUnit),
     ModuleOutcome (Instrumented, InternalError),
-    MutantRecord (MutantRecord, mutantDeclarationPath, mutantOccurrences, mutantOperator, mutantOriginal, mutantReplacement, mutantSpan, mutantVariant),
+    MutantRecord (MutantRecord, mutantBoundaryOperand, mutantDeclarationPath, mutantOccurrences, mutantOperator, mutantOriginal, mutantReplacement, mutantSpan, mutantVariant),
     PluginIdentity (PluginIdentity),
     RejectedCandidate (RejectedCandidate, candidateDetail, candidateOperator, candidateOriginal, candidateReason, candidateReplacement, candidateSpan, candidateVariant),
     RejectionReason (SpanTextMismatch),
@@ -237,6 +237,7 @@ record line occurrences = do
             , mutantReplacement = "-"
             , mutantDeclarationPath = "layout" :| []
             , mutantOccurrences = occurrences
+            , mutantBoundaryOperand = Nothing
             }
 
 foreignSession :: SessionDigest
@@ -303,4 +304,4 @@ recordAt :: Int -> Either String MutantRecord
 recordAt line = do
     operator <- first show (parseOperatorId "arithmetic-operator")
     siteSpan <- first show (sourceSpan line 5 line 6)
-    Right (MutantRecord operator "plus-to-minus" siteSpan "+" "-" ("layout" :| []) 1)
+    Right (MutantRecord operator "plus-to-minus" siteSpan "+" "-" ("layout" :| []) 1 Nothing)

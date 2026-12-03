@@ -187,7 +187,7 @@ pipelineTests =
         operator <- either (assertFailure . show) pure (parseOperatorId "arithmetic-operator")
         firstSpan <- either (assertFailure . show) pure (sourceSpan 3 5 3 6)
         secondSpan <- either (assertFailure . show) pure (sourceSpan 7 5 7 6)
-        pure (layout, other, MutantRecord operator "plus-to-minus" firstSpan "+" "-" ("layout" :| []) 1, MutantRecord operator "plus-to-minus" secondSpan "+" "-" ("layout" :| []) 1)
+        pure (layout, other, MutantRecord operator "plus-to-minus" firstSpan "+" "-" ("layout" :| []) 1 Nothing, MutantRecord operator "plus-to-minus" secondSpan "+" "-" ("layout" :| []) 1 Nothing)
 
     campaign :: SourcePath -> SourcePath -> MutantRecord -> MutantRecord -> Map SourcePath (Map MutantId MutantRecord)
     campaign layout other first second = Map.fromList [(layout, Map.fromList [(mutantRecordId layout record, record) | record <- [first, second]]), (other, Map.empty)]

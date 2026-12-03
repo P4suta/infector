@@ -101,7 +101,7 @@ import Data.Text qualified as Text
 import GHC.Builtin.Names (gHC_INTERNAL_NUM, gHC_INTERNAL_REAL)
 import Infector.Ghc.Catalog (Catalog (Catalog, catalogOperator, catalogVariants), CatalogVariant (CatalogVariant, variantId, variantOriginal, variantReplacement), Method (Method, methodName), arithmeticCatalog)
 import Infector.Protocol.Manifest (
-    MutantRecord (MutantRecord, mutantDeclarationPath, mutantOccurrences, mutantOperator, mutantOriginal, mutantReplacement, mutantSpan, mutantVariant),
+    MutantRecord (MutantRecord, mutantBoundaryOperand, mutantDeclarationPath, mutantOccurrences, mutantOperator, mutantOriginal, mutantReplacement, mutantSpan, mutantVariant),
     RejectedCandidate (RejectedCandidate, candidateDetail, candidateOperator, candidateOriginal, candidateReason, candidateReplacement, candidateSpan, candidateVariant),
     RejectionReason (CoreLint, OtherFile, ReplacementNotInScope, ReplacementReadsDifferently, ReplacementShadowed, SpanTextMismatch, TypeMismatch),
  )
@@ -1105,6 +1105,9 @@ mutantRecord site = do
             , mutantReplacement = replacement (siteVariant site)
             , mutantDeclarationPath = siteDeclarationPath site
             , mutantOccurrences = 1
+            , mutantBoundaryOperand = case siteVariant site of
+                GreaterToGreaterEqual -> Just (if siteDeclarationPath site == ("guardSize" :| []) then "(10 :: Int)" else "(0 :: Int)")
+                _ -> Nothing
             }
 
 -- | A candidate of @arithmetic-operator@ that the manifest lists as rejected at the occurrence, with this original text, replacement, reason, and detail.

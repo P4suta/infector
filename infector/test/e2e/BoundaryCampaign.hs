@@ -39,7 +39,7 @@ boundaryTests =
                     [mutant] ->
                         mapM_
                             (\line -> assertBool (describeRun result) (line `Text.isInfixOf` runStandardError result))
-                            ["src/Eligibility.hs:4:31", "- eligible age minimumAge = age >= minimumAge", "+ eligible age minimumAge = age > minimumAge", "eligibility:test:ages", "infector run --mutant " <> mutantId mutant]
+                            ["src/Eligibility.hs:4:31", "- eligible age minimumAge = age >= minimumAge", "+ eligible age minimumAge = age > minimumAge", "eligibility:test:ages", "Generic GHCi operator example", "infector run --mutant " <> mutantId mutant]
                     _ -> assertFailure (describeRun result)
         , testCase "GHCi evaluates each surviving operator example in the order original then mutant" $
             withEligibility $ \project run -> do
@@ -51,6 +51,8 @@ boundaryTests =
                         , ("(18 :: Int) <= 18", "(True,False)")
                         , ("(18 :: Int) > 18", "(False,True)")
                         , ("(18 :: Int) >= 18", "(True,False)")
+                        , ("'a' > '\\026'", "(False,True)")
+                        , ("42 <= (123 :: Integer)", "(True,False)")
                         , ("False && True", "(False,True)")
                         , ("False || True", "(True,False)")
                         , ("all id ([] :: [Bool])", "(True,False)")
@@ -73,10 +75,12 @@ boundaryTests =
                         [ Text.unpack example
                         | mutant <- mutants
                         , (label, example, replay) <- zip3 output (drop 1 output) (drop 2 output)
-                        , label == "GHCi example (original, mutant):"
+                        , "GHCi" `Text.isInfixOf` label
                         , replay == "infector run --mutant " <> mutantId mutant
                         ]
                 assertEqual (describeRun result) (length probes) (length examples)
+                assertBool "the character boundary is executable at Char" (any ("'\\026'" `isPrefixOf`) [drop 1 example | example <- examples])
+                assertBool "the numeric boundary retains its type" (any (Text.isInfixOf ":: Integer" . Text.pack) examples)
                 (code, values, errors) <- readProcessWithExitCode "ghc" ["-ignore-dot-ghci", "-e", "mapM_ putStrLn [" <> intercalate "," ["show (" <> example <> ")" | example <- examples] <> "]"] ""
                 assertEqual errors ExitSuccess code
                 assertEqual "values from GHCi" (map snd probes) (lines values)

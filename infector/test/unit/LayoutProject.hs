@@ -145,7 +145,7 @@ fixture = do
     operator <- either (Left . show) Right (parseOperatorId "arithmetic-operator")
     spans <- either (Left . show) Right (traverse (\line -> sourceSpan line 9 line 10) [3, 5, 7, 9])
     salt <- maybe (Left "16 bytes make no salt") Right (saltFromBytes firstRandom)
-    let records = [MutantRecord operator "plus-to-minus" siteSpan "+" "-" ("add" :| []) 1 | siteSpan <- spans]
+    let records = [MutantRecord operator "plus-to-minus" siteSpan "+" "-" ("add" :| []) 1 Nothing | siteSpan <- spans]
         encoded = encodeSession campaignSession
     pure
         Fixture

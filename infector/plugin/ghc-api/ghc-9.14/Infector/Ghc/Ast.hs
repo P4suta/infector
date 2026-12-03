@@ -9,10 +9,13 @@ Each case names its constructor, so a constructor that a later GHC adds stops th
 module Infector.Ghc.Ast (
     Occurrence (..),
     rewriteOccurrences,
+    boundaryOperand,
 ) where
 
+import Control.Applicative ((<|>))
 import Control.Monad ((<$!>))
 import Data.Bifunctor (first)
+import Data.Char (isControl, ord)
 import Data.Data (Data, cast, gmapQ)
 import Data.Foldable (toList)
 import Data.Kind (Type)
@@ -21,6 +24,10 @@ import Data.List.NonEmpty qualified as NonEmpty
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
+import GHC.Builtin.Types (charTy, doubleTy, floatTy, intTy, integerTy, wordTy)
+import GHC.Core.TyCo.Compare (eqType)
+import GHC.Core.Type (splitFunTy_maybe)
+import GHC.Data.FastString (unpackFS)
 import GHC.Hs (
     AbsBinds (abs_binds),
     GRHS (GRHS),
@@ -71,7 +78,9 @@ import GHC.Hs (
         SectionR,
         XExpr
     ),
+    HsLit (HsChar),
     HsLocalBindsLR (EmptyLocalBinds, HsIPBinds, HsValBinds),
+    HsOverLit (OverLit, ol_val),
     HsThingRn (OrigExpr, OrigPat, OrigStmt),
     HsValBindsLR (ValBinds, XValBindsLR),
     LHsBind,
@@ -80,16 +89,19 @@ import GHC.Hs (
     Match (Match),
     MatchGroup (MG),
     NHsValBindsLR (NValBinds),
+    OverLitVal (HsFractional, HsIntegral),
     StmtLR (BindStmt, BodyStmt, LastStmt, LetStmt, ParStmt, RecStmt, TransStmt, XStmtLR),
     XXExprGhcRn (ExpandedThingRn, HsRecSelRn, PopErrCtxt),
     XXExprGhcTc (ConLikeTc, ExpandedThingTc, HsBinTick, HsRecSelTc, HsTick, WrapExpr),
  )
+import GHC.Hs.Syn.Type (hsExprType)
 import GHC.Parser.Annotation (getLocA)
 import GHC.Tc.Types (TcM)
 import GHC.Tc.Types.Evidence (HsWrapper)
 import GHC.Types.Name (Name, getOccName)
 import GHC.Types.Name.Occurrence (OccName, isDerivedOccName, occNameString)
 import GHC.Types.Name.Reader (WithUserRdr (WithUserRdr))
+import GHC.Types.SourceText (FractionalLit (fl_text), IntegralLit (il_value), SourceText (SourceText))
 import GHC.Types.SrcLoc (GenLocated (L), RealSrcSpan, SrcSpan (RealSrcSpan), unLoc)
 import GHC.Types.Var (Id, varName)
 import Language.Haskell.Syntax.Extension (dataConCantHappen)
@@ -105,6 +117,7 @@ data Occurrence = Occurrence
     , occurrenceDeclarations :: NonEmpty Text
     -- ^ The names of the function bindings that enclose the use, outermost first.
     , occurrenceAdjacentInfix :: Bool
+    , occurrenceLiteral :: Maybe Literal
     , occurrenceRightSectionOperator :: Bool
     -- ^ Whether the use is the operator of the right section that the traversal last entered.
     }
@@ -113,6 +126,7 @@ data Occurrence = Occurrence
 type Context :: Type
 data Context = Context
     { contextDeclarations :: NonEmpty Text
+    , contextLiteral :: Maybe (SrcSpan, Literal)
     , contextAdjacentOperators :: [SrcSpan]
     , contextSectionOperator :: Maybe SrcSpan
     -- ^ The span of the operator of the right section that the traversal last entered, if it entered one since the last expansion of an infix operator or a left section.
@@ -148,7 +162,7 @@ abstracted visit enclosing (L location bind) =
 function :: (Occurrence -> TcM (LHsExpr GhcTc)) -> [Text] -> Id -> MatchGroup GhcTc (LHsExpr GhcTc) -> TcM (MatchGroup GhcTc (LHsExpr GhcTc))
 function visit enclosing identifier matches
     | isDerivedOccName name = pure matches
-    | otherwise = matchGroup visit Context{contextDeclarations = NonEmpty.prependList enclosing (Text.pack (occNameString name) :| []), contextSectionOperator = Nothing, contextAdjacentOperators = []} matches
+    | otherwise = matchGroup visit Context{contextDeclarations = NonEmpty.prependList enclosing (Text.pack (occNameString name) :| []), contextSectionOperator = Nothing, contextLiteral = Nothing, contextAdjacentOperators = []} matches
   where
     name :: OccName
     name = getOccName identifier
@@ -280,6 +294,7 @@ expression visit context node@(L location body) = case body of
                     , occurrenceWrappers = wrappers
                     , occurrenceIdentifier = identifier
                     , occurrenceDeclarations = contextDeclarations context
+                    , occurrenceLiteral = lookup (getLocA node) (toList (contextLiteral context))
                     , occurrenceAdjacentInfix = getLocA node `elem` contextAdjacentOperators context
                     , occurrenceRightSectionOperator = contextSectionOperator context == Just (getLocA node)
                     }
@@ -353,7 +368,36 @@ expansionContext context source = case source of
     infixContext section operator operands =
         let neighbours = [getLocA child | L _ (OpApp _ _ child _) <- operands]
             adjacent = [getLocA operator | not (null neighbours)] <> neighbours <> contextAdjacentOperators context
-         in Just context{contextSectionOperator = section, contextAdjacentOperators = adjacent}
+         in Just context{contextSectionOperator = section, contextAdjacentOperators = adjacent, contextLiteral = (getLocA operator,) <$> foldr ((<|>) . literal) Nothing (reverse operands)}
+
+type Literal :: Type
+data Literal = Character Char | Numeric String
+
+literal :: LHsExpr GhcRn -> Maybe Literal
+literal (L _ expr) = case expr of
+    HsLit _ (HsChar _ value) -> Just (Character value)
+    HsOverLit _ OverLit{ol_val = HsIntegral value} -> Just (Numeric (show (il_value value)))
+    HsOverLit _ OverLit{ol_val = HsFractional value} | SourceText spelling <- fl_text value, let digits = unpackFS spelling, all (`elem` ("0123456789.eE+-" :: String)) digits -> Just (Numeric digits)
+    HsPar _ inner -> literal inner
+    ExprWithTySig _ inner _ -> literal inner
+    NegApp _ inner _ -> case literal inner of
+        Just (Numeric digits) -> Just (Numeric ('-' : digits))
+        _ -> Nothing
+    _ -> Nothing
+
+-- | A closed operand for a comparison at equality, using the compiler's operand type.
+boundaryOperand :: Occurrence -> Maybe Text
+boundaryOperand occurrence = do
+    value <- occurrenceLiteral occurrence
+    (_, _, operandType, _) <- splitFunTy_maybe (hsExprType (unLoc (occurrenceNode occurrence)))
+    case value of
+        Character c | eqType operandType charTy -> Just (Text.pack (if isControl c then "'\\" <> pad (show (ord c)) <> "'" else show c))
+        Numeric digits -> do
+            name <- lookup True [(eqType operandType builtin, label) | (builtin, label) <- [(intTy, "Int"), (integerTy, "Integer"), (wordTy, "Word"), (floatTy, "Float"), (doubleTy, "Double")]]
+            Just (Text.pack ("(" <> digits <> " :: " <> name <> ")"))
+        _ -> Nothing
+  where
+    pad digits = replicate (3 - length digits) '0' <> digits
 
 -- | The wrappers, outermost first, and the identifier of an expression that uses an identifier, and nothing for any other expression.
 usedIdentifier :: HsExpr GhcTc -> Maybe ([HsWrapper], LIdOccP GhcTc)

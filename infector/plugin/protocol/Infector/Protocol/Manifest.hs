@@ -126,6 +126,8 @@ data MutantRecord = MutantRecord
     -}
     , mutantOccurrences :: Int
     -- ^ How many places of the typechecked syntax tree carry the mutant's span.
+    , mutantBoundaryOperand :: Maybe Text
+    -- ^ A closed Prelude literal at the comparison's type, when the source supplies one.
     }
     deriving stock (Eq, Show)
 
@@ -257,6 +259,7 @@ mutantJson path mutant =
             <> [ ("declaration-path", JsonArray (map JsonString (toList (mutantDeclarationPath mutant))))
                , ("occurrences", JsonNumber (mutantOccurrences mutant))
                ]
+            <> foldMap (\operand -> [("boundary-operand", JsonString operand)]) (mutantBoundaryOperand mutant)
 
 {- | The members of a mutant's id and key fields, which the manifest and the native report share, for a mutant of the module at this source path.
 They're @id@, @operator@, @variant@, @span@, @original@, and @replacement@, in that order.

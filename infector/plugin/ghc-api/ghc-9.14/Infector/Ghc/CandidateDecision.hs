@@ -24,7 +24,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Infector.Protocol.Manifest (
     Instrumentation (Instrumentation, instrumentationMutants, instrumentationRejected, instrumentationSkippedRegions),
-    MutantRecord (MutantRecord, mutantDeclarationPath, mutantOccurrences, mutantOperator, mutantOriginal, mutantReplacement, mutantSpan, mutantVariant),
+    MutantRecord (MutantRecord, mutantBoundaryOperand, mutantDeclarationPath, mutantOccurrences, mutantOperator, mutantOriginal, mutantReplacement, mutantSpan, mutantVariant),
     RejectedCandidate (RejectedCandidate, candidateDetail, candidateOperator, candidateOriginal, candidateReason, candidateReplacement, candidateSpan, candidateVariant),
     RejectionReason (OtherFile, ReplacementNotInScope, ReplacementReadsDifferently, ReplacementShadowed, SpanTextMismatch),
  )
@@ -83,6 +83,7 @@ data CandidateFacts = CandidateFacts
     -- ^ The entities that the replacement's spelling names, unqualified, in the module's top-level scope.
     , candidateReplacementBound :: Bool
     -- ^ Whether the enclosing top-level declaration binds a name with the replacement's spelling anywhere inside it.
+    , candidateBoundaryOperand :: Maybe Text
     , candidateDeclarations :: NonEmpty Text
     -- ^ The names of the declarations that enclose the candidate, outermost first.
     }
@@ -102,7 +103,7 @@ data ScopedEntity = ScopedEntity
 type CandidateDecision :: Type
 data CandidateDecision
     = -- | It switches the candidate as the mutant with this key, whose declaration path this is.
-      Switch MutantKey (NonEmpty Text)
+      Switch MutantKey (NonEmpty Text) (Maybe Text)
     | -- | It rejects the candidate.
       Reject RejectedCandidate
     deriving stock (Show)
@@ -192,6 +193,7 @@ decideCandidate operator path text facts =
                     , keyReplacement = replacementText variant
                     }
                 (candidateDeclarations facts)
+                (candidateBoundaryOperand facts)
       where
         found :: Maybe Text
         found = spanText text site
@@ -257,7 +259,7 @@ Switches that share a mutant's id make one mutant that counts them, with the dec
 instrumentation :: [CandidateDecision] -> Instrumentation
 instrumentation decisions =
     Instrumentation
-        { instrumentationMutants = Map.elems (Map.fromListWith counted [(mutantIdOf key, mutant key declarations) | Switch key declarations <- decisions])
+        { instrumentationMutants = Map.elems (Map.fromListWith counted [(mutantIdOf key, mutant key declarations operand) | Switch key declarations operand <- decisions])
         , instrumentationRejected = [candidate | Reject candidate <- decisions]
         , instrumentationSkippedRegions = []
         }
@@ -265,8 +267,8 @@ instrumentation decisions =
     counted :: MutantRecord -> MutantRecord -> MutantRecord
     counted later earlier = earlier{mutantOccurrences = mutantOccurrences earlier + mutantOccurrences later}
 
-    mutant :: MutantKey -> NonEmpty Text -> MutantRecord
-    mutant key declarations =
+    mutant :: MutantKey -> NonEmpty Text -> Maybe Text -> MutantRecord
+    mutant key declarations operand =
         MutantRecord
             { mutantOperator = keyOperator key
             , mutantVariant = keyVariant key
@@ -275,4 +277,5 @@ instrumentation decisions =
             , mutantReplacement = keyReplacement key
             , mutantDeclarationPath = declarations
             , mutantOccurrences = 1
+            , mutantBoundaryOperand = operand
             }

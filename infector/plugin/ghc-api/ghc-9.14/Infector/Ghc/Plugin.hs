@@ -39,7 +39,7 @@ import GHC.Hs (GhcTc, LHsBind, LHsExpr)
 import GHC.HsToCore.Expr (dsLExpr)
 import GHC.HsToCore.Monad (initDsTc)
 import GHC.Iface.Env (lookupOrig)
-import GHC.LanguageExtensions (Extension (LexicalNegation, NegativeLiterals))
+import GHC.LanguageExtensions (Extension (LexicalNegation, NegativeLiterals, RebindableSyntax))
 import GHC.Parser.Annotation (getLocA)
 import GHC.Tc.Errors.Types (TcRnMessage)
 import GHC.Tc.Types (TcGblEnv (tcg_binds, tcg_mod, tcg_rdr_env), TcM)
@@ -59,12 +59,13 @@ import GHC.Unit.Types (Module, moduleName, unitIdString)
 import GHC.Utils.Error (pprMsgEnvelopeBagWithLocDefault)
 import GHC.Utils.Outputable (defaultSDocContext, renderWithContext)
 import GHC.Utils.Panic (GhcException (ProgramError), throwGhcExceptionIO)
-import Infector.Ghc.Ast (Occurrence (occurrenceAdjacentInfix, occurrenceDeclarations, occurrenceIdentifier, occurrenceNode, occurrenceRightSectionOperator), rewriteOccurrences)
+import Infector.Ghc.Ast (Occurrence (occurrenceAdjacentInfix, occurrenceDeclarations, occurrenceIdentifier, occurrenceNode, occurrenceRightSectionOperator), boundaryOperand, rewriteOccurrences)
 import Infector.Ghc.CandidateDecision (
     CandidateDecision (Reject, Switch),
     CandidateFacts (
         CandidateFacts,
         candidateAdjacentInfix,
+        candidateBoundaryOperand,
         candidateBufferSpan,
         candidateDeclarations,
         candidateEndColumn,
@@ -113,7 +114,7 @@ import Infector.Protocol.Manifest (
     SourceFile (sourceFilePath),
     encodeManifest,
  )
-import Infector.Protocol.MutantIdentity (MutantId, OperatorId, SpanRejection, mutantIdOf, parseOperatorId)
+import Infector.Protocol.MutantIdentity (MutantId, OperatorId, SpanRejection, mutantIdOf, parseOperatorId, renderOperatorId)
 import Infector.Protocol.Session (AbsolutePath, parseAbsolutePath, renderAbsolutePath)
 import Infector.Protocol.SourceText (SourceText)
 import Language.Haskell.Syntax.Module.Name (moduleNameString)
@@ -184,6 +185,7 @@ inspect catalog target summary env = do
                 , inspectionOwner = tcg_mod env
                 , inspectionText = text
                 , inspectionLexedSource = maybe False (lexedSource bytes) (ms_hspp_buf summary)
+                , inspectionRebindableSyntax = xopt RebindableSyntax (ms_hspp_opts summary)
                 , inspectionLexicalNegation = xopt LexicalNegation (ms_hspp_opts summary)
                 , inspectionNegativeLiterals = xopt NegativeLiterals (ms_hspp_opts summary)
                 , inspectionVariants = variants
@@ -213,6 +215,7 @@ data Inspection = Inspection
     -- ^ The module that GHC compiles, which owns every binding that the plugin adds.
     , inspectionText :: SourceText
     -- ^ The text of the module's source file.
+    , inspectionRebindableSyntax :: Bool
     , inspectionLexicalNegation :: Bool
     -- ^ Whether the module enables @LexicalNegation@.
     , inspectionNegativeLiterals :: Bool
@@ -294,17 +297,18 @@ visitOccurrence inspection spellings occurrence = case find ((== varName (unLoc 
                             Strict.Nothing -> Nothing
                         , candidateReplacementEntities = resolvedReplacementEntities resolved
                         , candidateReplacementBound = Set.member (Text.unpack (replacementText (resolvedDecision resolved))) spellings
+                        , candidateBoundaryOperand = if renderOperatorId (resolvedOperator resolved) == Text.pack "comparison-boundary" && not (inspectionRebindableSyntax inspection) then boundaryOperand occurrence else Nothing
                         , candidateDeclarations = occurrenceDeclarations occurrence
                         }
             decided <- orAbsorb (first (unrepresentable facts) (decideCandidate (resolvedOperator resolved) (sourceFilePath (mutableSourceFile (inspectionModule inspection))) (inspectionText inspection) facts))
             decision <- case decided of
                 Reject _ -> pure decided
-                Switch key _ -> do
+                Switch key _ _ -> do
                     replacement <- tcLookupId (resolvedReplacement resolved)
                     maybe decided (`rejectedSwitch` key) <$> validation replacement occurrence
             replaced <- case decision of
                 Reject _ -> pure node
-                Switch key _ -> do
+                Switch key _ _ -> do
                     guard <- guardOf inspection (mutantIdOf key)
                     replacement <- tcLookupId (resolvedReplacement resolved)
                     pure $! switchOccurrence guard replacement occurrence

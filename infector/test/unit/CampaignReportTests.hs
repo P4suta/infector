@@ -56,7 +56,7 @@ record :: Int -> IO MutantRecord
 record line = do
     operator <- either (assertFailure . show) pure (parseOperatorId "arithmetic-operator")
     siteSpan <- either (assertFailure . show) pure (sourceSpan line 5 line 6)
-    pure (MutantRecord operator "plus-to-minus" siteSpan "+" "-" ("layout" :| []) 1)
+    pure (MutantRecord operator "plus-to-minus" siteSpan "+" "-" ("layout" :| []) 1 Nothing)
 
 sourcePath :: Text -> IO SourcePath
 sourcePath path = either (\rejection -> assertFailure ("expected a source path, but got " <> show rejection)) pure (parseSourcePath path)
