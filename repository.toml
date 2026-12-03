@@ -23,9 +23,16 @@ infector run
 # + eligible age minimumAge = age > minimumAge
 # Reached by: eligibility:test:ages
 
-# Add eligible 18 18 to the conjunction in test/Main.hs and rerun the same mutation.
-infector run --mutant 3675ea67442a428a
-# src/Eligibility.hs:4:31  killed 3675ea67442a428a
+# Evaluate the reported GHCi example to compare the original and the mutant.
+ghc -ignore-dot-ghci -e '((18 :: Int) >= 18, (18 :: Int) > 18)'
+# (True,False)
+
+# Add eligible 18 18 to the conjunction in test/Main.hs and replay the same mutant.
+infector run --mutant 3675ea67442a428a --report json=report.json
+# Killed by: eligibility:test:ages
+
+# For a failing QuickCheck property, read the counterexample from the reported output before starting another campaign.
+# Each mutant's runs object in report.json gives the verdict of each suite that ran it.
 '''
 copyright = "Yasunobu"
 license = "MIT OR Apache-2.0"
