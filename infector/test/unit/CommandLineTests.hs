@@ -13,8 +13,9 @@ import InertTextTests (steeringText, steers)
 import Infector.Core.BuildPlan (UnitId (UnitId))
 import Infector.Core.CommandLine (
     Command (RunCommand),
+    PluginLocation (PluginLocation),
     ReportRequest (JsonReport),
-    RunOptions (RunOptions, optionPluginPackageDb, optionPluginUnitId, optionReports),
+    RunOptions (RunOptions, optionPlugin, optionReports),
     UsageError (
         EmptyValue,
         MissingOption,
@@ -54,7 +55,7 @@ commandLineTests =
             , parses
                 "takes the next argument as the value whatever it looks like"
                 ["run", "--plugin-package-db", "--plugin-unit-id", "--plugin-unit-id", "--report"]
-                RunOptions{optionPluginPackageDb = "--plugin-unit-id", optionPluginUnitId = UnitId "--report", optionReports = []}
+                RunOptions{optionPlugin = Just (PluginLocation "--plugin-unit-id" (UnitId "--report")), optionReports = []}
             , parses "reads no report when no --report appears" ["run", "--plugin-unit-id", "infector-plugin-0-inplace", "--plugin-package-db", "/work/db"] (runOptions [])
             , parses
                 "keeps the reports in their order, a repeated path included"
@@ -67,7 +68,7 @@ commandLineTests =
             , parses
                 "keeps a package database and a report's path that aren't valid Unicode as given"
                 ["run", "--plugin-package-db", "/work/db\xDCFF", "--plugin-unit-id", "infector-plugin-0-inplace", "--report", "json=/work/r\xDCFE.json"]
-                RunOptions{optionPluginPackageDb = "/work/db\xDCFF", optionPluginUnitId = UnitId "infector-plugin-0-inplace", optionReports = [JsonReport "/work/r\xDCFE.json"]}
+                RunOptions{optionPlugin = Just (PluginLocation "/work/db\xDCFF" (UnitId "infector-plugin-0-inplace")), optionReports = [JsonReport "/work/r\xDCFE.json"]}
             , testProperty "reads the options in any order as the same options" $ property $ do
                 reports <- forAll (Gen.list (Range.linear 0 3) (Gen.element ["/work/a.json", "/work/b.json", "/work/c d.json"]))
                 groups <- forAll (Gen.shuffle (["--plugin-package-db", "/work/db"] : ["--plugin-unit-id=infector-plugin-0-inplace"] : [["--report", "json=" <> path] | path <- reports]))
@@ -153,7 +154,7 @@ complete = ["run", "--plugin-package-db", "/work/db", "--plugin-unit-id", "infec
 
 -- | The options of the complete command line with these reports.
 runOptions :: [ReportRequest] -> RunOptions
-runOptions reports = RunOptions{optionPluginPackageDb = "/work/db", optionPluginUnitId = UnitId "infector-plugin-0-inplace", optionReports = reports}
+runOptions reports = RunOptions{optionPlugin = Just (PluginLocation "/work/db" (UnitId "infector-plugin-0-inplace")), optionReports = reports}
 
 parses :: String -> [String] -> RunOptions -> TestTree
 parses description arguments options = testCase description (parseCommandLine arguments @?= Right (RunCommand options))

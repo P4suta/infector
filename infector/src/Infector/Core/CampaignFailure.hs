@@ -41,6 +41,7 @@ type CampaignFailure :: Type
 data CampaignFailure
     = -- | The project root holds no regular file whose name ends in @.cabal@.
       MissingPackageDescription
+    | PluginProvisionFailed Text
     | -- | The project root holds more than one such file, with their names in ascending order.
       AmbiguousPackageDescriptions [FilePath]
     | -- | Cabal-syntax can't read the package description at this path.
@@ -133,6 +134,7 @@ campaignExitStatus failure = case failure of
     MissingPackageDescription -> InfrastructureError
     AmbiguousPackageDescriptions _ -> InfrastructureError
     UnreadablePackage _ _ -> InfrastructureError
+    PluginProvisionFailed _ -> BuildFailed
     PackageWithoutTestSuite _ -> InfrastructureError
     CaptureFailed _ -> InfrastructureError
     CabalDidNotStart -> InfrastructureError
@@ -181,6 +183,7 @@ renderCampaignFailure failure = case failure of
     AmbiguousPackageDescriptions names -> line ("the project root holds more than one .cabal file: " <> paths names)
     UnreadablePackage path (UnreadablePackageDescription (DescriptionError row column message :| _)) ->
         line ("Cabal-syntax can't read " <> inert path <> " at line " <> number row <> ", column " <> number column <> ": " <> detail message)
+    PluginProvisionFailed reason -> line ("can't provision the bundled plugin: " <> inert (Text.unpack reason))
     PackageWithoutTestSuite path -> line (inert path <> " declares no test suite")
     CaptureFailed markerLines -> line ("a capture failed: " <> Text.intercalate ", " (map inertOf markerLines))
     CabalDidNotStart -> line "cabal didn't start"

@@ -7,6 +7,7 @@ Scopes and report formats other than JSON are later work.
 module Infector.Core.CommandLine (
     Command (..),
     RunOptions (..),
+    PluginLocation (..),
     ReportRequest (..),
     parseCommandLine,
     UsageError (..),
@@ -32,13 +33,15 @@ newtype Command
 -- | The options of @run@.
 type RunOptions :: Type
 data RunOptions = RunOptions
-    { optionPluginPackageDb :: FilePath
-    -- ^ The package database that holds the plugin's package, from @--plugin-package-db@.
-    , optionPluginUnitId :: UnitId
-    -- ^ The unit id of the plugin's package, from @--plugin-unit-id@.
+    { optionPlugin :: Maybe PluginLocation
     , optionReports :: [ReportRequest]
     -- ^ The reports to write, from each @--report@ in their order.
     }
+    deriving stock (Eq, Show)
+
+-- | The registration that GHC loads for the campaign.
+type PluginLocation :: Type
+data PluginLocation = PluginLocation FilePath UnitId
     deriving stock (Eq, Show)
 
 -- | A report that @run@ writes.
@@ -53,7 +56,7 @@ newtype ReportRequest
 The first argument names the command, whatever it looks like, and the one command is @run@.
 Each later argument is an option, which starts with @--@.
 An option takes its value after @=@ in the same argument, or else as the next argument, whatever that argument looks like.
-@--plugin-package-db@ and @--plugin-unit-id@ must each appear exactly once.
+The two plugin options may be supplied together to override the bundled plugin.
 @--report@ may appear any number of times, and its value is a format, @=@, and a path, where the one format is @json@.
 An empty value fails with 'EmptyValue' before any other rule for that value, and an unknown option fails with 'UnknownOption' whether a value follows it or not.
 A bare @--@ is an unknown option too, since @run@ takes no argument that isn't an option.
@@ -109,10 +112,14 @@ optionValues arguments = case arguments of
 runOptions :: [(RunOption, String)] -> Either UsageError RunOptions
 runOptions values =
     RunOptions
-        <$> exactlyOnce PluginPackageDb
-        <*> (unitIdOf =<< exactlyOnce PluginUnitId)
+        <$> plugin
         <*> traverse reportRequest (valuesOf Report)
   where
+    plugin :: Either UsageError (Maybe PluginLocation)
+    plugin = case (valuesOf PluginPackageDb, valuesOf PluginUnitId) of
+        ([], []) -> Right Nothing
+        _ -> Just <$> (PluginLocation <$> exactlyOnce PluginPackageDb <*> (unitIdOf =<< exactlyOnce PluginUnitId))
+
     valuesOf :: RunOption -> [String]
     valuesOf option = [value | (each, value) <- values, each == option]
 
@@ -187,7 +194,7 @@ renderUsageError failure = case failure of
 usageText :: Text
 usageText =
     Text.unlines
-        [ "Usage: infector run --plugin-package-db DIR --plugin-unit-id ID [--report json=PATH]..."
+        [ "Usage: infector run [--plugin-package-db DIR --plugin-unit-id ID] [--report json=PATH]..."
         , ""
         , "  --plugin-package-db DIR  the package database that holds the plugin's package"
         , "  --plugin-unit-id ID      the unit id of the plugin's package"

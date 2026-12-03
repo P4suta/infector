@@ -22,7 +22,7 @@ import Infector.Core.CampaignFailure (CampaignFailure (BuildFailedWithStatus, Mi
 import Infector.Core.CampaignProgram (Step (RandomBytes), abortLine)
 import Infector.Core.CaptureProtocol (renderSalt, saltFromBytes)
 import Infector.Core.CaptureWrapper (unnamedFailureMarker)
-import Infector.Core.CommandLine (ReportRequest (JsonReport), RunOptions (RunOptions), UsageError (UnknownCommand), usageText)
+import Infector.Core.CommandLine (PluginLocation (PluginLocation), ReportRequest (JsonReport), UsageError (UnknownCommand), usageText)
 import Infector.Core.ExitStatus (ExitStatus (BuildFailed, GatePassed, InconclusiveResults, InfrastructureError, UndetectedMutants, UsageError), exitStatusCode)
 import Infector.Core.Pipeline (CaptureEntries (CaptureEntries), RunOutcome (CampaignCompleted, CampaignStopped, UsageFailed), cabalRequest, captureEntries, currentHashes, interpretedExit, markerLine, outcomeExit, protocolPath, reportTargets, reportedFiles, saltOfAnswer, standardErrorBytes, unexpectedFailureExit)
 import Infector.Core.ProcessEnding (ProcessEnding (ExitedWith, KilledBy), endingOfCode)
@@ -92,7 +92,7 @@ pipelineTests =
                 captureEntries ["notes", "0123456789abcdef.json", "README"] @?= Left (UnexpectedCaptureEntry "README")
             ]
         , testCase "asks cabal for the workspace's build directory and session file, the options' plugin, and infector as the test wrapper" $
-            cabalRequest (RunOptions "/work/plugin-db" (UnitId "infector-plugin-0-inplace") [JsonReport "/work/report.json"]) "/work/layout" (sessionDigest "session") "/work/bin/infector"
+            cabalRequest (PluginLocation "/work/plugin-db" (UnitId "infector-plugin-0-inplace")) "/work/layout" (sessionDigest "session") "/work/bin/infector"
                 @?= CabalTestRequest
                     { requestBuildDirectory = "/work/layout/dist-infector"
                     , requestPluginPackageDb = "/work/plugin-db"

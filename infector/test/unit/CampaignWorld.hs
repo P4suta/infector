@@ -51,6 +51,7 @@ import Infector.Core.CampaignProgram (
         ExistingRegularFiles,
         MakeDirectories,
         MakeNewDirectory,
+        ProvisionPlugin,
         RandomBytes,
         ReadFileBytes,
         RegularFilesBelow,
@@ -210,6 +211,7 @@ answer world step = case step of
         if Set.member path (worldUnwritable world) || Map.lookup path (worldEntries world) == Just Directory
             then pure (continue False, logged (Wrote path bytes False) world)
             else pure (continue True, logged (Wrote path bytes True) (insert path (RegularFile bytes) world))
+    ProvisionPlugin{} -> Left "the scenario expected an explicit plugin registration"
     RunCabal arguments environment directory continue -> do
         let event = RanCabal arguments (Map.toList environment) directory
         later <- runCabal world arguments environment directory

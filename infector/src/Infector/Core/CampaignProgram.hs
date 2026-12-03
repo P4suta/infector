@@ -22,6 +22,7 @@ import Data.Set (Set)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Infector.Core.CaptureProtocol (RunId)
+import Infector.Core.CommandLine (PluginLocation)
 import Infector.Core.InertText (LineFeeds (EscapeLineFeeds), inertText)
 import Infector.Core.ProcessEnding (ProcessEnding)
 import Infector.Core.SuiteRun (SuiteRun (runExecutable))
@@ -90,6 +91,7 @@ data Step next
       A failure ends the run.
       -}
       EnvironmentEntries ([(String, String)] -> next)
+    | ProvisionPlugin FilePath (Either Text PluginLocation -> next)
     | {- | This many random bytes from the operating system's source of randomness.
       A negative count is a failure, and a failure ends the run.
       -}
@@ -183,6 +185,7 @@ abortLine step = case step of
     MakeNewDirectory directory _ -> line ("can't make the directory " <> inert directory)
     RemoveRuns directory _ _ -> line ("can't remove the earlier runs in " <> inert directory)
     WriteFileAtomically path _ _ -> line ("can't write the file " <> inert path)
+    ProvisionPlugin{} -> line "can't provision the bundled plugin"
     RunCabal{} -> line "can't run cabal"
     DirectoryEntries directory _ -> line ("can't list " <> inert directory)
     RegularFilesBelow directory _ -> line ("can't walk " <> inert directory)

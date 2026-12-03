@@ -35,6 +35,7 @@ import Infector.Core.CampaignFailure (
         PathNotAbsolute,
         PathNotUnicode,
         PlanWithoutLocalTestSuite,
+        PluginProvisionFailed,
         RefusedSession,
         RunDirectoryExists,
         SharedSuiteExecutable,
@@ -239,6 +240,7 @@ expectedStatus failure = case failure of
     MissingPackageDescription -> InfrastructureError
     AmbiguousPackageDescriptions _ -> InfrastructureError
     UnreadablePackage _ _ -> InfrastructureError
+    PluginProvisionFailed _ -> BuildFailed
     PackageWithoutTestSuite _ -> InfrastructureError
     CaptureFailed _ -> InfrastructureError
     CabalDidNotStart -> InfrastructureError
@@ -288,6 +290,7 @@ examples = do
         , (UnreadablePackage "/work/layout/layout.cabal" (UnreadablePackageDescription (DescriptionError 3 5 "unexpected" :| [])), "infector: Cabal-syntax can't read /work/layout/layout.cabal at line 3, column 5: unexpected")
         , (PackageWithoutTestSuite "/work/layout/layout.cabal", "infector: /work/layout/layout.cabal declares no test suite")
         , (CaptureFailed ["missing-salt", "value-not-unicode PATH"], "infector: a capture failed: missing-salt, value-not-unicode PATH")
+        , (PluginProvisionFailed "offline build failed", "infector: can't provision the bundled plugin: offline build failed")
         , (CabalDidNotStart, "infector: cabal didn't start")
         , (BuildFailedWithStatus 1, "infector: the build failed with status 1")
         , (CabalKilledBy 9, "infector: cabal died of signal 9")

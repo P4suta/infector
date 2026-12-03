@@ -35,6 +35,7 @@ import Data.Text qualified as Text
 import Foreign.C.Error (Errno (Errno), eLOOP, eNOTDIR)
 import GHC.IO.Exception (IOException (ioe_errno))
 import GHC.IO.Handle (hDuplicate)
+import Infector.Adapter.PluginBuild (provisionPlugin)
 import Infector.Core.CampaignProgram (
     Program (Finish, Perform),
     Step (
@@ -46,6 +47,7 @@ import Infector.Core.CampaignProgram (
         ExistingRegularFiles,
         MakeDirectories,
         MakeNewDirectory,
+        ProvisionPlugin,
         RandomBytes,
         ReadFileBytes,
         RegularFilesBelow,
@@ -88,6 +90,7 @@ perform step = case step of
     MakeNewDirectory directory continue -> answered (continue <$> newDirectory directory)
     RemoveRuns directory runs next -> answered (next <$ removeRuns directory runs)
     WriteFileAtomically path bytes continue -> answered (continue <$> writeAtomically path bytes)
+    ProvisionPlugin root continue -> answered (continue <$> provisionPlugin root)
     RunCabal arguments environment directory continue -> answered (continue <$> runCabal arguments environment directory)
     DirectoryEntries directory continue -> answered (continue <$> listDirectory directory)
     RegularFilesBelow directory continue -> answered (continue <$> regularFilesBelow directory)

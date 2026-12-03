@@ -30,7 +30,7 @@ import Infector.Core.Campaign (
     packageDescriptionFile,
     packageShape,
  )
-import Infector.Core.CampaignFailure (CampaignFailure)
+import Infector.Core.CampaignFailure (CampaignFailure (PluginProvisionFailed))
 import Infector.Core.CampaignProgram (
     Program (Finish),
     Step (
@@ -42,6 +42,7 @@ import Infector.Core.CampaignProgram (
         ExistingRegularFiles,
         MakeDirectories,
         MakeNewDirectory,
+        ProvisionPlugin,
         RandomBytes,
         ReadFileBytes,
         RegularFilesBelow,
@@ -55,7 +56,7 @@ import Infector.Core.CampaignProgram (
  )
 import Infector.Core.CaptureFile (CaptureFile (captureExecutable), CaptureFileFailure, decodeCaptureFile)
 import Infector.Core.CaptureProtocol (runIdOf, saltLength, snapshotOf)
-import Infector.Core.CommandLine (Command (RunCommand), RunOptions (optionReports), parseCommandLine)
+import Infector.Core.CommandLine (Command (RunCommand), RunOptions (optionPlugin, optionReports), parseCommandLine)
 import Infector.Core.MutableSources (MutableSources (mutablePaths), candidatePaths, mutableSources)
 import Infector.Core.MutantPhase (MutantPhase (PhaseComplete, RunNext), startMutantPhase)
 import Infector.Core.Pipeline (
@@ -201,7 +202,10 @@ campaign separator options = do
     writeBytes (gitignorePath root) gitignoreContent
     writeBytes (sessionFilePath root digest) sessionBytes
     ask (MakeDirectories [captures] ())
-    ending <- ask (RunCabal (cabalTestArguments (cabalRequest options root digest executable)) environment root id)
+    plugin <- case optionPlugin options of
+        Just location -> pure location
+        Nothing -> decided . either (Left . PluginProvisionFailed) Right =<< ask (ProvisionPlugin root id)
+    ending <- ask (RunCabal (cabalTestArguments (cabalRequest plugin root digest executable)) environment root id)
     entries <- decided . captureEntries =<< ask (DirectoryEntries captures id)
     markerLines <- traverse (fmap markerLine . readBytes . pathIn captures) (failureMarkerNames entries)
     decided (buildOutcome ending markerLines)

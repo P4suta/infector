@@ -4,6 +4,11 @@ version: 0
 synopsis: Mutation testing for Haskell projects that builds once and changes no project or test file
 license: MIT OR Apache-2.0
 build-type: Simple
+extra-source-files:
+  plugin/ghc-api/**/*.hs
+  plugin/infector-plugin.cabal
+  plugin/protocol/**/*.hs
+  plugin/src/**/*.hs
 
 common language
   default-language: GHC2021
@@ -38,7 +43,11 @@ library
     Infector.Core.SuiteRun
     Infector.Core.Workspace
 
-  other-modules: Infector.Core.JsonMembers
+  other-modules:
+    Infector.Adapter.PluginBuild
+    Infector.Adapter.PluginSources
+    Infector.Core.JsonMembers
+
   build-depends:
     aeson ^>=2.3.3,
     bytestring ^>=0.12.2,
@@ -49,6 +58,7 @@ library
     infector:protocol,
     process ^>=1.6.26,
     scientific ^>=0.3.10,
+    template-haskell ^>=2.24,
     text ^>=2.1,
     unix ^>=2.8.8,
 
@@ -182,6 +192,7 @@ test-suite infector-e2e
   hs-source-dirs: test/e2e
   main-is: Main.hs
   other-modules:
+    BundledCampaign
     CabalShim
     CapturedRun
     FixtureTree

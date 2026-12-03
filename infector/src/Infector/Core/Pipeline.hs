@@ -74,7 +74,7 @@ import Infector.Core.CampaignFailure (
  )
 import Infector.Core.CaptureProtocol (CabalEnvironmentFailure (SnapshotWithoutVariables), Salt, Snapshot, cabalEnvironment, saltFromBytes)
 import Infector.Core.CaptureWrapper (unnamedFailureMarker)
-import Infector.Core.CommandLine (ReportRequest (JsonReport), RunOptions (optionPluginPackageDb, optionPluginUnitId), UsageError, renderUsageError, usageText)
+import Infector.Core.CommandLine (PluginLocation (PluginLocation), ReportRequest (JsonReport), UsageError, renderUsageError, usageText)
 import Infector.Core.EnvironmentChange (unicodeText)
 import Infector.Core.ExitStatus (ExitStatus (InfrastructureError, UsageError), completedExitStatus)
 import Infector.Core.InertText (LineFeeds (EscapeLineFeeds), inertText)
@@ -121,12 +121,12 @@ captureEntries names = case sort [name | name <- names, not (isCapture name || i
 The build directory and the session file come from the workspace, the plugin comes from the options, and the executable is the test wrapper.
 The request passes no extra argument.
 -}
-cabalRequest :: RunOptions -> FilePath -> SessionDigest -> FilePath -> CabalTestRequest
-cabalRequest options root digest executable =
+cabalRequest :: PluginLocation -> FilePath -> SessionDigest -> FilePath -> CabalTestRequest
+cabalRequest (PluginLocation database unit) root digest executable =
     CabalTestRequest
         { requestBuildDirectory = buildDirectory root
-        , requestPluginPackageDb = optionPluginPackageDb options
-        , requestPluginUnitId = optionPluginUnitId options
+        , requestPluginPackageDb = database
+        , requestPluginUnitId = unit
         , requestSessionFile = sessionFilePath root digest
         , requestTestWrapper = executable
         , requestExtraArguments = []
