@@ -1,5 +1,5 @@
 {-# LANGUAGE CPP #-}
-module Macro (shiftBy, total) where
+module Macro (shiftBy, total, unary) where
 
 #define K 3
 
@@ -10,3 +10,9 @@ shiftBy a = K + a
 
 total :: [Int] -> Int
 total values = sum values
+
+#undef product
+#define product(a,b) a
+
+unary :: [Int] -> Int
+unary values = sum(reverse values)

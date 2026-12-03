@@ -968,7 +968,7 @@ Each has the text @+@ at its span as its original and no replacement when prepro
 -}
 preprocessedCandidates :: [(FilePath, [IO RejectedCandidate])]
 preprocessedCandidates =
-    [ ("Macro.hs", [rejectedCandidate PlusToMinus (operatorAt "Macro.hs" PlusToMinus 7 15) "+" Nothing SpanTextMismatch "preprocessed", rejectedCandidate foldVariant (operatorAt "Macro.hs" foldVariant 12 16) "sum" (Just "product") SpanTextMismatch "preprocessed replacement"])
+    [ ("Macro.hs", [rejectedCandidate PlusToMinus (operatorAt "Macro.hs" PlusToMinus 7 15) "+" Nothing SpanTextMismatch "preprocessed", rejectedCandidate foldVariant (operatorAt "Macro.hs" foldVariant 12 16) "sum" (Just "product") SpanTextMismatch "preprocessed replacement", rejectedCandidate foldVariant (operatorAt "Macro.hs" foldVariant 18 16) "sum" (Just "product") SpanTextMismatch "preprocessed replacement"])
     , ("NoMacro.hs", [rejectedCandidate PlusToMinus (operatorAt "NoMacro.hs" PlusToMinus 8 12) "+" (Just "-") ReplacementReadsDifferently "section"])
     ]
   where
