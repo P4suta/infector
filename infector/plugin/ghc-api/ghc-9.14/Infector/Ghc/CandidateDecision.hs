@@ -38,7 +38,7 @@ import Infector.Protocol.MutantIdentity (
     parseOperatorId,
     sourceSpan,
  )
-import Infector.Protocol.SourceText (SourceText, spanOffsets, spanText)
+import Infector.Protocol.SourceText (SourceText, characterAfter, spanOffsets, spanText)
 
 -- | The two variants of @arithmetic-operator@, one for each operator that a candidate uses.
 type Variant :: Type
@@ -72,6 +72,8 @@ data CandidateFacts = CandidateFacts
     -}
     , candidateBufferSpan :: Maybe (Int, Int)
     -- ^ The start and the end of the occurrence's span in that buffer, in code points, or nothing when the span has none.
+    , candidateNegationExtensions :: Bool
+    -- ^ Whether the module enables @LexicalNegation@ or @NegativeLiterals@.
     , candidateReplacementEntities :: [ScopedEntity]
     -- ^ The entities that the replacement's spelling names, unqualified, in the module's top-level scope.
     , candidateReplacementBound :: Bool
@@ -163,6 +165,8 @@ decideCandidate operator path text facts =
         | not (candidateLexedSource facts) = rejected site (originalText variant) Nothing SpanTextMismatch "preprocessed"
         | not inPlace = rejected site (originalText variant) Nothing SpanTextMismatch "displaced"
         | candidateRightSectionOperator facts && variant == PlusToMinus = rejected site (originalText variant) (Just (replacementText variant)) ReplacementReadsDifferently "section"
+        | replacementText variant == "-" && candidateNegationExtensions facts && not spaceAfter =
+            rejected site (originalText variant) (Just (replacementText variant)) ReplacementReadsDifferently "negation"
         | not resolvesToReplacement =
             rejected site (originalText variant) (Just (replacementText variant)) ReplacementNotInScope (Text.intercalate ", " (sort (map entityModule entities)))
         | candidateReplacementBound facts = rejected site (originalText variant) (Just (replacementText variant)) ReplacementShadowed ""
@@ -186,6 +190,10 @@ decideCandidate operator path text facts =
         inPlace = case candidateBufferSpan facts of
             Just offsets -> Just offsets == spanOffsets text site
             Nothing -> False
+
+        -- Whether a space, a tab, or the end of its line follows the candidate's span.
+        spaceAfter :: Bool
+        spaceAfter = characterAfter text site `elem` [Nothing, Just ' ', Just '\t']
 
         entities :: [ScopedEntity]
         entities = candidateReplacementEntities facts

@@ -11,6 +11,7 @@ module Infector.Protocol.SourceText (
     sourceText,
     spanText,
     spanOffsets,
+    characterAfter,
     PatchRefusal (..),
     patchSpan,
 ) where
@@ -75,6 +76,15 @@ spanOffsets (SourceText textLines lineStarts) site = do
     startOffset <- Seq.lookup (spanStartLine site - 1) lineStarts
     endOffset <- Seq.lookup (spanEndLine site - 1) lineStarts
     pure (startOffset + start, endOffset + end)
+
+{- | The character right after the span's end position on its line.
+Nothing when the end position is the end of its line or of the text, and nothing when 'spanText' gives nothing for the span.
+A carriage return before a line feed is a character of its line like any other.
+-}
+characterAfter :: SourceText -> SourceSpan -> Maybe Char
+characterAfter (SourceText textLines _) site = do
+    (_, _, final, end) <- spanBounds textLines site
+    fst <$> Text.uncons (Text.drop end final)
 
 -- | Why a replacement can't take the place of the stated original at a span of a source text.
 type PatchRefusal :: Type

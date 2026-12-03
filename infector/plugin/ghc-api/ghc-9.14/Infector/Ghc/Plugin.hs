@@ -25,8 +25,10 @@ import GHC.Data.IOEnv (getEnv, runIOEnv)
 import GHC.Data.Strict qualified as Strict
 import GHC.Data.StringBuffer (StringBuffer (cur, len), lexemeToString)
 import GHC.Driver.Plugins (CommandLineOption, Plugin (pluginRecompile, typeCheckResultAction), PluginRecompile (MaybeRecompile), defaultPlugin)
+import GHC.Driver.Session (xopt)
 import GHC.Hs (GhcTc, LHsBind, LHsExpr)
 import GHC.Iface.Env (lookupOrig)
+import GHC.LanguageExtensions (Extension (LexicalNegation, NegativeLiterals))
 import GHC.Parser.Annotation (getLocA)
 import GHC.Tc.Errors.Types (TcRnMessage)
 import GHC.Tc.Types (TcGblEnv (tcg_binds, tcg_mod, tcg_rdr_env), TcM)
@@ -40,7 +42,7 @@ import GHC.Types.Name.Reader (LookupGRE (LookupRdrName), WhichGREs (SameNameSpac
 import GHC.Types.SrcLoc (BufPos (bufPos), BufSpan (bufSpanEnd, bufSpanStart), SrcSpan (RealSrcSpan, UnhelpfulSpan), srcSpanEndCol, srcSpanEndLine, srcSpanFile, srcSpanStartCol, srcSpanStartLine, unLoc)
 import GHC.Types.Var (Id, varName)
 import GHC.Unit.Module.Location (ml_hs_file)
-import GHC.Unit.Module.ModSummary (ModSummary (ms_hs_hash, ms_hspp_buf, ms_location), msHiFilePath, ms_mod_name, ms_unitid)
+import GHC.Unit.Module.ModSummary (ModSummary (ms_hs_hash, ms_hspp_buf, ms_hspp_opts, ms_location), msHiFilePath, ms_mod_name, ms_unitid)
 import GHC.Unit.Types (Module, moduleName, unitIdString)
 import GHC.Utils.Error (pprMsgEnvelopeBagWithLocDefault)
 import GHC.Utils.Outputable (defaultSDocContext, renderWithContext)
@@ -58,6 +60,7 @@ import Infector.Ghc.CandidateDecision (
         candidateFile,
         candidateInOwnFile,
         candidateLexedSource,
+        candidateNegationExtensions,
         candidateReplacementBound,
         candidateReplacementEntities,
         candidateRightSectionOperator,
@@ -135,7 +138,7 @@ recordModule identity options summary env = do
     case moduleAction identity instructions facts of
         LeaveUnchanged -> pure env
         Inspect target -> do
-            inspected <- absorbing (inspect target (ms_hspp_buf summary) env)
+            inspected <- absorbing (inspect target summary env)
             let (result, manifest) = either (\failure -> (env, encodeManifest (mutableManifest target (InternalError (renderInspectionFailure failure))))) id inspected
             liftIO (writeManifest (manifestPath (msHiFilePath summary)) manifest)
             pure result
@@ -143,10 +146,11 @@ recordModule identity options summary env = do
 {- | The module after the plugin's inspection, and the bytes of its manifest, both evaluated.
 The plugin reads the module's source file again and checks it before it looks at the module.
 It compares the buffer that GHC lexed, when the summary holds one, with that text.
+It reads from the summary's flags whether the module enables @LexicalNegation@ or @NegativeLiterals@.
 It switches each accepted candidate, and it adds the module's probe and the guard of each mutant when it switched any.
 -}
-inspect :: MutableModule -> Maybe StringBuffer -> TcGblEnv -> TcM (TcGblEnv, ByteString)
-inspect target lexed env = do
+inspect :: MutableModule -> ModSummary -> TcGblEnv -> TcM (TcGblEnv, ByteString)
+inspect target summary env = do
     bytes <- liftIO (readSource (mutableFile target))
     text <- orAbsorb (checkedSource target bytes)
     operator <- orAbsorb (first InvalidOperator arithmeticOperator)
@@ -160,7 +164,8 @@ inspect target lexed env = do
                 { inspectionModule = target
                 , inspectionOwner = tcg_mod env
                 , inspectionText = text
-                , inspectionLexedSource = maybe False (lexedSource bytes) lexed
+                , inspectionLexedSource = maybe False (lexedSource bytes) (ms_hspp_buf summary)
+                , inspectionNegationExtensions = any (`xopt` ms_hspp_opts summary) [LexicalNegation, NegativeLiterals]
                 , inspectionOperator = operator
                 , inspectionPlus = plus
                 , inspectionMinus = minus
@@ -192,6 +197,8 @@ data Inspection = Inspection
     -- ^ The module that GHC compiles, which owns every binding that the plugin adds.
     , inspectionText :: SourceText
     -- ^ The text of the module's source file.
+    , inspectionNegationExtensions :: Bool
+    -- ^ Whether the module enables @LexicalNegation@ or @NegativeLiterals@.
     , inspectionLexedSource :: Bool
     -- ^ Whether the buffer that GHC lexed equals that text, and false when the summary holds no buffer.
     , inspectionOperator :: OperatorId
@@ -232,6 +239,7 @@ visitOccurrence inspection spellings occurrence = case arithmeticVariant inspect
                         , candidateFile = Text.pack (unpackFS (srcSpanFile site))
                         , candidateInOwnFile = own
                         , candidateRightSectionOperator = occurrenceRightSectionOperator occurrence
+                        , candidateNegationExtensions = inspectionNegationExtensions inspection
                         , candidateLexedSource = inspectionLexedSource inspection
                         , candidateBufferSpan = case buffered of
                             Strict.Just span' -> Just (bufPos (bufSpanStart span'), bufPos (bufSpanEnd span'))

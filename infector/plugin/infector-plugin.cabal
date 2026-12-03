@@ -47,6 +47,7 @@ library ghc-api
     directory ^>=1.3.10,
     filepath ^>=1.5.4,
     ghc ^>=9.14,
+    ghc-boot ^>=9.14,
     infector-plugin:protocol,
     text ^>=2.1,
 
