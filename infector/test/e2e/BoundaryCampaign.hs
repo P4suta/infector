@@ -10,7 +10,7 @@ import Data.Map.Strict qualified as Map
 import Data.Text qualified as Text
 import Data.Text.IO qualified as TextIO
 import FixtureTree (copyFixture)
-import NativeReport (Mutant (mutantId, mutantOperator, mutantOriginal, mutantReplacement, mutantRuns, mutantStatus), MutantStatus (Killed, Survived), Report (reportFiles), ReportedFile (reportedMutants), readReport)
+import NativeReport (Mutant (mutantId, mutantOperator, mutantOriginal, mutantReplacement, mutantRuns, mutantStatus), MutantStatus (Killed, NotReached, Survived), Report (reportFiles), ReportedFile (reportedMutants), readReport)
 import PluginBuild (PluginBuild (pluginPackageDb, pluginUnitId), locatePluginBuild)
 import System.Directory (canonicalizePath, createDirectory, doesFileExist, findExecutable, makeAbsolute, removeFile, renameDirectory)
 import System.Environment (getEnvironment)
@@ -19,7 +19,7 @@ import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
 import System.Process (readProcessWithExitCode)
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (Assertion, assertBool, assertEqual, assertFailure, testCase)
+import Test.Tasty.HUnit (Assertion, assertBool, assertEqual, assertFailure, testCase, (@?=))
 
 boundaryTests :: TestTree
 boundaryTests =
@@ -144,6 +144,12 @@ boundaryTests =
                 Bytes.writeFile source (Bytes.unlines ["{-# LANGUAGE CPP #-}", "module Eligibility (eligible) where", "#include \"limit.h\"", "eligible age minimumAge = age >= LIMIT"])
                 (result, selected) <- run []
                 assertEqual (describeRun result) (ExitFailure 1, [Survived]) (runExitCode result, map mutantStatus selected)
+        , testCase "measures only the demanded element of a lazy list" $
+            withEligibility $ \project run -> do
+                Bytes.writeFile (project </> "src/Eligibility.hs") (Bytes.unlines ["module Eligibility (eligible) where", "eligible age minimumAge = head [age >= minimumAge, age > minimumAge]"])
+                (result, selected) <- run []
+                assertEqual (describeRun result) (ExitFailure 1) (runExitCode result)
+                [(mutantOriginal m, mutantStatus m) | m <- selected] @?= [(">=", Survived), (">", NotReached)]
         , testCase "replays only the requested mutant" $
             withEligibility $ \project run -> do
                 Bytes.appendFile (project </> "src/Eligibility.hs") "\nextra :: Int -> Int\nextra n = n + 1\n"

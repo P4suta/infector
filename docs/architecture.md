@@ -335,7 +335,7 @@ Unary negation `-x` holds no occurrence of `-`, as the section on typechecked sh
 The traversal reaches the right-hand sides and boolean guards of top-level function and variable bindings with a user-written name, and the `where` and `let` bindings inside them.
 A local function binding that GHC doesn't generalise arrives without an abstraction, and the traversal enters it too.
 Under `MonoLocalBinds`, a local function that uses a variable of its enclosing function is such a binding.
-Inside an expression, it descends into function applications, infix applications, parentheses, `if` expressions, the scrutinee and the alternatives of `case` expressions, `let` expressions, lambda bodies, and both kinds of section.
+Inside an expression, it descends into function applications, infix applications, list elements, parentheses, `if` expressions, the scrutinee and the alternatives of `case` expressions, `let` expressions, lambda bodies, and both kinds of section.
 GHC 9.14 keeps `\case` in the constructor of a plain lambda, so the traversal treats its alternatives like those of other lambdas.
 Under `LexicalNegation`, `(- 1)` is a right section of `-`, and the plugin switches its operator, because the patched `(+ 1)` is a section too.
 It skips every other form without descending into it.
@@ -344,7 +344,7 @@ The traversal drops it with everything in it, unless the wrapped thing is a vari
 The verifier measured that, with the typechecked tree, a `+` whose operands have a type family's result as their type appears nowhere in the manifest.
 A lambda whose expected type is a rank-2 type appears nowhere either.
 Instance and class declarations, pattern bindings, and the other expression forms thus stay uninstrumented until later work widens the traversal.
-Lists, pattern guards, and `let` guards are such forms.
+Pattern guards and `let` guards are such forms.
 Inside an ordinary `do` block, the plugin follows statement expansions and switches an identifier only when its resolved name and span also occur in the renamed source.
 The traversal also skips a function binding whose name GHC derived, such as the builder of a pattern synonym, whose `where` clause the user wrote.
 An occurrence in a skipped form appears nowhere in the manifest, neither as a mutant nor as a rejected candidate nor in a skipped region.
@@ -1984,7 +1984,8 @@ An unknown id and an empty `INFECTOR_ACTIVE` change nothing.
 The rejection tests expect the exact entries of `span-text-mismatch`, `replacement-reads-differently`, and `other-file` beside an accepted site of the same module, and a rejected site never switches.
 Two of those entries come from `LINE` pragmas that name the module's own file by another spelling, one beyond the file's end and one on other text.
 Unary negation, a module's own operator named `+`, and a module outside the mutable set yield no candidate.
-A plus sign in an instance method, a pattern binding, or a list element appears nowhere in the manifest and never switches.
+A plus sign in an instance method or a pattern binding appears nowhere in the manifest and never switches.
+The addition in `[1, 40 + 2]` produces `[1, 38]` in both the active mutant and the patched build.
 The same holds for a plus sign in a pattern guard, in a `let` guard, and in the `where` clause of a pattern synonym's builder.
 A helper plugin removes or changes a copy of a fixture's source file after GHC hashed it, and the module then compiles unchanged with an `internal-error` manifest.
 A copy with a comment that isn't UTF-8 gives the same result without the helper.

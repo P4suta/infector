@@ -1,6 +1,6 @@
 {- | The traversal of a typechecked module that reaches each use of an identifier in the forms that the plugin covers.
 It enters the function bindings with a user-written name, top-level and in @where@ and @let@ clauses, and their right-hand sides and boolean guards.
-Inside an expression it descends into function applications, infix applications, parentheses, and @if@ expressions.
+Inside an expression it descends into function applications, infix applications, list elements, parentheses, and @if@ expressions.
 It also descends into the scrutinee and the alternatives of @case@ expressions, @let@ expressions, the bodies of all three lambda variants, and both sections.
 It follows ordinary do expansions and matches each use to a written identifier by name and span.
 It skips every other form without descending into it.
@@ -243,7 +243,7 @@ expression visit context node@(L location body) = case body of
         rewrittenInner <- expression visit context inner
         pure $! HsLet extension rewrittenBinds rewrittenInner
     HsDo{} -> skip
-    ExplicitList{} -> skip
+    ExplicitList extension elements -> rebuilt (ExplicitList extension <$!> traverse (expression visit context) elements)
     RecordCon{} -> skip
     RecordUpd impossible _ _ -> dataConCantHappen impossible
     HsGetField impossible _ _ -> dataConCantHappen impossible
