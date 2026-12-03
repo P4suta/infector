@@ -16,7 +16,7 @@ import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Infector.Core.BuildPlan (LocalTestSuite (suiteExecutable, suiteId), LocalUnit (localSourcePath), decodeBuildPlan, localTestSuites, localUnits)
+import Infector.Core.BuildPlan (ComponentName (ExecutableComponent, ForeignLibraryComponent, LibraryComponent, SubLibraryComponent), LocalTestSuite (suiteExecutable, suiteId), decodeBuildPlan, localTestSuites, testBuildComponents)
 import Infector.Core.CabalInvocation (cabalTestArguments)
 import Infector.Core.Campaign (
     BaselineRun (BaselineRun),
@@ -61,7 +61,7 @@ import Infector.Core.CampaignProgram (
 import Infector.Core.CaptureFile (CaptureFile (captureExecutable), CaptureFileFailure, decodeCaptureFile)
 import Infector.Core.CaptureProtocol (runIdOf, saltLength, snapshotOf, snapshotVariables)
 import Infector.Core.CommandLine (Command (RunCommand), RunOptions (optionMutant, optionPlugin, optionReports, optionSince), parseCommandLine)
-import Infector.Core.MutableSources (ComponentSources, MutableSources (mutablePaths), candidatePaths, componentSources, mutableSources)
+import Infector.Core.MutableSources (ComponentSources (sourcesComponent), MutableSources (mutablePaths), SourceComponent (Executable, ForeignLibrary, PublicLibrary, SubLibrary), candidatePaths, componentSources, mutableSources, testsBuildLibrary)
 import Infector.Core.MutantPhase (MutantPhase (PhaseComplete, RunNext), startMutantPhase)
 import Infector.Core.Pipeline (
     CaptureEntries (captureFileNames, failureMarkerNames),
@@ -186,8 +186,11 @@ campaign separator options = do
             then projectSourceFiles root
             else do
                 description <- pathIn root <$> decided (packageDescriptionFile entriesAtRoot)
-                components <- decided . fmap snd . packageShape description =<< readBytes description
-                sourceFiles root components
+                bytes <- readBytes description
+                components <- decided (snd <$> packageShape description bytes)
+                if null components || (all ((== PublicLibrary) . sourcesComponent) components && testsBuildLibrary bytes)
+                    then sourceFiles root components
+                    else projectSourceFiles root
     rootPath <- decided (protocolPath root)
     files <- decided (Map.fromList <$> traverse (\path -> (,path) <$> protocolPath path) canonical)
     projectSession <- decided (protocolSession rootPath (Map.keysSet files))
@@ -273,12 +276,19 @@ projectSourceFiles root = do
     plan <- decided . first (UndecodablePlan (planPath root)) . decodeBuildPlan =<< readBytes (planPath root)
     if null (localTestSuites plan)
         then decided (Left PlanWithoutLocalTestSuite)
-        else concat <$> traverse packageFiles (Set.toAscList (Set.fromList (map (reportPath root . localSourcePath) (localUnits plan))))
+        else concat <$> traverse packageFiles (Map.toAscList (testBuildComponents plan))
   where
-    packageFiles directory = do
+    packageFiles (path, built) = do
+        let directory = reportPath root path
         description <- pathIn directory <$> (decided . packageDescriptionFile =<< ask (RegularFilesIn directory id))
         components <- decided . first (UnreadablePackage description) . componentSources =<< readBytes description
-        sourceFiles directory components
+        sourceFiles directory [component | component <- components, Set.member (componentNameOf (sourcesComponent component)) built]
+
+    componentNameOf kind = case kind of
+        PublicLibrary -> LibraryComponent
+        SubLibrary name -> SubLibraryComponent name
+        ForeignLibrary name -> ForeignLibraryComponent name
+        Executable name -> ExecutableComponent name
 
 sourceFiles :: FilePath -> [ComponentSources] -> Campaign [FilePath]
 sourceFiles directory components = do

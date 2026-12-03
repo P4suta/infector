@@ -8,6 +8,7 @@ Paths are relative to the package directory, with @/@ between their components.
 module Infector.Core.MutableSources (
     componentSources,
     testSuiteNames,
+    testsBuildLibrary,
     packageContents,
     ComponentSources (..),
     SourceComponent (..),
@@ -38,25 +39,34 @@ import Distribution.PackageDescription (
     Executable,
     GenericPackageDescription,
     Library,
+    TestSuite,
     UnqualComponentName,
     autogenModules,
     buildInfo,
+    buildable,
     condExecutables,
     condForeignLibs,
     condLibrary,
     condSubLibraries,
     condTestSuites,
+    condTreeData,
     exposedModules,
     foreignLibBuildInfo,
     hsSourceDirs,
     libBuildInfo,
     modulePath,
     otherModules,
+    package,
+    packageDescription,
     signatures,
+    targetBuildDepends,
+    testBuildInfo,
     unUnqualComponentName,
  )
 import Distribution.PackageDescription.Parsec (parseGenericPackageDescription, runParseResult)
 import Distribution.Parsec (PError (PError), Position (Position))
+import Distribution.Types.Dependency (depPkgName)
+import Distribution.Types.PackageId (pkgName)
 import Distribution.Utils.Path (getSymbolicPath)
 
 {- | Reads the bytes of a package description with Cabal-syntax and gives the sources of each component whose modules may be mutable.
@@ -86,6 +96,16 @@ The names are what 'testSuiteNames' gives, and the sources are what 'componentSo
 -}
 packageContents :: ByteString -> Either PackageDescriptionFailure ([Text], [ComponentSources])
 packageContents bytes = (\description -> (map (nameText . fst) (condTestSuites description), packageSources description)) <$> readDescription bytes
+
+-- | An unconditional dependency lets a single-library project skip a planning invocation.
+testsBuildLibrary :: ByteString -> Bool
+testsBuildLibrary bytes = case readDescription bytes of
+    Left _ -> False
+    Right description ->
+        let name = pkgName (package (packageDescription description))
+            usesLibrary :: CondTree variable constraint TestSuite -> Bool
+            usesLibrary tree = let info = testBuildInfo (condTreeData tree) in buildable info && name `elem` map depPkgName (targetBuildDepends info)
+         in any (usesLibrary . snd) (condTestSuites description)
 
 -- | Reads the bytes of a package description with Cabal-syntax, whose errors carry their lines and columns.
 readDescription :: ByteString -> Either PackageDescriptionFailure GenericPackageDescription

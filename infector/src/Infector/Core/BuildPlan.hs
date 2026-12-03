@@ -15,6 +15,7 @@ module Infector.Core.BuildPlan (
     BuildPlanDecodeFailure (..),
     LocalTestSuite (..),
     localTestSuites,
+    testBuildComponents,
     LocalUnit (..),
     localUnits,
     owningUnit,
@@ -28,8 +29,12 @@ import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import Data.Kind (Type)
 import Data.List (isPrefixOf, sortOn)
+import Data.Map.Strict (Map)
+import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, listToMaybe)
 import Data.Ord (Down (Down))
+import Data.Set (Set)
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Infector.Core.JsonMembers (
@@ -177,6 +182,26 @@ localTestSuites plan =
     , component <- unitComponents unit
     , TestSuiteComponent name <- [componentName component]
     ]
+
+-- | Local components built for the test targets, including their build tools.
+testBuildComponents :: BuildPlan -> Map FilePath (Set ComponentName)
+testBuildComponents plan =
+    Map.fromListWith
+        Set.union
+        [ (directory, Set.fromList (map componentName (unitComponents unit)))
+        | unit <- planUnits plan
+        , isLocal unit
+        , unitId unit `Set.member` needed
+        , Just (LocalPackageSource directory) <- [unitSource unit]
+        ]
+  where
+    dependencies = Map.fromList [(unitId unit, concatMap (\component -> componentDepends component <> componentExeDepends component) (unitComponents unit)) | unit <- planUnits plan]
+    targets = [unitId unit | unit <- planUnits plan, isLocal unit, component <- unitComponents unit, TestSuiteComponent _ <- [componentName component]]
+    needed = walk Set.empty targets
+    walk visited [] = visited
+    walk visited (unit : rest)
+        | Set.member unit visited = walk visited rest
+        | otherwise = walk (Set.insert unit visited) (Map.findWithDefault [] unit dependencies <> rest)
 
 -- | Whether a unit belongs to a package of the project, as its style @local@ says.
 isLocal :: PlanUnit -> Bool

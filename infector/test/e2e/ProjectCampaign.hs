@@ -7,7 +7,7 @@ import CapturedRun (CapturedRun (runExitCode, runStandardError), describeRun)
 import Data.ByteString.Char8 qualified as Bytes
 import Data.Text qualified as Text
 import NativeReport (Mutant (mutantStatus), MutantStatus (Survived, Timeout))
-import System.Directory (createDirectory, renameDirectory, renameFile)
+import System.Directory (createDirectory, removeFile, renameDirectory, renameFile)
 import System.Exit (ExitCode (ExitFailure))
 import System.FilePath ((</>))
 import Test.Tasty (TestTree, testGroup)
@@ -39,6 +39,18 @@ projectTests =
                     )
                 (result, mutants) <- run []
                 assertEqual (describeRun result) (ExitFailure 1, [Survived]) (runExitCode result, map mutantStatus mutants)
+        , testCase "tests an explicit or implicit project with an executable outside the suite build" $
+            withEligibility $ \project run -> do
+                let app = project </> "app"
+                createDirectory app
+                Bytes.writeFile (app </> "Main.hs") "module Main where\nmain :: IO ()\nmain = print ((1 :: Int) + 2)\n"
+                Bytes.appendFile (project </> "eligibility.cabal") (Bytes.unlines ["", "executable greet", "  main-is: Main.hs", "  hs-source-dirs: app", "  build-depends: base", "  default-language: Haskell2010"])
+                let check = do
+                        (result, mutants) <- run []
+                        assertEqual (describeRun result) (ExitFailure 1, [Survived]) (runExitCode result, map mutantStatus mutants)
+                check
+                removeFile (project </> "cabal.project")
+                check
         , testCase "replays suites in separate packages with their arguments and working directories" $
             withEligibility $ \project run -> do
                 let library = project </> "lib"
