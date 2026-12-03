@@ -17,6 +17,8 @@ module Infector.Protocol.Manifest (
     mutantOrder,
     mutantKeyMembers,
     RejectedCandidate (..),
+    rejectedCandidateId,
+    reportedCandidateJson,
     RejectionReason (..),
     renderRejectionReason,
     parseRejectionReason,
@@ -50,6 +52,7 @@ import Infector.Protocol.MutantIdentity (
     spanStartColumn,
     spanStartLine,
  )
+import Infector.Protocol.OperatorCatalog (OperatorFamily, OperatorSwap (swapOriginal, swapReplacement, swapVariant), familyName, familySwaps)
 import Infector.Protocol.Session (SessionDigest, renderSessionDigest)
 
 {- | One mutable module's manifest, encoded as an object with the keys @schema@, @plugin@, @session@, @unit@, @module@, @source@, and @status@, followed by the keys of its outcome.
@@ -312,15 +315,30 @@ mutantOrder mutant =
     site = mutantSpan mutant
 
 candidateJson :: RejectedCandidate -> Json
-candidateJson candidate =
-    JsonObject $
-        [ ("operator", JsonString (renderOperatorId (candidateOperator candidate)))
-        , ("variant", JsonString (candidateVariant candidate))
-        , ("span", spanJson (candidateSpan candidate))
-        , ("original", JsonString (candidateOriginal candidate))
-        ]
-            <> foldMap (\replacement -> [("replacement", JsonString replacement)]) (candidateReplacement candidate)
-            <> [("reason", JsonString (renderRejectionReason (candidateReason candidate))), ("detail", JsonString (candidateDetail candidate))]
+candidateJson = JsonObject . candidateMembers
+
+-- | Reconstruct the proposed switch even when the reported source text belongs to a macro.
+rejectedCandidateId :: SourcePath -> RejectedCandidate -> Maybe MutantId
+rejectedCandidateId path candidate = do
+    (original, replacement) <- case find ((== candidateVariant candidate) . swapVariant) variants of
+        Just swap -> Just (swapOriginal swap, swapReplacement swap)
+        Nothing -> (candidateOriginal candidate,) <$> candidateReplacement candidate
+    pure (mutantIdOf (MutantKey path (candidateSpan candidate) (candidateOperator candidate) (candidateVariant candidate) original replacement))
+  where
+    variants = concat [familySwaps family | family <- [minBound .. maxBound :: OperatorFamily], familyName family == renderOperatorId (candidateOperator candidate)]
+
+reportedCandidateJson :: SourcePath -> RejectedCandidate -> Json
+reportedCandidateJson path candidate = JsonObject (foldMap (\identifier -> [("id", JsonString (renderMutantId identifier))]) (rejectedCandidateId path candidate) <> candidateMembers candidate)
+
+candidateMembers :: RejectedCandidate -> [(Text, Json)]
+candidateMembers candidate =
+    [ ("operator", JsonString (renderOperatorId (candidateOperator candidate)))
+    , ("variant", JsonString (candidateVariant candidate))
+    , ("span", spanJson (candidateSpan candidate))
+    , ("original", JsonString (candidateOriginal candidate))
+    ]
+        <> foldMap (\replacement -> [("replacement", JsonString replacement)]) (candidateReplacement candidate)
+        <> [("reason", JsonString (renderRejectionReason (candidateReason candidate))), ("detail", JsonString (candidateDetail candidate))]
 
 candidateOrder :: RejectedCandidate -> (Int, Int, Text, Text, Int, Int, Text, Maybe Text, Text, Text)
 candidateOrder candidate =

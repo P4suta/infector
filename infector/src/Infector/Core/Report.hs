@@ -12,6 +12,7 @@ module Infector.Core.Report (
     SuiteExecutions,
     encodeReport,
     encodeReportWithRuns,
+    encodeReportWithRejections,
     terminalReport,
     terminalReportWithRuns,
 ) where
@@ -33,7 +34,7 @@ import Infector.Core.InertText (LineFeeds (EscapeLineFeeds), inertText)
 import Infector.Core.Result (MutantStatus (Ignored, Killed, NotActivated, NotReached, OutputLimit, Survived, Timeout), RunObservation, Summary, observationStatus, renderMutantStatus, summarize, summaryCount)
 import Infector.Core.Workspace (MutantRunPaths (mutantRunStandardError, mutantRunStandardOutput))
 import Infector.Protocol.Json (Json (JsonArray, JsonNumber, JsonObject, JsonString), renderJson)
-import Infector.Protocol.Manifest (MutantRecord (mutantBoundaryOperand, mutantOperator, mutantOriginal, mutantReplacement, mutantSpan, mutantVariant), mutantKeyMembers, mutantOrder, mutantRecordId)
+import Infector.Protocol.Manifest (MutantRecord (mutantBoundaryOperand, mutantOperator, mutantOriginal, mutantReplacement, mutantSpan, mutantVariant), RejectedCandidate, mutantKeyMembers, mutantOrder, mutantRecordId, reportedCandidateJson)
 import Infector.Protocol.MutantIdentity (MutantId, SourcePath, renderMutantId, renderOperatorId, renderSourcePath, spanStartColumn, spanStartLine)
 import Infector.Protocol.OperatorCatalog (exampleFor)
 import Infector.Protocol.SourceText (SourceText, patchLine)
@@ -165,14 +166,17 @@ encodeReport = encodeReportWithRuns Map.empty
 
 -- | Include the verdict of each suite that actually ran the mutant.
 encodeReportWithRuns :: Map MutantId (Map Text MutantStatus) -> Report -> ByteString
-encodeReportWithRuns runs report =
+encodeReportWithRuns = encodeReportWithRejections Map.empty
+
+encodeReportWithRejections :: Map SourcePath [RejectedCandidate] -> Map MutantId (Map Text MutantStatus) -> Report -> ByteString
+encodeReportWithRejections rejected runs report =
     renderJson $
         JsonObject
             [ ("format", JsonString "infector-report")
             , ("format-number", JsonNumber 1)
             , ("suites", JsonArray [suiteJson suiteId suite | (suiteId, suite) <- Map.toAscList (reportSuites report)])
             , ("summary", summaryJson (foldMap (map reportedStatus) (reportFiles report)))
-            , ("files", JsonArray [fileJson runs path mutants | (path, mutants) <- Map.toAscList (reportFiles report)])
+            , ("files", JsonArray [fileJson runs path mutants (Map.findWithDefault [] path rejected) | (path, mutants) <- Map.toAscList (reportFiles report)])
             ]
 
 -- | A suite with its id, how to run it outside cabal, and its changed variables split by their change.
@@ -191,11 +195,12 @@ suiteJson suiteId suite =
     changes = Map.toAscList (suiteEnvironment suite)
 
 -- | A file with its mutants in the order of a manifest's mutants.
-fileJson :: Map MutantId (Map Text MutantStatus) -> SourcePath -> [ReportedMutant] -> Json
-fileJson runs path mutants =
+fileJson :: Map MutantId (Map Text MutantStatus) -> SourcePath -> [ReportedMutant] -> [RejectedCandidate] -> Json
+fileJson runs path mutants rejected =
     JsonObject
         [ ("path", JsonString (renderSourcePath path))
         , ("mutants", JsonArray (map (mutantJson runs path) (sortOn (mutantOrder . reportedRecord) mutants)))
+        , ("rejected", JsonArray (map (reportedCandidateJson path) rejected))
         ]
 
 -- | A mutant with the members of its id and key fields, which a manifest writes the same way, and then its status.

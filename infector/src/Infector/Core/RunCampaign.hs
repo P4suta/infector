@@ -6,9 +6,10 @@ The program decides every step and its order, and the interpreter only answers i
 -}
 module Infector.Core.RunCampaign (runCampaign) where
 
-import Control.Monad (ap)
+import Control.Monad (ap, when)
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
+import Data.Foldable (for_)
 import Data.Kind (Type)
 import Data.List (sort)
 import Data.Map.Strict (Map)
@@ -25,14 +26,14 @@ import Infector.Core.Campaign (
     CanonicalSuite (CanonicalSuite),
     baselineReach,
     buildOutcome,
-    campaignMutants,
+    campaignCandidates,
     campaignReport,
     canonicalSuiteSetups,
     decodedCaptures,
     packageDescriptionFile,
     packageShape,
  )
-import Infector.Core.CampaignFailure (CampaignFailure (InvalidGitReference, MissingRequestedMutant, PlanWithoutLocalTestSuite, PluginProvisionFailed, UndecodablePlan, UnknownLocalPackage, UnreadablePackage))
+import Infector.Core.CampaignFailure (CampaignFailure (InvalidGitReference, MissingRequestedMutant, PlanWithoutLocalTestSuite, PluginProvisionFailed, RejectedRequestedMutant, UndecodablePlan, UnknownLocalPackage, UnreadablePackage))
 import Infector.Core.CampaignProgram (
     Program (Finish),
     Step (
@@ -85,7 +86,7 @@ import Infector.Core.Pipeline (
     usableManifest,
     writtenFile,
  )
-import Infector.Core.Report (SuiteExecution (SuiteExecution), SuiteExecutions, encodeReportWithRuns, terminalReportWithRuns)
+import Infector.Core.Report (SuiteExecution (SuiteExecution), SuiteExecutions, encodeReportWithRejections, terminalReportWithRuns)
 import Infector.Core.Result (MutantStatus, Summary, observationStatus, summarize)
 import Infector.Core.SuiteRun (SuiteSetup (setupExecutable), baselineRun, deadlineMicroseconds, mutantRun, observeRunEnding)
 import Infector.Core.Workspace (
@@ -112,7 +113,7 @@ import Infector.Core.Workspace (
     suiteTemporaryDirectory,
  )
 import Infector.Protocol.Digest (digestOf)
-import Infector.Protocol.Manifest (Manifest, MutantRecord (mutantSpan))
+import Infector.Protocol.Manifest (Manifest, MutantRecord (mutantSpan), RejectedCandidate (candidateDetail, candidateReason, candidateSpan), rejectedCandidateId, renderRejectionReason)
 import Infector.Protocol.MutantIdentity (MutantId, SourceSpan, spanEndColumn, spanEndLine, spanStartLine)
 import Infector.Protocol.Session (SessionDigest, encodeSession, mutableSourcePath, sessionDigest)
 import Infector.Protocol.SourceText (sourceText)
@@ -233,17 +234,24 @@ campaign separator options = do
     setups <- decided (canonicalSuiteSetups separator salt snapshot canonicalSuites canonicalCaptures)
     manifests <- traverse manifestOf . sort . filter isManifestFile =<< ask (RegularFilesBelow (manifestDirectory root) id)
     contents <- traverse readBytes files
-    mutants <- decided (campaignMutants projectSession (currentHashes projectSession (fmap digestOf contents)) manifests)
-    byId <- case optionMutant options of
-        Nothing -> pure mutants
-        Just mutant
-            | any (Map.member mutant) mutants -> pure (fmap (`Map.restrictKeys` Set.singleton mutant) mutants)
-            | otherwise -> decided (Left (MissingRequestedMutant mutant))
-    selected <- case commit of
-        Nothing -> pure byId
-        Just resolved -> do
-            changes <- ask (ReadChangedLines root resolved (Map.keys byId) id)
-            pure (Map.intersectionWith (\ranges -> Map.filter (overlaps ranges . mutantSpan)) changes byId)
+    (mutants, rejected) <- decided (campaignCandidates projectSession (currentHashes projectSession (fmap digestOf contents)) manifests)
+    let requested = optionMutant options
+        requestedRejected path = filter (\candidate -> maybe True (\identifier -> rejectedCandidateId path candidate == Just identifier) requested)
+        byId = maybe mutants (\identifier -> fmap (`Map.restrictKeys` Set.singleton identifier) mutants) requested
+        refusedById = Map.mapWithKey requestedRejected rejected
+    for_ requested $ \identifier ->
+        when (all Map.null byId && all null refusedById) (decided (Left (MissingRequestedMutant identifier)))
+    changes <- traverse (\resolved -> ask (ReadChangedLines root resolved (Map.keys mutants) id)) commit
+    let selected = maybe byId (\ranges -> Map.intersectionWith (\lines' -> Map.filter (overlaps lines' . mutantSpan)) ranges byId) changes
+        refusals = maybe refusedById (\ranges -> Map.intersectionWith (\lines' -> filter (overlaps lines' . candidateSpan)) ranges refusedById) changes
+        writeReports bytes = do
+            writes <- traverse (\target -> writtenFile target <$> ask (WriteFileAtomically target bytes id)) (reportTargets root (optionReports options))
+            decided (sequence_ writes)
+    case (requested, concat (Map.elems refusals)) of
+        (Just identifier, reason : _) | all Map.null selected -> do
+            writeReports (encodeReportWithRejections refusals Map.empty (campaignReport setups ([] <$ selected)))
+            decided (Left (RejectedRequestedMutant identifier (renderRejectionReason (candidateReason reason)) (candidateDetail reason)))
+        _ -> pure ()
     let numbered = numberedSuites setups
         measure directory = do
             runsBySuite <- Map.traverseWithKey (baseline directory) numbered
@@ -257,11 +265,9 @@ campaign separator options = do
     (statuses, executions) <- mutantPhase run Map.empty (startMutantPhase reach)
     reported <- decided (reportedFiles selected statuses)
     let finished = campaignReport setups reported
-        report = encodeReportWithRuns (fmap (fmap (\(SuiteExecution observation _) -> observationStatus observation)) executions) finished
+        report = encodeReportWithRejections refusals (fmap (fmap (\(SuiteExecution observation _) -> observationStatus observation)) executions) finished
         sources = Map.fromList [(file, source) | (path, bytes) <- Map.toList contents, Just file <- [mutableSourcePath projectSession path], Just source <- [sourceText bytes]]
-    -- Every target gets its write before the first failed one ends the campaign.
-    writes <- traverse (\target -> writtenFile target <$> ask (WriteFileAtomically target report id)) (reportTargets root (optionReports options))
-    decided (sequence_ writes)
+    writeReports report
     pure (summarize statuses, terminalReportWithRuns executions (optionMutant options) sources reach finished)
 
 -- | GHC's end column is exclusive, including at the start of the next line.

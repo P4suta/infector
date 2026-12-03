@@ -39,6 +39,7 @@ import Infector.Core.CampaignFailure (
         PlanWithoutLocalTestSuite,
         PluginProvisionFailed,
         RefusedSession,
+        RejectedRequestedMutant,
         RunDirectoryExists,
         SharedSuiteExecutable,
         SuiteDidNotStart,
@@ -266,6 +267,7 @@ expectedStatus failure = case failure of
     UnexpectedCaptureEntry _ -> InfrastructureError
     InvalidGitReference _ -> UsageError
     MissingRequestedMutant _ -> UsageError
+    RejectedRequestedMutant{} -> UsageError
     UnknownLocalPackage _ -> UsageError
     MutantWithoutStatus _ -> InfrastructureError
     SharedSuiteExecutable _ _ -> InfrastructureError
@@ -330,6 +332,7 @@ examples = do
         , (UnexpectedCaptureEntry ".0123456789abcdef.json4242.tmp", "infector: the capture directory holds .0123456789abcdef.json4242.tmp, which is neither a capture nor a failure marker")
         , (InvalidGitReference "missing", "infector: can't resolve the Git commit missing")
         , (UnknownLocalPackage "absent", "infector: unknown local package: absent")
+        , (RejectedRequestedMutant mutant "span-text-mismatch" "preprocessed", "infector: mutant 0123456789abcdef was rejected: span-text-mismatch (preprocessed)")
         , (MissingRequestedMutant mutant, "infector: mutant 0123456789abcdef is absent from the current sources")
         , (MutantWithoutStatus mutant, "infector: the mutant phase gave the mutant 0123456789abcdef no status")
         , (SharedSuiteExecutable "/work/layout/layout-test" ["layout:test:a", "layout:test:b"], "infector: more than one suite has the executable /work/layout/layout-test: layout:test:a, layout:test:b")

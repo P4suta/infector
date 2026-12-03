@@ -207,7 +207,7 @@ expectedValue report =
         , "format-number" .= (1 :: Int)
         , "suites" .= [suiteValue suiteId suite | (suiteId, suite) <- Map.toAscList (reportSuites report)]
         , "summary" .= object ([Key.fromText (statusName status) .= length (filter (== status) statuses) | status <- statusOrder] <> ["exit-code" .= exitCode])
-        , "files" .= [object ["path" .= renderSourcePath path, "mutants" .= map (mutantValue path) (sortOn (keyOrder . reportedRecord) mutants)] | (path, mutants) <- Map.toAscList (reportFiles report)]
+        , "files" .= [object ["path" .= renderSourcePath path, "mutants" .= map (mutantValue path) (sortOn (keyOrder . reportedRecord) mutants), "rejected" .= ([] :: [Value])] | (path, mutants) <- Map.toAscList (reportFiles report)]
         ]
   where
     statuses :: [MutantStatus]

@@ -14,6 +14,7 @@ module Infector.Core.Campaign (
     CanonicalCapture (..),
     canonicalSuiteSetups,
     campaignMutants,
+    campaignCandidates,
     BaselineRun (..),
     baselineReach,
     campaignReport,
@@ -77,10 +78,11 @@ import Infector.Core.SuiteRun (
 import Infector.Core.Workspace (BaselineOutputPaths (baselineOutputStandardError, baselineOutputStandardOutput))
 import Infector.Protocol.Digest (Digest)
 import Infector.Protocol.Manifest (
-    Instrumentation (instrumentationMutants),
+    Instrumentation (instrumentationMutants, instrumentationRejected),
     Manifest (manifestOutcome, manifestPlugin, manifestSession, manifestSource),
     ModuleOutcome (Instrumented, InternalError),
     MutantRecord,
+    RejectedCandidate,
     SourceFile (sourceFileHash, sourceFilePath),
     mutantRecordId,
  )
@@ -243,7 +245,11 @@ One map keyed by id over all files holds every record with its file, so two diff
 Only a collision of the 64-bit digest can give two files one id, and that case takes the same code as the tested case of one file.
 -}
 campaignMutants :: Session -> Map SourcePath Digest -> [(FilePath, Maybe Manifest)] -> Either CampaignFailure (Map SourcePath (Map MutantId MutantRecord))
-campaignMutants campaignSession hashes files = do
+campaignMutants session hashes files = fst <$> campaignCandidates session hashes files
+
+-- | Collect refusals from the same current manifests that supply the accepted mutants.
+campaignCandidates :: Session -> Map SourcePath Digest -> [(FilePath, Maybe Manifest)] -> Either CampaignFailure (Map SourcePath (Map MutantId MutantRecord), Map SourcePath [RejectedCandidate])
+campaignCandidates campaignSession hashes files = do
     case nonEmpty [(file, sort (Map.findWithDefault [] file stale)) | file <- Set.toAscList mutable, file `Map.notMember` current] of
         Just missing -> Left (MissingManifests missing (sort [path | (path, Nothing) <- files]))
         Nothing -> Right ()
@@ -252,9 +258,11 @@ campaignMutants campaignSession hashes files = do
         _ : _ : _ -> Left (MixedPluginBuilds (map fst currentManifests))
         _ -> Right ()
     outcomes <- Map.traverseWithKey agreedOutcome current
-    records <- Map.traverseWithKey recordsOf outcomes
+    instrumented <- Map.traverseWithKey recordsOf outcomes
+    let records = fmap instrumentationMutants instrumented
     byId <- foldM withRecord Map.empty [(mutantRecordId file record, (file, record)) | (file, fileRecords) <- Map.toAscList records, record <- fileRecords]
-    Right (Map.union (Map.fromListWith Map.union [(file, Map.singleton mutant record) | (mutant, (file, record)) <- Map.toList byId]) (Map.fromSet (const Map.empty) mutable))
+    let accepted = Map.union (Map.fromListWith Map.union [(file, Map.singleton mutant record) | (mutant, (file, record)) <- Map.toList byId]) (Map.fromSet (const Map.empty) mutable)
+    Right (accepted, fmap instrumentationRejected instrumented)
   where
     digest :: SessionDigest
     digest = sessionDigest (encodeSession campaignSession)
@@ -281,9 +289,9 @@ campaignMutants campaignSession hashes files = do
         [outcome] -> Right outcome
         _ -> Left (DisagreeingManifests file (sort (map fst entries)))
 
-    recordsOf :: SourcePath -> ModuleOutcome -> Either CampaignFailure [MutantRecord]
+    recordsOf :: SourcePath -> ModuleOutcome -> Either CampaignFailure Instrumentation
     recordsOf file outcome = case outcome of
-        Instrumented instrumentation -> Right (instrumentationMutants instrumentation)
+        Instrumented instrumentation -> Right instrumentation
         InternalError detail -> Left (ModuleInternalError file detail)
 
     -- Adds a record with its file under its id, where an equal entry counts once and a different one conflicts.

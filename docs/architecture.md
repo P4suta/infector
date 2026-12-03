@@ -1329,7 +1329,9 @@ Suites follow their ids, and the names in each object and in `cabal-removed` fol
 
 The `summary` object has the counters `killed`, `survived`, `not-reached`, `not-activated`, `timeout`, `output-limit`, and `ignored`, and the campaign's exit status in `exit-code`.
 The encoder derives the counters and the exit code from the statuses of the listed mutants, so a caller can't give a summary that disagrees with them.
-Each element of `files` names a mutable source file by its `path` relative to the project root and lists its `mutants`.
+Each element of `files` names a mutable source file by its `path` relative to the project root and lists its `mutants` and `rejected` candidates.
+A rejected candidate carries its operator, variant, span, reason, detail, and the available source text.
+The `id` identifies the proposed edit when the compiler can reconstruct it.
 Files follow their paths, a file without mutants stays listed with an empty array, and mutants follow the order of a manifest's mutants.
 A mutant carries its `id`, `operator`, `variant`, `span`, `original`, `replacement`, and `status`.
 When at least one suite runs the mutant, the `runs` object maps each executed suite's Cabal target to its verdict.
@@ -1354,12 +1356,13 @@ The proposed GitHub report would write escaped GitHub Actions annotations with a
 
 ## Command-line surface
 
-The supported command is `infector run [--mutant ID] [--since REF] [--report json=PATH]...`, with an optional pair of plugin overrides.
+The supported command is `infector run [--mutate-package PACKAGE] [--mutant ID] [--since REF] [--report json=PATH]...`, with an optional pair of plugin overrides.
 `infector --help`, `infector run -h`, and `infector help run` show the available options without opening a project.
 
 `--mutate-package PACKAGE` limits mutable files to the chosen local Cabal package while running all local test suites.
 A second component compiling a selected file uses its canonical project-relative path and the same mutant ID.
 `--mutant` selects an ID in the current sources and runs the current test suites.
+Replaying a rejected ID writes the selected rejection to each JSON report and returns exit code 64 with the compiler's reason.
 `--since` compares the working tree with a Git commit and selects source spans that overlap added or modified lines.
 The command resolves the revision before starting Cabal or removing a previous run.
 New, untracked source files count as additions unless Git ignores them.

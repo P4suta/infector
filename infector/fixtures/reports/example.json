@@ -80,7 +80,8 @@
           "replacement": "-",
           "status": "not-reached"
         }
-      ]
+      ],
+      "rejected": []
     },
     {
       "path": "src/Layout.hs",
@@ -141,11 +142,13 @@
           "replacement": "-",
           "status": "ignored"
         }
-      ]
+      ],
+      "rejected": []
     },
     {
       "path": "src/Layout/Internal.hs",
-      "mutants": []
+      "mutants": [],
+      "rejected": []
     }
   ]
 }
