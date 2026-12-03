@@ -4,6 +4,7 @@
 -- | Match logical source lines to physical positions in GHC's input.
 module Infector.Ghc.Preprocessed (SourceBuffer, sourceBuffer, positionFailure, confirmsReplacement) where
 
+import Control.Monad (guard)
 import Data.ByteString qualified as Bytes
 import Data.Char (isSpace)
 import Data.Kind (Type)
@@ -25,8 +26,15 @@ import System.FilePath (takeDirectory)
 import Text.Read (readMaybe)
 
 type SourceBuffer :: Type
-data SourceBuffer = Original | Unmapped | Preprocessed [Line] (Map (Text, Int) (Maybe (Int, Text)))
+data SourceBuffer = Original | Unmapped | Preprocessed [Line] LinePositions
     deriving stock (Show)
+
+-- | A repeated logical line has no unique physical position.
+type LinePositions :: Type
+type LinePositions = Map (Text, Int) (Maybe (Int, Text))
+
+type MappedToken :: Type
+data MappedToken = MappedToken (Int, Int) Text Text
 
 type Line :: Type
 data Line = Line Text Int Text deriving stock (Eq, Show)
@@ -67,23 +75,32 @@ positionFailure buffer source file site offsets original = case buffer of
         | otherwise -> Just "displaced"
     Unmapped -> Just "preprocessed"
     Preprocessed _ positions
-        | Just (Just (offset, row)) <- Map.lookup (file, number) positions
-        , Just (written, _) <- patchLine source site original original
-        , row == written
-        , Right start <- sourceSpan number 1 number 1
-        , Just (lineStart, _) <- spanOffsets source start
-        , Just (a, b) <- spanOffsets source site
-        , offsets == Just (offset + a - lineStart, offset + b - lineStart) ->
-            Nothing
+        | Just (MappedToken actual _ _) <- mappedToken positions source file site original, offsets == Just actual -> Nothing
         | otherwise -> Just "preprocessed"
-  where
-    number = spanStartLine site
+
+-- | Keep the emitted text on each side of a source token with the same offsets and adjacent characters.
+mappedToken :: LinePositions -> SourceText -> Text -> SourceSpan -> Text -> Maybe MappedToken
+mappedToken positions source file site original = do
+    let number = spanStartLine site
+    (offset, emitted) <- Map.findWithDefault Nothing (file, number) positions
+    (written, _) <- patchLine source site original original
+    start <- either (const Nothing) Just (sourceSpan number 1 number 1)
+    (lineStart, _) <- spanOffsets source start
+    (a, b) <- spanOffsets source site
+    let startIndex = a - lineStart
+        endIndex = b - lineStart
+        (prefix, rest) = Text.splitAt startIndex emitted
+        (token, suffix) = Text.splitAt (b - a) rest
+    guard (token == original)
+    guard (Text.takeEnd 1 prefix == Text.takeEnd 1 (Text.take startIndex written))
+    guard (Text.take 1 suffix == Text.take 1 (Text.drop endIndex written))
+    pure (MappedToken (offset + startIndex, offset + endIndex) prefix suffix)
 
 -- | Reproduce the edit with the compiler's CPP configuration before embedding it.
 confirmsReplacement :: SourceBuffer -> HscEnv -> DynFlags -> Text -> SourceText -> SourceSpan -> Text -> Text -> IO Bool
-confirmsReplacement (Preprocessed rows _) env flags file source site original replacement
+confirmsReplacement (Preprocessed rows positions) env flags file source site original replacement
     | Right edited <- patchSpan source site original replacement
-    , Just (_, after) <- patchLine source site original replacement = do
+    , Just (MappedToken _ prefix suffix) <- mappedToken positions source file site original = do
         let logger = hsc_logger env
             temps = hsc_tmpfs env
             temporary = newTempName logger temps (tmpDir flags) TFL_CurrentModule
@@ -95,7 +112,7 @@ confirmsReplacement (Preprocessed rows _) env flags file source site original re
         doCpp logger temps options (hsc_unit_env env) (CppOpts SCPHsCpp True) input output
         processed <- decodeUtf8' <$> Bytes.readFile output
         let patched line@(Line path number _)
-                | path == file && number == spanStartLine site = Line path number after
+                | path == file && number == spanStartLine site = Line path number (prefix <> replacement <> suffix)
                 | otherwise = line
         -- GHC creates a fresh macro header for each pass, with empty output lines.
         let comparable line@(Line path number row)

@@ -359,7 +359,7 @@ Such an entry carries the operator, the variant, the span, the text at the span 
 A candidate that passes the text check must also stand in its place.
 For a plain module, the start and end of the occurrence must match the original code point offsets after removal of a leading byte order mark.
 For a module using the C preprocessor, the plugin follows its line markers to find the source file, line, and token offsets in GHC's buffer.
-It checks the full source line and runs the module's preprocessor on a temporary copy with the replacement.
+It matches the token and its adjacent characters, then runs the module's preprocessor on a temporary copy with the replacement.
 The output must match the expected edit, including the locations of the other emitted lines.
 A mismatch gives `span-text-mismatch` and records the failed position or replacement check.
 The [preprocessing decision](adr/verify-patches-through-the-c-preprocessor.md) describes the cost.
@@ -1990,7 +1990,8 @@ That test expects the plugin to drop every switch of the module.
 The collision program puts two plus signs on one reported position with line pragmas, in either order, and moves a third onto a plus sign that isn't a candidate.
 Its manifests list each moved sign as `displaced`, and each sign that a moved one collides with stays a mutant.
 The preprocessed program holds a module under the C preprocessor that expands a macro before a plus sign and one in which nothing expands.
-A plus sign on an unchanged input line stays mutable, while the changed line records `preprocessed` and a replacement intercepted by a macro records `preprocessed replacement`.
+A written plus sign can stay mutable when a macro supplies an operand on the same line.
+An expansion that changes the character next to the token records `preprocessed`, and a macro that intercepts the replacement records `preprocessed replacement`.
 The run with the id that a displaced or preprocessed candidate would have prints the baseline, and the program's accepted site changes its line in the same session.
 The positions program holds plus signs after tabs, in a file with a byte order mark, and after characters beyond ASCII on their own lines and on earlier lines.
 Each of them stays a mutant.

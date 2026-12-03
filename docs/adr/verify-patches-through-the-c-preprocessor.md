@@ -13,7 +13,7 @@ A macro can also change the meaning of a replacement whose original token has th
 
 ## Decision
 
-Match the compiler buffer offset, logical file, line, and source text at each candidate.
+Match buffer offsets, logical file, token spelling, and adjacent characters.
 Preprocess a temporary copy with the proposed edit and the module's compiler options.
 Accept the edit when the resulting lines and locations agree with the original compiler input patched at the matched token.
 
@@ -24,7 +24,7 @@ Rebuilding every mutant would check the edit at the cost of compiling a separate
 
 ## Consequences
 
-An unchanged source line can contribute a mutant even when other lines depend on macros.
+A written token can contribute a mutant beside a macro operand.
 An eligible candidate in a preprocessed module costs another preprocessing pass.
 
 ## Confirmation

@@ -116,15 +116,21 @@ boundaryTests =
                 Bytes.writeFile (project </> "test/Main.hs") (Bytes.unlines ["module Main where", "import System.IO.Error (tryIOError)", "import System.Exit (exitFailure)", "main :: IO ()", "main = do", "  previous <- tryIOError (readFile \"first-run\")", "  case previous of", "    Left _ -> writeFile \"first-run\" \"seen\"", "    Right _ -> exitFailure"])
                 (result, _) <- run []
                 assertEqual (describeRun result) (ExitFailure 3) (runExitCode result)
-        , testCase "explains a rejected CPP candidate by its replay ID and writes the reason to JSON" $
+        , testCase "replays a written comparison on a line with a macro operand" $
             withEligibility $ \project run -> do
                 Bytes.writeFile (project </> "src/Eligibility.hs") (Bytes.unlines ["{-# LANGUAGE CPP #-}", "module Eligibility (eligible) where", "#define LIMIT minimumAge", "eligible age minimumAge = age >= LIMIT"])
                 (result, selected) <- run ["--mutant", "3675ea67442a428a"]
+                assertEqual (describeRun result) (ExitFailure 1, [Survived]) (runExitCode result, map mutantStatus selected)
+                assertBool (describeRun result) ("+ eligible age minimumAge = age > LIMIT" `Text.isInfixOf` runStandardError result)
+        , testCase "explains a rejected CPP candidate by its replay ID and writes the reason to JSON" $
+            withEligibility $ \project run -> do
+                Bytes.writeFile (project </> "src/Eligibility.hs") (Bytes.unlines ["{-# LANGUAGE CPP #-}", "module Eligibility (eligible) where", "#define GE >=", "eligible age minimumAge = age GE minimumAge"])
+                (result, selected) <- run ["--mutant", "3675ea67442a428a"]
                 assertEqual (describeRun result) [] selected
                 assertEqual (describeRun result) (ExitFailure 64) (runExitCode result)
-                assertBool (describeRun result) ("span-text-mismatch (preprocessed)" `Text.isInfixOf` runStandardError result)
+                assertBool (describeRun result) ("span-text-mismatch" `Text.isInfixOf` runStandardError result)
                 bytes <- Bytes.readFile (project </> ".." </> "report.json")
-                mapM_ (\field -> assertBool (Bytes.unpack bytes) (field `Bytes.isInfixOf` bytes)) ["\"rejected\"", "\"3675ea67442a428a\"", "\"preprocessed\"", "\"exit-code\": 64"]
+                mapM_ (\field -> assertBool (Bytes.unpack bytes) (field `Bytes.isInfixOf` bytes)) ["\"rejected\"", "\"3675ea67442a428a\"", "\"original\": \"GE\"", "\"exit-code\": 64"]
         , testCase "replays only the requested mutant" $
             withEligibility $ \project run -> do
                 Bytes.appendFile (project </> "src/Eligibility.hs") "\nextra :: Int -> Int\nextra n = n + 1\n"

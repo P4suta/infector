@@ -1,5 +1,5 @@
-{-# LANGUAGE CPP #-}
-module Macro (shiftBy, total, unary) where
+{-# LANGUAGE CPP, NegativeLiterals #-}
+module Macro (shiftBy, total, unary, addOffset, tight) where
 
 #define K 3
 
@@ -16,3 +16,11 @@ total values = sum values
 
 unary :: [Int] -> Int
 unary values = sum(reverse values)
+
+#define OFFSET 3
+
+addOffset :: Int -> Int
+addOffset a = a + OFFSET
+
+tight :: Int -> Int
+tight x = x +K

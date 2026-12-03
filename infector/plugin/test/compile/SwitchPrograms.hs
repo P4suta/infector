@@ -278,7 +278,7 @@ preprocessed =
     Program
         { programDirectory = "fixtures/switch/preprocessed"
         , programModules = ["Kept.hs", "Macro.hs", "Main.hs", "NoMacro.hs"]
-        , programBaseline = ["sum: 3", "plus one: 5", "shifted: 5", "kept: 7"]
+        , programBaseline = ["sum: 3", "plus one: 5", "shifted: 5", "kept: 7", "offset: 5", "tight: 5"]
         }
 
 {- | A program whose plus signs stand after a tab, in a file with a byte order mark, and after characters beyond ASCII.
@@ -964,7 +964,13 @@ keptSite = Site "the plus sign of the module without the C preprocessor" PlusToM
 
 -- | The plus signs of 'preprocessed' in the modules under the C preprocessor, the operator of a right section among them.
 preprocessedPluses :: [Occurrence]
-preprocessedPluses = [operatorAt "Macro.hs" PlusToMinus 7 15, operatorAt "NoMacro.hs" PlusToMinus 8 12]
+preprocessedPluses = [operatorAt "Macro.hs" PlusToMinus 26 13, operatorAt "NoMacro.hs" PlusToMinus 8 12]
+
+cppOperandSites :: [Site]
+cppOperandSites =
+    [ Site "the addition after an expanded operand" PlusToMinus (operatorAt "Macro.hs" PlusToMinus 7 15) ("shiftBy" :| []) [(2, "shifted: 1")]
+    , Site "the addition before an expanded operand" PlusToMinus (operatorAt "Macro.hs" PlusToMinus 23 17) ("addOffset" :| []) [(4, "offset: -1")]
+    ]
 
 cppSite :: Site
 cppSite = Site "the written plus under CPP" PlusToMinus (operatorAt "NoMacro.hs" PlusToMinus 5 15) ("sumOf" :| []) [(0, "sum: -1")]
@@ -974,7 +980,7 @@ Each has the text @+@ at its span as its original and no replacement when prepro
 -}
 preprocessedCandidates :: [(FilePath, [IO RejectedCandidate])]
 preprocessedCandidates =
-    [ ("Macro.hs", [rejectedCandidate PlusToMinus (operatorAt "Macro.hs" PlusToMinus 7 15) "+" Nothing SpanTextMismatch "preprocessed", rejectedCandidate foldVariant (operatorAt "Macro.hs" foldVariant 12 16) "sum" (Just "product") SpanTextMismatch "preprocessed replacement", rejectedCandidate foldVariant (operatorAt "Macro.hs" foldVariant 18 16) "sum" (Just "product") SpanTextMismatch "preprocessed replacement"])
+    [ ("Macro.hs", [rejectedCandidate foldVariant (operatorAt "Macro.hs" foldVariant 12 16) "sum" (Just "product") SpanTextMismatch "preprocessed replacement", rejectedCandidate foldVariant (operatorAt "Macro.hs" foldVariant 18 16) "sum" (Just "product") SpanTextMismatch "preprocessed replacement", rejectedCandidate PlusToMinus (operatorAt "Macro.hs" PlusToMinus 26 13) "+" Nothing SpanTextMismatch "preprocessed"])
     , ("NoMacro.hs", [rejectedCandidate PlusToMinus (operatorAt "NoMacro.hs" PlusToMinus 8 12) "+" (Just "-") ReplacementReadsDifferently "section"])
     ]
   where
@@ -1059,7 +1065,7 @@ sweptPrograms =
     , everyModule laziness [ignoringSite, dividedSite] []
     , everyModule absorbed [absorbedSite] []
     , everyModule collision [earlySite, afterSite] displacedCandidates
-    , everyModule preprocessed [keptSite, cppSite] preprocessedCandidates
+    , everyModule preprocessed ([keptSite, cppSite] <> cppOperandSites) preprocessedCandidates
     , everyModule positions positionSites []
     , everyModule scope [listedSite, reexportedSite, qualifiedSite, dashFieldSite, quietFieldSite] (outOfScopeCandidates <> orderCandidates <> [(occurrenceFile hiddenPlusMinus, [rejectedCandidate MinusToPlus hiddenPlusMinus "-" (Just "+") ReplacementNotInScope ""])])
     , everyModule shadowing [untouchedSite, otherOperatorSite, ownFieldSite] shadowedCandidates
@@ -1090,7 +1096,7 @@ namedOccurrences =
     , (laziness, map siteOccurrence [ignoringSite, dividedSite])
     , (absorbed, [siteOccurrence absorbedSite])
     , (collision, map siteOccurrence [earlySite, afterSite] <> [movedPlus])
-    , (preprocessed, map siteOccurrence [keptSite, cppSite] <> preprocessedPluses)
+    , (preprocessed, map siteOccurrence ([keptSite, cppSite] <> cppOperandSites) <> preprocessedPluses)
     , (positions, map siteOccurrence positionSites)
     , (scope, map siteOccurrence [listedSite, reexportedSite, qualifiedSite, dashFieldSite, quietFieldSite] <> map fst outOfScopePluses <> [occurrence | (occurrence, _, _) <- orderPluses] <> [hiddenPlusMinus])
     , (shadowing, map siteOccurrence [untouchedSite, otherOperatorSite, ownFieldSite] <> shadowedPluses <> [nestedPlus, plusArgumentMinus, mutualPlus])
