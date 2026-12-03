@@ -9,6 +9,7 @@ module Infector.Core.Report (
     SuiteRecord (..),
     ReportedMutant (..),
     encodeReport,
+    terminalReport,
 ) where
 
 import Data.ByteString (ByteString)
@@ -16,6 +17,7 @@ import Data.Kind (Type)
 import Data.List (sortOn)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
+import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Infector.Core.EnvironmentChange (
@@ -23,10 +25,12 @@ import Infector.Core.EnvironmentChange (
     compositionJson,
  )
 import Infector.Core.ExitStatus (completedExitStatus, exitStatusCode)
-import Infector.Core.Result (MutantStatus, Summary, renderMutantStatus, summarize, summaryCount)
+import Infector.Core.InertText (LineFeeds (EscapeLineFeeds), inertText)
+import Infector.Core.Result (MutantStatus (Survived), Summary, renderMutantStatus, summarize, summaryCount)
 import Infector.Protocol.Json (Json (JsonArray, JsonNumber, JsonObject, JsonString), renderJson)
-import Infector.Protocol.Manifest (MutantRecord, mutantKeyMembers, mutantOrder)
-import Infector.Protocol.MutantIdentity (SourcePath, renderSourcePath)
+import Infector.Protocol.Manifest (MutantRecord (mutantOriginal, mutantReplacement, mutantSpan), mutantKeyMembers, mutantOrder, mutantRecordId)
+import Infector.Protocol.MutantIdentity (MutantId, SourcePath, renderMutantId, renderSourcePath, spanStartColumn, spanStartLine)
+import Infector.Protocol.SourceText (SourceText, patchLine)
 
 -- | The suites of a campaign and the mutants of each mutable file.
 type Report :: Type
@@ -57,6 +61,33 @@ data ReportedMutant = ReportedMutant
     , reportedStatus :: MutantStatus
     }
     deriving stock (Eq, Show)
+
+-- | The missed changes, their reaching suites and the command to reproduce each result.
+terminalReport :: Map SourcePath SourceText -> Map MutantId (Map Text suite) -> Report -> [Text]
+terminalReport sources reach report =
+    concat [details path record status | (path, mutants) <- Map.toAscList (reportFiles report), ReportedMutant record status <- mutants, status == Survived]
+        <> ["infector: " <> if null counts then "no mutants selected" else Text.intercalate ", " counts]
+  where
+    summary = summarize [reportedStatus mutant | mutants <- Map.elems (reportFiles report), mutant <- mutants]
+    counts = [number count <> " " <> renderMutantStatus status | status <- [minBound .. maxBound], let count = summaryCount status summary, count > 0]
+    number :: Int -> Text
+    number = Text.pack . show
+    safe = inertText EscapeLineFeeds . Text.unpack
+    details path record status =
+        [ safe (renderSourcePath path) <> ":" <> number (spanStartLine site) <> ":" <> number (spanStartColumn site) <> "  " <> renderMutantStatus status <> " " <> identifier
+        , "- " <> safe before
+        , "+ " <> safe after
+        , "Reached by: " <> Text.intercalate ", " (map safe suites)
+        , "infector run --mutant " <> identifier
+        ]
+      where
+        site = mutantSpan record
+        mutant = mutantRecordId path record
+        identifier = renderMutantId mutant
+        suites = maybe [] Map.keys (Map.lookup mutant reach)
+        original = mutantOriginal record
+        replacement = mutantReplacement record
+        (before, after) = fromMaybe (original, replacement) (Map.lookup path sources >>= \source -> patchLine source site original replacement)
 
 {- | The report as UTF-8 JSON in the format of @renderJson@.
 

@@ -152,15 +152,15 @@ pipelineTests =
                     @?= [ ["infector: the plugin failed on src/Layout.hs: first", "  infector: forged"]
                         , ["infector: can't read /work/a<U+000A>infector: forged"]
                         ]
-            , testCase "writes no line for a completed campaign and exits with the status of its counts" $
-                [outcomeExit (CampaignCompleted (summarize statuses)) | statuses <- [[], [Killed, Survived], [Killed, Timeout]]]
-                    @?= [([], GatePassed), ([], UndetectedMutants), ([], InconclusiveResults)]
+            , testCase "writes the report lines for a completed campaign and exits with the status of its counts" $
+                [outcomeExit (CampaignCompleted (summarize statuses) ["result"]) | statuses <- [[], [Killed, Survived], [Killed, Timeout]]]
+                    @?= [(["result"], GatePassed), (["result"], UndetectedMutants), (["result"], InconclusiveResults)]
             , testCase "ends a request that the interpreter couldn't answer with its one line and the status 5" $ do
                 interpretedExit (Left (abortLine (RandomBytes 16 id))) @?= (["infector: can't get random bytes"], InfrastructureError)
                 exitStatusCode InfrastructureError @?= 5
             , testCase "ends a program's outcome as outcomeExit ends it" $ do
                 layout <- either (assertFailure . show) pure (parseSourcePath "src/Layout.hs")
-                let outcomes = [UsageFailed (UnknownCommand "build"), CampaignStopped (ModuleInternalError layout "first\nsecond"), CampaignCompleted (summarize [Killed, Survived])]
+                let outcomes = [UsageFailed (UnknownCommand "build"), CampaignStopped (ModuleInternalError layout "first\nsecond"), CampaignCompleted (summarize [Killed, Survived]) []]
                 map (interpretedExit . Right) outcomes @?= map outcomeExit outcomes
                 interpretedExit (Right (CampaignStopped (ModuleInternalError layout "first\nsecond"))) @?= (["infector: the plugin failed on src/Layout.hs: first", "  second"], InfrastructureError)
             , testCase "writes each line with one line feed in UTF-8, an empty line and a non-ASCII line included" $

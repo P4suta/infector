@@ -2,10 +2,11 @@
 
 module BoundaryCampaign (boundaryTests) where
 
-import CapturedRun (CapturedRun (runExitCode), describeRun, runCaptured)
+import CapturedRun (CapturedRun (runExitCode, runStandardError), describeRun, runCaptured)
 import Data.List (isPrefixOf)
+import Data.Text qualified as Text
 import FixtureTree (copyFixture)
-import NativeReport (Mutant (mutantOperator, mutantOriginal, mutantReplacement, mutantStatus), MutantStatus (Survived), Report (reportFiles), ReportedFile (reportedMutants), readReport)
+import NativeReport (Mutant (mutantId, mutantOperator, mutantOriginal, mutantReplacement, mutantStatus), MutantStatus (Survived), Report (reportFiles), ReportedFile (reportedMutants), readReport)
 import PluginBuild (PluginBuild (pluginPackageDb, pluginUnitId), locatePluginBuild)
 import System.Directory (canonicalizePath, findExecutable, makeAbsolute)
 import System.Environment (getEnvironment)
@@ -13,7 +14,7 @@ import System.Exit (ExitCode (ExitFailure))
 import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (Assertion, assertEqual, assertFailure, testCase)
+import Test.Tasty.HUnit (Assertion, assertBool, assertEqual, assertFailure, testCase)
 
 boundaryTests :: TestTree
 boundaryTests =
@@ -27,6 +28,15 @@ boundaryTests =
                     "replacement and status"
                     [("comparison-boundary", ">=", ">", Survived)]
                     [(mutantOperator mutant, mutantOriginal mutant, mutantReplacement mutant, mutantStatus mutant) | mutant <- mutants]
+        , testCase "prints the missed change, reaching suite, and replay command" $
+            withEligibility $ \_ run -> do
+                (result, mutants) <- run []
+                case mutants of
+                    [mutant] ->
+                        mapM_
+                            (\line -> assertBool (describeRun result) (line `Text.isInfixOf` runStandardError result))
+                            ["src/Eligibility.hs:4:31", "- eligible age minimumAge = age >= minimumAge", "+ eligible age minimumAge = age > minimumAge", "eligibility:test:ages", "infector run --mutant " <> mutantId mutant]
+                    _ -> assertFailure (describeRun result)
         ]
 
 withEligibility :: (FilePath -> ([String] -> IO (CapturedRun, [Mutant])) -> Assertion) -> Assertion

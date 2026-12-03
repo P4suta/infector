@@ -14,6 +14,7 @@ module Infector.Protocol.SourceText (
     characterAfter,
     PatchRefusal (..),
     patchSpan,
+    patchLine,
 ) where
 
 import Data.ByteString (ByteString)
@@ -120,6 +121,14 @@ patchSpan source@(SourceText textLines _) site original replacement =
                         <> toList (Seq.drop (spanEndLine site) textLines)
             | otherwise -> Left (OriginalDiffers covered)
         _ -> Left SpanOutsideSource
+
+-- | The original and patched source line for a single-line replacement.
+patchLine :: SourceText -> SourceSpan -> Text -> Text -> Maybe (Text, Text)
+patchLine source@(SourceText textLines _) site original replacement = do
+    (first, start, _, end) <- spanBounds textLines site
+    if spanStartLine site == spanEndLine site && spanText source site == Just original
+        then Just (first, Text.take start first <> replacement <> Text.drop end first)
+        else Nothing
 
 -- | The span's first line with the number of code points before the start, and its last line with the number of code points before the end.
 spanBounds :: Seq Text -> SourceSpan -> Maybe (Text, Int, Text, Int)

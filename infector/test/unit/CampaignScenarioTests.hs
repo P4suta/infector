@@ -324,7 +324,7 @@ mixedCampaign :: Assertion
 mixedCampaign = do
     values <- either assertFailure pure fixture
     (outcome, world) <- campaign (layoutWorld values) arguments
-    outcomeExit outcome @?= ([], UndetectedMutants)
+    snd (outcomeExit outcome) @?= UndetectedMutants
     Map.lookup "/work/report.json" (worldEntries world) @?= Just (RegularFile (expectedReport values [(suiteId, suiteExecutable)]))
     [cabalArguments | RanCabal cabalArguments _ _ <- reverse (worldLog world)]
         @?= [cabalTestArguments (CabalTestRequest (root </> "dist-infector") "/work/db" (UnitId "infector-plugin-0-inplace") (sessionFile values) "/work/bin/infector" [])]
@@ -339,14 +339,14 @@ allKilled = do
     values <- either assertFailure pure fixture
     let names = map digits (fixtureIds values)
     (outcome, _) <- campaign (withActs suiteExecutable ((Nothing, SuiteAct names (Just (ExitedWith 0))) : [(Just name, SuiteAct [name] (Just (ExitedWith 1))) | name <- names]) (layoutWorld values)) arguments
-    outcomeExit outcome @?= ([], GatePassed)
+    snd (outcomeExit outcome) @?= GatePassed
 
 onlyInconclusive :: Assertion
 onlyInconclusive = do
     values <- either assertFailure pure fixture
     let names = map digits (fixtureIds values)
     (outcome, _) <- campaign (withActs suiteExecutable ((Nothing, SuiteAct names (Just (ExitedWith 0))) : [(Just name, SuiteAct [] (Just (ExitedWith 0))) | name <- names]) (layoutWorld values)) arguments
-    outcomeExit outcome @?= ([], InconclusiveResults)
+    snd (outcomeExit outcome) @?= InconclusiveResults
 
 noMutant :: Assertion
 noMutant = do
@@ -355,7 +355,7 @@ noMutant = do
             withActs suiteExecutable [(Nothing, SuiteAct [] (Just (ExitedWith 0)))] $
                 withOutput "build/layout-0/Layout.infector.json" (Just (RegularFile (encodeManifest (manifestOf values (fixtureLayout values) "Layout" layoutSource [])))) (layoutWorld values)
     (outcome, after) <- campaign world arguments
-    outcomeExit outcome @?= ([], GatePassed)
+    snd (outcomeExit outcome) @?= GatePassed
     length [() | RanSuite{} <- worldLog after] @?= 1
 
 replay :: Assertion
@@ -400,7 +400,7 @@ earlierRunsOfAnyKind = do
             ]
         world = foldr (\(path, entry) -> withEntry path (Just entry)) (layoutWorld values) entries
     (outcome, after) <- campaign world arguments
-    outcomeExit outcome @?= ([], UndetectedMutants)
+    snd (outcomeExit outcome) @?= UndetectedMutants
     [names | RemovedRuns _ names <- worldLog after] @?= [[fileRun, linkRun]]
     [Map.lookup path (worldEntries after) | path <- [runs </> fileRun, runs </> linkRun, target, target </> "captures", target </> "captures/kept.json"]]
         @?= [Nothing, Nothing, Just Directory, Just Directory, Just (RegularFile "{}")]
@@ -458,7 +458,7 @@ sourceDirectorySpellings = do
                 . withCabal (\cabal -> cabal{cabalSession = encoded, cabalOutputs = ("cache/plan.json", RegularFile (planWith [("layout-test", suiteExecutable)])) : ("build/layout-test/layout-test", RegularFile "suite executable\n") : manifests})
                 $ foldr (\(path, entry) -> withEntry path (Just entry)) (layoutWorld values) entries
     (outcome, after) <- campaign world arguments
-    outcomeExit outcome @?= ([], GatePassed)
+    snd (outcomeExit outcome) @?= GatePassed
     [path | ResolvedPath path <- takeWhile (not . isCabal) (reverse (worldLog after))] @?= [root </> "../shared/Shared.hs", root </> "./src/Layout.hs", root </> "Top.hs"]
 
 {- | The world's cabal starts each suite spelled with @/./@ after the package's directory, as the real cabal does, while the plan keeps the plain @bin-file@.
@@ -468,7 +468,7 @@ spelledRuns :: Assertion
 spelledRuns = do
     values <- either assertFailure pure fixture
     (outcome, world) <- campaign (layoutWorld values) arguments
-    outcomeExit outcome @?= ([], UndetectedMutants)
+    snd (outcomeExit outcome) @?= UndetectedMutants
     let executables = [viewExecutable view | RanSuite view _ _ <- worldLog world]
     (null executables, filter (/= cabalSpelling root suiteExecutable) executables) @?= (False, [])
     Map.lookup "/work/report.json" (worldEntries world) @?= Just (RegularFile (expectedReport values [(suiteId, suiteExecutable)]))
@@ -487,7 +487,7 @@ linkedBinFile = do
                 . withEntry "/work/links" (Just Directory)
                 . withEntry link (Just (SymbolicLink suiteExecutable))
     (outcome, world) <- campaign (linked (layoutWorld values)) arguments
-    outcomeExit outcome @?= ([], UndetectedMutants)
+    snd (outcomeExit outcome) @?= UndetectedMutants
     let executables = [viewExecutable view | RanSuite view _ _ <- worldLog world]
     (null executables, filter (/= cabalSpelling root suiteExecutable) executables) @?= (False, [])
     Map.lookup "/work/report.json" (worldEntries world) @?= Just (RegularFile (expectedReport values [(suiteId, suiteExecutable)]))
@@ -517,7 +517,7 @@ relativeReport :: Assertion
 relativeReport = do
     values <- either assertFailure pure fixture
     (outcome, world) <- campaign (layoutWorld values) (take 6 arguments <> ["json=report.json"])
-    outcomeExit outcome @?= ([], UndetectedMutants)
+    snd (outcomeExit outcome) @?= UndetectedMutants
     Map.lookup (root </> "report.json") (worldEntries world) @?= Just (RegularFile (expectedReport values [(suiteId, suiteExecutable)]))
 
 twoSuites :: Assertion
@@ -537,7 +537,7 @@ twoSuites = do
             ]
         suiteOf executable = if executable == cabalSpelling root doctestsExecutable then doctestsId else suiteId
     (outcome, world) <- campaign (twoSuiteWorld values doctestsActs layoutActs) arguments
-    outcomeExit outcome @?= ([], UndetectedMutants)
+    snd (outcomeExit outcome) @?= UndetectedMutants
     [ (suiteOf (viewExecutable view), active)
       | RanSuite view _ _ <- reverse (worldLog world)
       , Just active <- [lookup "INFECTOR_ACTIVE" (viewEnvironment view)]
@@ -728,7 +728,7 @@ rootEntries = do
                 . withEntry "/work/shared" (Just Directory)
                 $ layoutWorld values
     (outcome, _) <- campaign world arguments
-    outcomeExit outcome @?= ([], UndetectedMutants)
+    snd (outcomeExit outcome) @?= UndetectedMutants
 
 {- | A world that already holds the directory of the run that its random bytes give.
 The run's directory must be new, which makes everything below it new by construction.

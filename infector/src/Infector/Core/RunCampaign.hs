@@ -79,7 +79,7 @@ import Infector.Core.Pipeline (
     usableManifest,
     writtenFile,
  )
-import Infector.Core.Report (encodeReport)
+import Infector.Core.Report (encodeReport, terminalReport)
 import Infector.Core.Result (MutantStatus, Summary, summarize)
 import Infector.Core.SuiteRun (SuiteSetup (setupExecutable), baselineRun, mutantRun, observeMutantRun)
 import Infector.Core.Workspace (
@@ -105,7 +105,8 @@ import Infector.Core.Workspace (
 import Infector.Protocol.Digest (digestOf)
 import Infector.Protocol.Manifest (Manifest)
 import Infector.Protocol.MutantIdentity (MutantId)
-import Infector.Protocol.Session (SessionDigest, encodeSession, sessionDigest)
+import Infector.Protocol.Session (SessionDigest, encodeSession, mutableSourcePath, sessionDigest)
+import Infector.Protocol.SourceText (sourceText)
 
 {- | The campaign of these arguments, given the platform's search-path separator.
 
@@ -137,7 +138,7 @@ The failure names the first such target in the order of the command line.
 runCampaign :: Char -> [String] -> Program RunOutcome
 runCampaign separator arguments = case parseCommandLine arguments of
     Left usage -> Finish (UsageFailed usage)
-    Right (RunCommand options) -> either CampaignStopped CampaignCompleted <$> campaignProgram (campaign separator options)
+    Right (RunCommand options) -> either CampaignStopped (uncurry CampaignCompleted) <$> campaignProgram (campaign separator options)
 
 -- | A program that ends at its first campaign failure and otherwise gives its value.
 type Campaign :: Type -> Type
@@ -170,7 +171,7 @@ writeBytes :: FilePath -> ByteString -> Campaign ()
 writeBytes path bytes = decided . writtenFile path =<< ask (WriteFileAtomically path bytes id)
 
 -- | The campaign of these run options, which ends with the counts of its results.
-campaign :: Char -> RunOptions -> Campaign Summary
+campaign :: Char -> RunOptions -> Campaign (Summary, [Text])
 campaign separator options = do
     root <- ask (CanonicalWorkingDirectory id)
     description <- pathIn root <$> (decided . packageDescriptionFile =<< ask (RegularFilesIn root id))
@@ -216,18 +217,19 @@ campaign separator options = do
     canonicalCaptures <- traverse canonicalCaptureOf decoded
     setups <- decided (canonicalSuiteSetups separator salt snapshot canonicalSuites canonicalCaptures)
     manifests <- traverse manifestOf . sort . filter isManifestFile =<< ask (RegularFilesBelow (manifestDirectory root) id)
-    digests <- traverse (fmap digestOf . readBytes) files
-    mutants <- decided (campaignMutants projectSession (currentHashes projectSession digests) manifests)
+    contents <- traverse readBytes files
+    mutants <- decided (campaignMutants projectSession (currentHashes projectSession (fmap digestOf contents)) manifests)
     baselines <- Map.traverseWithKey (baseline run) (numberedSuites setups)
     reach <- decided (baselineReach (foldMap Map.keysSet mutants) baselines)
     statuses <- mutantPhase run (startMutantPhase reach)
     reported <- decided (reportedFiles mutants statuses)
-    let report :: ByteString
-        report = encodeReport (campaignReport setups reported)
+    let finished = campaignReport setups reported
+        report = encodeReport finished
+        sources = Map.fromList [(file, source) | (path, bytes) <- Map.toList contents, Just file <- [mutableSourcePath projectSession path], Just source <- [sourceText bytes]]
     -- Every target gets its write before the first failed one ends the campaign.
     writes <- traverse (\target -> writtenFile target <$> ask (WriteFileAtomically target report id)) (reportTargets root (optionReports options))
     decided (sequence_ writes)
-    pure (summarize statuses)
+    pure (summarize statuses, terminalReport sources reach finished)
 
 -- | A capture file with its capture or its decoding failure, where a capture file that the interpreter can't read ends the campaign.
 captureOf :: FilePath -> Campaign (FilePath, Either CaptureFileFailure CaptureFile)

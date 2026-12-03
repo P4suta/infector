@@ -160,7 +160,7 @@ data RunOutcome
     | -- | The campaign stopped with this failure before it had results.
       CampaignStopped CampaignFailure
     | -- | The campaign completed with these counts of its results.
-      CampaignCompleted Summary
+      CampaignCompleted Summary [Text]
     deriving stock (Eq, Show)
 
 {- | The lines that @infector@ writes to its standard error, each without its line feed, and the status that it exits with.
@@ -172,7 +172,7 @@ outcomeExit :: RunOutcome -> ([Text], ExitStatus)
 outcomeExit outcome = case outcome of
     UsageFailed failure -> (renderUsageError failure : Text.lines usageText, UsageError)
     CampaignStopped failure -> (Text.lines (renderCampaignFailure failure), campaignExitStatus failure)
-    CampaignCompleted summary -> ([], completedExitStatus summary)
+    CampaignCompleted summary lines' -> (lines', completedExitStatus summary)
 
 {- | The lines and the status of a run from the interpreter's result: the program's outcome, or the fixed line of a request that the interpreter couldn't answer.
 Such a line stands alone and gives @InfrastructureError@, the status 5.

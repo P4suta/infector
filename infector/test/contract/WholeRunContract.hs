@@ -460,10 +460,10 @@ endsWith expected run = do
     unless (ByteString.null (runStandardOutput run)) (assertFailure ("expected nothing on standard output, but found " <> show (ByteString.length (runStandardOutput run)) <> " bytes"))
 
 -- | Expects a completed run without output of cabal: the status and nothing on either stream.
-completesQuietly :: ExitCode -> Run -> Assertion
-completesQuietly expected run = do
+completesWithReport :: ExitCode -> Run -> Assertion
+completesWithReport expected run = do
     endsWith expected run
-    unless (ByteString.null (runStandardError run)) (assertFailure ("expected nothing on standard error, but " <> describeEnd run))
+    assertBool (describeEnd run) ("infector: " `ByteString.isInfixOf` runStandardError run)
 
 -- | An empty command line in a project without a workspace, with an empty @INFECTOR_CAPTURE_DIR@, which leaves infector the command-line tool.
 emptyCommandLine :: FilePath -> Assertion
@@ -493,7 +493,7 @@ oneSuite infector = withProject $ \project -> do
     run <- runScenario infector project scenario{scenarioNoise = True}
     endsWith (ExitFailure 1) run
     reportIs project ["layout-test"] statuses
-    assertBool ("expected exactly cabal's two mebibytes on standard error, but " <> describeEnd run) (runStandardError run == mebibyteOf "cabal-output-line\n" <> mebibyteOf "cabal-error-line\n")
+    assertBool ("expected cabal's two mebibytes before the terminal report, but " <> describeEnd run) ((mebibyteOf "cabal-output-line\n" <> mebibyteOf "cabal-error-line\n") `ByteString.isPrefixOf` runStandardError run)
     runStandardOutput run @?= ""
 
 {- | The scenario of one suite and three mutants, with the status that each gets.
@@ -565,7 +565,7 @@ twoSuites infector = withProject $ \project -> do
                 doctests = SuiteActs "layout-doctests" [("baseline", "0", [digits killed, digits notActivated]), (digits killed, "1", [digits killed]), (digits notActivated, "0", [digits notActivated])]
                 layoutTest = SuiteActs "layout-test" [("baseline", "0", [digits killed, digits survived, digits notActivated]), (digits killed, "1", [digits killed]), (digits survived, "0", [digits survived]), (digits notActivated, "0", [])]
             run <- runScenario infector project (Scenario [doctests, layoutTest] mutants "0" False False (plainEnvironment project))
-            completesQuietly (ExitFailure 1) run
+            completesWithReport (ExitFailure 1) run
             reportIs project ["layout-doctests", "layout-test"] [(killed, Killed), (survived, Survived), (notReached, NotReached), (notActivated, NotActivated)]
             logs <- traverse (logOf project) ["layout-doctests", "layout-test"]
             logs @?= ["baseline" : sort [digits killed, digits notActivated], "baseline" : sort [digits survived, digits notActivated]]
@@ -585,7 +585,7 @@ noLeak infector = withProject $ \project -> do
     createDirectoryIfMissing True segment
     (scenario, statuses) <- standardScenario project
     run <- runScenario infector project scenario{scenarioEnvironment = environment}
-    completesQuietly (ExitFailure 1) run
+    completesWithReport (ExitFailure 1) run
     reportIs project ["layout-test"] statuses
     files <- filesBelow (projectDirectory project </> "dist-infector")
     regular <- filterM (\file -> (&&) <$> doesFileExist file <*> (not <$> pathIsSymbolicLink file)) files
@@ -661,7 +661,7 @@ killedBySignal infector = withProject $ \project -> do
         acts :: [(String, String, [String])]
         acts = ("baseline", "0", traced) : [(name, "kill", [name]) | name <- traced]
     run <- runScenario infector project (Scenario [SuiteActs "layout-test" acts] mutants "0" False False (plainEnvironment project))
-    completesQuietly ExitSuccess run
+    completesWithReport ExitSuccess run
     reportIs project ["layout-test"] [(mutant, Killed) | mutant <- mutants]
 
 -- | A regular file at @dist-infector@, which the workspace's directories can't go below.
@@ -697,7 +697,7 @@ processState infector = withProject $ \project -> do
     let environment = ("REPEATED", "first") : ("PWD", elsewhere) : plainEnvironment project <> [("REPEATED", "second")]
     _ <- prepare infector project scenario{scenarioEnvironment = environment}
     run <- runInfector linkedExecutable (projectRoot project) linkedDirectory (campaignArguments project) environment
-    completesQuietly (ExitFailure 1) run
+    completesWithReport (ExitFailure 1) run
     reportIs project ["layout-test"] statuses
 
 -- | Two runs in one project, with an entry that's no run beside the first run's directory before the second run.
@@ -705,11 +705,11 @@ secondRun :: FilePath -> Assertion
 secondRun infector = withProject $ \project -> do
     (scenario, _) <- standardScenario project
     first <- runScenario infector project scenario
-    completesQuietly (ExitFailure 1) first
+    completesWithReport (ExitFailure 1) first
     afterFirst <- runsEntries project
     ByteString.writeFile (projectDirectory project </> "dist-infector/infector/runs/notes") "notes\n"
     second <- runInfector infector (projectRoot project) (projectDirectory project) (campaignArguments project) (scenarioEnvironment scenario)
-    completesQuietly (ExitFailure 1) second
+    completesWithReport (ExitFailure 1) second
     afterSecond <- runsEntries project
     let runsAfterSecond = filter (/= "notes") afterSecond
     (length afterFirst, length runsAfterSecond, "notes" `elem` afterSecond, any (`elem` afterFirst) runsAfterSecond) @?= (1, 1, True, False)
