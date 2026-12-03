@@ -2,7 +2,7 @@ module BundledCampaign (bundledTests) where
 
 import CabalShim (CabalInvocation (invocationArguments), CabalShim (shimDirectory), installCabalShim, recordedInvocations)
 import CapturedRun (CapturedRun (runExitCode), describeRun, runCaptured)
-import Control.Concurrent (forkFinally, newEmptyMVar, putMVar, takeMVar)
+import Control.Concurrent (forkFinally, newEmptyMVar, putMVar, takeMVar, threadDelay)
 import Control.Exception (throwIO)
 import Control.Monad (unless)
 import Data.ByteString.Char8 qualified as Bytes
@@ -14,6 +14,7 @@ import System.Environment (getEnvironment)
 import System.Exit (ExitCode (ExitFailure))
 import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
+import System.Timeout (timeout)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, assertEqual, assertFailure, testCase)
 
@@ -34,6 +35,20 @@ bundledTests =
                 checkCampaign =<< run "first"
                 count <- builds
                 assertEqual "offline plugin builds" 1 count
+        , testCase "concurrent campaigns in one checkout keep their builds and traces intact" $
+            withBundle $ \scratch builds run -> do
+                copyFixture ("fixtures" </> "e2e" </> "plain") (scratch </> "shared")
+                let shim = scratch </> "cabal-shim" </> "cabal"
+                    waitForBuild = doesDirectoryExist (scratch </> "first-build") >>= \ready -> unless ready (threadDelay 10000 >> waitForBuild)
+                original <- Bytes.readFile shim
+                Bytes.writeFile shim (Bytes.unlines [Bytes.pack "#!/bin/sh", Bytes.pack "case \" $* \" in *' --test-wrapper='*) if mkdir ../first-build 2>/dev/null; then sleep 4; fi;; esac", original])
+                done <- newEmptyMVar
+                _ <- forkFinally (run "shared") (putMVar done)
+                assertEqual "first build started" (Just ()) =<< timeout 120000000 waitForBuild
+                second <- run "shared"
+                first <- takeMVar done >>= either throwIO pure
+                mapM_ checkCampaign [first, second]
+                assertEqual "offline plugin builds" 1 =<< builds
         , testCase "retries an interrupted build and reuses the successful attempt" $
             withBundle $ \scratch builds run -> do
                 let script = scratch </> "cabal-shim" </> "cabal"

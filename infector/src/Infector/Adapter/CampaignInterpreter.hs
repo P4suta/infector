@@ -1,3 +1,7 @@
+{-# LANGUAGE CApiFFI #-}
+{-# LANGUAGE InterruptibleFFI #-}
+{-# LANGUAGE OverloadedStrings #-}
+
 {- | The interpreter of the campaign program, which answers each request with the real file system and real processes.
 It decides nothing, since every choice and the order of every step live in the program.
 'perform' answers one request, and 'interpret' performs a program's requests in order.
@@ -19,6 +23,7 @@ The contract suite performs these four only through whole runs of the executable
 module Infector.Adapter.CampaignInterpreter (
     perform,
     interpret,
+    interpretProject,
 ) where
 
 import Control.Concurrent (threadDelay)
@@ -33,7 +38,8 @@ import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Foreign.C.Error (Errno (Errno), eLOOP, eNOTDIR)
+import Foreign.C.Error (Errno (Errno), eLOOP, eNOTDIR, throwErrnoIfMinus1Retry_)
+import Foreign.C.Types (CInt (CInt))
 import GHC.Clock (getMonotonicTimeNSec)
 import GHC.IO.Exception (IOException (ioe_errno))
 import GHC.IO.Handle (hDuplicate)
@@ -78,7 +84,9 @@ import System.IO (Handle, IOMode (ReadMode, WriteMode), hClose, openBinaryTempFi
 import System.IO.Error (isAlreadyExistsError, isDoesNotExistError)
 import System.Posix.Directory (closeDirStream, openDirStream)
 import System.Posix.Files (FileStatus, getFileStatus, getSymbolicLinkStatus, isDirectory, isRegularFile)
+import System.Posix.IO (FdOption (CloseOnExec), OpenMode (ReadOnly), closeFd, defaultFileFlags, openFd, setFdOption)
 import System.Posix.Signals (sigKILL, signalProcessGroup)
+import System.Posix.Types (Fd (Fd))
 import System.Process (CreateProcess (close_fds, create_group, cwd, env, std_err, std_in, std_out), ProcessHandle, StdStream (UseHandle), createProcess, getPid, getProcessExitCode, proc, terminateProcess, waitForProcess)
 
 {- | The answer to one request, or the request's fixed line when the interpreter can't answer it.
@@ -121,6 +129,20 @@ interpret :: Program a -> IO (Either Text a)
 interpret program = case program of
     Finish value -> pure (Right value)
     Perform step -> perform step >>= either (pure . Left) interpret
+
+-- | Serialize campaigns sharing a checkout before Cabal plans or writes its build.
+interpretProject :: Program a -> IO (Either Text a)
+interpretProject program = case program of
+    Finish value -> pure (Right value)
+    Perform _ -> do
+        result <- try $ bracket (openFd "." ReadOnly defaultFileFlags) closeFd $ \descriptor -> do
+            setFdOption descriptor CloseOnExec True
+            throwErrnoIfMinus1Retry_ "lock project" (flock descriptor exclusiveLock)
+            interpret program
+        pure (either (\(_ :: IOException) -> Left "infector: can't lock the project directory") id result)
+
+foreign import capi interruptible "sys/file.h flock" flock :: Fd -> CInt -> IO CInt
+foreign import capi unsafe "sys/file.h value LOCK_EX" exclusiveLock :: CInt
 
 {- | The candidates, relative to this directory, that lead to regular files after their symbolic links, each as given.
 The directory must exist, so a missing directory or another entry in its place reaches the caller as a failure.

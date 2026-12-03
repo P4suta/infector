@@ -8,7 +8,7 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Maybe (isJust)
 import GHC.IO.Encoding (mkTextEncoding, setFileSystemEncoding, setForeignEncoding)
-import Infector.Adapter.CampaignInterpreter (interpret)
+import Infector.Adapter.CampaignInterpreter (interpretProject)
 import Infector.Adapter.CaptureWrapper (captureSuite)
 import Infector.Core.CaptureWrapper (captureDirectoryOf)
 import Infector.Core.ExitStatus (ExitStatus, exitStatusCode)
@@ -24,7 +24,7 @@ The environment, the arguments, and paths then decode as UTF-8 under any locale,
 Messages go out as UTF-8 bytes, never through a handle's encoding.
 The environment, read once, decides the mode through 'captureDirectoryOf' before any argument counts.
 
-Outside the wrapper's mode, @runCampaign@ takes the arguments with the platform's search-path separator, and @interpret@ runs its program.
+Outside the wrapper's mode, @runCampaign@ takes the arguments with the platform's search-path separator, and @interpretProject@ runs its program.
 @interpretedExit@ and @standardErrorBytes@ give the bytes for standard error and the status.
 A synchronous exception that escapes the interpreter ends the run through @unexpectedFailureExit@, and an asynchronous one goes on.
 Nothing ever goes to standard output, and the status never depends on whether the write to standard error works.
@@ -39,7 +39,7 @@ main = do
         Just directory -> captureSuite directory environment >>= exitWith
         Nothing -> do
             arguments <- getArgs
-            ending <- try @SomeException (interpret (runCampaign searchPathSeparator arguments))
+            ending <- try @SomeException (interpretProject (runCampaign searchPathSeparator arguments))
             (outputLines, status) <- case ending of
                 Right result -> pure (interpretedExit result)
                 Left exception

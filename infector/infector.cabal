@@ -192,6 +192,7 @@ test-suite infector-contract-test
 
 test-suite infector-e2e
   import: language
+  ghc-options: -threaded
   type: exitcode-stdio-1.0
   hs-source-dirs: test/e2e
   main-is: Main.hs
