@@ -84,7 +84,7 @@ terminalReportWithRuns executions requested sources reach report =
     concat
         [ details path record status
         | (path, mutants) <- Map.toAscList (reportFiles report)
-        , ReportedMutant record status <- mutants
+        , ReportedMutant record status <- sortOn (mutantOrder . reportedRecord) mutants
         , status `notElem` [Killed, Ignored] || Just (mutantRecordId path record) == requested
         ]
         <> ["infector: " <> if null counts then "no mutants selected" else Text.intercalate ", " counts]

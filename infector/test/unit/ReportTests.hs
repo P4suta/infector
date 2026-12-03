@@ -107,6 +107,13 @@ reportTests =
                 )
                 cases
             filter (Text.isPrefixOf "Test stdout: ") (render Passed Witnessed Survived) @?= []
+        , testCase "lists terminal findings in source order even when their runs finish in another order" $ do
+            path <- valid (parseSourcePath "src/Layout.hs")
+            earlier <- mutant (2, 5, 2, 6) "plus-to-minus" "+" "-"
+            later <- mutant (10, 3, 10, 4) "minus-to-plus" "-" "+"
+            let report = Report Map.empty (Map.singleton path [ReportedMutant later Survived, ReportedMutant earlier Survived])
+            map (Text.takeWhile (/= ' ')) (filter (Text.isPrefixOf "src/Layout.hs:") (terminalReport Nothing Map.empty Map.empty report))
+                @?= ["src/Layout.hs:2:5", "src/Layout.hs:10:3"]
         , orderTests
         , emptyTests
         ]
