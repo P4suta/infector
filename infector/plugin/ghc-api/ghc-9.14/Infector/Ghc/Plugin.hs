@@ -12,6 +12,7 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Data (Data, cast, gmapQ)
 import Data.Kind (Type)
+import Data.List (find)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe, isJust)
@@ -19,7 +20,7 @@ import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8Lenient)
-import GHC.Builtin.Names (gHC_INTERNAL_NUM)
+
 import GHC.Data.FastString (unpackFS)
 import GHC.Data.IOEnv (getEnv, runIOEnv)
 import GHC.Data.Strict qualified as Strict
@@ -69,12 +70,11 @@ import Infector.Ghc.CandidateDecision (
         candidateStartLine
     ),
     ScopedEntity (ScopedEntity),
-    Variant (MinusToPlus, PlusToMinus),
-    arithmeticOperator,
+    Variant (Variant, replacementText),
     decideCandidate,
     instrumentation,
  )
-import Infector.Ghc.Catalog (Catalog)
+import Infector.Ghc.Catalog (Catalog (catalogOperator, catalogVariants), CatalogVariant (variantId, variantOriginal, variantReplacement), Method (methodModule, methodName))
 import Infector.Ghc.ModuleAction (
     InspectionFailure (InvalidOperator, TypecheckerErrors, UnexpectedException, UnreadableSource, UnrepresentableSpan),
     Instructions,
@@ -99,7 +99,7 @@ import Infector.Protocol.Manifest (
     SourceFile (sourceFilePath),
     encodeManifest,
  )
-import Infector.Protocol.MutantIdentity (MutantId, OperatorId, SpanRejection, mutantIdOf)
+import Infector.Protocol.MutantIdentity (MutantId, OperatorId, SpanRejection, mutantIdOf, parseOperatorId)
 import Infector.Protocol.Session (AbsolutePath, parseAbsolutePath, renderAbsolutePath)
 import Infector.Protocol.SourceText (SourceText)
 import Language.Haskell.Syntax.Module.Name (moduleNameString)
@@ -125,21 +125,21 @@ Every other failure while it inspects a mutable module leaves the module unchang
 Its recompilation fingerprint covers the option and the identity's build fingerprint.
 -}
 mkPlugin :: Catalog -> PluginIdentity -> Plugin
-mkPlugin _catalog identity =
+mkPlugin catalog identity =
     defaultPlugin
-        { typeCheckResultAction = recordModule identity
+        { typeCheckResultAction = recordModule catalog identity
         , pluginRecompile = pure . MaybeRecompile . recompilationFingerprint identity
         }
 
 -- | Reads the plugin's instructions, gathers the facts about the module, and performs what 'moduleAction' decides.
-recordModule :: PluginIdentity -> [CommandLineOption] -> ModSummary -> TcGblEnv -> TcM TcGblEnv
-recordModule identity options summary env = do
+recordModule :: Catalog -> PluginIdentity -> [CommandLineOption] -> ModSummary -> TcGblEnv -> TcM TcGblEnv
+recordModule catalog identity options summary env = do
     instructions <- liftIO (readInstructions options)
     facts <- liftIO (moduleFacts summary)
     case moduleAction identity instructions facts of
         LeaveUnchanged -> pure env
         Inspect target -> do
-            inspected <- absorbing (inspect target summary env)
+            inspected <- absorbing (inspect catalog target summary env)
             let (result, manifest) = either (\failure -> (env, encodeManifest (mutableManifest target (InternalError (renderInspectionFailure failure))))) id inspected
             liftIO (writeManifest (manifestPath (msHiFilePath summary)) manifest)
             pure result
@@ -150,13 +150,12 @@ It compares the buffer that GHC lexed, when the summary holds one, with that tex
 It reads from the summary's flags whether the module enables @LexicalNegation@ or @NegativeLiterals@.
 It switches each accepted candidate, and it adds the module's probe and the guard of each mutant when it switched any.
 -}
-inspect :: MutableModule -> ModSummary -> TcGblEnv -> TcM (TcGblEnv, ByteString)
-inspect target summary env = do
+inspect :: Catalog -> MutableModule -> ModSummary -> TcGblEnv -> TcM (TcGblEnv, ByteString)
+inspect catalog target summary env = do
     bytes <- liftIO (readSource (mutableFile target))
     text <- orAbsorb (checkedSource target bytes)
-    operator <- orAbsorb (first InvalidOperator arithmeticOperator)
-    plus <- lookupOrig gHC_INTERNAL_NUM (mkVarOcc "+")
-    minus <- lookupOrig gHC_INTERNAL_NUM (mkVarOcc "-")
+    operator <- orAbsorb (first InvalidOperator (parseOperatorId (catalogOperator catalog)))
+    variants <- traverse (resolvedVariant env) (catalogVariants catalog)
     files <- newTcRef Map.empty
     decisions <- newTcRef []
     guards <- newTcRef Map.empty
@@ -168,10 +167,7 @@ inspect target summary env = do
                 , inspectionLexedSource = maybe False (lexedSource bytes) (ms_hspp_buf summary)
                 , inspectionNegationExtensions = any (`xopt` ms_hspp_opts summary) [LexicalNegation, NegativeLiterals]
                 , inspectionOperator = operator
-                , inspectionPlus = plus
-                , inspectionMinus = minus
-                , inspectionMinusEntities = scopedEntities env minus "-"
-                , inspectionPlusEntities = scopedEntities env plus "+"
+                , inspectionVariants = variants
                 , inspectionFiles = files
                 , inspectionDecisions = decisions
                 , inspectionGuards = guards
@@ -203,14 +199,8 @@ data Inspection = Inspection
     , inspectionLexedSource :: Bool
     -- ^ Whether the buffer that GHC lexed equals that text, and false when the summary holds no buffer.
     , inspectionOperator :: OperatorId
-    , inspectionPlus :: Name
-    -- ^ The name of the class method @+@ of @Num@.
-    , inspectionMinus :: Name
-    -- ^ The name of the class method @-@ of @Num@.
-    , inspectionMinusEntities :: [ScopedEntity]
-    -- ^ The entities that the spelling @-@ names, unqualified, in the module's top-level scope.
-    , inspectionPlusEntities :: [ScopedEntity]
-    -- ^ The entities that the spelling @+@ names, unqualified, in the module's top-level scope.
+    , inspectionVariants :: [ResolvedVariant]
+    -- ^ The variants of the catalog's operator, each with its methods resolved in the module.
     , inspectionFiles :: TcRef (Map FilePath Bool)
     -- ^ Whether each path that a candidate's span held names the module's own source file.
     , inspectionDecisions :: TcRef [CandidateDecision]
@@ -219,20 +209,48 @@ data Inspection = Inspection
     -- ^ The guard of each mutant that the plugin switched so far.
     }
 
+{- | A variant of the catalog with the names of its two methods and the entities that its replacement's spelling names in the module.
+The original and the replacement resolve through their module and name.
+-}
+type ResolvedVariant :: Type
+data ResolvedVariant = ResolvedVariant
+    { resolvedDecision :: Variant
+    -- ^ The variant in the form that the decision reads.
+    , resolvedOriginal :: Name
+    , resolvedReplacement :: Name
+    , resolvedReplacementEntities :: [ScopedEntity]
+    }
+
+-- | The variant of the catalog with its methods resolved in the module that GHC compiles.
+resolvedVariant :: TcGblEnv -> CatalogVariant -> TcM ResolvedVariant
+resolvedVariant env variant = do
+    original <- methodName' (variantOriginal variant)
+    replacement <- methodName' (variantReplacement variant)
+    pure
+        ResolvedVariant
+            { resolvedDecision = Variant (variantId variant) (methodName (variantOriginal variant)) (methodName (variantReplacement variant))
+            , resolvedOriginal = original
+            , resolvedReplacement = replacement
+            , resolvedReplacementEntities = scopedEntities env replacement (Text.unpack (methodName (variantReplacement variant)))
+            }
+  where
+    methodName' :: Method -> TcM Name
+    methodName' method = lookupOrig (methodModule method) (mkVarOcc (Text.unpack (methodName method)))
+
 {- | The node that replaces a use of an identifier.
-A use of @+@ or @-@ with a real source span is a candidate, and the plugin records its decision about it.
+A use of a variant's original method with a real source span is a candidate, and the plugin records its decision about it.
 The switch of an accepted candidate replaces its node.
 -}
 visitOccurrence :: Inspection -> Set String -> Occurrence -> TcM (LHsExpr GhcTc)
-visitOccurrence inspection spellings occurrence = case arithmeticVariant inspection (unLoc (occurrenceIdentifier occurrence)) of
+visitOccurrence inspection spellings occurrence = case find ((== varName (unLoc (occurrenceIdentifier occurrence))) . resolvedOriginal) (inspectionVariants inspection) of
     Nothing -> pure node
-    Just variant -> case getLocA node of
+    Just resolved -> case getLocA node of
         UnhelpfulSpan _ -> pure node
         RealSrcSpan site buffered -> do
             own <- inOwnFile inspection (unpackFS (srcSpanFile site))
             let facts =
                     CandidateFacts
-                        { candidateFactVariant = variant
+                        { candidateFactVariant = resolvedDecision resolved
                         , candidateStartLine = srcSpanStartLine site
                         , candidateStartColumn = srcSpanStartCol site
                         , candidateEndLine = srcSpanEndLine site
@@ -245,10 +263,8 @@ visitOccurrence inspection spellings occurrence = case arithmeticVariant inspect
                         , candidateBufferSpan = case buffered of
                             Strict.Just span' -> Just (bufPos (bufSpanStart span'), bufPos (bufSpanEnd span'))
                             Strict.Nothing -> Nothing
-                        , candidateReplacementEntities = case variant of
-                            PlusToMinus -> inspectionMinusEntities inspection
-                            MinusToPlus -> inspectionPlusEntities inspection
-                        , candidateReplacementBound = Set.member (replacementSpelling variant) spellings
+                        , candidateReplacementEntities = resolvedReplacementEntities resolved
+                        , candidateReplacementBound = Set.member (Text.unpack (replacementText (resolvedDecision resolved))) spellings
                         , candidateDeclarations = occurrenceDeclarations occurrence
                         }
             decision <- orAbsorb (first (unrepresentable facts) (decideCandidate (inspectionOperator inspection) (sourceFilePath (mutableSourceFile (inspectionModule inspection))) (inspectionText inspection) facts))
@@ -256,16 +272,11 @@ visitOccurrence inspection spellings occurrence = case arithmeticVariant inspect
                 Reject _ -> pure node
                 Switch key _ -> do
                     guard <- guardOf inspection (mutantIdOf key)
-                    replacement <- tcLookupId (replacementOf variant)
+                    replacement <- tcLookupId (resolvedReplacement resolved)
                     pure $! switchOccurrence guard replacement occurrence
             updTcRef (inspectionDecisions inspection) (decision :)
             pure replaced
   where
-    replacementOf :: Variant -> Name
-    replacementOf variant = case variant of
-        PlusToMinus -> inspectionMinus inspection
-        MinusToPlus -> inspectionPlus inspection
-
     node :: LHsExpr GhcTc
     node = occurrenceNode occurrence
 
@@ -281,12 +292,6 @@ lexedSource bytes buffer = Text.pack (lexemeToString buffer (len buffer - cur bu
   where
     unmarked :: Text.Text
     unmarked = let decoded = decodeUtf8Lenient bytes in fromMaybe decoded (Text.stripPrefix (Text.singleton '\xFEFF') decoded)
-
--- | The spelling of the operator that the mutant of the variant calls.
-replacementSpelling :: Variant -> String
-replacementSpelling variant = case variant of
-    PlusToMinus -> "-"
-    MinusToPlus -> "+"
 
 {- | The spellings of the local variables in a top-level declaration.
 The declaration itself binds every local variable that it uses, so the set holds the spelling of every variable that the declaration binds.
@@ -315,13 +320,6 @@ scopedEntities env method spelling =
     -- The relevant names of a variable occurrence in an expression, as GHC's pattern @RelevantGREsFOS WantNormal@ spells them.
     variableOccurrence :: WhichGREs GREInfo
     variableOccurrence = RelevantGREs{includeFieldSelectors = WantNormal, lookupVariablesForFields = False, lookupTyConsAsWell = False}
-
--- | The variant of a candidate that uses this identifier, and nothing for an identifier that names neither @+@ nor @-@ of @Num@.
-arithmeticVariant :: Inspection -> Id -> Maybe Variant
-arithmeticVariant inspection identifier
-    | varName identifier == inspectionPlus inspection = Just PlusToMinus
-    | varName identifier == inspectionMinus inspection = Just MinusToPlus
-    | otherwise = Nothing
 
 -- | The guard of the mutant with this id, which the plugin creates the first time that it switches the mutant.
 guardOf :: Inspection -> MutantId -> TcM Id

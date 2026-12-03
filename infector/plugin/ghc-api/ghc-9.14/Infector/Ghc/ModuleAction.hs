@@ -196,6 +196,8 @@ manifestPath interface = interface <> ".infector.json"
 
 {- | The fingerprint that GHC compares to decide whether a module compiles again, which GHC asks for without naming a module.
 It covers the identity's build fingerprint and every option in order.
+It leaves the catalog out, since the product's catalog is part of the plugin's build.
+A caller who varies the catalog under one identity must thus use a fresh output directory.
 -}
 recompilationFingerprint :: PluginIdentity -> [String] -> Fingerprint
 recompilationFingerprint identity options = fingerprintFingerprints (map fingerprintString (Text.unpack (renderDigest (pluginBuild identity)) : options))

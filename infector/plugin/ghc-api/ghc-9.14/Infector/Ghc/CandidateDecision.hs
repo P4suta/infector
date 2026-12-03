@@ -1,15 +1,14 @@
 {-# LANGUAGE DerivingStrategies #-}
 {-# LANGUAGE OverloadedStrings #-}
 
-{- | Whether the plugin switches a candidate of @arithmetic-operator@ or rejects it, decided from values that the plugin gathered beforehand.
-A candidate is a use of the class method @+@ or @-@ of @Num@ with a real source span.
+{- | Whether the plugin switches a candidate of a catalog's operator or rejects it, decided from values that the plugin gathered beforehand.
+A candidate is a use of a variant's original method with a real source span.
 -}
 module Infector.Ghc.CandidateDecision (
     Variant (..),
     CandidateFacts (..),
     ScopedEntity (..),
     CandidateDecision (..),
-    arithmeticOperator,
     decideCandidate,
     instrumentation,
 ) where
@@ -30,23 +29,24 @@ import Infector.Protocol.Manifest (
 import Infector.Protocol.MutantIdentity (
     MutantKey (MutantKey, keyOperator, keyOriginal, keyPath, keyReplacement, keySpan, keyVariant),
     OperatorId,
-    OperatorIdRejection,
     SourcePath,
     SourceSpan,
     SpanRejection,
     mutantIdOf,
-    parseOperatorId,
     sourceSpan,
  )
 import Infector.Protocol.SourceText (SourceText, characterAfter, spanOffsets, spanText)
 
--- | The two variants of @arithmetic-operator@, one for each operator that a candidate uses.
+-- | A variant of the catalog's operator, by its name and the texts of its original and its replacement in the source.
 type Variant :: Type
-data Variant
-    = -- | @plus-to-minus@, for a use of @+@.
-      PlusToMinus
-    | -- | @minus-to-plus@, for a use of @-@.
-      MinusToPlus
+data Variant = Variant
+    { variantName :: Text
+    -- ^ The variant's name, such as @plus-to-minus@.
+    , originalText :: Text
+    -- ^ The text of the original method, such as @+@.
+    , replacementText :: Text
+    -- ^ The text of the replacement method, such as @-@.
+    }
     deriving stock (Eq, Show)
 
 -- | What the plugin knows about a candidate before it decides about it.
@@ -87,7 +87,7 @@ data CandidateFacts = CandidateFacts
 type ScopedEntity :: Type
 data ScopedEntity = ScopedEntity
     { entityIsReplacement :: Bool
-    -- ^ Whether the entity is the method of @Num@ that the candidate's mutant calls.
+    -- ^ Whether the entity is the replacement method that the candidate's mutant calls.
     , entityModule :: Text
     -- ^ The name of the module that defines the entity.
     }
@@ -101,10 +101,6 @@ data CandidateDecision
     | -- | It rejects the candidate.
       Reject RejectedCandidate
     deriving stock (Show)
-
--- | The id of the operator that switches @+@ and @-@.
-arithmeticOperator :: Either OperatorIdRejection OperatorId
-arithmeticOperator = parseOperatorId "arithmetic-operator"
 
 {- | The decision about a candidate of the operator in the module whose source file has this source path and this text.
 Six checks run in a fixed order, and the first one that fails decides.
@@ -130,7 +126,7 @@ The patched sign could otherwise read as a prefix negation or a negative literal
 The rule is conservative on purpose, so it also rejects a sign without a space on either side, whose patched text would still be a subtraction.
 Without both extensions, it rejects nothing.
 
-Then the replacement's spelling, unqualified, must resolve in the module's top-level scope to exactly one entity, the intended method of @Num@.
+Then the replacement's spelling, unqualified, must resolve in the module's top-level scope to exactly one entity, the variant's replacement method.
 The entities that count are all that an unqualified use of the spelling as a variable in an expression can name in the module.
 A record field's selector counts where the module has it as a function, also when the module imports the field.
 A candidate that fails gives @replacement-not-in-scope@ with the operator as the original text and the replacement's text as the replacement.
@@ -164,7 +160,7 @@ decideCandidate operator path text facts =
         | found /= Just (originalText variant) = rejected site (fromMaybe "" found) Nothing SpanTextMismatch ""
         | not (candidateLexedSource facts) = rejected site (originalText variant) Nothing SpanTextMismatch "preprocessed"
         | not inPlace = rejected site (originalText variant) Nothing SpanTextMismatch "displaced"
-        | candidateRightSectionOperator facts && variant == PlusToMinus = rejected site (originalText variant) (Just (replacementText variant)) ReplacementReadsDifferently "section"
+        | candidateRightSectionOperator facts && replacementText variant == "-" = rejected site (originalText variant) (Just (replacementText variant)) ReplacementReadsDifferently "section"
         | replacementText variant == "-" && candidateNegationExtensions facts && not spaceAfter =
             rejected site (originalText variant) (Just (replacementText variant)) ReplacementReadsDifferently "negation"
         | not resolvesToReplacement =
@@ -242,20 +238,3 @@ instrumentation decisions =
             , mutantDeclarationPath = declarations
             , mutantOccurrences = 1
             }
-
-variantName :: Variant -> Text
-variantName variant = case variant of
-    PlusToMinus -> "plus-to-minus"
-    MinusToPlus -> "minus-to-plus"
-
--- | The operator that a candidate of the variant uses.
-originalText :: Variant -> Text
-originalText variant = case variant of
-    PlusToMinus -> "+"
-    MinusToPlus -> "-"
-
--- | The operator that the mutant of the variant uses instead.
-replacementText :: Variant -> Text
-replacementText variant = case variant of
-    PlusToMinus -> "-"
-    MinusToPlus -> "+"
