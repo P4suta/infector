@@ -43,6 +43,7 @@ import Infector.Core.CampaignProgram (
         ExistingRegularFiles,
         MakeDirectories,
         MakeNewDirectory,
+        MonotonicNanoseconds,
         ProvisionPlugin,
         RandomBytes,
         ReadFileBytes,
@@ -51,6 +52,7 @@ import Infector.Core.CampaignProgram (
         RemoveRuns,
         RunCabal,
         RunSuite,
+        RunWithDeadline,
         WriteFileAtomically
     ),
     request,
@@ -82,7 +84,7 @@ import Infector.Core.Pipeline (
  )
 import Infector.Core.Report (encodeReport, terminalReport)
 import Infector.Core.Result (MutantStatus, Summary, summarize)
-import Infector.Core.SuiteRun (SuiteSetup (setupExecutable), baselineRun, mutantRun, observeMutantRun)
+import Infector.Core.SuiteRun (SuiteSetup (setupExecutable), baselineRun, deadlineMicroseconds, mutantRun, observeRunEnding)
 import Infector.Core.Workspace (
     BaselineOutputPaths (baselineOutputStandardError, baselineOutputStandardOutput),
     MutantRunPaths (mutantRunStandardError, mutantRunStandardOutput, mutantRunTrace),
@@ -230,10 +232,16 @@ campaign separator options = do
         Just mutant
             | any (Map.member mutant) mutants -> pure (fmap (`Map.restrictKeys` Set.singleton mutant) mutants)
             | otherwise -> decided (Left (MissingRequestedMutant mutant))
-    let measure directory = decided . baselineReach (foldMap Map.keysSet mutants) =<< Map.traverseWithKey (baseline directory) (numberedSuites setups)
-    firstReach <- measure run
-    secondReach <- measure (pathIn run "repeat")
-    let reach = Map.restrictKeys (Map.unionWith Map.union firstReach secondReach) (foldMap Map.keysSet selected)
+    let numbered = numberedSuites setups
+        measure directory = do
+            runsBySuite <- Map.traverseWithKey (baseline directory) numbered
+            reached <- decided (baselineReach (foldMap Map.keysSet mutants) runsBySuite)
+            pure (Map.map snd runsBySuite, reached)
+    (firstDurations, firstReach) <- measure run
+    (secondDurations, secondReach) <- measure (pathIn run "repeat")
+    let deadlines = fmap deadlineMicroseconds (Map.unionWith max firstDurations secondDurations)
+        scheduled = Map.intersectionWith (,) numbered deadlines
+        reach = fmap (Map.intersection scheduled) (Map.restrictKeys (Map.unionWith Map.union firstReach secondReach) (foldMap Map.keysSet selected))
     statuses <- mutantPhase run (startMutantPhase reach)
     reported <- decided (reportedFiles selected statuses)
     let finished = campaignReport setups reported
@@ -287,27 +295,29 @@ manifestOf path = (path,) . usableManifest <$> ask (ReadFileBytes path id)
 {- | The baseline run of the suite with this id, number, and setup, in a trace directory made just before the run.
 The run comes back beside the suite's number and setup, which the mutant phase then carries.
 -}
-baseline :: FilePath -> Text -> (Int, SuiteSetup) -> Campaign (BaselineRun, (Int, SuiteSetup))
-baseline run suite numbered@(number, setup) = do
+baseline :: FilePath -> Text -> (Int, SuiteSetup) -> Campaign (BaselineRun, Integer)
+baseline run suite (number, setup) = do
     let trace :: FilePath
         trace = baselineTraceDirectory run number
         output :: BaselineOutputPaths
         output = baselineOutputPaths run number
     ask (MakeDirectories [trace] ())
+    start <- ask (MonotonicNanoseconds id)
     ending <- decided . startedSuite suite (setupExecutable setup) =<< ask (RunSuite (baselineRun setup trace) (baselineOutputStandardOutput output) (baselineOutputStandardError output) id)
+    end <- ask (MonotonicNanoseconds id)
     traced <- ask (DirectoryEntries trace id)
-    pure (BaselineRun ending traced output, numbered)
+    pure (BaselineRun ending traced output, end - start)
 
 -- | The statuses that the mutant phase gives from this step on, where each run gets a trace directory made just before it.
-mutantPhase :: FilePath -> MutantPhase (Int, SuiteSetup) -> Campaign (Map MutantId MutantStatus)
+mutantPhase :: FilePath -> MutantPhase ((Int, SuiteSetup), Int) -> Campaign (Map MutantId MutantStatus)
 mutantPhase run step = case step of
     PhaseComplete statuses -> pure statuses
-    RunNext mutant suite (number, setup) continue -> do
+    RunNext mutant suite ((number, setup), deadline) continue -> do
         let paths :: MutantRunPaths
             paths = mutantRunPaths run mutant number
             trace :: FilePath
             trace = mutantRunTrace paths
         ask (MakeDirectories [trace] ())
-        ending <- decided . startedSuite suite (setupExecutable setup) =<< ask (RunSuite (mutantRun setup trace mutant) (mutantRunStandardOutput paths) (mutantRunStandardError paths) id)
-        observation <- decided . observeMutantRun mutant suite ending =<< ask (DirectoryEntries trace id)
+        ending <- decided . startedSuite suite (setupExecutable setup) =<< ask (RunWithDeadline deadline (mutantRun setup trace mutant) (mutantRunStandardOutput paths) (mutantRunStandardError paths) id)
+        observation <- decided . observeRunEnding mutant suite ending =<< ask (DirectoryEntries trace id)
         mutantPhase run (continue observation)

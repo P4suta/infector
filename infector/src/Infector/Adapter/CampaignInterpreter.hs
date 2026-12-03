@@ -21,7 +21,8 @@ module Infector.Adapter.CampaignInterpreter (
     interpret,
 ) where
 
-import Control.Exception (IOException, bracket, bracketOnError, onException, try, tryJust)
+import Control.Concurrent (threadDelay)
+import Control.Exception (IOException, bracket, bracketOnError, mask, onException, try, tryJust)
 import Control.Monad (filterM, guard, (>=>))
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
@@ -33,6 +34,7 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Foreign.C.Error (Errno (Errno), eLOOP, eNOTDIR)
+import GHC.Clock (getMonotonicTimeNSec)
 import GHC.IO.Exception (IOException (ioe_errno))
 import GHC.IO.Handle (hDuplicate)
 import Infector.Adapter.PluginBuild (provisionPlugin)
@@ -47,6 +49,7 @@ import Infector.Core.CampaignProgram (
         ExistingRegularFiles,
         MakeDirectories,
         MakeNewDirectory,
+        MonotonicNanoseconds,
         ProvisionPlugin,
         RandomBytes,
         ReadFileBytes,
@@ -55,13 +58,15 @@ import Infector.Core.CampaignProgram (
         RemoveRuns,
         RunCabal,
         RunSuite,
+        RunWithDeadline,
         WriteFileAtomically
     ),
     abortLine,
  )
 import Infector.Core.CaptureProtocol (RunId (RunId))
 import Infector.Core.ProcessEnding (ProcessEnding, endingOfCode)
-import Infector.Core.SuiteRun (SuiteRun (runArguments, runEnvironment, runExecutable, runWorkingDirectory))
+import Infector.Core.Result (RunEnding (TimedOut))
+import Infector.Core.SuiteRun (SuiteRun (runArguments, runEnvironment, runExecutable, runWorkingDirectory), processRunEnding)
 import Infector.Protocol.Digest (renderDigest)
 import System.Directory (canonicalizePath, createDirectory, createDirectoryIfMissing, findExecutable, getCurrentDirectory, listDirectory, makeAbsolute, removeDirectoryRecursive, removeFile, renameFile)
 import System.Environment (getEnvironment, getExecutablePath)
@@ -71,7 +76,8 @@ import System.IO (Handle, IOMode (ReadMode, WriteMode), hClose, openBinaryTempFi
 import System.IO.Error (isAlreadyExistsError, isDoesNotExistError)
 import System.Posix.Directory (closeDirStream, openDirStream)
 import System.Posix.Files (FileStatus, getFileStatus, getSymbolicLinkStatus, isDirectory, isRegularFile)
-import System.Process (CreateProcess (close_fds, cwd, env, std_err, std_in, std_out), ProcessHandle, StdStream (UseHandle), createProcess, proc, terminateProcess, waitForProcess)
+import System.Posix.Signals (sigKILL, signalProcessGroup)
+import System.Process (CreateProcess (close_fds, create_group, cwd, env, std_err, std_in, std_out), ProcessHandle, StdStream (UseHandle), createProcess, getPid, getProcessExitCode, proc, terminateProcess, waitForProcess)
 
 {- | The answer to one request, or the request's fixed line when the interpreter can't answer it.
 Each request's own handling gives the answers that its documentation names, and one wrapper turns any other @IOException@ into the fixed line.
@@ -94,7 +100,9 @@ perform step = case step of
     RunCabal arguments environment directory continue -> answered (continue <$> runCabal arguments environment directory)
     DirectoryEntries directory continue -> answered (continue <$> listDirectory directory)
     RegularFilesBelow directory continue -> answered (continue <$> regularFilesBelow directory)
-    RunSuite run standardOutput standardError continue -> answered (continue <$> runSuite run standardOutput standardError)
+    MonotonicNanoseconds continue -> answered (continue . toInteger <$> getMonotonicTimeNSec)
+    RunSuite run output errors continue -> answered (continue <$> childEnding reapedEnding (startSuite False run output errors))
+    RunWithDeadline deadline run output errors continue -> answered (continue <$> childEnding (waitWithDeadline deadline) (startSuite True run output errors))
   where
     aborted :: Either Text next
     aborted = Left (abortLine step)
@@ -179,14 +187,37 @@ regularFilesBelow directory = tryJust (guard . leadsNowhere) (getFileStatus dire
 Its two output streams go to the two files, and the interpreter creates or truncates each of them.
 An output file that the interpreter can't open is a failure before the process exists, so the suite didn't start.
 -}
-runSuite :: SuiteRun -> FilePath -> FilePath -> IO (Maybe ProcessEnding)
-runSuite run standardOutput standardError =
-    childEnding $
-        withBinaryFile standardOutput WriteMode $ \output ->
-            withBinaryFile standardError WriteMode (fmap Just . startChild suite output)
+startSuite :: Bool -> SuiteRun -> FilePath -> FilePath -> IO (Maybe ProcessHandle)
+startSuite grouped run standardOutput standardError =
+    withBinaryFile standardOutput WriteMode $ \output ->
+        withBinaryFile standardError WriteMode (fmap Just . startChild suite output)
   where
     suite :: CreateProcess
-    suite = (proc (runExecutable run) (runArguments run)){cwd = Just (runWorkingDirectory run), env = Just (Map.toList (runEnvironment run))}
+    suite = (proc (runExecutable run) (runArguments run)){create_group = grouped, cwd = Just (runWorkingDirectory run), env = Just (Map.toList (runEnvironment run))}
+
+-- | The leader keeps its process group ID until the wait reaps it.
+waitWithDeadline :: Int -> ProcessHandle -> IO RunEnding
+waitWithDeadline microseconds process = mask $ \restore -> do
+    leader <- getPid process
+    let stop = do
+            case leader of
+                Just group -> do
+                    _ <- tryJust (guard . isDoesNotExistError) (signalProcessGroup sigKILL group)
+                    pure ()
+                Nothing -> terminateProcess process
+            waitForProcess process
+    start <- toInteger <$> getMonotonicTimeNSec
+    let expires = start + 1000 * toInteger microseconds
+        poll = do
+            result <- getProcessExitCode process
+            case result of
+                Just code -> pure (processRunEnding (endingOfCode (exitCodeNumber code)))
+                Nothing -> do
+                    now <- toInteger <$> getMonotonicTimeNSec
+                    if now >= expires
+                        then TimedOut <$ stop
+                        else restore (threadDelay (fromInteger (min 10000 ((expires - now + 999) `div` 1000)))) >> poll
+    poll `onException` stop
 
 {- | Runs the program @cabal@ that infector's own search path names, with exactly these arguments, this environment, and this working directory, and answers its ending.
 A search path without @cabal@ answers that cabal didn't start.
@@ -195,7 +226,7 @@ A relative or an empty entry of the search path names a file relative to infecto
 Both of cabal's output streams get a duplicate of infector's standard error, since the start closes the handles that it gets, and the interpreter relays nothing.
 -}
 runCabal :: [String] -> Map String String -> FilePath -> IO (Maybe ProcessEnding)
-runCabal arguments environment directory = childEnding (findExecutable "cabal" >>= traverse (makeAbsolute >=> start))
+runCabal arguments environment directory = childEnding reapedEnding (findExecutable "cabal" >>= traverse (makeAbsolute >=> start))
   where
     start :: FilePath -> IO ProcessHandle
     start cabal =
@@ -208,8 +239,8 @@ Every failure before the process exists, a start that fails included, answers th
 A missing executable and a missing working directory both make the start fail.
 A failure while the interpreter waits for the process reaches the caller.
 -}
-childEnding :: IO (Maybe ProcessHandle) -> IO (Maybe ProcessEnding)
-childEnding start = try start >>= either (\(_ :: IOException) -> pure Nothing) (traverse reapedEnding)
+childEnding :: (ProcessHandle -> IO ending) -> IO (Maybe ProcessHandle) -> IO (Maybe ending)
+childEnding wait start = mask $ \restore -> try start >>= either (\(_ :: IOException) -> pure Nothing) (traverse (restore . wait))
 
 {- | The ending of a started child process.
 An exception that interrupts the wait terminates the process and waits for it again, so no zombie remains, and then goes on.

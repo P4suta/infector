@@ -6,7 +6,7 @@ import BoundaryCampaign (withEligibility)
 import CapturedRun (CapturedRun (runExitCode, runStandardError), describeRun)
 import Data.ByteString.Char8 qualified as Bytes
 import Data.Text qualified as Text
-import NativeReport (Mutant (mutantStatus), MutantStatus (Survived))
+import NativeReport (Mutant (mutantStatus), MutantStatus (Survived, Timeout))
 import System.Directory (createDirectory, renameDirectory, renameFile)
 import System.Exit (ExitCode (ExitFailure))
 import System.FilePath ((</>))
@@ -17,7 +17,16 @@ projectTests :: TestTree
 projectTests =
     testGroup
         "Cabal test suites"
-        [ testCase "replays suites in separate packages with their arguments and working directories" $
+        [ testCase "times out a mutant that outlives its passing baselines" $
+            withEligibility $ \project run -> do
+                Bytes.writeFile
+                    (project </> "test/Main.hs")
+                    ( Bytes.unlines
+                        ["module Main where", "import Control.Concurrent (threadDelay)", "import Control.Monad (when)", "import Eligibility (eligible)", "import System.Environment (lookupEnv)", "main :: IO ()", "main = do", "  print (eligible 19 18)", "  active <- lookupEnv \"INFECTOR_ACTIVE\"", "  when (active /= Nothing) (threadDelay 8000000)"]
+                    )
+                (result, mutants) <- run []
+                assertEqual (describeRun result) (ExitFailure 2, [Timeout]) (runExitCode result, map mutantStatus mutants)
+        , testCase "replays suites in separate packages with their arguments and working directories" $
             withEligibility $ \project run -> do
                 let library = project </> "lib"
                 createDirectory library

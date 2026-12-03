@@ -20,6 +20,7 @@ import Infector.Core.SuiteRun (
     SuiteRun (runArguments, runEnvironment, runExecutable, runTraceDirectory, runWorkingDirectory),
     SuiteSetup (SuiteSetup, setupArguments, setupChanges, setupEnvironment, setupExecutable, setupWorkingDirectory),
     baselineRun,
+    deadlineMicroseconds,
     mutantRun,
     observeMutantRun,
  )
@@ -59,6 +60,8 @@ suiteRunTests =
                 setup = setupWith environment
             Map.toList (runEnvironment (baselineRun setup trace)) === Map.toList (Map.insert "INFECTOR_TRACE" trace kept)
             Map.toList (runEnvironment (mutantRun setup trace mutant)) === Map.toList (Map.insert "INFECTOR_ACTIVE" (Text.unpack (renderMutantId mutant)) (Map.insert "INFECTOR_TRACE" trace kept))
+        , testCase "bounds a mutant by the slower baseline with a five second floor" $
+            map deadlineMicroseconds [0, 1666666666, 1666666667, 2000000000, 10 ^ (30 :: Int)] @?= [5000000, 5000000, 5000001, 6000000, maxBound]
         , testCase "observes a run of a mutant by its process's ending and its trace's names" $ do
             mutant <- mutantIdOfDigits "0123456789abcdef"
             [observeMutantRun mutant "layout:test:layout-test" ending names | (ending, names, _) <- observations] @?= [Right expected | (_, _, expected) <- observations]

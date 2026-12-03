@@ -51,6 +51,7 @@ import Infector.Core.CampaignProgram (
         ExistingRegularFiles,
         MakeDirectories,
         MakeNewDirectory,
+        MonotonicNanoseconds,
         ProvisionPlugin,
         RandomBytes,
         ReadFileBytes,
@@ -59,6 +60,7 @@ import Infector.Core.CampaignProgram (
         RemoveRuns,
         RunCabal,
         RunSuite,
+        RunWithDeadline,
         WriteFileAtomically
     ),
  )
@@ -66,7 +68,7 @@ import Infector.Core.CaptureProtocol (RunId (RunId))
 import Infector.Core.CaptureWrapper (CaptureDecision (WriteCapture, WriteFailureMarker), decideCapture, failureMarkerContent)
 import Infector.Core.ProcessEnding (ProcessEnding)
 
-import Infector.Core.SuiteRun (SuiteRun (runArguments, runEnvironment, runExecutable, runTraceDirectory, runWorkingDirectory))
+import Infector.Core.SuiteRun (SuiteRun (runArguments, runEnvironment, runExecutable, runTraceDirectory, runWorkingDirectory), processRunEnding)
 import Infector.Protocol.Digest (renderDigest)
 
 -- | One entry of the world's file system, by its absolute path.
@@ -227,6 +229,8 @@ answer world step = case step of
                 ( continue [directory <> drop (length target) path | (path, entry) <- Map.toList (worldEntries world), (target <> "/") `isPrefixOf` path, entry == Unreadable || isFile entry]
                 , logged (Walked directory) world
                 )
+    MonotonicNanoseconds continue -> pure (continue (toInteger (length (worldLog world))), world)
+    RunWithDeadline _ run stdout stderr continue -> answer world (RunSuite run stdout stderr (continue . fmap processRunEnding))
     RunSuite run standardOutput standardError continue -> do
         let environment = runEnvironment run
             view = RunView (runExecutable run) (runArguments run) (runWorkingDirectory run) (Map.toList environment) (runTraceDirectory run)

@@ -25,6 +25,7 @@ import Infector.Core.CaptureProtocol (RunId)
 import Infector.Core.CommandLine (PluginLocation)
 import Infector.Core.InertText (LineFeeds (EscapeLineFeeds), inertText)
 import Infector.Core.ProcessEnding (ProcessEnding)
+import Infector.Core.Result (RunEnding)
 import Infector.Core.SuiteRun (SuiteRun (runExecutable))
 
 {- | A program that finishes with a value of this type.
@@ -160,6 +161,8 @@ data Step next
       The process gets its three standard streams and no other descriptor of infector.
       -}
       RunSuite SuiteRun FilePath FilePath (Maybe ProcessEnding -> next)
+    | MonotonicNanoseconds (Integer -> next)
+    | RunWithDeadline Int SuiteRun FilePath FilePath (Maybe RunEnding -> next)
     deriving stock (Functor)
 
 -- | The program that performs one request and finishes with its answer.
@@ -189,6 +192,8 @@ abortLine step = case step of
     RunCabal{} -> line "can't run cabal"
     DirectoryEntries directory _ -> line ("can't list " <> inert directory)
     RegularFilesBelow directory _ -> line ("can't walk " <> inert directory)
+    MonotonicNanoseconds _ -> line "can't read the monotonic clock"
+    RunWithDeadline _ run _ _ _ -> line ("can't run the suite " <> inert (runExecutable run))
     RunSuite run _ _ _ -> line ("can't run the suite " <> inert (runExecutable run))
   where
     line :: Text -> Text

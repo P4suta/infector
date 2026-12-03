@@ -11,6 +11,9 @@ module Infector.Core.SuiteRun (
     baselineRun,
     mutantRun,
     observeMutantRun,
+    observeRunEnding,
+    processRunEnding,
+    deadlineMicroseconds,
 ) where
 
 import Data.Kind (Type)
@@ -84,19 +87,26 @@ Only the active mutant's guard writes during the run, so the trace directory hol
 Any other name fails with @ForeignTracedName@, an infrastructure error, which names the first other name in ascending order.
 -}
 observeMutantRun :: MutantId -> Text -> ProcessEnding -> [FilePath] -> Either CampaignFailure RunObservation
-observeMutantRun mutant suite ending names = case sort (filter (/= active) names) of
+observeMutantRun mutant suite = observeRunEnding mutant suite . processRunEnding
+
+observeRunEnding :: MutantId -> Text -> RunEnding -> [FilePath] -> Either CampaignFailure RunObservation
+observeRunEnding mutant suite runEnding names = case sort (filter (/= active) names) of
     other : _ -> Left (ForeignTracedName mutant suite other)
     [] -> Right (RunObservation runEnding witness)
   where
     active :: FilePath
     active = Text.unpack (renderMutantId mutant)
 
-    runEnding :: RunEnding
-    runEnding = case ending of
-        ExitedWith 0 -> Passed
-        _ -> Failed
-
     witness :: Witness
     witness
         | active `elem` names = Witnessed
         | otherwise = Unwitnessed
+
+processRunEnding :: ProcessEnding -> RunEnding
+processRunEnding ending = case ending of
+    ExitedWith 0 -> Passed
+    _ -> Failed
+
+-- | Allow three times the slower baseline, with a five-second minimum.
+deadlineMicroseconds :: Integer -> Int
+deadlineMicroseconds nanoseconds = fromInteger (min (toInteger (maxBound :: Int)) (max 5000000 ((3 * nanoseconds + 999) `div` 1000)))

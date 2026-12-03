@@ -79,7 +79,6 @@ import Infector.Core.EnvironmentChange (unicodeText)
 import Infector.Core.ExitStatus (ExitStatus (InfrastructureError, UsageError), completedExitStatus)
 import Infector.Core.InertText (LineFeeds (EscapeLineFeeds), inertText)
 import Infector.Core.ManifestFile (decodeManifest)
-import Infector.Core.ProcessEnding (ProcessEnding)
 import Infector.Core.Result (MutantStatus, Summary)
 import Infector.Core.Workspace (buildDirectory, reportPath, sessionFilePath)
 import Infector.Protocol.Digest (Digest, parseDigest)
@@ -237,7 +236,7 @@ newRunDirectory path new
     | otherwise = Left (RunDirectoryExists path)
 
 -- | How the run of the suite with this id and this executable ended, where a run that didn't start fails with @SuiteDidNotStart@, the suite, and the executable.
-startedSuite :: Text -> FilePath -> Maybe ProcessEnding -> Either CampaignFailure ProcessEnding
+startedSuite :: Text -> FilePath -> Maybe ending -> Either CampaignFailure ending
 startedSuite suite executable = maybe (Left (SuiteDidNotStart suite executable)) Right
 
 -- | The session of the canonical project root and the canonical mutable files, where a session that the protocol refuses fails with @RefusedSession@ and the rejection.
