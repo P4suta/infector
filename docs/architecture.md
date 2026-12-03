@@ -290,6 +290,13 @@ Replacing `+` with `/` or `==` with `<` failed Lint through a dictionary mismatc
 Replacing `+` with `negate` failed `eqType` while Lint passed, and replacing `+` with `-` passed both.
 An ill-typed occurrence embedded without validation failed compilation under `-dcore-lint`, but without that flag it compiled, linked, and ran.
 Validation is cheap: 10,000 validations took 36 to 38 ms with one `initDsTc` per fragment, and 18 to 19 ms with one `initDsTc` for the whole batch.
+
+The plugin validates a candidate after every other check of the decision.
+Each fragment is the occurrence alone with its wrapper, so the replacement receives the original's type arguments and dictionaries.
+A desugaring that fails or throws gives `desugar-diagnostic`, a Lint that fails or throws gives `core-lint`, and Core types that differ give `type-mismatch`.
+Each entry holds the operator as its original text and the replacement's text, with an empty detail, so no name that the compiler generated reaches the manifest.
+A rejected candidate leaves the module to compile unchanged at that occurrence, and its id activates nothing.
+Test catalogs pin `type-mismatch` with `negate` and `core-lint` with `/` in place of `+`, at `Int`, at `Double`, and at a polymorphic type with a dictionary.
 The record [validate each candidate before embedding](adr/validate-each-candidate-before-embedding.md) gives the reasons.
 
 ### Patch contract
@@ -306,9 +313,10 @@ It checks that the occurrence stands at that span.
 The patch edits the source file at the span while the switch sits at the occurrence, so the two must be one place.
 The text check also filters code that comes from `deriving` clauses and splices.
 The place check rejects an occurrence that a line pragma reported at another occurrence of the same text, and every occurrence of a module under the C preprocessor.
-It then rejects the plus sign of a right section, whose patched text would be a negative number.
+It then rejects a replacement whose text would read as something other than an operator there, such as the minus sign of a right section or a negation.
 Next, the replacement's spelling must resolve in the module's top-level scope to exactly the intended name.
-Last, no binding inside the enclosing top-level declaration may bind that spelling, so the patched source can't call a local binding.
+Then no binding inside the enclosing top-level declaration may bind that spelling, so the patched source can't call a local binding.
+Last, the validation that the next section describes must pass.
 When the two operators share a fixity, the patch replaces the text of the whole occurrence span.
 When their fixities differ, the patch replaces the whole expression and adds parentheses, so the displayed patch and the compiled mutant agree.
 
@@ -372,28 +380,43 @@ A candidate whose span lies in the module's own file but covers no text gets `sp
 A `LINE` pragma that names the module's own file can put a span beyond the file's end, where it covers no text, or on other text.
 In GHC 9.14.1, the path that such a span holds keeps the pragma's spelling, a leading `./` included.
 GHC's diagnostics and its dump of the parsed syntax tree print that path without the leading `./`, so only the span itself shows the spelling.
-The plus sign of a right section such as `(+ 1)` gets `section-minus-ambiguity` with the original text `+`, the replacement `-`, and an empty detail.
-The patched text `(- 1)` would be a negative number and not a section, and a left section such as `(1 +)` stays a candidate.
+The replacement's text must read as an operator at the occurrence, or the candidate gets `replacement-reads-differently` with the original text and the replacement.
+The plus sign of a right section such as `(+ 1)` gets the detail `section`, since the patched text `(- 1)` would be a negative number and not a section.
+A left section such as `(1 +)` stays a candidate.
+A replacement whose text is `-` gets the detail `negation` when the module enables `LexicalNegation` or `NegativeLiterals`, unless a space, a tab, or the end of the line follows the occurrence.
+Under those extensions, the patched `a -b` reads as `a` applied to `-b`, and the patched `a -1` as `a` applied to a negative literal.
+The rule is conservative on purpose: it also rejects `a+b`, whose patched text would still be a subtraction, and without both extensions it rejects nothing.
 
 The replacement's spelling, unqualified, must resolve in the module's top-level scope to exactly one entity, the method of `Num`.
 A candidate that fails gets `replacement-not-in-scope` with the operator as its original text and the replacement's text as its replacement.
 Its detail is empty when no entity has the spelling.
 Otherwise it names the modules that define the entities found, in ascending order and joined by a comma and a space, such as `GHC.Internal.Num, Ops`.
 An explicit import list, a re-export of another module, and another module's operator imported qualified alone leave the method as the one entity.
+The entities that count are all that an unqualified use of the spelling as a variable in an expression can name in the module.
+A record field's selector thus counts where the module has it as a function, whether the module declares the field or imports it, and a field under `NoFieldSelectors` doesn't.
 The enclosing top-level declaration must bind no name with the replacement's spelling anywhere inside it.
 The rule is conservative on purpose, so a binding counts also where its scope doesn't cover the candidate.
 A binding in a form that the traversal doesn't enter counts as well, and so does one that a record wildcard makes.
+Only local names count, since a use of an entity of the module binds nothing.
+A top-level declaration is one element of GHC's typechecked bindings, so declarations that call each other without type signatures count as one.
+A binding of one of them thus rejects a candidate of another, an over-rejection that the rule accepts.
 A candidate that fails gets `replacement-shadowed` with the same original text and replacement and an empty detail.
 
-The plugin checks the span's file first, then the text at the span, the place, the right section, the replacement's scope, and the declaration's bindings last.
+A candidate that passes those checks goes through the validation that the section on candidate validation describes.
+Desugaring that fails gives `desugar-diagnostic`, Lint that fails gives `core-lint`, and Core types that differ give `type-mismatch`.
+Each entry holds the operator as its original text and the replacement's text, with an empty detail.
+
+The plugin checks the span's file first, then the text at the span, and the place.
+The reading follows, the right section before the negation, and then the replacement's scope, the declaration's bindings, and the validation last.
 The first check that fails decides.
 
 The plugin switches each accepted occurrence at the occurrence itself, and the manifest lists its mutant with the declaration path and one occurrence.
 Its guards read `INFECTOR_ACTIVE` and `INFECTOR_TRACE` as the section on guards and the environment protocol describes.
-Candidate validation through desugaring and Core Lint arrives in later work.
+The plugin takes its operators as a catalog, so a test can embed variants that the product doesn't, such as those that validation rejects.
 Adorned replacements, the other operators, and instance methods arrive later as well.
 
-That work leaves six limits unpinned on purpose.
+That work leaves seven limits unpinned on purpose.
+No fixture reaches `desugar-diagnostic`, so no test pins that branch of the validation.
 A module summary without the buffer that GHC lexed counts as preprocessed, and no fixture yields such a summary.
 By the position rule, accepted occurrences that share one key come from one written occurrence that the tree holds twice.
 They share one guard and one manifest entry that counts them, and no fixture yields such a key yet.
@@ -556,7 +579,7 @@ Each element of `mutants` gives the mutant's id, operator, variant, span as line
 The declaration path names the declarations from the top-level binding down to the innermost one that encloses the mutant.
 Each element of `rejected` gives the candidate's operator, variant, span, original text, optional replacement text, reason code, and detail.
 The reason codes are `replacement-not-in-scope`, `replacement-shadowed`, `type-mismatch`, `core-lint`, `desugar-diagnostic`, `inside-splice`, and `other-file`.
-They continue with `span-text-mismatch`, `literal-witness-unrecognized`, `section-minus-ambiguity`, `no-binding-id`, `partial-occurrence`, and `expansion-shape-unrecognized`.
+They continue with `span-text-mismatch`, `literal-witness-unrecognized`, `replacement-reads-differently`, `no-binding-id`, `partial-occurrence`, and `expansion-shape-unrecognized`.
 Each element of `skipped-regions` gives a span and one of the reasons `splice`, `quote`, `static`, `arrow`, and `generated`.
 Every key of a manifest uses kebab-case, like the keys of the native report.
 
@@ -661,8 +684,12 @@ It also encodes and decodes the session file.
 It depends only on GHC boot packages.
 
 The internal library `ghc-api` is the only library that depends on the `ghc` library.
-It holds the traversal in `Infector.Ghc.Ast`, the synthesis in `Infector.Ghc.Switch`, the validation in `Infector.Ghc.Validate`, and the catalog of names.
-It also exports `mkPlugin`, which builds the plugin record, and it re-exports the `Plugin` type.
+It holds the traversal in `Infector.Ghc.Ast`, the synthesis in `Infector.Ghc.Switch`, the decision in `Infector.Ghc.CandidateDecision`, and the catalog in `Infector.Ghc.Catalog`.
+A catalog names one operator by its id and lists its variants, each with a name, an original class method, and a replacement class method.
+It gives each method by its module and its name.
+No two variants share an original, so one occurrence gets at most one variant, and a method's name is also its text in the source and in a manifest.
+It also exports `mkPlugin`, which builds the plugin record from a catalog and an identity, and it re-exports the `Plugin` type.
+The public library applies `mkPlugin` to the product's catalog, `arithmetic-operator` with `plus-to-minus` and `minus-to-plus`, and a test applies it to a catalog of its own.
 It keeps one source directory per supported GHC series.
 The catalog resolves names with `lookupOrig` and `tcLookupId`, and their definitions live in `GHC.Internal.Classes`, `GHC.Internal.Num`, `GHC.Internal.Real`, and `GHC.Internal.Base`.
 The prototype of experiment 2 resolved `+`, `-`, `negate`, `/`, `==`, and `<` this way.
@@ -1921,7 +1948,7 @@ Each has its manifest entry and its activation at `-O0` and `-O1`.
 The activation tests run every site at `-O0` and `-O1`.
 The sites include a function that another module inlines at `-O1`, a function with a `Num` constraint used at `Int` and at `Double`, both variants, and two sites in one function.
 An unknown id and an empty `INFECTOR_ACTIVE` change nothing.
-The rejection tests expect the exact entries of `span-text-mismatch`, `section-minus-ambiguity`, and `other-file` beside an accepted site of the same module, and a rejected site never switches.
+The rejection tests expect the exact entries of `span-text-mismatch`, `replacement-reads-differently`, and `other-file` beside an accepted site of the same module, and a rejected site never switches.
 Two of those entries come from `LINE` pragmas that name the module's own file by another spelling, one beyond the file's end and one on other text.
 Unary negation, a module's own operator named `+`, and a module outside the mutable set yield no candidate.
 A plus sign in an instance method, a pattern binding, a list element, or a statement of a `do` block appears nowhere in the manifest and never switches.
@@ -1946,7 +1973,14 @@ Another binds the plus sign beside a minus sign.
 At eleven of them the binding covers the candidate, and a copy patched there printed another line than the mutant.
 Two controls keep their mutants: a declaration that binds another operator and one that binds nothing.
 Two further modules of the scope program pin the order of the checks: a right section whose module hides the replacement, and an argument that binds the hidden replacement.
-For each rejected candidate of the two programs, the run with the id that it would have prints the baseline.
+The negation program holds the two forms that the negation rule rejects and the conservative `a+b` under the extensions.
+Its controls are tight forms without the extensions, spaced forms under them, and signs before a tab and at the end of a line.
+Its tight right section gets `section`, and its sign in a module that hides `-` gets `negation`, which pins the reading's place in the order.
+The validation program holds plus signs at `Int`, at `Double`, and at a polymorphic type with a dictionary, and a minus sign at `Int`.
+With the product's catalog all four stay mutants.
+With the test catalogs `plus-to-negate` and `plus-to-divide`, the plus signs get `type-mismatch` and `core-lint`, while the minus sign stays a mutant.
+The sweeps and the group of replacements take each program's catalog.
+For each rejected candidate of those programs, the run with the id that it would have prints the baseline.
 An accepted site of the same session changes its line.
 The behaviour tests of the rejections, the non-candidates, the uncovered forms, and the absorbed failures run at `-O0` and `-O1`.
 Every test that expects nothing to change also expects a change in the same session, so a plugin that switches nothing fails it.
@@ -1956,7 +1990,7 @@ In the neutrality sweep, the run without variables doesn't differ from the run o
 The neutrality sweep also runs the sessions that make `Forms.hs`, `Arithmetic.hs`, or `Lazy.hs` mutable alone.
 Each case also activates the program's first site that changes a line and expects that line, except for the unrepresentable program, which keeps no mutant.
 The fidelity sweep first expects every module's manifest to equal the encoder's output for the expected records.
-For each of the 56 accepted mutants, it then builds a copy of the program's sources without the plugin, patched at the expected record's span with its replacement.
+For each of the 71 accepted mutants, it then builds a copy of the program's sources without the plugin, patched at the expected record's span with its replacement.
 The run with the mutant active doesn't differ from the run of that copy, and it differs from the run without variables wherever the site changes a line.
 The run of the trace program never reaches two of its mutants, so the sweep can't tell a wrong replacement at those sites.
 Cases of the patched copy give it expected records directly, those two among them, so a patch elsewhere or an ignored refusal fails there.
@@ -1980,7 +2014,7 @@ With that mutant active and a trace directory, the run fails and still leaves ex
 At `-O1`, the simplified Core of the activation program's `Main` names the guard of the inlined function's mutant, and at `-O0` it doesn't.
 The run of the inlined site at `-O1` thus exercises a switch that `Main` inlined, not a call into the other module.
 
-The tests pin none of the six limits that the scope section names.
+The tests pin none of the seven limits that the scope section names.
 A temporary edit broke the target branch of each test that passed on its first run, and the test then failed.
 
 The compile suite runs GHC in-process through the `ghc` library and registers `Infector.Plugin.plugin` as a static plugin.
@@ -2039,7 +2073,12 @@ Golden manifests complete the plugin suite.
 The recompilation tests run the forms program twice over one output at `-O0`, with a helper that records each module whose type checking finishes.
 The helper answers `purePlugin`, since a helper with GHC's default answer made every module recompile in an export.
 The section on recompilation gives what each later session type-checks and writes.
-A generated module with 5,000 mutation sites must compile in at most three times its uninstrumented compile time at the default optimization level, `-O1`.
+The target is that a generated module with 5,000 mutation sites compiles in at most three times its uninstrumented compile time at the default optimization level, `-O1`.
+The present plugin doesn't meet it, before this unit as well.
+For 5,000 candidates, the instrumented build took more than three times the plain build at `-O1` in the verifier's and Green's measurements.
+With every candidate decided and none switched, the plugin's build took the time of the plain build.
+The compiler's work on the code that the plugin adds thus dominates.
+The unit that owns the budget decides the fix.
 Experiment 2 measured such a module at 2.2 times the plain compile time at `-O1` and 4.5 times at `-O0`, with an object file about four times as large.
 The design accepts the cost at `-O0` as known and records it.
 

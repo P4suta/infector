@@ -13,7 +13,7 @@ No candidate may break the user's build.
 ## Decision
 
 The plugin desugars the original fragment and each replacement alone, runs Core Lint on each with its free variables in scope, and requires `eqType` on their Core types.
-Any diagnostic or exception rejects the candidate with a recorded reason.
+Failing desugaring, Lint, or type comparison gives `desugar-diagnostic`, `core-lint`, or `type-mismatch`.
 A displaced occurrence gets its own rejection.
 By the position rule, in-place occurrences of one mutant id come from one written occurrence and share one guard.
 In the GHC 9.14.1 source, `hsWrapperType` alone ignores dictionary arguments.
@@ -32,5 +32,5 @@ Each candidate costs a desugaring and a Lint pass.
 In experiment 2, only Lint rejected the `/` and `<` replacements of `+` and `==`, only `eqType` rejected `negate`, and `-` passed.
 An unvalidated ill-typed rewrite failed only under `-dcore-lint`, also in experiment 5 and the compile suite's canary.
 Validating 10,000 candidates took under 40 ms.
-Plugin tests must still repeat the `eqType` checks.
+Test catalogs pin `type-mismatch` and `core-lint`.
 Reconsider if validation breaks the compile-time budget.
