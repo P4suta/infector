@@ -16,6 +16,7 @@ module LayoutProject (
     sessionFile,
     runDirectoryOf,
     expectedReport,
+    expectedReportWithRuns,
     planWith,
     actsOf,
     twoSuiteWorld,
@@ -45,7 +46,7 @@ import Data.Text.Encoding (encodeUtf8)
 import Infector.Core.CaptureProtocol (RunId, runIdOf, saltFromBytes)
 import Infector.Core.EnvironmentChange (SearchPathItem (AddedSegment, InheritedValue), VariableChange (Removed, SetTo))
 import Infector.Core.ProcessEnding (ProcessEnding (ExitedWith))
-import Infector.Core.Report (Report (Report), ReportedMutant (ReportedMutant), SuiteRecord (SuiteRecord), encodeReport)
+import Infector.Core.Report (Report (Report), ReportedMutant (ReportedMutant), SuiteRecord (SuiteRecord), encodeReportWithRuns)
 import Infector.Core.Result (MutantStatus (Killed, NotActivated, NotReached, Survived))
 import Infector.Core.Workspace (runDirectory, sessionFilePath)
 import Infector.Protocol.Digest (digestOf)
@@ -270,9 +271,14 @@ planWith suites =
 {- | The report's bytes of a campaign with these suites by id and plan executable, each with cabal's three changes, and each mutant with its default status.
 The report names each executable as cabal spelled it when it started the suite.
 -}
-expectedReport :: Fixture -> [(Text, FilePath)] -> ByteString
-expectedReport values suites =
-    encodeReport
+expectedReport :: Fixture -> ByteString
+expectedReport values =
+    expectedReportWithRuns values [(suiteId, suiteExecutable)] [[(suiteId, Killed)], [(suiteId, Survived)], [], [(suiteId, NotActivated)]]
+
+expectedReportWithRuns :: Fixture -> [(Text, FilePath)] -> [[(Text, MutantStatus)]] -> ByteString
+expectedReportWithRuns values suites runs =
+    encodeReportWithRuns
+        (Map.fromList (zip (fixtureIds values) (map Map.fromList runs)))
         ( Report
             ( Map.fromList
                 [ ( identifier

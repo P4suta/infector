@@ -66,8 +66,9 @@ import Infector.Core.CaptureWrapper (CaptureDecision (WriteCapture), captureName
 import Infector.Core.CommandLine (UsageError (EmptyValue, MissingOption, MissingValue, NoCommand, RepeatedOption, ReportWithoutPath, UnexpectedArgument, UnitIdNotUnicode, UnknownCommand, UnknownOption, UnknownReportFormat))
 import Infector.Core.EnvironmentChange (ResolutionFailure (StaleCapture))
 import Infector.Core.ExitStatus (ExitStatus (GatePassed, InconclusiveResults, UndetectedMutants))
-import Infector.Core.Pipeline (RunOutcome (CampaignStopped, UsageFailed), outcomeExit)
+import Infector.Core.Pipeline (RunOutcome (CampaignCompleted, CampaignStopped, UsageFailed), outcomeExit)
 import Infector.Core.ProcessEnding (ProcessEnding (ExitedWith, KilledBy))
+import Infector.Core.Result (MutantStatus (Killed, NotActivated, Survived))
 import Infector.Core.RunCampaign (runCampaign)
 import Infector.Core.SuiteRun (SuiteRun (SuiteRun))
 import Infector.Core.Workspace (BaselineOutputPaths (BaselineOutputPaths), baselineOutputPaths, gitignoreContent, runsDirectory)
@@ -89,6 +90,7 @@ import LayoutProject (
     doctestsExecutable,
     doctestsId,
     expectedReport,
+    expectedReportWithRuns,
     fixture,
     layoutSource,
     layoutWorld,
@@ -325,7 +327,7 @@ mixedCampaign = do
     values <- either assertFailure pure fixture
     (outcome, world) <- campaign (layoutWorld values) arguments
     snd (outcomeExit outcome) @?= UndetectedMutants
-    Map.lookup "/work/report.json" (worldEntries world) @?= Just (RegularFile (expectedReport values [(suiteId, suiteExecutable)]))
+    Map.lookup "/work/report.json" (worldEntries world) @?= Just (RegularFile (expectedReport values))
     [cabalArguments | RanCabal cabalArguments _ _ <- reverse (worldLog world)]
         @?= [cabalTestArguments (CabalTestRequest (root </> "dist-infector") "/work/db" (UnitId "infector-plugin-0-inplace") (sessionFile values) "/work/bin/infector" [])]
     [Map.lookup path (worldEntries world) | path <- [root </> "dist-infector/.gitignore", sessionFile values]]
@@ -374,7 +376,11 @@ secondCampaign = do
     values <- either assertFailure pure fixture
     (first, afterFirst) <- campaign (layoutWorld values) arguments
     (second, afterSecond) <- campaign afterFirst{worldLog = []} arguments
-    second @?= first
+    case (first, [path | MadeNewDirectory path True <- worldLog afterSecond]) of
+        (CampaignCompleted counts messages, [directory]) -> do
+            assertBool "the second campaign has its own directory" (directory /= runDirectoryOf values)
+            second @?= CampaignCompleted counts (map (Text.replace (Text.pack (runDirectoryOf values)) (Text.pack directory)) messages)
+        _ -> assertFailure "expected a completed campaign and one new run directory"
     let RunId firstRun = fixtureRun values
     [removal | removal@RemovedRuns{} <- worldLog afterSecond] @?= [RemovedRuns (runsDirectory root) [Text.unpack (renderDigest firstRun)]]
     [path | Wrote path _ _ <- worldLog afterSecond, path == sessionFile values] @?= [sessionFile values]
@@ -471,7 +477,7 @@ spelledRuns = do
     snd (outcomeExit outcome) @?= UndetectedMutants
     let executables = [viewExecutable view | RanSuite view _ _ <- worldLog world]
     (null executables, filter (/= cabalSpelling root suiteExecutable) executables) @?= (False, [])
-    Map.lookup "/work/report.json" (worldEntries world) @?= Just (RegularFile (expectedReport values [(suiteId, suiteExecutable)]))
+    Map.lookup "/work/report.json" (worldEntries world) @?= Just (RegularFile (expectedReport values))
 
 {- | A plan whose @bin-file@ is a symbolic link to the suite's executable, while cabal starts the executable itself.
 The two paths name one file only through the link, so only a match by canonical path completes the campaign.
@@ -490,7 +496,7 @@ linkedBinFile = do
     snd (outcomeExit outcome) @?= UndetectedMutants
     let executables = [viewExecutable view | RanSuite view _ _ <- worldLog world]
     (null executables, filter (/= cabalSpelling root suiteExecutable) executables) @?= (False, [])
-    Map.lookup "/work/report.json" (worldEntries world) @?= Just (RegularFile (expectedReport values [(suiteId, suiteExecutable)]))
+    Map.lookup "/work/report.json" (worldEntries world) @?= Just (RegularFile (expectedReport values))
 
 {- | Cabal passes the suite's executable as a relative path, from the package's directory, which is the capture's working directory.
 The campaign ends with the failure of a capture with a relative executable, which names the capture file and the executable.
@@ -518,7 +524,7 @@ relativeReport = do
     values <- either assertFailure pure fixture
     (outcome, world) <- campaign (layoutWorld values) (take 6 arguments <> ["json=report.json"])
     snd (outcomeExit outcome) @?= UndetectedMutants
-    Map.lookup (root </> "report.json") (worldEntries world) @?= Just (RegularFile (expectedReport values [(suiteId, suiteExecutable)]))
+    Map.lookup (root </> "report.json") (worldEntries world) @?= Just (RegularFile (expectedReport values))
 
 twoSuites :: Assertion
 twoSuites = do
@@ -543,7 +549,7 @@ twoSuites = do
       , Just active <- [lookup "INFECTOR_ACTIVE" (viewEnvironment view)]
       ]
         @?= concat [runs | (_, runs) <- sortOn fst [(killed, [(doctestsId, digits killed)]), (survived, [(suiteId, digits survived)]), (notActivated, [(doctestsId, digits notActivated), (suiteId, digits notActivated)])]]
-    Map.lookup "/work/report.json" (worldEntries world) @?= Just (RegularFile (expectedReport values [(doctestsId, doctestsExecutable), (suiteId, suiteExecutable)]))
+    Map.lookup "/work/report.json" (worldEntries world) @?= Just (RegularFile (expectedReportWithRuns values [(doctestsId, doctestsExecutable), (suiteId, suiteExecutable)] [[(doctestsId, Killed)], [(suiteId, Survived)], [], [(doctestsId, Survived), (suiteId, NotActivated)]]))
 
 usageErrors :: Assertion
 usageErrors = do
@@ -679,7 +685,7 @@ everyReportTarget :: Assertion
 everyReportTarget = do
     values <- either assertFailure pure fixture
     let targets = ["/work/report.json", "/work/other.json"] :: [FilePath]
-        report = RegularFile (expectedReport values [(suiteId, suiteExecutable)])
+        report = RegularFile (expectedReport values)
         cases =
             [ (["/work/report.json"], UnwritableFile "/work/report.json")
             , (["/work/other.json"], UnwritableFile "/work/other.json")
@@ -697,7 +703,7 @@ Two paths of one file through a symbolic link stay two writes of the same bytes.
 samePathTargets :: Assertion
 samePathTargets = do
     values <- either assertFailure pure fixture
-    let report = expectedReport values [(suiteId, suiteExecutable)]
+    let report = expectedReport values
         linked = "/work/linked/report.json" :: FilePath
     (_, joined) <- campaign (layoutWorld values) (reportingTo ["report.json", root </> "report.json"])
     [path | Wrote path _ _ <- worldLog joined, path == root </> "report.json"] @?= [root </> "report.json"]

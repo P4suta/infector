@@ -11,6 +11,7 @@ module Infector.Core.Report (
     SuiteExecution (..),
     SuiteExecutions,
     encodeReport,
+    encodeReportWithRuns,
     terminalReport,
     terminalReportWithRuns,
 ) where
@@ -154,14 +155,18 @@ Ids, names, and paths compare by code point.
 A path of the file system becomes text character by character, and a path that isn't valid Unicode is later work.
 -}
 encodeReport :: Report -> ByteString
-encodeReport report =
+encodeReport = encodeReportWithRuns Map.empty
+
+-- | Include the verdict of each suite that actually ran the mutant.
+encodeReportWithRuns :: Map MutantId (Map Text MutantStatus) -> Report -> ByteString
+encodeReportWithRuns runs report =
     renderJson $
         JsonObject
             [ ("format", JsonString "infector-report")
             , ("format-number", JsonNumber 1)
             , ("suites", JsonArray [suiteJson suiteId suite | (suiteId, suite) <- Map.toAscList (reportSuites report)])
             , ("summary", summaryJson (foldMap (map reportedStatus) (reportFiles report)))
-            , ("files", JsonArray [fileJson path mutants | (path, mutants) <- Map.toAscList (reportFiles report)])
+            , ("files", JsonArray [fileJson runs path mutants | (path, mutants) <- Map.toAscList (reportFiles report)])
             ]
 
 -- | A suite with its id, how to run it outside cabal, and its changed variables split by their change.
@@ -180,16 +185,22 @@ suiteJson suiteId suite =
     changes = Map.toAscList (suiteEnvironment suite)
 
 -- | A file with its mutants in the order of a manifest's mutants.
-fileJson :: SourcePath -> [ReportedMutant] -> Json
-fileJson path mutants =
+fileJson :: Map MutantId (Map Text MutantStatus) -> SourcePath -> [ReportedMutant] -> Json
+fileJson runs path mutants =
     JsonObject
         [ ("path", JsonString (renderSourcePath path))
-        , ("mutants", JsonArray (map (mutantJson path) (sortOn (mutantOrder . reportedRecord) mutants)))
+        , ("mutants", JsonArray (map (mutantJson runs path) (sortOn (mutantOrder . reportedRecord) mutants)))
         ]
 
 -- | A mutant with the members of its id and key fields, which a manifest writes the same way, and then its status.
-mutantJson :: SourcePath -> ReportedMutant -> Json
-mutantJson path mutant = JsonObject (mutantKeyMembers path (reportedRecord mutant) <> [("status", JsonString (renderMutantStatus (reportedStatus mutant)))])
+mutantJson :: Map MutantId (Map Text MutantStatus) -> SourcePath -> ReportedMutant -> Json
+mutantJson runs path (ReportedMutant record status) =
+    JsonObject $
+        mutantKeyMembers path record
+            <> [("status", JsonString (renderMutantStatus status))]
+            <> [("runs", JsonObject [(suite, JsonString (renderMutantStatus verdict)) | (suite, verdict) <- Map.toAscList suites]) | not (Map.null suites)]
+  where
+    suites = Map.findWithDefault Map.empty (mutantRecordId path record) runs
 
 -- | The counters of the statuses, in the order of 'MutantStatus', and the exit code of a completed campaign with those statuses.
 summaryJson :: [MutantStatus] -> Json

@@ -16,7 +16,7 @@ module NativeReport (
     readReport,
 ) where
 
-import Data.Aeson (FromJSON (parseJSON), eitherDecodeFileStrict, withObject, withText, (.:))
+import Data.Aeson (FromJSON (parseJSON), eitherDecodeFileStrict, withObject, withText, (.!=), (.:), (.:?))
 import Data.Kind (Type)
 import Data.Map.Strict (Map)
 import Data.Text (Text)
@@ -79,6 +79,7 @@ data Mutant = Mutant
     , mutantOriginal :: Text
     , mutantReplacement :: Text
     , mutantStatus :: MutantStatus
+    , mutantRuns :: Map Text MutantStatus
     }
     deriving stock (Eq, Show)
 
@@ -149,6 +150,7 @@ instance FromJSON Mutant where
             <*> mutant .: "original"
             <*> mutant .: "replacement"
             <*> mutant .: "status"
+            <*> mutant .:? "runs" .!= mempty
 
 instance FromJSON SourceSpan where
     parseJSON = withObject "span" $ \sourceSpan ->

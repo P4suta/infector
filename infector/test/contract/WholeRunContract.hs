@@ -26,7 +26,7 @@ import Data.ByteString qualified as ByteString
 import Data.ByteString.Lazy qualified as Lazy
 import Data.Foldable (traverse_)
 import Data.Kind (Type)
-import Data.List (intercalate, nubBy, sort, sortOn)
+import Data.List (intercalate, nubBy, sort)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
@@ -40,7 +40,7 @@ import Infector.Core.CommandLine (UsageError (NoCommand))
 import Infector.Core.EnvironmentChange (SearchPathItem (AddedSegment, InheritedValue), VariableChange (ComposedOf, Removed, SetTo), composition)
 import Infector.Core.Pipeline (RunOutcome (CampaignStopped, UsageFailed), outcomeExit, standardErrorBytes)
 import Infector.Core.ProcessEnding (ProcessEnding (ExitedWith))
-import Infector.Core.Report (Report (Report), ReportedMutant (ReportedMutant), SuiteRecord (SuiteRecord), encodeReport)
+import Infector.Core.Report (Report (Report), ReportedMutant (ReportedMutant), SuiteRecord (SuiteRecord), encodeReportWithRuns)
 import Infector.Core.Result (MutantStatus (Killed, NotActivated, NotReached, Survived))
 import Infector.Protocol.Digest (digestOf)
 import Infector.Protocol.Manifest (
@@ -508,7 +508,7 @@ oneSuite infector = withProject $ \project -> do
 {- | The scenario of one suite and three mutants, with the status that each gets.
 The suite's baseline traces the first two, the first fails with its witness, the second passes with its witness, and the third never reaches the suite.
 -}
-standardScenario :: Project -> IO (Scenario, [(MutantRecord, MutantStatus)])
+standardScenario :: Project -> IO (Scenario, [(MutantRecord, MutantStatus, [(Text, MutantStatus)])])
 standardScenario project = do
     path <- layoutPath
     mutants <- take 3 <$> fourMutants
@@ -528,7 +528,7 @@ standardScenario project = do
                     False
                     False
                     (plainEnvironment project)
-                , [(killed, Killed), (survived, Survived), (notReached, NotReached)]
+                , [(killed, Killed, [("layout-test", Killed)]), (survived, Survived, [("layout-test", Survived)]), (notReached, NotReached, [])]
                 )
         _ -> assertFailure "expected three mutants"
 
@@ -539,12 +539,13 @@ runScenario infector project scenario = do
     runInfector infector (projectRoot project) (projectDirectory project) (campaignArguments project) (scenarioEnvironment scenario)
 
 -- | Expects the report of a completed campaign with these suites and these mutants of @src/Layout.hs@ with their statuses.
-reportIs :: Project -> [Text] -> [(MutantRecord, MutantStatus)] -> Assertion
+reportIs :: Project -> [Text] -> [(MutantRecord, MutantStatus, [(Text, MutantStatus)])] -> Assertion
 reportIs project names statuses = do
     path <- layoutPath
     records <- traverse (\name -> (,) ("layout:test:" <> name) <$> suiteRecord project name) names
     report <- expectedBytes (projectReport project)
-    report @?= encodeReport (Report (Map.fromList records) (Map.singleton path [ReportedMutant mutant status | (mutant, status) <- sortOn (mutantRecordId path . fst) statuses]))
+    let runs = Map.fromList [(mutantRecordId path mutant, Map.fromList [("layout:test:" <> name, verdict) | (name, verdict) <- suites]) | (mutant, _, suites) <- statuses]
+    report @?= encodeReportWithRuns runs (Report (Map.fromList records) (Map.singleton path [ReportedMutant mutant status | (mutant, status, _) <- statuses]))
 
 -- | The standard error of a run that ends with this campaign failure.
 failureBytes :: CampaignFailure -> ByteString
@@ -575,7 +576,7 @@ twoSuites infector = withProject $ \project -> do
                 layoutTest = SuiteActs "layout-test" [("baseline", "0", [digits killed, digits survived, digits notActivated]), (digits killed, "1", [digits killed]), (digits survived, "0", [digits survived]), (digits notActivated, "0", [])]
             run <- runScenario infector project (Scenario [doctests, layoutTest] mutants "0" False False (plainEnvironment project))
             completesWithReport (ExitFailure 1) run
-            reportIs project ["layout-doctests", "layout-test"] [(killed, Killed), (survived, Survived), (notReached, NotReached), (notActivated, NotActivated)]
+            reportIs project ["layout-doctests", "layout-test"] [(killed, Killed, [("layout-doctests", Killed)]), (survived, Survived, [("layout-test", Survived)]), (notReached, NotReached, []), (notActivated, NotActivated, [("layout-doctests", Survived), ("layout-test", NotActivated)])]
             logs <- traverse (logOf project) ["layout-doctests", "layout-test"]
             logs @?= [replicate 2 "baseline" <> sort [digits killed, digits notActivated], replicate 2 "baseline" <> sort [digits survived, digits notActivated]]
             runStandardOutput run @?= ""
@@ -671,7 +672,7 @@ killedBySignal infector = withProject $ \project -> do
         acts = ("baseline", "0", traced) : [(name, "kill", [name]) | name <- traced]
     run <- runScenario infector project (Scenario [SuiteActs "layout-test" acts] mutants "0" False False (plainEnvironment project))
     completesWithReport ExitSuccess run
-    reportIs project ["layout-test"] [(mutant, Killed) | mutant <- mutants]
+    reportIs project ["layout-test"] [(mutant, Killed, [("layout-test", Killed)]) | mutant <- mutants]
 
 -- | A regular file at @dist-infector@, which the workspace's directories can't go below.
 workspaceOnFile :: FilePath -> Assertion

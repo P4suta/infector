@@ -6,9 +6,10 @@ import CapturedRun (CapturedRun (runExitCode, runStandardError), describeRun, ru
 import Control.Monad (when)
 import Data.ByteString.Char8 qualified as Bytes
 import Data.List (intercalate, isPrefixOf)
+import Data.Map.Strict qualified as Map
 import Data.Text qualified as Text
 import FixtureTree (copyFixture)
-import NativeReport (Mutant (mutantId, mutantOperator, mutantOriginal, mutantReplacement, mutantStatus), MutantStatus (Killed, Survived), Report (reportFiles), ReportedFile (reportedMutants), readReport)
+import NativeReport (Mutant (mutantId, mutantOperator, mutantOriginal, mutantReplacement, mutantRuns, mutantStatus), MutantStatus (Killed, Survived), Report (reportFiles), ReportedFile (reportedMutants), readReport)
 import PluginBuild (PluginBuild (pluginPackageDb, pluginUnitId), locatePluginBuild)
 import System.Directory (canonicalizePath, createDirectory, doesFileExist, findExecutable, makeAbsolute, removeFile)
 import System.Environment (getEnvironment)
@@ -101,6 +102,7 @@ boundaryTests =
                         assertBool (Bytes.unpack recorded) ("shrink" `Bytes.isInfixOf` recorded && "0" `elem` Bytes.lines recorded)
                         assertBool "stderr belongs to the same run" =<< doesFileExist errors
                     _ -> assertFailure (describeRun result)
+                assertEqual "native report records the actual verdict of each suite" [Map.fromList [("eligibility:test:ages", Survived), ("eligibility:test:laws", Killed)]] (map mutantRuns selected)
         , testCase "a failure in the second baseline stops mutant testing" $
             withEligibility $ \project run -> do
                 Bytes.writeFile (project </> "test/Main.hs") (Bytes.unlines ["module Main where", "import System.IO.Error (tryIOError)", "import System.Exit (exitFailure)", "main :: IO ()", "main = do", "  previous <- tryIOError (readFile \"first-run\")", "  case previous of", "    Left _ -> writeFile \"first-run\" \"seen\"", "    Right _ -> exitFailure"])

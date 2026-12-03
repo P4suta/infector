@@ -84,8 +84,8 @@ import Infector.Core.Pipeline (
     usableManifest,
     writtenFile,
  )
-import Infector.Core.Report (SuiteExecution (SuiteExecution), SuiteExecutions, encodeReport, terminalReportWithRuns)
-import Infector.Core.Result (MutantStatus, Summary, summarize)
+import Infector.Core.Report (SuiteExecution (SuiteExecution), SuiteExecutions, encodeReportWithRuns, terminalReportWithRuns)
+import Infector.Core.Result (MutantStatus, Summary, observationStatus, summarize)
 import Infector.Core.SuiteRun (SuiteSetup (setupExecutable), baselineRun, deadlineMicroseconds, mutantRun, observeRunEnding)
 import Infector.Core.Workspace (
     BaselineOutputPaths (baselineOutputStandardError, baselineOutputStandardOutput),
@@ -256,7 +256,7 @@ campaign separator options = do
     (statuses, executions) <- mutantPhase run Map.empty (startMutantPhase reach)
     reported <- decided (reportedFiles selected statuses)
     let finished = campaignReport setups reported
-        report = encodeReport finished
+        report = encodeReportWithRuns (fmap (fmap (\(SuiteExecution observation _) -> observationStatus observation)) executions) finished
         sources = Map.fromList [(file, source) | (path, bytes) <- Map.toList contents, Just file <- [mutableSourcePath projectSession path], Just source <- [sourceText bytes]]
     -- Every target gets its write before the first failed one ends the campaign.
     writes <- traverse (\target -> writtenFile target <$> ask (WriteFileAtomically target report id)) (reportTargets root (optionReports options))
