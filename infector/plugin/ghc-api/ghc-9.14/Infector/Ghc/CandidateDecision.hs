@@ -128,9 +128,13 @@ Under @LexicalNegation@, the patched section is a right section of the minus sig
 The negation rule applies to a candidate whose replacement's text is @-@, and it fails such a candidate with the detail @negation@.
 Under @LexicalNegation@, it fails unless the character right after the span is a space, a tab, a closing parenthesis, or the end of the line.
 The end of a line is a line feed, a carriage return before a line feed, or the end of the file.
+A carriage return that no line feed follows counts as a character of the line, so the candidate before it fails, and no test holds that edge.
 Under @NegativeLiterals@ without @LexicalNegation@, it fails only when that character is an ASCII digit, since the patched text would read as a negative literal.
-Without both extensions, it rejects nothing, and a left section stays a candidate under every extension.
+Without both extensions, it rejects nothing.
+A left section stays a candidate when its closing parenthesis, a space, a tab, or the end of the line follows the operator.
 The rule is conservative on purpose under @LexicalNegation@, so it also rejects @a+b@ and @a +{- c -}b@, whose patched texts would still be subtractions.
+It also rejects a left section whose operator a comment follows, as in a left section that ends with @+{- c -}@ before its closing parenthesis.
+The rule looks at the one character after the span, whatever section holds the operator.
 GHC's own predicate for a prefix occurrence would keep them, and later work may use it.
 
 Then the replacement's spelling, unqualified, must resolve in the module's top-level scope to exactly one entity, the variant's replacement method.

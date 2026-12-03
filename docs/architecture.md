@@ -390,10 +390,14 @@ Under `LexicalNegation`, `(- 1)` is a right section, so the negation rule alone 
 The negation rule applies to a replacement whose text is `-`, and it gives the detail `negation`.
 Under `LexicalNegation`, it rejects the candidate unless a space, a tab, a closing parenthesis, or the end of the line follows the occurrence.
 A line ends at a line feed, a carriage return before a line feed, or the end of the file.
+A carriage return that no line feed follows counts as a character of the line, so the rule rejects the candidate before it, and no test holds that edge.
 There the patched `a -b` reads as `a` applied to the negation `-b`, and the patched `a -1` as `a` applied to the negation of `1`.
 Under `NegativeLiterals` without `LexicalNegation`, it rejects the candidate only when an ASCII digit follows, since the patched `a -1` reads as `a` applied to the literal `-1` while `a -b` stays a subtraction.
-Without both extensions, it rejects nothing, and a left section such as `(1 +)` stays a candidate under every extension.
+Without both extensions, it rejects nothing.
+A left section such as `(1 +)` stays a candidate when its closing parenthesis, a space, a tab, or the end of the line follows the operator.
 The rule is conservative on purpose under `LexicalNegation`: it also rejects `a+b` and `a +{- c -}b`, whose patched texts would still be subtractions.
+It also rejects a left section whose operator a comment follows, such as `(10 +{- c -})`.
+The rule looks at the one character after the span, whatever section holds the operator.
 GHC's own predicate for a prefix occurrence would keep them, and later work may use it.
 
 The replacement's spelling, unqualified, must resolve in the module's top-level scope to exactly one entity, the method of `Num`.
