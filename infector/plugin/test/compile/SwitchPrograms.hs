@@ -767,7 +767,7 @@ negation :: Program
 negation =
     Program
         { programDirectory = "fixtures/switch/negation"
-        , programModules = ["CarriageLiterals.hs", "CarriageReturn.hs", "HiddenNegation.hs", "Lexical.hs", "LiteralSections.hs", "Literals.hs", "Main.hs", "Plain.hs", "Sections.hs"]
+        , programModules = ["BothExtensions.hs", "CarriageLiterals.hs", "CarriageReturn.hs", "HiddenNegation.hs", "Lexical.hs", "LiteralSections.hs", "Literals.hs", "Main.hs", "Plain.hs", "Sections.hs"]
         , programBaseline =
             [ "spaced: 7"
             , "line end: 7"
@@ -787,6 +787,12 @@ negation =
             , "literal tight: 7"
             , "carriage: 7"
             , "carriage literal: 4"
+            , "both tight: 7"
+            , "both literal: 4"
+            , "both section: [2,3]"
+            , "both spaced: [2,3]"
+            , "both left: [11,12]"
+            , "both minus: -1"
             ]
         }
 
@@ -810,6 +816,9 @@ negationSites =
     , Site "the plus sign right before a variable under NegativeLiterals alone" PlusToMinus (operatorAt "LiteralSections.hs" PlusToMinus 9 22) ("literalTight" :| []) [(15, "literal tight: -1")]
     , Site "the plus sign before a carriage return and a line feed under LexicalNegation" PlusToMinus (operatorAt "CarriageReturn.hs" PlusToMinus 6 18) ("carriage" :| []) [(16, "carriage: -1")]
     , Site "the plus sign before a carriage return and a line feed under NegativeLiterals" PlusToMinus (operatorAt "CarriageLiterals.hs" PlusToMinus 6 23) ("carriageLiteral" :| []) [(17, "carriage literal: 2")]
+    , Site "the plus sign of a spaced right section under both extensions" PlusToMinus (operatorAt "BothExtensions.hs" PlusToMinus 16 19) ("bothSpaced" :| []) [(21, "both spaced: [0,1]")]
+    , Site "the plus sign of a left section under both extensions" PlusToMinus (operatorAt "BothExtensions.hs" PlusToMinus 19 20) ("bothLeft" :| []) [(22, "both left: [9,8]")]
+    , Site "the tight minus sign under both extensions" MinusToPlus (operatorAt "BothExtensions.hs" MinusToPlus 22 18) ("bothMinus" :| []) [(23, "both minus: 7")]
     ]
 
 {- | The plus signs of 'negation' that get @replacement-reads-differently@, each with its detail, in the order of the sources.
@@ -819,7 +828,10 @@ The sign in the module that hides the minus sign gets @negation@, since the read
 -}
 negationPluses :: [(Occurrence, Text)]
 negationPluses =
-    [ (operatorAt "HiddenNegation.hs" PlusToMinus 8 21, "negation")
+    [ (operatorAt "BothExtensions.hs" PlusToMinus 7 19, "negation")
+    , (operatorAt "BothExtensions.hs" PlusToMinus 10 18, "negation")
+    , (operatorAt "BothExtensions.hs" PlusToMinus 13 20, "negation")
+    , (operatorAt "HiddenNegation.hs" PlusToMinus 8 21, "negation")
     , (operatorAt "Lexical.hs" PlusToMinus 6 15, "negation")
     , (operatorAt "Lexical.hs" PlusToMinus 12 15, "negation")
     , (operatorAt "Lexical.hs" PlusToMinus 22 21, "negation")
@@ -830,7 +842,7 @@ negationPluses =
 negationCandidates :: [(FilePath, [IO RejectedCandidate])]
 negationCandidates =
     [ (file, [rejectedCandidate PlusToMinus occurrence "+" (Just "-") ReplacementReadsDifferently detail | (occurrence, detail) <- negationPluses, occurrenceFile occurrence == file])
-    | file <- ["HiddenNegation.hs", "Lexical.hs", "Literals.hs"]
+    | file <- ["BothExtensions.hs", "HiddenNegation.hs", "Lexical.hs", "Literals.hs"]
     ]
 
 {- | A program with plus signs at @Int@, at @Double@, and at a polymorphic type with a dictionary, and a minus sign at @Int@.

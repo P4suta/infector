@@ -3,6 +3,7 @@ module Main (main) where
 import HiddenNegation (hiddenTight)
 import Lexical (joined, lineEnd, spaced, tabbed, tight, tightSection)
 import Literals (spacedLiteral, tightLiteral)
+import BothExtensions (bothLeft, bothLiteral, bothMinus, bothSection, bothSpaced, bothTight)
 import CarriageLiterals (carriageLiteral)
 import CarriageReturn (carriage)
 import LiteralSections (literalLeft, literalTight)
@@ -31,4 +32,10 @@ main =
         , "literal tight: " <> show (literalTight 3 4)
         , "carriage: " <> show (carriage 3 4)
         , "carriage literal: " <> show (carriageLiteral 3)
+        , "both tight: " <> show (bothTight 3 4)
+        , "both literal: " <> show (bothLiteral 3)
+        , "both section: " <> show (bothSection [1, 2])
+        , "both spaced: " <> show (bothSpaced [1, 2])
+        , "both left: " <> show (bothLeft [1, 2])
+        , "both minus: " <> show (bothMinus 3 4)
         ]
