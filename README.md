@@ -49,6 +49,7 @@ infector run --mutant 3675ea67442a428a --report json=report.json
 # infector run --mutate-package containers --mutant e5d9e7a1ce0d0fb8
 
 # At the root of haskell/parsec at 6845fdd1, replay each change separately.
+# infector run --mutant 0af8b3a0b1adbef2  # No public suite reaches the character literal boundary.
 # infector run --mutant 9a3c62599530446c  # Quoted U+001A survives the public suites.
 # infector run --mutant 98f8c20725cac426  # Bug35 detects the subtraction in the numeric parser.
 ```
