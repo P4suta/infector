@@ -381,6 +381,7 @@ literal (L _ expr) = case expr of
     HsPar _ inner -> literal inner
     ExprWithTySig _ inner _ -> literal inner
     NegApp _ inner _ -> case literal inner of
+        Just (Numeric ('-' : digits)) -> Just (Numeric digits)
         Just (Numeric digits) -> Just (Numeric ('-' : digits))
         _ -> Nothing
     _ -> Nothing

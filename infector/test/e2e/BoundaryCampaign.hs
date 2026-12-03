@@ -5,7 +5,7 @@ module BoundaryCampaign (boundaryTests, withEligibility) where
 import CapturedRun (CapturedRun (runExitCode, runStandardError), describeRun, runCaptured)
 import Control.Monad (when)
 import Data.ByteString.Char8 qualified as Bytes
-import Data.List (intercalate, isPrefixOf)
+import Data.List (intercalate, isInfixOf, isPrefixOf)
 import Data.Map.Strict qualified as Map
 import Data.Text qualified as Text
 import FixtureTree (copyFixture)
@@ -53,6 +53,7 @@ boundaryTests =
                         , ("(18 :: Int) >= 18", "(True,False)")
                         , ("'a' > '\\026'", "(False,True)")
                         , ("42 <= (123 :: Integer)", "(True,False)")
+                        , ("(42 :: Int) > (- (-7))", "(False,True)")
                         , ("False && True", "(False,True)")
                         , ("False || True", "(True,False)")
                         , ("all id ([] :: [Bool])", "(True,False)")
@@ -81,6 +82,7 @@ boundaryTests =
                 assertEqual (describeRun result) (length probes) (length examples)
                 assertBool "the character boundary is executable at Char" (any ("'\\026'" `isPrefixOf`) [drop 1 example | example <- examples])
                 assertBool "the numeric boundary retains its type" (any (Text.isInfixOf ":: Integer" . Text.pack) examples)
+                assertBool "nested negation preserves the signed literal value" (any ("(7 :: Int)" `isInfixOf`) examples)
                 (code, values, errors) <- readProcessWithExitCode "ghc" ["-ignore-dot-ghci", "-e", "mapM_ putStrLn [" <> intercalate "," ["show (" <> example <> ")" | example <- examples] <> "]"] ""
                 assertEqual errors ExitSuccess code
                 assertEqual "values from GHCi" (map snd probes) (lines values)
