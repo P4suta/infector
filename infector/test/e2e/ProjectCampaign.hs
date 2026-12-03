@@ -26,6 +26,19 @@ projectTests =
                     )
                 (result, mutants) <- run []
                 assertEqual (describeRun result) (ExitFailure 2, [Timeout]) (runExitCode result, map mutantStatus mutants)
+        , testCase "runs a QuickCheck property through Hspec" $
+            withEligibility $ \project run -> do
+                let package = project </> "eligibility.cabal"
+                description <- Bytes.readFile package
+                Bytes.writeFile package (Bytes.unlines [if line == "  build-depends: base, eligibility" then line <> ", hspec, QuickCheck" else line | line <- Bytes.lines description])
+                Bytes.writeFile (project </> "cabal.project") =<< Bytes.readFile ("fixtures" </> "e2e" </> "plain" </> "cabal.project")
+                Bytes.writeFile
+                    (project </> "test/Main.hs")
+                    ( Bytes.unlines
+                        ["module Main where", "import Eligibility (eligible)", "import Test.Hspec (hspec)", "import Test.Hspec.QuickCheck (prop)", "import Test.QuickCheck (elements, forAll)", "main :: IO ()", "main = hspec $ prop \"ages around the minimum\" $ forAll (elements [17, 19]) $ \\age -> eligible age 18 == (age >= 18)"]
+                    )
+                (result, mutants) <- run []
+                assertEqual (describeRun result) (ExitFailure 1, [Survived]) (runExitCode result, map mutantStatus mutants)
         , testCase "replays suites in separate packages with their arguments and working directories" $
             withEligibility $ \project run -> do
                 let library = project </> "lib"
