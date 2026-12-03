@@ -21,13 +21,13 @@ import Harness.Workspace (Workspace (workspaceRoot), withWorkspace)
 import Infector.Protocol.Manifest (MutantRecord (mutantOriginal, mutantReplacement, mutantSpan))
 import Infector.Protocol.SourceText (PatchRefusal (OriginalDiffers, SpanOutsideSource))
 import PluginSessions (assertOnlyManifests)
-import SwitchBuilds (activeEnvironment, buildInstrumented, buildPlain, executableIn, expectedModuleManifest, patchedCopy, siteId)
+import SwitchBuilds (activeEnvironment, buildPlain, buildWith, catalogPlugin, executableIn, expectedModuleManifest, patchedCopy, siteId)
 import SwitchPrograms (
     ExpectedModule (expectedFile, expectedSites),
     Occurrence (Occurrence, occurrenceEndColumn, occurrenceFile, occurrenceLine, occurrenceStartColumn),
     Program (programDirectory, programModules),
     Site (Site, siteChanges, siteDescription, siteOccurrence),
-    SweptProgram (sweptModules, sweptProgram),
+    SweptProgram (sweptCatalog, sweptModules, sweptProgram),
     Variant (PlusToMinus),
     activeLines,
     forms,
@@ -65,11 +65,11 @@ neutralitySweep harness =
 
 neutralityCase :: Harness -> SweptProgram -> [FilePath] -> Optimisation -> TestTree
 neutralityCase harness swept mutable optimisation =
-    testCase ("runs like the build without the plugin when no variable is set, with " <> mutableSet <> ", for " <> programDirectory program <> " at " <> show optimisation)
+    testCase ("runs like the build without the plugin when no variable is set, with " <> mutableSet <> ", for " <> programDirectory program <> catalogName swept <> " at " <> show optimisation)
         . withWorkspace
         $ \plainWorkspace -> withWorkspace $ \workspace -> do
             buildPlain harness plainWorkspace optimisation program
-            _ <- buildInstrumented harness workspace optimisation program mutable
+            _ <- buildWith (catalogPlugin (snd <$> sweptCatalog swept)) harness workspace optimisation program mutable
             plain <- observe plainWorkspace []
             instrumented <- observe workspace []
             assertEqual "the first difference of the plain run and the instrumented run" Nothing (firstDifference plain instrumented)
@@ -106,10 +106,10 @@ fidelitySweep harness =
 
 fidelityCase :: Harness -> SweptProgram -> Optimisation -> TestTree
 fidelityCase harness swept optimisation =
-    testCase ("runs each mutant like the build without the plugin of the patched sources, with every module mutable, for " <> programDirectory program <> " at " <> show optimisation)
+    testCase ("runs each mutant like the build without the plugin of the patched sources, with every module mutable, for " <> programDirectory program <> catalogName swept <> " at " <> show optimisation)
         . withWorkspace
         $ \workspace -> do
-            (result, session) <- buildInstrumented harness workspace optimisation program (programModules program)
+            (result, session) <- buildWith (catalogPlugin (snd <$> sweptCatalog swept)) harness workspace optimisation program (programModules program)
             assertOnlyManifests workspace result =<< traverse (expectedModuleManifest workspace session program) modules
             inactive <- observe workspace []
             failures <- for [(expectedFile expected, site) | expected <- modules, site <- expectedSites expected] $ \(file, site) -> do
@@ -133,6 +133,10 @@ fidelityCase harness swept optimisation =
 
     modules :: [ExpectedModule]
     modules = fold (sweptModules swept)
+
+-- | The words that a case's name gives a program swept with a test catalog, and nothing for the product's catalog.
+catalogName :: SweptProgram -> String
+catalogName swept = maybe "" ((" with the catalog " <>) . fst) (sweptCatalog swept)
 
 {- | The patched copy that the fidelity sweep builds for each mutant, given expected records directly.
 A copy that patches elsewhere or ignores a refusal thus fails here, also for a mutant whose site the run never reaches.

@@ -5,6 +5,7 @@ module SwitchBuilds (
     buildPlain,
     buildInstrumented,
     buildWith,
+    catalogPlugin,
     programSession,
     instrumentedRequest,
     runProgram,
@@ -37,7 +38,10 @@ import Harness.Session (
     compile,
  )
 import Harness.Workspace (Workspace (workspaceOutput, workspaceRoot, workspaceUnitId), copyFixture, runExecutable)
+import Infector.Ghc.Catalog (Catalog)
+import Infector.Ghc.Plugin (mkPlugin)
 import Infector.Plugin (plugin)
+import Infector.Plugin qualified as Product
 import Infector.Protocol.Manifest (
     Instrumentation (Instrumentation, instrumentationMutants, instrumentationRejected, instrumentationSkippedRegions),
     ModuleOutcome (Instrumented),
@@ -69,6 +73,14 @@ buildPlain harness workspace optimisation program = do
                 , requestCoreDump = False
                 }
     assertCompiled result
+
+{- | The plugin use that registers the product's plugin alone, or the plugin with this catalog in place of the product's.
+The plugin with another catalog carries the product's identity.
+-}
+catalogPlugin :: Maybe Catalog -> Plugin -> [String] -> PluginUse
+catalogPlugin catalog productPlugin = case catalog of
+    Nothing -> WithPlugin productPlugin
+    Just other -> WithPlugin (mkPlugin other Product.identity)
 
 -- | 'buildWith' the plugin alone.
 buildInstrumented :: Harness -> Workspace -> Optimisation -> Program -> [FilePath] -> IO (CompileResult, SessionFile)

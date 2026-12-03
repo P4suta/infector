@@ -29,6 +29,11 @@ module SwitchPrograms (
     negationSites,
     negationPluses,
     spacedSite,
+    validation,
+    differenceSite,
+    validationPluses,
+    negateCatalog,
+    divideCatalog,
     untouchedSite,
     shadowedPluses,
     nestedPlus,
@@ -88,10 +93,12 @@ import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import GHC.Builtin.Names (gHC_INTERNAL_NUM, gHC_INTERNAL_REAL)
+import Infector.Ghc.Catalog (Catalog (catalogVariants), CatalogVariant (variantId, variantOriginal, variantReplacement), Method (Method, methodName), productCatalog)
 import Infector.Protocol.Manifest (
     MutantRecord (MutantRecord, mutantDeclarationPath, mutantOccurrences, mutantOperator, mutantOriginal, mutantReplacement, mutantSpan, mutantVariant),
     RejectedCandidate (RejectedCandidate, candidateDetail, candidateOperator, candidateOriginal, candidateReason, candidateReplacement, candidateSpan, candidateVariant),
-    RejectionReason (OtherFile, ReplacementNotInScope, ReplacementReadsDifferently, ReplacementShadowed, SpanTextMismatch),
+    RejectionReason (CoreLint, OtherFile, ReplacementNotInScope, ReplacementReadsDifferently, ReplacementShadowed, SpanTextMismatch, TypeMismatch),
  )
 import Infector.Protocol.MutantIdentity (
     MutantKey (MutantKey, keyOperator, keyOriginal, keyPath, keyReplacement, keySpan, keyVariant),
@@ -337,7 +344,13 @@ shadowing =
 
 -- | The two variants of the operator @arithmetic-operator@.
 type Variant :: Type
-data Variant = PlusToMinus | MinusToPlus
+data Variant
+    = PlusToMinus
+    | MinusToPlus
+    | -- | A test variant that puts @negate@ of @Num@ in place of @+@, so the two Core types differ.
+      PlusToNegate
+    | -- | A test variant that puts @/@ of @Fractional@ in place of @+@, so Core Lint rejects the dictionary.
+      PlusToDivide
     deriving stock (Eq, Show)
 
 {- | A span of source text on one line of a file of a program, and the text that it covers.
@@ -798,6 +811,58 @@ negationCandidates =
     | file <- ["HiddenNegation.hs", "Lexical.hs", "Literals.hs"]
     ]
 
+{- | A program with plus signs at @Int@, at @Double@, and at a polymorphic type with a dictionary, and a minus sign at @Int@.
+With the product's catalog, all four are mutants, and the test catalogs reject the plus signs through validation.
+-}
+validation :: Program
+validation =
+    Program
+        { programDirectory = "fixtures/switch/validation"
+        , programModules = ["Main.hs", "Validation.hs"]
+        , programBaseline = ["int: 7", "double: 3.5", "any: 7", "difference: -1"]
+        }
+
+-- | The minus sign of 'validation', which stays a mutant of the product's @minus-to-plus@ in every catalog of the tests.
+differenceSite :: Site
+differenceSite = Site "the minus sign at Int" MinusToPlus (operatorAt "Validation.hs" MinusToPlus 13 20) ("difference" :| []) [(3, "difference: 7")]
+
+-- | The sites of 'validation' under the product's catalog.
+validationSites :: [Site]
+validationSites =
+    [ Site "the plus sign at Int" PlusToMinus (operatorAt "Validation.hs" PlusToMinus 4 15) ("atInt" :| []) [(0, "int: -1")]
+    , Site "the plus sign at Double" PlusToMinus (operatorAt "Validation.hs" PlusToMinus 7 18) ("atDouble" :| []) [(1, "double: -0.5")]
+    , Site "the plus sign at a polymorphic type with a dictionary" PlusToMinus (operatorAt "Validation.hs" PlusToMinus 10 15) ("atAny" :| []) [(2, "any: -1")]
+    , differenceSite
+    ]
+
+-- | The plus signs of 'validation', in the order of the source.
+validationPluses :: [Occurrence]
+validationPluses = [operatorAt "Validation.hs" PlusToMinus line column | (line, column) <- [(4, 15), (7, 18), (10, 15)]]
+
+{- | The candidates that the manifest of 'validation' lists under a test catalog with this variant for the plus sign, each with this reason.
+Their detail is empty.
+-}
+validatedCandidates :: Variant -> RejectionReason -> [(FilePath, [IO RejectedCandidate])]
+validatedCandidates variant reason = [("Validation.hs", [rejectedCandidate variant occurrence "+" (Just (replacement variant)) reason "" | occurrence <- validationPluses])]
+
+-- | The product's catalog with @plus-to-negate@ in place of its variant for the plus sign.
+negateCatalog :: Catalog
+negateCatalog = replacingPlus "plus-to-negate" (Method gHC_INTERNAL_NUM "negate")
+
+-- | The product's catalog with @plus-to-divide@ in place of its variant for the plus sign.
+divideCatalog :: Catalog
+divideCatalog = replacingPlus "plus-to-divide" (Method gHC_INTERNAL_REAL "/")
+
+-- | The product's catalog whose variant for the plus sign has this name and this replacement, beside the product's @minus-to-plus@.
+replacingPlus :: Text -> Method -> Catalog
+replacingPlus name method =
+    productCatalog
+        { catalogVariants =
+            [ if methodName (variantOriginal variant) == "+" then variant{variantId = name, variantReplacement = method} else variant
+            | variant <- catalogVariants productCatalog
+            ]
+        }
+
 -- | The accepted site of 'preprocessed', in the module without the C preprocessor.
 keptSite :: Site
 keptSite = Site "the plus sign of the module without the C preprocessor" PlusToMinus (operatorAt "Kept.hs" PlusToMinus 4 15) ("addTo" :| []) [(3, "kept: -1")]
@@ -839,6 +904,8 @@ data ExpectedModule = ExpectedModule
 type SweptProgram :: Type
 data SweptProgram = SweptProgram
     { sweptProgram :: Program
+    , sweptCatalog :: Maybe (String, Catalog)
+    -- ^ The name and the catalog that the plugin takes in place of the product's, or nothing for the product's catalog.
     , sweptModules :: Maybe [ExpectedModule]
     -- ^ What the manifest of each module lists, or nothing for a program whose module records @internal-error@ with a detail that no test fixes.
     }
@@ -853,7 +920,7 @@ sweptPrograms =
     , everyModule rejections rejectionSites rejectedCandidates
     , everyModule notCandidates (nonCandidateSites <> [outsideSite]) []
     , everyModule uncovered [uncoveredSite] []
-    , SweptProgram unrepresentable Nothing
+    , SweptProgram unrepresentable Nothing Nothing
     , everyModule traced [tracedTaken, tracedBranch, untakenBranchSite, neverCalledSite, tracedRepeated] []
     , everyModule laziness [ignoringSite, dividedSite] []
     , everyModule absorbed [absorbedSite] []
@@ -863,11 +930,14 @@ sweptPrograms =
     , everyModule scope [listedSite, reexportedSite, qualifiedSite, dashFieldSite, quietFieldSite] (outOfScopeCandidates <> orderCandidates <> [(occurrenceFile hiddenPlusMinus, [rejectedCandidate MinusToPlus hiddenPlusMinus "-" (Just "+") ReplacementNotInScope ""])])
     , everyModule shadowing [untouchedSite, otherOperatorSite, ownFieldSite] shadowedCandidates
     , everyModule negation negationSites negationCandidates
+    , everyModule validation validationSites []
+    , (everyModule validation [differenceSite] (validatedCandidates PlusToNegate TypeMismatch)){sweptCatalog = Just ("plus-to-negate", negateCatalog)}
+    , (everyModule validation [differenceSite] (validatedCandidates PlusToDivide CoreLint)){sweptCatalog = Just ("plus-to-divide", divideCatalog)}
     ]
   where
     everyModule :: Program -> [Site] -> [(FilePath, [IO RejectedCandidate])] -> SweptProgram
     everyModule program sites rejected =
-        SweptProgram program . Just $
+        SweptProgram program Nothing . Just $
             [ ExpectedModule file [site | site <- sites, occurrenceFile (siteOccurrence site) == file] (fromMaybe [] (lookup file rejected))
             | file <- programModules program
             ]
@@ -890,6 +960,7 @@ namedOccurrences =
     , (scope, map siteOccurrence [listedSite, reexportedSite, qualifiedSite, dashFieldSite, quietFieldSite] <> map fst outOfScopePluses <> [occurrence | (occurrence, _, _) <- orderPluses] <> [hiddenPlusMinus])
     , (shadowing, map siteOccurrence [untouchedSite, otherOperatorSite, ownFieldSite] <> shadowedPluses <> [nestedPlus, plusArgumentMinus, mutualPlus])
     , (negation, map siteOccurrence negationSites <> map fst negationPluses)
+    , (validation, map siteOccurrence validationSites)
     ]
 
 -- | The lines that the program prints when the site's mutant is active.
@@ -960,13 +1031,19 @@ variantName :: Variant -> Text
 variantName variant = case variant of
     PlusToMinus -> "plus-to-minus"
     MinusToPlus -> "minus-to-plus"
+    PlusToNegate -> "plus-to-negate"
+    PlusToDivide -> "plus-to-divide"
 
 original :: Variant -> Text
 original variant = case variant of
     PlusToMinus -> "+"
     MinusToPlus -> "-"
+    PlusToNegate -> "+"
+    PlusToDivide -> "+"
 
 replacement :: Variant -> Text
 replacement variant = case variant of
     PlusToMinus -> "-"
     MinusToPlus -> "+"
+    PlusToNegate -> "negate"
+    PlusToDivide -> "/"

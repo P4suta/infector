@@ -157,11 +157,11 @@ data RejectionReason
       The enclosing top-level declaration binds a name with the replacement's spelling, and the detail is empty.
       -}
       ReplacementShadowed
-    | -- | @type-mismatch@
+    | -- | @type-mismatch@, with an empty detail, when the Core types of the original occurrence and the replacement occurrence differ.
       TypeMismatch
-    | -- | @core-lint@
+    | -- | @core-lint@, with an empty detail, when Core Lint fails or throws on the original occurrence or the replacement occurrence.
       CoreLint
-    | -- | @desugar-diagnostic@
+    | -- | @desugar-diagnostic@, with an empty detail, when the desugaring of either occurrence fails or throws.
       DesugarDiagnostic
     | -- | @inside-splice@
       InsideSplice

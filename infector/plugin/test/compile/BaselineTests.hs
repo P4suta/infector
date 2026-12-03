@@ -29,6 +29,7 @@ import SwitchPrograms (
     traced,
     uncovered,
     unrepresentable,
+    validation,
  )
 import System.FilePath ((</>))
 import Test.Tasty (TestTree, testGroup)
@@ -39,7 +40,7 @@ baselineTests harness =
     testGroup
         "switch fixtures"
         ( [ baselineTest harness program optimisation
-          | program <- [forms, activation, rejections, notCandidates, uncovered, unrepresentable, traced, laziness, absorbed, collision, preprocessed, positions, scope, shadowing, negation]
+          | program <- [forms, activation, rejections, notCandidates, uncovered, unrepresentable, traced, laziness, absorbed, collision, preprocessed, positions, scope, shadowing, negation, validation]
           , optimisation <- [minBound .. maxBound]
           ]
             <> [occurrenceTest program occurrences | (program, occurrences) <- namedOccurrences]

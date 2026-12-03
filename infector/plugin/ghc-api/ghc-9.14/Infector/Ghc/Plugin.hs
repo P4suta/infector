@@ -106,6 +106,14 @@ import System.IO (Handle, hClose, openBinaryTempFileWithDefaultPermissions)
 {- | The plugin with this catalog and this identity.
 It switches the variants of the catalog's operator and no other occurrence, so the product's plugin is this function applied to the product's catalog.
 A test gives it a catalog of its own, and every behaviour that the product's catalog shows holds for the variants of another catalog alike.
+
+The last check validates a candidate that passes every check of @decideCandidate@.
+The plugin desugars the original occurrence and the replacement occurrence alone, each with the occurrence's wrapper.
+It runs Core Lint on each with the fragment's free variables in scope, and it compares the two Core types.
+A desugaring that fails or throws gives @desugar-diagnostic@, and a Lint that fails or throws gives @core-lint@.
+Two Core types that differ give @type-mismatch@.
+Each such entry holds the operator as its original text and the replacement's text, with an empty detail, so no name that the compiler generated reaches the manifest.
+A rejected candidate never fails the user's build, and its id activates nothing.
 It takes exactly one option, the path of the session file.
 It stops the compilation with a message that starts with @infector:@ when it can't read its option, read or decode that file, or write a manifest.
 It writes a manifest for each module whose canonical source path is in the session's mutable set and for no other module.

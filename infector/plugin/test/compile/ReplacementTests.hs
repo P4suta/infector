@@ -9,17 +9,21 @@ module ReplacementTests (replacementTests) where
 import Data.Foldable (for_)
 import Harness.Session (Harness, Optimisation)
 import Harness.Workspace (withWorkspace)
-import SwitchBuilds (activeEnvironment, buildInstrumented, printing, runProgram, siteId)
+import Infector.Ghc.Catalog (Catalog)
+import SwitchBuilds (activeEnvironment, buildWith, catalogPlugin, printing, runProgram, siteId)
 import SwitchPrograms (
     Occurrence,
     Program (programBaseline, programDirectory, programModules),
     Site,
-    Variant (MinusToPlus, PlusToMinus),
+    Variant (MinusToPlus, PlusToDivide, PlusToMinus, PlusToNegate),
     activeLines,
+    differenceSite,
+    divideCatalog,
     hiddenPlusMinus,
     listedSite,
     mutantIdFor,
     mutualPlus,
+    negateCatalog,
     negation,
     negationPluses,
     nestedPlus,
@@ -31,6 +35,8 @@ import SwitchPrograms (
     shadowing,
     spacedSite,
     untouchedSite,
+    validation,
+    validationPluses,
  )
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertEqual, testCase, (@?=))
@@ -39,21 +45,29 @@ replacementTests :: Harness -> TestTree
 replacementTests harness =
     testGroup
         "replacements"
-        [ behaviourTest harness program occurrences control optimisation
-        | (program, occurrences, control) <-
-            [ (scope, map ((PlusToMinus,) . fst) outOfScopePluses <> [(PlusToMinus, occurrence) | (occurrence, _, _) <- orderPluses] <> [(MinusToPlus, hiddenPlusMinus)], listedSite)
-            , (shadowing, map (PlusToMinus,) shadowedPluses <> [(PlusToMinus, nestedPlus), (MinusToPlus, plusArgumentMinus), (PlusToMinus, mutualPlus)], untouchedSite)
-            , (negation, map ((PlusToMinus,) . fst) negationPluses, spacedSite)
+        [ behaviourTest harness program catalog occurrences control optimisation
+        | (program, catalog, occurrences, control) <-
+            [ (scope, Nothing, map ((PlusToMinus,) . fst) outOfScopePluses <> [(PlusToMinus, occurrence) | (occurrence, _, _) <- orderPluses] <> [(MinusToPlus, hiddenPlusMinus)], listedSite)
+            , (shadowing, Nothing, map (PlusToMinus,) shadowedPluses <> [(PlusToMinus, nestedPlus), (MinusToPlus, plusArgumentMinus), (PlusToMinus, mutualPlus)], untouchedSite)
+            , (negation, Nothing, map ((PlusToMinus,) . fst) negationPluses, spacedSite)
+            , (validation, Just ("plus-to-negate", negateCatalog), map (PlusToNegate,) validationPluses, differenceSite)
+            , (validation, Just ("plus-to-divide", divideCatalog), map (PlusToDivide,) validationPluses, differenceSite)
             ]
         , optimisation <- [minBound .. maxBound]
         ]
 
-behaviourTest :: Harness -> Program -> [(Variant, Occurrence)] -> Site -> Optimisation -> TestTree
-behaviourTest harness program occurrences control optimisation =
-    testCase ("switches no candidate whose replacement would mean something else, while an accepted site switches, for " <> programDirectory program <> " at " <> show optimisation)
+behaviourTest :: Harness -> Program -> Maybe (String, Catalog) -> [(Variant, Occurrence)] -> Site -> Optimisation -> TestTree
+behaviourTest harness program catalog occurrences control optimisation =
+    testCase
+        ( "switches no candidate whose replacement would mean something else, while an accepted site switches, for "
+            <> programDirectory program
+            <> maybe "" ((" with the catalog " <>) . fst) catalog
+            <> " at "
+            <> show optimisation
+        )
         . withWorkspace
         $ \workspace -> do
-            _ <- buildInstrumented harness workspace optimisation program (programModules program)
+            _ <- buildWith (catalogPlugin (snd <$> catalog)) harness workspace optimisation program (programModules program)
             for_ occurrences $ \(variant, occurrence) -> do
                 mutant <- mutantIdFor variant occurrence
                 run <- runProgram workspace (activeEnvironment mutant)

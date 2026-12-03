@@ -145,7 +145,7 @@ The plugin counts the spelling of every local variable inside the declaration, a
 Where such an entity has the replacement's spelling as a variable, the scope check rejects already.
 Every binding counts, also one in a form that the traversal doesn't enter, such as a statement of a @do@ block, or one that a record wildcard makes.
 A candidate that fails gives @replacement-shadowed@ with the same original text and replacement and an empty detail.
-Every other candidate switches.
+Every other candidate goes on to the validation that @mkPlugin@ describes, and it switches when that passes.
 No decision looks at another candidate, so a candidate in its place switches also when a displaced candidate reports the same span.
 Left with the reason when the candidate's lines and columns make no source span.
 -}
