@@ -168,7 +168,7 @@ decideCandidate operator path text facts =
         | not inPlace = rejected site (originalText variant) Nothing SpanTextMismatch "displaced"
         | candidateRightSectionOperator facts && replacementText variant == "-" && not (candidateLexicalNegation facts) =
             rejected site (originalText variant) (Just (replacementText variant)) ReplacementReadsDifferently "section"
-        | replacementText variant == "-" && (candidateLexicalNegation facts || candidateNegativeLiterals facts) && not spaceAfter =
+        | replacementText variant == "-" && readsAsNegation =
             rejected site (originalText variant) (Just (replacementText variant)) ReplacementReadsDifferently "negation"
         | not resolvesToReplacement =
             rejected site (originalText variant) (Just (replacementText variant)) ReplacementNotInScope (Text.intercalate ", " (sort (map entityModule entities)))
@@ -194,9 +194,16 @@ decideCandidate operator path text facts =
             Just offsets -> Just offsets == spanOffsets text site
             Nothing -> False
 
-        -- Whether a space, a tab, or the end of its line follows the candidate's span.
-        spaceAfter :: Bool
-        spaceAfter = characterAfter text site `elem` [Nothing, Just ' ', Just '\t']
+        -- Whether the patched minus sign could read as a prefix negation or a negative literal.
+        readsAsNegation :: Bool
+        readsAsNegation
+            | candidateLexicalNegation facts = following `notElem` [Nothing, Just ' ', Just '\t', Just ')']
+            | candidateNegativeLiterals facts = following `notElem` [Nothing, Just ' ', Just '\t']
+            | otherwise = False
+
+        -- The character right after the candidate's span, or nothing at the end of its line.
+        following :: Maybe Char
+        following = characterAfter text site
 
         entities :: [ScopedEntity]
         entities = candidateReplacementEntities facts

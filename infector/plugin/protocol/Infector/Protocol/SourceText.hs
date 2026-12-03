@@ -79,12 +79,18 @@ spanOffsets (SourceText textLines lineStarts) site = do
 
 {- | The character right after the span's end position on its line.
 Nothing when the end position is the end of its line or of the text, and nothing when 'spanText' gives nothing for the span.
-A carriage return before a line feed is a character of its line like any other.
+A carriage return right before the line feed that ends the line belongs to the end of the line, so it gives nothing as well.
+Every other carriage return is a character of its line like any other.
 -}
 characterAfter :: SourceText -> SourceSpan -> Maybe Char
 characterAfter (SourceText textLines _) site = do
     (_, _, final, end) <- spanBounds textLines site
-    fst <$> Text.uncons (Text.drop end final)
+    (character, rest) <- Text.uncons (Text.drop end final)
+    if lineEnd character rest then Nothing else Just character
+  where
+    -- Whether the character is a carriage return before a line feed, which ends every line but the last.
+    lineEnd :: Char -> Text -> Bool
+    lineEnd character rest = character == '\r' && Text.null rest && spanEndLine site < Seq.length textLines
 
 -- | Why a replacement can't take the place of the stated original at a span of a source text.
 type PatchRefusal :: Type
