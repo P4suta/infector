@@ -14,6 +14,7 @@ module Infector.Ghc.CandidateDecision (
     instrumentation,
 ) where
 
+import Data.Char (isDigit)
 import Data.Kind (Type)
 import Data.List (sort)
 import Data.List.NonEmpty (NonEmpty)
@@ -198,7 +199,7 @@ decideCandidate operator path text facts =
         readsAsNegation :: Bool
         readsAsNegation
             | candidateLexicalNegation facts = following `notElem` [Nothing, Just ' ', Just '\t', Just ')']
-            | candidateNegativeLiterals facts = following `notElem` [Nothing, Just ' ', Just '\t']
+            | candidateNegativeLiterals facts = maybe False isDigit following
             | otherwise = False
 
         -- The character right after the candidate's span, or nothing at the end of its line.
