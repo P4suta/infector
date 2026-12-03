@@ -1,9 +1,7 @@
 {-# LANGUAGE DerivingStrategies #-}
 {-# LANGUAGE OverloadedStrings #-}
 
-{- | The command line of @infector@: its one command @run@, the options of that command, and the usage errors.
-Scopes and report formats other than JSON are later work.
--}
+-- | Campaign arguments, help requests, and usage errors for the @infector@ executable.
 module Infector.Core.CommandLine (
     Command (..),
     RunOptions (..),
@@ -26,9 +24,10 @@ import Infector.Protocol.MutantIdentity (MutantId, parseMutantId)
 
 -- | What the command line asks @infector@ to do.
 type Command :: Type
-newtype Command
+data Command
     = -- | Run a campaign on the project in the working directory.
       RunCommand RunOptions
+    | ShowHelp
     deriving stock (Eq, Show)
 
 -- | The options of @run@.
@@ -56,8 +55,8 @@ newtype ReportRequest
 
 {- | The command of these arguments, or the usage error.
 
-The first argument names the command, whatever it looks like, and the one command is @run@.
-Each later argument is an option, which starts with @--@.
+The first argument selects a campaign or requests help.
+An explicit help flag at an option boundary takes precedence over campaign validation.
 An option takes its value after @=@ in the same argument, or else as the next argument, whatever that argument looks like.
 The two plugin options may be supplied together to override the bundled plugin.
 @--report@ may appear any number of times, and its value is a format, @=@, and a path, where the one format is @json@.
@@ -71,8 +70,25 @@ Apart from those two orders, when more than one error applies, the parser names 
 parseCommandLine :: [String] -> Either UsageError Command
 parseCommandLine arguments = case arguments of
     [] -> Left NoCommand
-    "run" : rest -> RunCommand <$> (runOptions =<< optionValues rest)
+    ["help"] -> Right ShowHelp
+    ["help", "run"] -> Right ShowHelp
+    "run" : rest
+        | hasHelpFlag rest -> Right ShowHelp
+        | otherwise -> RunCommand <$> (runOptions =<< optionValues rest)
+    _ | any isHelpFlag arguments -> Right ShowHelp
+    ["help", topic] -> Left (UnknownCommand topic)
     command : _ -> Left (UnknownCommand command)
+
+isHelpFlag :: String -> Bool
+isHelpFlag argument = argument `elem` ["-h", "--help"]
+
+-- | Skip a value consumed by a named option, including values spelled like help flags.
+hasHelpFlag :: [String] -> Bool
+hasHelpFlag [] = False
+hasHelpFlag (argument : rest)
+    | isHelpFlag argument = True
+    | Just _ <- lookup argument runOptionNames = hasHelpFlag (drop 1 rest)
+    | otherwise = hasHelpFlag rest
 
 -- | An option of @run@.
 type RunOption :: Type
@@ -213,6 +229,9 @@ usageText =
     Text.unlines
         [ "Usage: infector run [--plugin-package-db DIR --plugin-unit-id ID] [--mutant ID] [--since REF] [--report json=PATH]..."
         , ""
+        , "Find changes to Haskell source that the project's tests miss."
+        , ""
+        , "  -h, --help               show this help"
         , "  --plugin-package-db DIR  the package database that holds the plugin's package"
         , "  --plugin-unit-id ID      the unit id of the plugin's package"
         , "  --mutant ID              run only this mutant against the current tests"

@@ -71,6 +71,15 @@ wholeRunTests infector =
         "whole runs of infector run"
         [ testCase "refuses a working directory less than two levels below the per-test root, as given or after its links" depthCheck
         , testCase "acts as the command-line tool for an empty INFECTOR_CAPTURE_DIR and ends an empty command line with the usage error, the usage text, and the status 64, making nothing" (emptyCommandLine infector)
+        , testCase "prints requested help to stdout before looking for Cabal or a project" $
+            withProject $ \project -> do
+                let check arguments = do
+                        run <- runInfector infector (projectRoot project) (projectDirectory project) arguments [("PATH", "/nonexistent")]
+                        runExitCode run @?= ExitSuccess
+                        runStandardError run @?= ""
+                        assertBool "help lists the supported operations" (all (`ByteString.isInfixOf` runStandardOutput run) ["infector run", "--mutant", "--since", "--report", "--help"])
+                mapM_ check [["--help"], ["-h"], ["help"], ["help", "run"], ["run", "--help"], ["run", "--mutant", "invalid", "-h"]]
+                doesPathExist (projectDirectory project </> "dist-infector") >>= (@?= False)
         , testCase "ends a usage error with the status 64 also when its standard error can't be written" (brokenStandardError infector)
         , testCase "reports a killed, a survived, and a not-reached mutant with the status 1, the suite's record, and cabal's output on standard error" (oneSuite infector)
         , testCase "decides not-activated across two suites, never starts the second suite after a kill, and never gives a suite a mutant outside its reach" (twoSuites infector)

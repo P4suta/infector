@@ -13,6 +13,7 @@ module Infector.Core.Pipeline (
     RunOutcome (..),
     outcomeExit,
     interpretedExit,
+    outputBytes,
     standardErrorBytes,
     unexpectedFailureExit,
     markerLine,
@@ -76,7 +77,7 @@ import Infector.Core.CaptureProtocol (CabalEnvironmentFailure (SnapshotWithoutVa
 import Infector.Core.CaptureWrapper (unnamedFailureMarker)
 import Infector.Core.CommandLine (PluginLocation (PluginLocation), ReportRequest (JsonReport), UsageError, renderUsageError, usageText)
 import Infector.Core.EnvironmentChange (unicodeText)
-import Infector.Core.ExitStatus (ExitStatus (InfrastructureError, UsageError), completedExitStatus)
+import Infector.Core.ExitStatus (ExitStatus (GatePassed, InfrastructureError, UsageError), completedExitStatus)
 import Infector.Core.InertText (LineFeeds (EscapeLineFeeds), inertText)
 import Infector.Core.ManifestFile (decodeManifest)
 import Infector.Core.Result (MutantStatus, Summary)
@@ -156,19 +157,22 @@ type RunOutcome :: Type
 data RunOutcome
     = -- | The command line was wrong.
       UsageFailed UsageError
+    | HelpRequested
     | -- | The campaign stopped with this failure before it had results.
       CampaignStopped CampaignFailure
     | -- | The campaign completed with these counts of its results.
       CampaignCompleted Summary [Text]
     deriving stock (Eq, Show)
 
-{- | The lines that @infector@ writes to its standard error, each without its line feed, and the status that it exits with.
+{- | The output lines and exit status of the requested command.
+Requested help goes to standard output and succeeds.
 A usage error gives its line, then the lines of the usage text, and @UsageError@.
 A campaign failure gives the lines of its rendering and its own exit status.
 A completed campaign gives its terminal report and the status derived from its counts.
 -}
 outcomeExit :: RunOutcome -> ([Text], ExitStatus)
 outcomeExit outcome = case outcome of
+    HelpRequested -> (Text.lines usageText, GatePassed)
     UsageFailed failure -> (renderUsageError failure : Text.lines usageText, UsageError)
     CampaignStopped failure -> (Text.lines (renderCampaignFailure failure), campaignExitStatus failure)
     CampaignCompleted summary lines' -> (lines', completedExitStatus summary)
@@ -182,11 +186,13 @@ interpretedExit result = case result of
     Left line -> ([line], InfrastructureError)
     Right outcome -> outcomeExit outcome
 
-{- | The bytes that @infector@ writes to its standard error for these lines: each line followed by one line feed, in UTF-8.
-No line holds a line feed of its own, as 'interpretedExit' and 'unexpectedFailureExit' give them.
--}
+-- | Encode each output line as UTF-8 followed by one line feed.
+outputBytes :: [Text] -> ByteString
+outputBytes outputLines = encodeUtf8 (foldMap (<> "\n") outputLines)
+
+-- | Encode diagnostic lines for standard error.
 standardErrorBytes :: [Text] -> ByteString
-standardErrorBytes outputLines = encodeUtf8 (foldMap (<> "\n") outputLines)
+standardErrorBytes = outputBytes
 
 {- | The line and the status of a run that a synchronous exception ended outside the interpreter's answers.
 The line never changes, so no text of the exception reaches the output, and the status is @InfrastructureError@, the status 5.

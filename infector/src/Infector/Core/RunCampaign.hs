@@ -61,12 +61,12 @@ import Infector.Core.CampaignProgram (
  )
 import Infector.Core.CaptureFile (CaptureFile (captureExecutable), CaptureFileFailure, decodeCaptureFile)
 import Infector.Core.CaptureProtocol (runIdOf, saltLength, snapshotOf, snapshotVariables)
-import Infector.Core.CommandLine (Command (RunCommand), RunOptions (optionMutant, optionPlugin, optionReports, optionSince), parseCommandLine)
+import Infector.Core.CommandLine (Command (RunCommand, ShowHelp), RunOptions (optionMutant, optionPlugin, optionReports, optionSince), parseCommandLine)
 import Infector.Core.MutableSources (ComponentSources (sourcesComponent), MutableSources (mutablePaths), SourceComponent (Executable, ForeignLibrary, PublicLibrary, SubLibrary), candidatePaths, configuredSources, mutableSources, testsBuildLibrary)
 import Infector.Core.MutantPhase (MutantPhase (PhaseComplete, RunNext), startMutantPhase)
 import Infector.Core.Pipeline (
     CaptureEntries (captureFileNames, failureMarkerNames),
-    RunOutcome (CampaignCompleted, CampaignStopped, UsageFailed),
+    RunOutcome (CampaignCompleted, CampaignStopped, HelpRequested, UsageFailed),
     cabalRequest,
     campaignEnvironment,
     campaignPlan,
@@ -118,10 +118,8 @@ import Infector.Protocol.SourceText (sourceText)
 
 {- | The campaign of these arguments, given the platform's search-path separator.
 
-The program returns a usage error, a campaign failure, or a completed campaign with its report lines and counts.
-@outcomeExit@ translates the outcome into standard error and an exit status.
-
-A usage error ends the program at once, without a request.
+Help and usage errors finish before any project request.
+@outcomeExit@ translates the outcome into output lines and an exit status.
 The session covers mutable sources in local Cabal components built for the tests.
 A project with multiple packages uses Cabal's dry run to resolve the local dependency graph.
 It takes the environment's snapshot, 16 random bytes for the salt, and the path of the running executable.
@@ -145,6 +143,7 @@ The failure names the first such target in the order of the command line.
 runCampaign :: Char -> [String] -> Program RunOutcome
 runCampaign separator arguments = case parseCommandLine arguments of
     Left usage -> Finish (UsageFailed usage)
+    Right ShowHelp -> Finish HelpRequested
     Right (RunCommand options) -> either CampaignStopped (uncurry CampaignCompleted) <$> campaignProgram (campaign separator options)
 
 -- | A program that ends at its first campaign failure and otherwise gives its value.
