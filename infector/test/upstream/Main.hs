@@ -17,7 +17,7 @@ import Infector.Core.Workspace (BaselineOutputPaths (baselineOutputStandardOutpu
 import Infector.Protocol.Manifest (Instrumentation (instrumentationMutants), Manifest (manifestOutcome, manifestSource), ModuleOutcome (Instrumented), SourceFile (sourceFilePath), mutantRecordId)
 import Infector.Protocol.MutantIdentity qualified as Protocol
 import Infector.Protocol.SourceText (patchLine, patchSpan, sourceText)
-import NativeReport (Mutant (mutantId, mutantOriginal, mutantReplacement, mutantRuns, mutantSpan, mutantStatus), MutantStatus (Killed, Survived), Report (reportFiles, reportSuites), ReportedFile (reportedMutants, reportedPath), SourceSpan (SourceSpan, spanEndColumn, spanEndLine, spanStartColumn, spanStartLine), SuiteRecord (suiteId), readReport)
+import NativeReport (Mutant (mutantId, mutantOriginal, mutantReplacement, mutantRuns, mutantSpan, mutantStatus), MutantStatus (Killed, NotReached, Survived), Report (reportFiles, reportSuites), ReportedFile (reportedMutants, reportedPath), SourceSpan (SourceSpan, spanEndColumn, spanEndLine, spanStartColumn, spanStartLine), SuiteRecord (suiteId), readReport)
 import System.Directory (canonicalizePath, copyFile, createDirectory, doesDirectoryExist, getCurrentDirectory, listDirectory)
 import System.Environment (getArgs)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
@@ -57,33 +57,42 @@ checkout scratch name revision = do
 
 checkParsec :: FilePath -> FilePath -> FilePath -> IO ()
 checkParsec root infector project = do
-    let token :: FilePath
-        token = "src/Text/Parsec/Token.hs"
-        parsecTests, boundarySuite, control, number :: Text
+    let parsecTests, control, character, number :: Text
         parsecTests = "parsec:test:parsec-tests"
-        boundarySuite = "parsec:test:infector-string-boundary"
         control = "9a3c62599530446c"
+        character = "0af8b3a0b1adbef2"
         number = "98f8c20725cac426"
     plain <- plainSuites project 4
     let passingBug = "Quality of output of Text.Parsec.Token.float (#35): OK" :: String
-    (survivor, terminal, originalReport) <- replay project infector [] token control 438 70 ">" ">=" Survived parsecTests
+    (survivor, terminal, originalReport) <- replay project infector [] token control 438 70 ">" ">=" Survived (Just parsecTests)
     contains terminal "('\\026' > '\\026', '\\026' >= '\\026')"
     compareBaseline project originalReport parsecTests plain passingBug
     comparePatch project token control terminal parsecTests ExitSuccess [passingBug]
-    (_, numeric, _) <- replay project infector [] token number 584 45 "+" "-" Killed parsecTests
+    (unreached, _, _) <- replay project infector [] token character 422 71 ">" ">=" NotReached Nothing
+    (_, numeric, _) <- replay project infector [] token number 584 45 "+" "-" Killed (Just parsecTests)
     let bug :: [String]
         bug = ["Quality of output of Text.Parsec.Token.float (#35):", "expected: Right 1.5339794352098402e-118", "unexpected end of input"]
     activeOutput numeric >>= \output -> mapM_ (contains output) bug
     comparePatch project token number numeric parsecTests (ExitFailure 1) bug
-    copyFile (root </> "infector/fixtures/upstream/parsec/StringBoundary.hs") (project </> "test/StringBoundary.hs")
-    appendFile (project </> "parsec.cabal") (unlines ["", "test-suite infector-string-boundary", "  type: exitcode-stdio-1.0", "  main-is: StringBoundary.hs", "  hs-source-dirs: test", "  build-depends: base, parsec", "  default-language: Haskell2010"])
-    baseline <- cabalTest project [Text.unpack boundarySuite] ExitSuccess
-    contains baseline "rejected quoted U+001A"
-    (killed, result, updatedReport) <- replay project infector [] token control 438 70 ">" ">=" Killed boundarySuite
-    compareBaseline project updatedReport boundarySuite baseline "rejected quoted U+001A"
-    unless (mutantSpan killed == mutantSpan survivor) (fail "adding a suite changed the boundary span")
-    activeOutput result >>= (`contains` "accepted quoted U+001A")
-    comparePatch project token control result boundarySuite (ExitFailure 1) ["accepted quoted U+001A"]
+    checkBoundary "infector-string-boundary" "StringBoundary.hs" "quoted" survivor
+    checkBoundary "infector-character-boundary" "CharacterBoundary.hs" "character" unreached
+  where
+    token :: FilePath
+    token = "src/Text/Parsec/Token.hs"
+
+    checkBoundary :: String -> FilePath -> String -> Mutant -> IO ()
+    checkBoundary name file label before = do
+        copyFile (root </> "infector/fixtures/upstream/parsec" </> file) (project </> "test" </> file)
+        appendFile (project </> "parsec.cabal") (unlines ["", "test-suite " <> name, "  type: exitcode-stdio-1.0", "  main-is: " <> file, "  hs-source-dirs: test", "  build-depends: base, parsec", "  default-language: Haskell2010"])
+        let suite = Text.pack ("parsec:test:" <> name)
+            message verdict = verdict <> " " <> label <> " U+001A"
+            site = mutantSpan before
+            identifier = mutantId before
+        baseline <- cabalTest project [Text.unpack suite] ExitSuccess
+        (_, terminal, report) <- replay project infector [] token identifier (spanStartLine site) (spanStartColumn site) (mutantOriginal before) (mutantReplacement before) Killed (Just suite)
+        compareBaseline project report suite baseline (message "rejected")
+        activeOutput terminal >>= (`contains` message "accepted")
+        comparePatch project token identifier terminal suite (ExitFailure 1) [message "accepted"]
 
 checkContainers :: FilePath -> FilePath -> IO ()
 checkContainers infector project = do
@@ -96,7 +105,7 @@ checkContainers infector project = do
         rank = ["lookupIndex:", "expected: 1", "but got: -1"]
         checkCache plain stage = do
             putStrLn ("Checking the " <> stage <> " instrumented build")
-            (_, output, report) <- replay project infector ["--mutate-package", "containers"] path identifier 1523 25 "+" "-" Killed suite
+            (_, output, report) <- replay project infector ["--mutate-package", "containers"] path identifier 1523 25 "+" "-" Killed (Just suite)
             unless (length (reportSuites report) == 15 && all (isPrefixOf "containers/src/" . reportedPath) (reportFiles report)) (fail "unexpected suite or package scope")
             checkSetManifests project identifier
             compareBaseline project report suite plain "lookupIndex: OK"
@@ -136,8 +145,8 @@ plainSuites project count = do
 cabalTest :: FilePath -> [String] -> ExitCode -> IO String
 cabalTest project targets = run project "cabal" (["test", "--jobs=1", "--test-show-details=direct"] <> targets)
 
--- | Select the precise edit and require the named test suite's observed verdict.
-replay :: FilePath -> FilePath -> [String] -> FilePath -> Text -> Int -> Int -> Text -> Text -> MutantStatus -> Text -> IO (Mutant, String, Report)
+-- | Check the reported edit and its verdict, including an empty run map when no suite reached it.
+replay :: FilePath -> FilePath -> [String] -> FilePath -> Text -> Int -> Int -> Text -> Text -> MutantStatus -> Maybe Text -> IO (Mutant, String, Report)
 replay project infector options path identifier line column original replacement status suite = do
     let reportFile = project </> "upstream-report.json"
     output <- run project infector (["run", "--mutant", Text.unpack identifier, "--report", "json=" <> reportFile] <> options) (if status == Killed then ExitSuccess else ExitFailure 1)
@@ -150,8 +159,8 @@ replay project infector options path identifier line column original replacement
             , mutantOriginal mutant == original
             , mutantReplacement mutant == replacement
             , mutantStatus mutant == status
-            , Map.lookup suite (mutantRuns mutant) == Just status -> do
-                putStrLn (path <> ":" <> show line <> " " <> Text.unpack identifier <> " " <> show status <> " " <> Text.unpack suite)
+            , maybe (Map.null (mutantRuns mutant)) (\name -> Map.lookup name (mutantRuns mutant) == Just status) suite -> do
+                putStrLn (path <> ":" <> show line <> " " <> Text.unpack identifier <> " " <> show status <> foldMap ((" " <>) . Text.unpack) suite)
                 pure (mutant, output, report)
         _ -> fail ("unexpected upstream report for " <> Text.unpack identifier <> "\n" <> tailOutput output)
 
