@@ -1,6 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 
-module BoundaryCampaign (boundaryTests) where
+module BoundaryCampaign (boundaryTests, withEligibility) where
 
 import CapturedRun (CapturedRun (runExitCode, runStandardError), describeRun, runCaptured)
 import Control.Monad (when)

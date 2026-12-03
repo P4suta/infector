@@ -199,6 +199,7 @@ test-suite infector-e2e
     FixtureTree
     NativeReport
     PluginBuild
+    ProjectCampaign
 
   build-depends:
     aeson ^>=2.3.3,

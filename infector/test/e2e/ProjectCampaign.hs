@@ -1,0 +1,51 @@
+{-# LANGUAGE OverloadedStrings #-}
+
+module ProjectCampaign (projectTests) where
+
+import BoundaryCampaign (withEligibility)
+import CapturedRun (CapturedRun (runExitCode, runStandardError), describeRun)
+import Data.ByteString.Char8 qualified as Bytes
+import Data.Text qualified as Text
+import NativeReport (Mutant (mutantStatus), MutantStatus (Survived))
+import System.Directory (createDirectory, renameDirectory, renameFile)
+import System.Exit (ExitCode (ExitFailure))
+import System.FilePath ((</>))
+import Test.Tasty (TestTree, testGroup)
+import Test.Tasty.HUnit (assertBool, assertEqual, testCase)
+
+projectTests :: TestTree
+projectTests =
+    testGroup
+        "Cabal test suites"
+        [ testCase "replays suites in separate packages with their arguments and working directories" $
+            withEligibility $ \project run -> do
+                let library = project </> "lib"
+                createDirectory library
+                renameDirectory (project </> "src") (library </> "src")
+                renameFile (project </> "eligibility.cabal") (library </> "eligibility.cabal")
+                description <- Bytes.readFile (library </> "eligibility.cabal")
+                Bytes.writeFile (library </> "eligibility.cabal") (fst (Bytes.breakSubstring "test-suite" description))
+                mapM_ (makeSuite project) ["specs", "properties"]
+                Bytes.writeFile (project </> "cabal.project") "packages: lib specs properties\nactive-repositories: :none\ntest-options: --age 18\n"
+                (result, mutants) <- run []
+                assertEqual (describeRun result) (ExitFailure 1, [Survived]) (runExitCode result, map mutantStatus mutants)
+                mapM_
+                    (\name -> assertBool (describeRun result) (Text.isInfixOf name (runStandardError result)))
+                    ["specs:test:ages", "properties:test:ages", "lib/src/Eligibility.hs"]
+        ]
+
+makeSuite :: FilePath -> String -> IO ()
+makeSuite project name = do
+    let directory = project </> name
+    createDirectory directory
+    Bytes.writeFile
+        (directory </> name <> ".cabal")
+        ( Bytes.unlines
+            ["cabal-version: 3.0", "name: " <> Bytes.pack name, "version: 0.1", "test-suite ages", "  type: exitcode-stdio-1.0", "  main-is: Main.hs", "  build-depends: base, eligibility", "  default-language: Haskell2010"]
+        )
+    writeFile (directory </> "token") name
+    Bytes.writeFile
+        (directory </> "Main.hs")
+        ( Bytes.unlines
+            ["module Main where", "import Eligibility (eligible)", "import Control.Monad (unless)", "import System.Environment (getArgs, getEnv)", "import System.Exit (exitFailure)", "main :: IO ()", "main = do", "  args <- getArgs", "  cwdMarker <- readFile \"token\"", "  path <- getEnv \"PATH\"", "  unless (args == [\"--age\", \"18\"] && cwdMarker == " <> Bytes.pack (show name) <> " && not (null path) && eligible 19 18) exitFailure"]
+        )

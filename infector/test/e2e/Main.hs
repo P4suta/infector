@@ -44,6 +44,7 @@ import NativeReport (
     readReport,
  )
 import PluginBuild (PluginBuild (pluginPackageDb, pluginUnitId), locatePluginBuild)
+import ProjectCampaign (projectTests)
 import System.Directory (
     canonicalizePath,
     doesDirectoryExist,
@@ -70,10 +71,11 @@ main =
             [ testCase "exits with status 1, because one mutant survived and another was never reached" (exitsWithStatusOne =<< campaign)
             , testCase "reports each mutant of the library with its result and the summary" (reportsEachMutant =<< campaign)
             , testCase "leaves every file of the project outside dist-infector unchanged" (leavesProjectUnchanged =<< campaign)
-            , testCase "builds the project with exactly one cabal invocation that loads the plugin" (buildsOnce =<< campaign)
+            , testCase "builds the project with exactly one build that loads the plugin" (buildsOnce =<< campaign)
             , testCase "names a suite that fails with the killed mutant active and passes without it" (replaysKilledMutant =<< campaign)
             , testCase "leaves no marker of its environment below dist-infector/infector, in the report, or on either stream, and finds a value that cabal set" (leavesNoMarker =<< campaign)
             , boundaryTests
+            , projectTests
             , bundledTests
             ]
 
@@ -245,9 +247,9 @@ buildsOnce campaign = do
     let project = campaignProject campaign
         plugin = campaignPlugin campaign
         invocations = campaignInvocations campaign
-    arguments <- case filter (equalFilePath project . invocationDirectory) invocations of
+    arguments <- case [invocation | invocation <- invocations, equalFilePath project (invocationDirectory invocation), "--dry-run" `notElem` invocationArguments invocation] of
         [single] -> pure (invocationArguments single)
-        _ -> failWith campaign ("expected exactly one cabal invocation in " <> project <> ", but the stand-in recorded " <> show invocations)
+        _ -> failWith campaign ("expected exactly one build in " <> project <> ", but the stand-in recorded " <> show invocations)
     let expectations =
             [ prefixed "--builddir"
             , prefixed "--test-wrapper="

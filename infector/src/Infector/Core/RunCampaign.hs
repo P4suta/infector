@@ -7,6 +7,7 @@ The program decides every step and its order, and the interpreter only answers i
 module Infector.Core.RunCampaign (runCampaign) where
 
 import Control.Monad (ap)
+import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import Data.Kind (Type)
 import Data.List (sort)
@@ -15,7 +16,7 @@ import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Infector.Core.BuildPlan (LocalTestSuite (suiteExecutable, suiteId))
+import Infector.Core.BuildPlan (LocalTestSuite (suiteExecutable, suiteId), LocalUnit (localSourcePath), decodeBuildPlan, localTestSuites, localUnits)
 import Infector.Core.CabalInvocation (cabalTestArguments)
 import Infector.Core.Campaign (
     BaselineRun (BaselineRun),
@@ -30,7 +31,7 @@ import Infector.Core.Campaign (
     packageDescriptionFile,
     packageShape,
  )
-import Infector.Core.CampaignFailure (CampaignFailure (MissingRequestedMutant, PluginProvisionFailed))
+import Infector.Core.CampaignFailure (CampaignFailure (MissingRequestedMutant, PlanWithoutLocalTestSuite, PluginProvisionFailed, UndecodablePlan, UnreadablePackage))
 import Infector.Core.CampaignProgram (
     Program (Finish),
     Step (
@@ -55,9 +56,9 @@ import Infector.Core.CampaignProgram (
     request,
  )
 import Infector.Core.CaptureFile (CaptureFile (captureExecutable), CaptureFileFailure, decodeCaptureFile)
-import Infector.Core.CaptureProtocol (runIdOf, saltLength, snapshotOf)
+import Infector.Core.CaptureProtocol (runIdOf, saltLength, snapshotOf, snapshotVariables)
 import Infector.Core.CommandLine (Command (RunCommand), RunOptions (optionMutant, optionPlugin, optionReports), parseCommandLine)
-import Infector.Core.MutableSources (MutableSources (mutablePaths), candidatePaths, mutableSources)
+import Infector.Core.MutableSources (ComponentSources, MutableSources (mutablePaths), candidatePaths, componentSources, mutableSources)
 import Infector.Core.MutantPhase (MutantPhase (PhaseComplete, RunNext), startMutantPhase)
 import Infector.Core.Pipeline (
     CaptureEntries (captureFileNames, failureMarkerNames),
@@ -87,6 +88,7 @@ import Infector.Core.Workspace (
     MutantRunPaths (mutantRunStandardError, mutantRunStandardOutput, mutantRunTrace),
     baselineOutputPaths,
     baselineTraceDirectory,
+    buildDirectory,
     captureDirectory,
     earlierRuns,
     gitignoreContent,
@@ -97,6 +99,7 @@ import Infector.Core.Workspace (
     numberedSuites,
     pathIn,
     planPath,
+    reportPath,
     runDirectory,
     runsDirectory,
     sessionFilePath,
@@ -174,11 +177,14 @@ writeBytes path bytes = decided . writtenFile path =<< ask (WriteFileAtomically 
 campaign :: Char -> RunOptions -> Campaign (Summary, [Text])
 campaign separator options = do
     root <- ask (CanonicalWorkingDirectory id)
-    description <- pathIn root <$> (decided . packageDescriptionFile =<< ask (RegularFilesIn root id))
-    descriptionBytes <- readBytes description
-    (_, components) <- decided (packageShape description descriptionBytes)
-    existing <- ask (ExistingRegularFiles root (candidatePaths components) id)
-    canonical <- traverse (\relative -> ask (CanonicalPath (pathIn root relative) id)) (Set.toAscList (mutablePaths (mutableSources (`Set.member` existing) components)))
+    entriesAtRoot <- ask (RegularFilesIn root id)
+    canonical <-
+        if "cabal.project" `elem` entriesAtRoot
+            then projectSourceFiles root
+            else do
+                description <- pathIn root <$> decided (packageDescriptionFile entriesAtRoot)
+                components <- decided . fmap snd . packageShape description =<< readBytes description
+                sourceFiles root components
     rootPath <- decided (protocolPath root)
     files <- decided (Map.fromList <$> traverse (\path -> (,path) <$> protocolPath path) canonical)
     projectSession <- decided (protocolSession rootPath (Map.keysSet files))
@@ -237,6 +243,27 @@ campaign separator options = do
     writes <- traverse (\target -> writtenFile target <$> ask (WriteFileAtomically target report id)) (reportTargets root (optionReports options))
     decided (sequence_ writes)
     pure (summarize statuses, terminalReport (optionMutant options) sources reach finished)
+
+-- | Cabal resolves project imports, globs, flags, and local package directories in its dry run.
+projectSourceFiles :: FilePath -> Campaign [FilePath]
+projectSourceFiles root = do
+    environment <- snapshotVariables . snapshotOf <$> ask (EnvironmentEntries id)
+    ending <- ask (RunCabal ["test", "all:tests", "--dry-run", "--builddir=" <> buildDirectory root] environment root id)
+    decided (buildOutcome ending [])
+    plan <- decided . first (UndecodablePlan (planPath root)) . decodeBuildPlan =<< readBytes (planPath root)
+    if null (localTestSuites plan)
+        then decided (Left PlanWithoutLocalTestSuite)
+        else concat <$> traverse packageFiles (Set.toAscList (Set.fromList (map (reportPath root . localSourcePath) (localUnits plan))))
+  where
+    packageFiles directory = do
+        description <- pathIn directory <$> (decided . packageDescriptionFile =<< ask (RegularFilesIn directory id))
+        components <- decided . first (UnreadablePackage description) . componentSources =<< readBytes description
+        sourceFiles directory components
+
+sourceFiles :: FilePath -> [ComponentSources] -> Campaign [FilePath]
+sourceFiles directory components = do
+    existing <- ask (ExistingRegularFiles directory (candidatePaths components) id)
+    traverse (\relative -> ask (CanonicalPath (pathIn directory relative) id)) (Set.toAscList (mutablePaths (mutableSources (`Set.member` existing) components)))
 
 -- | A capture file with its capture or its decoding failure, where a capture file that the interpreter can't read ends the campaign.
 captureOf :: FilePath -> Campaign (FilePath, Either CaptureFileFailure CaptureFile)
