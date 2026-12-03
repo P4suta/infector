@@ -27,6 +27,7 @@ import Infector.Core.CaptureProtocol (isInfectorName)
 import Infector.Core.EnvironmentChange (VariableChange)
 import Infector.Core.ProcessEnding (ProcessEnding (ExitedWith, KilledBy))
 import Infector.Core.Result (RunEnding (Failed, Passed), RunObservation (RunObservation), Witness (Unwitnessed, Witnessed))
+import Infector.Core.Workspace (suiteCoverageFile, suiteTemporaryDirectory)
 import Infector.Protocol.MutantIdentity (MutantId, renderMutantId)
 
 {- | A test suite as cabal ran it, which its capture and the snapshot give.
@@ -59,7 +60,7 @@ data SuiteRun = SuiteRun
     }
 
 {- | The baseline run of a suite, given its trace directory.
-The environment is the suite's environment without any name that starts with @INFECTOR_@, plus @INFECTOR_TRACE@ with the trace directory.
+The run sets @INFECTOR_TRACE@, @TMPDIR@, and @HPCTIXFILE@ to its own paths after removing inherited @INFECTOR_@ names.
 -}
 baselineRun :: SuiteSetup -> FilePath -> SuiteRun
 baselineRun setup trace =
@@ -67,7 +68,10 @@ baselineRun setup trace =
         { runExecutable = setupExecutable setup
         , runArguments = setupArguments setup
         , runWorkingDirectory = setupWorkingDirectory setup
-        , runEnvironment = Map.insert "INFECTOR_TRACE" trace (Map.filterWithKey (\name _ -> not (isInfectorName name)) (setupEnvironment setup))
+        , runEnvironment =
+            Map.union
+                (Map.fromList [("INFECTOR_TRACE", trace), ("TMPDIR", suiteTemporaryDirectory trace), ("HPCTIXFILE", suiteCoverageFile trace)])
+                (Map.filterWithKey (\name _ -> not (isInfectorName name)) (setupEnvironment setup))
         , runTraceDirectory = trace
         }
 

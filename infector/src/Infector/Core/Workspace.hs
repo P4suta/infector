@@ -22,6 +22,8 @@ module Infector.Core.Workspace (
     captureDirectory,
     numberedSuites,
     baselineTraceDirectory,
+    suiteTemporaryDirectory,
+    suiteCoverageFile,
     BaselineOutputPaths (..),
     baselineOutputPaths,
     MutantRunPaths (..),
@@ -122,6 +124,14 @@ numberedSuites suites = snd (Map.mapAccum (\number value -> (number + 1, (number
 -- | The trace directory of the baseline of the suite with this number, @baseline/\<number\>@ in a run's directory.
 baselineTraceDirectory :: FilePath -> Int -> FilePath
 baselineTraceDirectory run number = run </> "baseline" </> show number
+
+-- | Keep temporary files outside the directory that holds activation witnesses.
+suiteTemporaryDirectory :: FilePath -> FilePath
+suiteTemporaryDirectory trace = trace <> ".tmp"
+
+-- | Each invocation of a coverage-enabled executable writes its own counters.
+suiteCoverageFile :: FilePath -> FilePath
+suiteCoverageFile trace = trace <> ".tix"
 
 -- | The files that hold a baseline's standard output and standard error.
 type BaselineOutputPaths :: Type

@@ -33,12 +33,12 @@ suiteRunTests :: TestTree
 suiteRunTests =
     testGroup
         "suite runs"
-        [ testCase "runs the baseline with the suite's command, the environment without names of infector, and INFECTOR_TRACE" $
+        [ testCase "runs the baseline with the suite's command, private trace, temporary, and coverage paths" $
             runView (baselineRun (setupWith staleEnvironment) "/work/run/baseline/1")
                 @?= ( "/work/layout/layout-test"
                     , ["--hide-successes"]
                     , "/work/layout"
-                    , [("HOME", "/work/home"), ("INFECTOR_TRACE", "/work/run/baseline/1"), ("PATH", "/work/bin"), ("XINFECTOR_RUN", "1"), ("infector_trace", "2")]
+                    , [("HOME", "/work/home"), ("HPCTIXFILE", "/work/run/baseline/1.tix"), ("INFECTOR_TRACE", "/work/run/baseline/1"), ("PATH", "/work/bin"), ("TMPDIR", "/work/run/baseline/1.tmp"), ("XINFECTOR_RUN", "1"), ("infector_trace", "2")]
                     , "/work/run/baseline/1"
                     )
         , testCase "runs a mutant with the baseline's environment plus INFECTOR_ACTIVE with its id" $ do
@@ -47,19 +47,20 @@ suiteRunTests =
                 @?= ( "/work/layout/layout-test"
                     , ["--hide-successes"]
                     , "/work/layout"
-                    , [("HOME", "/work/home"), ("INFECTOR_ACTIVE", "0123456789abcdef"), ("INFECTOR_TRACE", "/work/run/mutants/0123456789abcdef/1/trace"), ("PATH", "/work/bin"), ("XINFECTOR_RUN", "1"), ("infector_trace", "2")]
+                    , [("HOME", "/work/home"), ("HPCTIXFILE", "/work/run/mutants/0123456789abcdef/1/trace.tix"), ("INFECTOR_ACTIVE", "0123456789abcdef"), ("INFECTOR_TRACE", "/work/run/mutants/0123456789abcdef/1/trace"), ("PATH", "/work/bin"), ("TMPDIR", "/work/run/mutants/0123456789abcdef/1/trace.tmp"), ("XINFECTOR_RUN", "1"), ("infector_trace", "2")]
                     , "/work/run/mutants/0123456789abcdef/1/trace"
                     )
-        , testProperty "keeps no name of infector but the ones that a run sets, and every other variable with its value" $ property $ do
+        , testProperty "preserves inherited variables outside the names reserved for the run" $ property $ do
             environment <- forAll genEnvironment
             trace <- forAll (Gen.element ["/work/trace", "/work/run/trace dir", "/work/ünïcode"])
             mutant <- genMutantId
             cover 10 "the suite's environment holds a stale name of infector" (any (isPrefixOf "INFECTOR_") (Map.keys environment))
             cover 10 "the suite's environment holds a name that only resembles the prefix" (any (\name -> not ("INFECTOR_" `isPrefixOf` name) && "INFECTOR" `isPrefixOf` drop 1 name) (Map.keys environment))
             let kept = Map.filterWithKey (\name _ -> not ("INFECTOR_" `isPrefixOf` name)) environment
+                expected = Map.union (Map.fromList [("INFECTOR_TRACE", trace), ("TMPDIR", trace <> ".tmp"), ("HPCTIXFILE", trace <> ".tix")]) kept
                 setup = setupWith environment
-            Map.toList (runEnvironment (baselineRun setup trace)) === Map.toList (Map.insert "INFECTOR_TRACE" trace kept)
-            Map.toList (runEnvironment (mutantRun setup trace mutant)) === Map.toList (Map.insert "INFECTOR_ACTIVE" (Text.unpack (renderMutantId mutant)) (Map.insert "INFECTOR_TRACE" trace kept))
+            Map.toList (runEnvironment (baselineRun setup trace)) === Map.toList expected
+            Map.toList (runEnvironment (mutantRun setup trace mutant)) === Map.toList (Map.insert "INFECTOR_ACTIVE" (Text.unpack (renderMutantId mutant)) expected)
         , testCase "bounds a mutant by the slower baseline with a five second floor" $
             map deadlineMicroseconds [0, 1666666666, 1666666667, 2000000000, 10 ^ (30 :: Int)] @?= [5000000, 5000000, 5000001, 6000000, maxBound]
         , testCase "observes a run of a mutant by its process's ending and its trace's names" $ do
@@ -98,6 +99,8 @@ staleEnvironment =
         [ ("PATH", "/work/bin")
         , ("HOME", "/work/home")
         , ("INFECTOR_TRACE", "/work/stale-trace")
+        , ("TMPDIR", "/work/shared-tmp")
+        , ("HPCTIXFILE", "/work/shared.tix")
         , ("INFECTOR_ACTIVE", "fedcba9876543210")
         , ("INFECTOR_CAPTURE_DIR", "/work/captures")
         , ("XINFECTOR_RUN", "1")
@@ -126,7 +129,7 @@ genEnvironment = Gen.map (Range.linear 1 8) ((,) <$> genName <*> Gen.string (Ran
     genName :: Gen String
     genName =
         Gen.frequency
-            [ (3, Gen.element ["PATH", "HOME", "LANG", "XDG_DATA_DIRS"])
+            [ (3, Gen.element ["PATH", "HOME", "LANG", "XDG_DATA_DIRS", "TMPDIR", "HPCTIXFILE"])
             , (2, Gen.element ["INFECTOR_TRACE", "INFECTOR_ACTIVE", "INFECTOR_CAPTURE_DIR", "INFECTOR_", "INFECTOR_OTHER"])
             , (2, Gen.element ["XINFECTOR_RUN", "_INFECTOR_TRACE", "infector_trace", "INFECTOR"])
             , (1, Gen.string (Range.linear 1 6) Gen.alphaNum)

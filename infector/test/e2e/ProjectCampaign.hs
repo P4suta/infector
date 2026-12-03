@@ -5,13 +5,15 @@ module ProjectCampaign (projectTests) where
 import BoundaryCampaign (withEligibility)
 import CapturedRun (CapturedRun (runExitCode, runStandardError), describeRun)
 import Data.ByteString.Char8 qualified as Bytes
+import Data.List (isPrefixOf, nub)
 import Data.Text qualified as Text
 import NativeReport (Mutant (mutantStatus), MutantStatus (Survived, Timeout))
-import System.Directory (copyFile, createDirectory, removeFile, renameDirectory, renameFile)
+import System.Directory (copyFile, createDirectory, doesDirectoryExist, doesFileExist, removeFile, renameDirectory, renameFile)
 import System.Exit (ExitCode (ExitFailure))
 import System.FilePath ((</>))
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, testCase)
+import Text.Read (readMaybe)
 
 projectTests :: TestTree
 projectTests =
@@ -26,6 +28,31 @@ projectTests =
                     )
                 (result, mutants) <- run []
                 assertEqual (describeRun result) (ExitFailure 2, [Timeout]) (runExitCode result, map mutantStatus mutants)
+        , testCase "isolates temporary files and actual HPC coverage for each suite run" $
+            withEligibility $ \project run -> do
+                Bytes.appendFile (project </> "cabal.project") "package eligibility\n  ghc-options: -fhpc\n"
+                Bytes.writeFile
+                    (project </> "test/Main.hs")
+                    ( Bytes.unlines
+                        ["module Main where", "import Eligibility (eligible)", "import System.Environment (lookupEnv)", "main :: IO ()", "main = do", "  tmp <- lookupEnv \"TMPDIR\"", "  tix <- lookupEnv \"HPCTIXFILE\"", "  appendFile \"observed-paths\" (show (tmp, tix) ++ \"\\n\")", "  print (eligible 19 18)"]
+                    )
+                (result, mutants) <- run []
+                assertEqual (describeRun result) (ExitFailure 1, [Survived]) (runExitCode result, map mutantStatus mutants)
+                observations <- lines <$> readFile (project </> "observed-paths")
+                let paths :: [(FilePath, FilePath)]
+                    paths = [(tmp, tix) | line <- observations, Just (Just tmp, Just tix) <- [readMaybe line]]
+                    inside = isPrefixOf (project </> "dist-infector" <> "/")
+                assertEqual "baseline, repeated baseline, active mutation" 3 (length observations)
+                assertEqual "distinct temporary directories" 3 (length (nub (map fst paths)))
+                assertEqual "distinct coverage files" 3 (length (nub (map snd paths)))
+                mapM_
+                    ( \(tmp, tix) -> do
+                        assertBool "paths belong to the campaign" (inside tmp && inside tix)
+                        assertBool "the temporary directory exists" =<< doesDirectoryExist tmp
+                        assertBool "the coverage file exists" =<< doesFileExist tix
+                        assertBool "GHC wrote coverage" . Bytes.isPrefixOf "Tix " =<< Bytes.readFile tix
+                    )
+                    paths
         , testCase "runs a QuickCheck property through Hspec" $
             withEligibility $ \project run -> do
                 let package = project </> "eligibility.cabal"

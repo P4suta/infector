@@ -107,6 +107,7 @@ import Infector.Core.Workspace (
     runsDirectory,
     sessionFilePath,
     sessionsDirectory,
+    suiteTemporaryDirectory,
  )
 import Infector.Protocol.Digest (digestOf)
 import Infector.Protocol.Manifest (Manifest, MutantRecord (mutantSpan))
@@ -322,7 +323,7 @@ baseline run suite (number, setup) = do
         trace = baselineTraceDirectory run number
         output :: BaselineOutputPaths
         output = baselineOutputPaths run number
-    ask (MakeDirectories [trace] ())
+    prepareSuiteDirectories trace
     start <- ask (MonotonicNanoseconds id)
     ending <- decided . startedSuite suite (setupExecutable setup) =<< ask (RunSuite (baselineRun setup trace) (baselineOutputStandardOutput output) (baselineOutputStandardError output) id)
     end <- ask (MonotonicNanoseconds id)
@@ -338,7 +339,10 @@ mutantPhase run step = case step of
             paths = mutantRunPaths run mutant number
             trace :: FilePath
             trace = mutantRunTrace paths
-        ask (MakeDirectories [trace] ())
+        prepareSuiteDirectories trace
         ending <- decided . startedSuite suite (setupExecutable setup) =<< ask (RunWithDeadline deadline (mutantRun setup trace mutant) (mutantRunStandardOutput paths) (mutantRunStandardError paths) id)
         observation <- decided . observeRunEnding mutant suite ending =<< ask (DirectoryEntries trace id)
         mutantPhase run (continue observation)
+
+prepareSuiteDirectories :: FilePath -> Campaign ()
+prepareSuiteDirectories trace = ask (MakeDirectories [trace, suiteTemporaryDirectory trace] ())
