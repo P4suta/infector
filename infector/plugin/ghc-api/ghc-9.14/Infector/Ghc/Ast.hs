@@ -2,7 +2,7 @@
 It enters the function bindings with a user-written name, top-level and in @where@ and @let@ clauses, and their right-hand sides and boolean guards.
 Inside an expression it descends into function applications, infix applications, list and tuple elements, parentheses, and @if@ expressions.
 It also descends into the scrutinee and the alternatives of @case@ expressions, @let@ expressions, the bodies of all three lambda variants, and both sections.
-It follows ordinary do expansions and matches each use to a written identifier by name and span.
+It follows ordinary do blocks and overloaded list expansions and matches each use to a written identifier by name and span.
 It skips every other form without descending into it.
 Each case names its constructor, so a constructor that a later GHC adds stops the compilation until the traversal decides about it.
 -}
@@ -98,7 +98,7 @@ import GHC.Hs (
 import GHC.Hs.Syn.Type (hsExprType)
 import GHC.Parser.Annotation (getLocA)
 import GHC.Tc.Types (TcM)
-import GHC.Tc.Types.Evidence (HsWrapper)
+import GHC.Tc.Types.Evidence (HsWrapper (WpCast))
 import GHC.Types.Name (Name, getOccName)
 import GHC.Types.Name.Occurrence (OccName, isDerivedOccName, occNameString)
 import GHC.Types.Name.Reader (WithUserRdr (WithUserRdr))
@@ -264,15 +264,19 @@ expression visit context node@(L location body) = case body of
     HsQual impossible _ _ -> dataConCantHappen impossible
     HsFunArr impossible _ _ _ -> dataConCantHappen impossible
     XExpr extension -> case extension of
+        WrapExpr wrapper@WpCast{} inner
+            | Nothing <- usedIdentifier inner -> rebuilt ((\(L _ rewritten) -> XExpr (WrapExpr wrapper rewritten)) <$!> expression visit context (L location inner))
         WrapExpr{} -> occurrence
         ExpandedThingTc original expanded -> case original of
-            OrigExpr written@(HsDo _ DoExpr{} _) -> enterExpansion (writtenUses written visit) context
+            OrigExpr written@(HsDo _ DoExpr{} _) -> fromWritten written
+            OrigExpr written@ExplicitList{} -> fromWritten written
             OrigExpr source -> case expansionContext context source of
                 Nothing -> skip
                 Just inner -> enterExpansion visit inner
             OrigStmt{} -> enterExpansion visit context
             OrigPat{} -> skip
           where
+            fromWritten written = enterExpansion (writtenUses written visit) context
             enterExpansion action inner = rebuilt ((\(L _ rewritten) -> XExpr (ExpandedThingTc original rewritten)) <$!> expression action inner (L location expanded))
         ConLikeTc{} -> skip
         HsTick{} -> skip
@@ -305,7 +309,7 @@ expression visit context node@(L location body) = case body of
                     , occurrenceRightSectionOperator = contextSectionOperator context == Just (getLocA node)
                     }
 
--- | Visit only identifiers present at the same position in the written do block.
+-- | Visit only identifiers present at the same position in the written expression.
 writtenUses :: HsExpr GhcRn -> (Occurrence -> TcM (LHsExpr GhcTc)) -> Occurrence -> TcM (LHsExpr GhcTc)
 writtenUses source visit = select
   where

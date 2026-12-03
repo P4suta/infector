@@ -4,6 +4,7 @@
 
 module Main (main) where
 
+import ReversedList (reversedElements)
 import Synonym (pattern Doubled)
 import Uncovered (Meters (Meters), accepted, letGuarded, listed, patternBound, patternGuarded, stepped)
 
@@ -22,6 +23,7 @@ main =
         , "pair: " <> show (paired 10)
         , "section: " <> show (withMiddle 10 True 'x')
         , "unboxed: " <> show (unboxed 10)
+        , "reversed: " <> show (reversedElements 10)
         ]
 
 paired :: Int -> (Int, Int)

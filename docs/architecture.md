@@ -341,13 +341,13 @@ The traversal visits the supplied arguments of boxed and unboxed [tuple sections
 GHC 9.14 keeps `\case` in the constructor of a plain lambda, so the traversal treats its alternatives like those of other lambdas.
 Under `LexicalNegation`, `(- 1)` is a right section of `-`, and the plugin switches its operator, because the patched `(+ 1)` is a section too.
 It skips every other form without descending into it.
-An expression that GHC wraps for a cast or for a type or evidence abstraction is such a form.
-The traversal drops it with everything in it, unless the wrapped thing is a variable.
-The verifier measured that, with the typechecked tree, a `+` whose operands have a type family's result as their type appears nowhere in the manifest.
-A lambda whose expected type is a rank-2 type appears nowhere either.
+The traversal retains a representational cast around a compound expression and visits the expression inside it.
+An identifier retains its type and evidence wrappers during validation and switching.
+A type or evidence abstraction around a compound expression still stops the traversal, including a lambda whose expected type has rank 2.
 Instance and class declarations, pattern bindings, and the other expression forms thus stay uninstrumented until later work widens the traversal.
 Pattern guards and `let` guards are such forms.
 Inside an ordinary `do` block, the plugin follows statement expansions and switches an identifier only when its resolved name and span also occur in the renamed source.
+The same check selects written elements from GHC's expansion of an [overloaded list](https://downloads.haskell.org/ghc/9.14.1/docs/users_guide/exts/overloaded_lists.html).
 The traversal also skips a function binding whose name GHC derived, such as the builder of a pattern synonym, whose `where` clause the user wrote.
 An occurrence in a skipped form appears nowhere in the manifest, neither as a mutant nor as a rejected candidate nor in a skipped region.
 

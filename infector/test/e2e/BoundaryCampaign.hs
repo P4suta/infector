@@ -146,6 +146,23 @@ boundaryTests =
                 assertEqual (describeRun result) (ExitFailure 1, [Survived]) (runExitCode result, map mutantStatus selected)
         , lazyElementTest "a lazy list" "head [age >= minimumAge, age > minimumAge]"
         , lazyElementTest "a tuple" "fst (age >= minimumAge, age > minimumAge)"
+        , testCase "preserves demand through an overloaded list conversion" $
+            assertElementStatuses
+                [ "{-# LANGUAGE OverloadedLists, TypeFamilies #-}"
+                , "module Eligibility (eligible) where"
+                , "import GHC.Exts (IsList(..))"
+                , "newtype Checks = Checks [Bool]"
+                , "instance IsList Checks where"
+                , "  type Item Checks = Bool"
+                , "  fromList = Checks . reverse"
+                , "  toList (Checks xs) = reverse xs"
+                , "checks :: Int -> Int -> Checks"
+                , "checks age threshold = [age >= threshold, age > threshold]"
+                , "eligible a b = case checks a b of"
+                , "  Checks (x : _) -> x"
+                , "  Checks [] -> False"
+                ]
+                [(">=", NotReached), (">", Survived)]
         , testCase "replays only the requested mutant" $
             withEligibility $ \project run -> do
                 Bytes.appendFile (project </> "src/Eligibility.hs") "\nextra :: Int -> Int\nextra n = n + 1\n"
@@ -172,11 +189,17 @@ boundaryTests =
 lazyElementTest :: String -> String -> TestTree
 lazyElementTest form expression =
     testCase ("measures only the demanded element of " <> form) $
-        withEligibility $ \project run -> do
-            Bytes.writeFile (project </> "src/Eligibility.hs") (Bytes.unlines ["module Eligibility (eligible) where", Bytes.pack ("eligible age minimumAge = " <> expression)])
-            (result, selected) <- run []
-            assertEqual (describeRun result) (ExitFailure 1) (runExitCode result)
-            [(mutantOriginal m, mutantStatus m) | m <- selected] @?= [(">=", Survived), (">", NotReached)]
+        assertElementStatuses
+            ["module Eligibility (eligible) where", Bytes.pack ("eligible age minimumAge = " <> expression)]
+            [(">=", Survived), (">", NotReached)]
+
+assertElementStatuses :: [Bytes.ByteString] -> [(Text.Text, MutantStatus)] -> Assertion
+assertElementStatuses source expected =
+    withEligibility $ \project run -> do
+        Bytes.writeFile (project </> "src/Eligibility.hs") (Bytes.unlines source)
+        (result, selected) <- run []
+        assertEqual (describeRun result) (ExitFailure 1) (runExitCode result)
+        [(mutantOriginal m, mutantStatus m) | m <- selected] @?= expected
 
 boundaryId :: [Mutant] -> IO Text.Text
 boundaryId mutants = case [mutantId m | m <- mutants, mutantOriginal m == ">="] of

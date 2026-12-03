@@ -200,7 +200,7 @@ uncovered :: Program
 uncovered =
     Program
         { programDirectory = "fixtures/switch/uncovered"
-        , programModules = ["Main.hs", "Synonym.hs", "Uncovered.hs"]
+        , programModules = ["Main.hs", "ReversedList.hs", "Synonym.hs", "Uncovered.hs"]
         , programBaseline =
             [ "accepted: 42"
             , "instance method: 42"
@@ -213,6 +213,7 @@ uncovered =
             , "pair: (12,7)"
             , "section: (True,14,'x')"
             , "unboxed: 15"
+            , "reversed: [7,12]"
             ]
         }
 
@@ -518,11 +519,17 @@ listElementSite = Site "the addition in a list literal" PlusToMinus (operatorAt 
 
 tupleSites :: [Site]
 tupleSites =
-    [ Site "the first tuple element" PlusToMinus (operatorAt "Main.hs" PlusToMinus 28 15) ("paired" :| []) [(8, "pair: (8,7)")]
-    , Site "the second tuple element" MinusToPlus (operatorAt "Main.hs" MinusToPlus 28 22) ("paired" :| []) [(8, "pair: (12,13)")]
-    , Site "the present tuple section argument" PlusToMinus (operatorAt "Main.hs" PlusToMinus 31 20) ("withMiddle" :| []) [(9, "section: (True,6,'x')")]
-    , Site "the demanded unboxed tuple element" PlusToMinus (operatorAt "Main.hs" PlusToMinus 34 23) ("unboxed" :| []) [(10, "unboxed: 5")]
-    , Site "the unused unboxed tuple element" MinusToPlus (operatorAt "Main.hs" MinusToPlus 34 30) ("unboxed" :| []) []
+    [ Site "the first tuple element" PlusToMinus (operatorAt "Main.hs" PlusToMinus 30 15) ("paired" :| []) [(8, "pair: (8,7)")]
+    , Site "the second tuple element" MinusToPlus (operatorAt "Main.hs" MinusToPlus 30 22) ("paired" :| []) [(8, "pair: (12,13)")]
+    , Site "the present tuple section argument" PlusToMinus (operatorAt "Main.hs" PlusToMinus 33 20) ("withMiddle" :| []) [(9, "section: (True,6,'x')")]
+    , Site "the demanded unboxed tuple element" PlusToMinus (operatorAt "Main.hs" PlusToMinus 36 23) ("unboxed" :| []) [(10, "unboxed: 5")]
+    , Site "the unused unboxed tuple element" MinusToPlus (operatorAt "Main.hs" MinusToPlus 36 30) ("unboxed" :| []) []
+    ]
+
+reversedListSites :: [Site]
+reversedListSites =
+    [ Site "the first overloaded list element" PlusToMinus (operatorAt "ReversedList.hs" PlusToMinus 16 17) ("elements" :| []) [(11, "reversed: [7,8]")]
+    , Site "the second overloaded list element" MinusToPlus (operatorAt "ReversedList.hs" MinusToPlus 16 24) ("elements" :| []) [(11, "reversed: [13,12]")]
     ]
 
 doSite :: Site
@@ -1074,7 +1081,7 @@ sweptPrograms =
     , everyModule activation activationSites []
     , everyModule rejections rejectionSites rejectedCandidates
     , everyModule notCandidates (nonCandidateSites <> [outsideSite]) []
-    , everyModule uncovered ([uncoveredSite, uncoveredBoundary, doSite, listElementSite] <> tupleSites) []
+    , everyModule uncovered ([uncoveredSite, uncoveredBoundary, doSite, listElementSite] <> tupleSites <> reversedListSites) []
     , SweptProgram unrepresentable Nothing Nothing
     , everyModule traced [tracedTaken, tracedBranch, tracedBoundary, untakenBranchSite, neverCalledSite, tracedRepeated, tracedSum] []
     , everyModule laziness [ignoringSite, dividedSite] []
@@ -1105,7 +1112,7 @@ namedOccurrences =
     , (activation, map siteOccurrence activationSites)
     , (rejections, map siteOccurrence rejectionSites <> [prefixPlus, qualifiedPlus, rightSectionPlus, shiftedPlus])
     , (notCandidates, map siteOccurrence nonCandidateSites <> [ownPlus, outsidePlus])
-    , (uncovered, map siteOccurrence ([doSite, uncoveredSite, listElementSite] <> tupleSites) <> map snd uncoveredPluses)
+    , (uncovered, map siteOccurrence ([doSite, uncoveredSite, listElementSite] <> tupleSites <> reversedListSites) <> map snd uncoveredPluses)
     , (unrepresentable, zeroLineNeighbours)
     , (traced, map siteOccurrence [tracedTaken, tracedBranch, tracedRepeated, tracedSum] <> [untakenBranchPlus, neverCalledMinus])
     , (laziness, map siteOccurrence [ignoringSite, dividedSite])
