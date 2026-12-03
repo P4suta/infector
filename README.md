@@ -47,6 +47,8 @@ infector run --mutant 3675ea67442a428a --report json=report.json
 # At the root of haskell/containers at 953428ad, run all suites against the selected library.
 # set-properties detects the changed rank in lookupIndex.
 # infector run --mutate-package containers --mutant e5d9e7a1ce0d0fb8
+# intset-properties detects the change in isProperSubsetOf on two empty sets.
+# infector run --mutate-package containers --mutant c00e12371d7dc3e6
 
 # At the root of haskell/parsec at 6845fdd1, replay each change separately.
 # infector run --mutant 0af8b3a0b1adbef2  # No public suite reaches the character literal boundary.
