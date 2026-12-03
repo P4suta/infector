@@ -754,12 +754,16 @@ The patched minus sign there would read as a prefix negation or as a negative li
 Controls keep their mutants: the same tight forms without the extensions, spaced forms under them, and signs before a tab and at the end of a line.
 Under @LexicalNegation@, a sign without a space on either side and the plus sign of a right section stand as well.
 A sign in a module that hides the minus sign stands beside them.
+Under @LexicalNegation@, a spaced right section, a left section, and a tight minus sign keep their mutants.
+Under @NegativeLiterals@ alone, a left section and a tight sign before a variable keep theirs.
+Two modules end the sign's line with a carriage return and a line feed.
+A file of git attributes beside them unsets @text@ for both, so a checkout keeps those bytes.
 -}
 negation :: Program
 negation =
     Program
         { programDirectory = "fixtures/switch/negation"
-        , programModules = ["HiddenNegation.hs", "Lexical.hs", "Literals.hs", "Main.hs", "Plain.hs"]
+        , programModules = ["CarriageLiterals.hs", "CarriageReturn.hs", "HiddenNegation.hs", "Lexical.hs", "LiteralSections.hs", "Literals.hs", "Main.hs", "Plain.hs", "Sections.hs"]
         , programBaseline =
             [ "spaced: 7"
             , "line end: 7"
@@ -772,6 +776,13 @@ negation =
             , "tight section: [2,3]"
             , "tight literal: 4"
             , "hidden tight: 7"
+            , "spaced section: [2,3]"
+            , "tight left: [11,12]"
+            , "tight minus: -1"
+            , "literal left: [11,12]"
+            , "literal tight: 7"
+            , "carriage: 7"
+            , "carriage literal: 4"
             ]
         }
 
@@ -788,10 +799,17 @@ negationSites =
     , Site "the plus sign before a space and a literal under NegativeLiterals" PlusToMinus (operatorAt "Literals.hs" PlusToMinus 9 21) ("spacedLiteral" :| []) [(3, "spaced literal: 2")]
     , Site "the plus sign right before a variable without the extensions" PlusToMinus (operatorAt "Plain.hs" PlusToMinus 4 20) ("plainTight" :| []) [(4, "plain tight: -1")]
     , Site "the plus sign right before a literal without the extensions" PlusToMinus (operatorAt "Plain.hs" PlusToMinus 7 20) ("plainLiteral" :| []) [(5, "plain literal: 2")]
+    , Site "the plus sign of a spaced right section under LexicalNegation" PlusToMinus (operatorAt "Sections.hs" PlusToMinus 6 22) ("spacedSection" :| []) [(11, "spaced section: [0,1]")]
+    , Site "the plus sign of a left section before its closing parenthesis under LexicalNegation" PlusToMinus (operatorAt "Sections.hs" PlusToMinus 9 21) ("tightLeft" :| []) [(12, "tight left: [9,8]")]
+    , Site "the tight minus sign under LexicalNegation, whose replacement is no minus sign" MinusToPlus (operatorAt "Sections.hs" MinusToPlus 12 19) ("tightMinus" :| []) [(13, "tight minus: 7")]
+    , Site "the plus sign of a left section before its closing parenthesis under NegativeLiterals" PlusToMinus (operatorAt "LiteralSections.hs" PlusToMinus 6 23) ("literalLeft" :| []) [(14, "literal left: [9,8]")]
+    , Site "the plus sign right before a variable under NegativeLiterals alone" PlusToMinus (operatorAt "LiteralSections.hs" PlusToMinus 9 22) ("literalTight" :| []) [(15, "literal tight: -1")]
+    , Site "the plus sign before a carriage return and a line feed under LexicalNegation" PlusToMinus (operatorAt "CarriageReturn.hs" PlusToMinus 6 18) ("carriage" :| []) [(16, "carriage: -1")]
+    , Site "the plus sign before a carriage return and a line feed under NegativeLiterals" PlusToMinus (operatorAt "CarriageLiterals.hs" PlusToMinus 6 23) ("carriageLiteral" :| []) [(17, "carriage literal: 2")]
     ]
 
 {- | The plus signs of 'negation' that get @replacement-reads-differently@, each with its detail, in the order of the sources.
-The right section's sign gets @section@, since the section's check runs first, and the others get @negation@.
+Each gets @negation@, the tight right section's sign as well, since the check of the right section applies only without @LexicalNegation@.
 The sign without a space on either side would still read as a subtraction, and the rule rejects it on purpose.
 The sign in the module that hides the minus sign gets @negation@, since the reading runs before the scope check.
 -}
@@ -800,7 +818,7 @@ negationPluses =
     [ (operatorAt "HiddenNegation.hs" PlusToMinus 8 21, "negation")
     , (operatorAt "Lexical.hs" PlusToMinus 6 15, "negation")
     , (operatorAt "Lexical.hs" PlusToMinus 12 15, "negation")
-    , (operatorAt "Lexical.hs" PlusToMinus 22 21, "section")
+    , (operatorAt "Lexical.hs" PlusToMinus 22 21, "negation")
     , (operatorAt "Literals.hs" PlusToMinus 6 20, "negation")
     ]
 

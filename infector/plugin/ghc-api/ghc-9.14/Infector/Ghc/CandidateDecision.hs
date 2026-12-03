@@ -120,12 +120,15 @@ It's @displaced@ when the offsets differ or the occurrence has no span in the bu
 
 Then the replacement's text must read as an operator at the occurrence.
 A candidate that fails gives @replacement-reads-differently@ with the operator as the original text and the replacement's text as the replacement.
-The plus sign of a right section fails with the detail @section@, because the patched section would be a negative number.
-Then a candidate whose replacement's text is @-@ fails with the detail @negation@ when the module enables @LexicalNegation@ or @NegativeLiterals@.
-It fails unless the character right after its span is a space, a tab, or the end of its line.
-The patched sign could otherwise read as a prefix negation or a negative literal.
-The rule is conservative on purpose, so it also rejects a sign without a space on either side, whose patched text would still be a subtraction.
-Without both extensions, it rejects nothing.
+Without @LexicalNegation@, the plus sign of a right section fails with the detail @section@, because the patched section would be a negative number.
+Under @LexicalNegation@, the patched section is a right section of the minus sign, so the negation rule alone judges a right section there.
+The negation rule applies to a candidate whose replacement's text is @-@, and it fails such a candidate with the detail @negation@.
+Under @LexicalNegation@, it fails unless the character right after the span is a space, a tab, a closing parenthesis, or the end of the line.
+The end of a line is a line feed, a carriage return before a line feed, or the end of the file.
+Under @NegativeLiterals@ without @LexicalNegation@, it fails only when that character is an ASCII digit, since the patched text would read as a negative literal.
+Without both extensions, it rejects nothing, and a left section stays a candidate under every extension.
+The rule is conservative on purpose under @LexicalNegation@, so it also rejects @a+b@ and @a +{- c -}b@, whose patched texts would still be subtractions.
+GHC's own predicate for a prefix occurrence would keep them, and later work may use it.
 
 Then the replacement's spelling, unqualified, must resolve in the module's top-level scope to exactly one entity, the variant's replacement method.
 The entities that count are all that an unqualified use of the spelling as a variable in an expression can name in the module.

@@ -176,8 +176,8 @@ data RejectionReason
       LiteralWitnessUnrecognized
     | {- | @replacement-reads-differently@.
       The replacement's text at the occurrence would lex or parse as something other than the operator.
-      Its detail is @section@ for the plus sign of a right section, whose patched text would be a negative number.
-      It's @negation@ for a minus sign that would read as a prefix negation or a negative literal.
+      Its detail is @section@ for the plus sign of a right section without @LexicalNegation@, whose patched text would be a negative number.
+      It's @negation@ for a minus sign that could read as a prefix negation under @LexicalNegation@, or as a negative literal under @NegativeLiterals@.
       -}
       ReplacementReadsDifferently
     | -- | @no-binding-id@
