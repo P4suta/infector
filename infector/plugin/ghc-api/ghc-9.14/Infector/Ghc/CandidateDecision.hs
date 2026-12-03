@@ -73,8 +73,10 @@ data CandidateFacts = CandidateFacts
     -}
     , candidateBufferSpan :: Maybe (Int, Int)
     -- ^ The start and the end of the occurrence's span in that buffer, in code points, or nothing when the span has none.
-    , candidateNegationExtensions :: Bool
-    -- ^ Whether the module enables @LexicalNegation@ or @NegativeLiterals@.
+    , candidateLexicalNegation :: Bool
+    -- ^ Whether the module enables @LexicalNegation@.
+    , candidateNegativeLiterals :: Bool
+    -- ^ Whether the module enables @NegativeLiterals@.
     , candidateReplacementEntities :: [ScopedEntity]
     -- ^ The entities that the replacement's spelling names, unqualified, in the module's top-level scope.
     , candidateReplacementBound :: Bool
@@ -164,8 +166,9 @@ decideCandidate operator path text facts =
         | found /= Just (originalText variant) = rejected site (fromMaybe "" found) Nothing SpanTextMismatch ""
         | not (candidateLexedSource facts) = rejected site (originalText variant) Nothing SpanTextMismatch "preprocessed"
         | not inPlace = rejected site (originalText variant) Nothing SpanTextMismatch "displaced"
-        | candidateRightSectionOperator facts && replacementText variant == "-" = rejected site (originalText variant) (Just (replacementText variant)) ReplacementReadsDifferently "section"
-        | replacementText variant == "-" && candidateNegationExtensions facts && not spaceAfter =
+        | candidateRightSectionOperator facts && replacementText variant == "-" && not (candidateLexicalNegation facts) =
+            rejected site (originalText variant) (Just (replacementText variant)) ReplacementReadsDifferently "section"
+        | replacementText variant == "-" && (candidateLexicalNegation facts || candidateNegativeLiterals facts) && not spaceAfter =
             rejected site (originalText variant) (Just (replacementText variant)) ReplacementReadsDifferently "negation"
         | not resolvesToReplacement =
             rejected site (originalText variant) (Just (replacementText variant)) ReplacementNotInScope (Text.intercalate ", " (sort (map entityModule entities)))
