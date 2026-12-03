@@ -20,11 +20,14 @@ import Infector.Core.EnvironmentChange (SearchPathItem (AddedSegment, InheritedS
 import Infector.Core.Report (
     Report (Report, reportFiles, reportSuites),
     ReportedMutant (ReportedMutant),
+    SuiteExecution (SuiteExecution),
     SuiteRecord (SuiteRecord, suiteEnvironment, suiteExecutable, suiteWorkingDirectory),
     encodeReport,
     terminalReport,
+    terminalReportWithRuns,
  )
-import Infector.Core.Result (MutantStatus (Ignored, Killed, NotReached, Survived, Timeout), renderMutantStatus)
+import Infector.Core.Result (MutantStatus (Ignored, Killed, NotActivated, NotReached, OutputLimit, Survived, Timeout), RunEnding (ExceededOutputLimit, Failed, Passed, TimedOut), RunObservation (RunObservation), Witness (Unwitnessed, Witnessed), renderMutantStatus)
+import Infector.Core.Workspace (mutantRunPaths)
 import Infector.Protocol.Manifest (
     MutantRecord (
         MutantRecord,
@@ -74,6 +77,36 @@ reportTests =
                         `elem` terminalReport (Just (mutantRecordId path record)) Map.empty Map.empty (Report Map.empty (Map.singleton path [ReportedMutant record status]))
             mapM_ (\status -> printsExample builtin status @?= (status == Survived)) [minBound .. maxBound]
             mapM_ (\record -> printsExample record Survived @?= False) [foreignOperator, builtin{mutantVariant = "custom"}, builtin{mutantOriginal = "*"}, builtin{mutantReplacement = "/"}]
+        , testCase "names the suite whose execution explains a kill or an inconclusive result" $ do
+            path <- valid (parseSourcePath "src/Layout.hs")
+            record <- mutant (5, 14, 5, 15) "plus-to-minus" "+" "-"
+            let identifier = mutantRecordId path record
+                paths = mutantRunPaths "campaign" identifier 1
+                render ending witness status =
+                    terminalReportWithRuns
+                        (Map.singleton identifier (Map.fromList [("candidate", SuiteExecution (RunObservation ending witness) paths), ("passing", SuiteExecution (RunObservation Passed Witnessed) paths)]))
+                        (Just identifier)
+                        Map.empty
+                        Map.empty
+                        (Report Map.empty (Map.singleton path [ReportedMutant record status]))
+                cases :: [(RunEnding, Witness, MutantStatus, Text)]
+                cases =
+                    [ (Failed, Witnessed, Killed, "Killed by: ")
+                    , (Failed, Unwitnessed, NotActivated, "Activation not observed in: ")
+                    , (Passed, Unwitnessed, NotActivated, "Activation not observed in: ")
+                    , (TimedOut, Witnessed, Timeout, "Timed out in: ")
+                    , (TimedOut, Unwitnessed, Timeout, "Timed out in: ")
+                    , (ExceededOutputLimit, Witnessed, OutputLimit, "Output limit in: ")
+                    , (ExceededOutputLimit, Unwitnessed, OutputLimit, "Output limit in: ")
+                    ]
+            mapM_
+                ( \(ending, witness, status, label) -> do
+                    let linesPrinted = render ending witness status
+                    filter (Text.isPrefixOf label) linesPrinted @?= [label <> "candidate"]
+                    filter (Text.isPrefixOf "Test stdout: ") linesPrinted @?= ["Test stdout: campaign/mutants/" <> renderMutantId identifier <> "/1/stdout"]
+                )
+                cases
+            filter (Text.isPrefixOf "Test stdout: ") (render Passed Witnessed Survived) @?= []
         , orderTests
         , emptyTests
         ]

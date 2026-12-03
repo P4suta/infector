@@ -29,6 +29,14 @@ projectTests =
                 (result, mutants) <- run []
                 assertEqual (describeRun result) (ExitFailure 2, [Timeout]) (runExitCode result, map mutantStatus mutants)
                 mapM_ (\m -> assertBool (describeRun result) (("infector run --mutant " <> mutantId m) `Text.isInfixOf` runStandardError result)) mutants
+                let output = Text.lines (runStandardError result)
+                assertBool (describeRun result) ("Timed out in: eligibility:test:ages" `elem` output)
+                mapM_
+                    ( \prefix -> case [Text.unpack path | line <- output, Just path <- [Text.stripPrefix prefix line]] of
+                        [path] -> assertBool path =<< doesFileExist path
+                        _ -> assertBool (describeRun result) False
+                    )
+                    ["Test stdout: ", "Test stderr: "]
         , testCase "isolates temporary files and actual HPC coverage for each suite run" $
             withEligibility $ \project run -> do
                 Bytes.appendFile (project </> "cabal.project") "package eligibility\n  ghc-options: -fhpc\n"

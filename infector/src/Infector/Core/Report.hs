@@ -29,7 +29,7 @@ import Infector.Core.EnvironmentChange (
  )
 import Infector.Core.ExitStatus (completedExitStatus, exitStatusCode)
 import Infector.Core.InertText (LineFeeds (EscapeLineFeeds), inertText)
-import Infector.Core.Result (MutantStatus (Ignored, Killed, Survived), RunObservation, Summary, observationStatus, renderMutantStatus, summarize, summaryCount)
+import Infector.Core.Result (MutantStatus (Ignored, Killed, NotActivated, NotReached, OutputLimit, Survived, Timeout), RunObservation, Summary, observationStatus, renderMutantStatus, summarize, summaryCount)
 import Infector.Core.Workspace (MutantRunPaths (mutantRunStandardError, mutantRunStandardOutput))
 import Infector.Protocol.Json (Json (JsonArray, JsonNumber, JsonObject, JsonString), renderJson)
 import Infector.Protocol.Manifest (MutantRecord (mutantOperator, mutantOriginal, mutantReplacement, mutantSpan, mutantVariant), mutantKeyMembers, mutantOrder, mutantRecordId)
@@ -100,9 +100,10 @@ terminalReportWithRuns executions requested sources reach report =
         , "Reached by: " <> if null suites then "none" else Text.intercalate ", " (map safe suites)
         ]
             <> concat
-                [ ["Killed by: " <> safe suite, "Test stdout: " <> pathText (mutantRunStandardOutput paths), "Test stderr: " <> pathText (mutantRunStandardError paths)]
-                | (suite, SuiteExecution observation paths) <- Map.toAscList (Map.findWithDefault Map.empty mutant executions)
-                , observationStatus observation == Killed
+                [ [label <> safe suite, "Test stdout: " <> pathText (mutantRunStandardOutput paths), "Test stderr: " <> pathText (mutantRunStandardError paths)]
+                | Just label <- [diagnosticLabel status]
+                , (suite, SuiteExecution observation paths) <- Map.toAscList (Map.findWithDefault Map.empty mutant executions)
+                , observationStatus observation == status
                 ]
             <> concat [["GHCi example (original, mutant):", example] | status == Survived, Just example <- [exampleFor (renderOperatorId (mutantOperator record)) (mutantVariant record) original replacement]]
             <> ["infector run --mutant " <> identifier]
@@ -115,6 +116,16 @@ terminalReportWithRuns executions requested sources reach report =
         original = mutantOriginal record
         replacement = mutantReplacement record
         (before, after) = fromMaybe (original, replacement) (Map.lookup path sources >>= \source -> patchLine source site original replacement)
+
+diagnosticLabel :: MutantStatus -> Maybe Text
+diagnosticLabel status = case status of
+    Killed -> Just "Killed by: "
+    Timeout -> Just "Timed out in: "
+    OutputLimit -> Just "Output limit in: "
+    NotActivated -> Just "Activation not observed in: "
+    Survived -> Nothing
+    NotReached -> Nothing
+    Ignored -> Nothing
 
 {- | The report as UTF-8 JSON in the format of @renderJson@.
 
