@@ -10,6 +10,9 @@ mise x -- cabal install infector:exe:infector --installdir="$infector_bin" --ins
 export PATH="$infector_bin:$PATH"
 '''
 usage = '''
+# From the Infector checkout, fetch pinned Parsec and containers sources with the authenticated GitHub CLI.
+mise run test:upstream
+
 # Put GHC 9.14.1 and cabal-install 3.16.1.0 on PATH before leaving the checkout.
 eval "$(mise env -s bash)"
 sample=$(mktemp -d)
@@ -33,6 +36,14 @@ infector run --mutant 3675ea67442a428a --report json=report.json
 
 # For a failing QuickCheck property, read the counterexample from the reported output before starting another campaign.
 # Each mutant's runs object in report.json gives the verdict of each suite that ran it.
+
+# At the root of haskell/containers at 953428ad, run all suites against the selected library.
+# set-properties detects the changed rank in lookupIndex.
+# infector run --mutate-package containers --mutant e5d9e7a1ce0d0fb8
+
+# At the root of haskell/parsec at 6845fdd1, replay each change separately.
+# infector run --mutant 9a3c62599530446c  # Quoted U+001A survives the public suites.
+# infector run --mutant 98f8c20725cac426  # Bug35 detects the subtraction in the numeric parser.
 '''
 copyright = "Yasunobu"
 license = "MIT OR Apache-2.0"

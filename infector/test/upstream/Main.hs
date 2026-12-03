@@ -1,0 +1,207 @@
+{-# LANGUAGE OverloadedStrings #-}
+
+-- | Exercise the built command against pinned public source trees.
+module Main (main) where
+
+import Control.Exception (bracket_)
+import Control.Monad (unless, when)
+import Data.ByteString qualified as Bytes
+import Data.List (elemIndex, isInfixOf, isPrefixOf)
+import Data.Map.Strict qualified as Map
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Data.Text.Encoding (encodeUtf8)
+import Infector.Core.BuildPlan (BuildPlan (planUnits), ComponentName (LibraryComponent), PlanComponent (componentName), PlanUnit (unitComponents, unitDistDir, unitPackageName), decodeBuildPlan, localTestSuites)
+import Infector.Core.ManifestFile (decodeManifest)
+import Infector.Core.Workspace (BaselineOutputPaths (baselineOutputStandardOutput), baselineOutputPaths, planPath, runsDirectory)
+import Infector.Protocol.Manifest (Instrumentation (instrumentationMutants), Manifest (manifestOutcome, manifestSource), ModuleOutcome (Instrumented), SourceFile (sourceFilePath), mutantRecordId)
+import Infector.Protocol.MutantIdentity qualified as Protocol
+import Infector.Protocol.SourceText (patchLine, patchSpan, sourceText)
+import NativeReport (Mutant (mutantId, mutantOriginal, mutantReplacement, mutantRuns, mutantSpan, mutantStatus), MutantStatus (Killed, Survived), Report (reportFiles, reportSuites), ReportedFile (reportedMutants, reportedPath), SourceSpan (SourceSpan, spanEndColumn, spanEndLine, spanStartColumn, spanStartLine), SuiteRecord (suiteId), readReport)
+import System.Directory (canonicalizePath, copyFile, createDirectory, doesDirectoryExist, getCurrentDirectory, listDirectory)
+import System.Environment (getArgs)
+import System.Exit (ExitCode (ExitFailure, ExitSuccess))
+import System.FilePath ((</>))
+import System.IO (BufferMode (LineBuffering), IOMode (WriteMode), hSetBuffering, stdout, withBinaryFile)
+import System.IO.Temp (withSystemTempDirectory)
+import System.Process (CreateProcess (cwd, std_out), StdStream (UseHandle), proc, readCreateProcessWithExitCode, waitForProcess, withCreateProcess)
+
+main :: IO ()
+main = do
+    hSetBuffering stdout LineBuffering
+    root <- getCurrentDirectory
+    arguments <- getArgs
+    infector <- case arguments of
+        [binary] -> canonicalizePath binary
+        _ -> fail "expected the path to the built infector executable"
+    withSystemTempDirectory "infector-upstream" $ \temporary -> do
+        scratch <- canonicalizePath temporary
+        parsec <- checkout scratch "parsec" "6845fdd1cad92717f6a03cf3975b16c3ec7727cd"
+        checkParsec root infector parsec
+        containers <- checkout scratch "containers" "953428ad079d5708df696442f9bdeaccd1acfc6c"
+        checkContainers infector containers
+
+checkout :: FilePath -> String -> String -> IO FilePath
+checkout scratch name revision = do
+    let project = scratch </> name
+        archive = scratch </> name <> ".tar.gz"
+    createDirectory project
+    putStrLn ("Fetching haskell/" <> name <> " at " <> revision)
+    withBinaryFile archive WriteMode $ \handle ->
+        withCreateProcess (proc "gh" ["api", "repos/haskell/" <> name <> "/tarball/" <> revision]){std_out = UseHandle handle} $ \_ _ _ process -> do
+            code <- waitForProcess process
+            unless (code == ExitSuccess) (fail ("cannot fetch " <> name <> " at " <> revision))
+    _ <- run project "tar" ["-xzf", archive, "--strip-components=1"] ExitSuccess
+    writeFile (project </> "cabal.project.local") "index-state: 2026-11-30T10:13:29Z\njobs: 2\n"
+    pure project
+
+checkParsec :: FilePath -> FilePath -> FilePath -> IO ()
+checkParsec root infector project = do
+    let token :: FilePath
+        token = "src/Text/Parsec/Token.hs"
+        parsecTests, boundarySuite, control, number :: Text
+        parsecTests = "parsec:test:parsec-tests"
+        boundarySuite = "parsec:test:infector-string-boundary"
+        control = "9a3c62599530446c"
+        number = "98f8c20725cac426"
+    plain <- plainSuites project 4
+    let passingBug = "Quality of output of Text.Parsec.Token.float (#35): OK" :: String
+    (survivor, terminal, originalReport) <- replay project infector [] token control 438 70 ">" ">=" Survived parsecTests
+    contains terminal "('\\026' > '\\026', '\\026' >= '\\026')"
+    compareBaseline project originalReport parsecTests plain passingBug
+    comparePatch project token control terminal parsecTests ExitSuccess [passingBug]
+    (_, numeric, _) <- replay project infector [] token number 584 45 "+" "-" Killed parsecTests
+    let bug :: [String]
+        bug = ["Quality of output of Text.Parsec.Token.float (#35):", "expected: Right 1.5339794352098402e-118", "unexpected end of input"]
+    activeOutput numeric >>= \output -> mapM_ (contains output) bug
+    comparePatch project token number numeric parsecTests (ExitFailure 1) bug
+    copyFile (root </> "infector/fixtures/upstream/parsec/StringBoundary.hs") (project </> "test/StringBoundary.hs")
+    appendFile (project </> "parsec.cabal") (unlines ["", "test-suite infector-string-boundary", "  type: exitcode-stdio-1.0", "  main-is: StringBoundary.hs", "  hs-source-dirs: test", "  build-depends: base, parsec", "  default-language: Haskell2010"])
+    baseline <- cabalTest project [Text.unpack boundarySuite] ExitSuccess
+    contains baseline "rejected quoted U+001A"
+    (killed, result, updatedReport) <- replay project infector [] token control 438 70 ">" ">=" Killed boundarySuite
+    compareBaseline project updatedReport boundarySuite baseline "rejected quoted U+001A"
+    unless (mutantSpan killed == mutantSpan survivor) (fail "adding a suite changed the boundary span")
+    activeOutput result >>= (`contains` "accepted quoted U+001A")
+    comparePatch project token control result boundarySuite (ExitFailure 1) ["accepted quoted U+001A"]
+
+checkContainers :: FilePath -> FilePath -> IO ()
+checkContainers infector project = do
+    let path :: FilePath
+        path = "containers/src/Data/Set/Internal.hs"
+        identifier, suite :: Text
+        identifier = "e5d9e7a1ce0d0fb8"
+        suite = "containers-tests:test:set-properties"
+        rank :: [String]
+        rank = ["lookupIndex:", "expected: 1", "but got: -1"]
+        checkCache plain stage = do
+            putStrLn ("Checking the " <> stage <> " instrumented build")
+            (_, output, report) <- replay project infector ["--mutate-package", "containers"] path identifier 1523 25 "+" "-" Killed suite
+            unless (length (reportSuites report) == 15 && all (isPrefixOf "containers/src/" . reportedPath) (reportFiles report)) (fail "unexpected suite or package scope")
+            checkSetManifests project identifier
+            compareBaseline project report suite plain "lookupIndex: OK"
+            activeOutput output >>= \actual -> mapM_ (contains actual) rank
+            pure output
+    plain <- plainSuites project 15
+    contains plain "All 124 tests passed"
+    exists <- doesDirectoryExist (project </> "dist-infector")
+    when exists (fail "the first instrumented build must start in a fresh directory")
+    _ <- checkCache plain "first"
+    warm <- checkCache plain "cached"
+    comparePatch project path identifier warm suite (ExitFailure 1) rank
+
+-- | Read the independently compiled public and test libraries from Cabal's build plan.
+checkSetManifests :: FilePath -> Text -> IO ()
+checkSetManifests project identifier = do
+    plan <- either (fail . show) pure . decodeBuildPlan =<< Bytes.readFile (planPath project)
+    let libraries = [(unitPackageName unit, directory) | unit <- planUnits plan, LibraryComponent `elem` map componentName (unitComponents unit), Just directory <- [unitDistDir unit]]
+    mapM_ (checkLibrary libraries) ["containers", "containers-tests"]
+  where
+    checkLibrary libraries package = do
+        directory <- maybe (fail ("missing library " <> Text.unpack package)) pure (lookup package libraries)
+        manifest <- either (fail . show) pure . decodeManifest =<< Bytes.readFile (directory </> "build/Data/Set/Internal.hi.infector.json")
+        let source = sourceFilePath (manifestSource manifest)
+        case manifestOutcome manifest of
+            Instrumented sites | identifier `elem` map (Protocol.renderMutantId . mutantRecordId source) (instrumentationMutants sites) -> pure ()
+            _ -> fail ("missing " <> Text.unpack identifier <> " in " <> Text.unpack package)
+
+plainSuites :: FilePath -> Int -> IO String
+plainSuites project count = do
+    _ <- run project "cabal" ["build", "all:tests"] ExitSuccess
+    plan <- either (fail . show) pure . decodeBuildPlan =<< Bytes.readFile (project </> "dist-newstyle/cache/plan.json")
+    let suites = localTestSuites plan
+    unless (length suites == count) (fail ("unexpected plain suite count: " <> show (length suites)))
+    cabalTest project ["all"] ExitSuccess
+
+cabalTest :: FilePath -> [String] -> ExitCode -> IO String
+cabalTest project targets = run project "cabal" (["test", "--jobs=1", "--test-show-details=direct"] <> targets)
+
+-- | Select the precise edit and require the named test suite's observed verdict.
+replay :: FilePath -> FilePath -> [String] -> FilePath -> Text -> Int -> Int -> Text -> Text -> MutantStatus -> Text -> IO (Mutant, String, Report)
+replay project infector options path identifier line column original replacement status suite = do
+    let reportFile = project </> "upstream-report.json"
+    output <- run project infector (["run", "--mutant", Text.unpack identifier, "--report", "json=" <> reportFile] <> options) (if status == Killed then ExitSuccess else ExitFailure 1)
+    report <- readReport reportFile >>= either fail pure
+    case [(reportedPath file, mutant) | file <- reportFiles report, mutant <- reportedMutants file] of
+        [(file, mutant)]
+            | file == path
+            , mutantId mutant == identifier
+            , mutantSpan mutant == SourceSpan line column line (column + Text.length original)
+            , mutantOriginal mutant == original
+            , mutantReplacement mutant == replacement
+            , mutantStatus mutant == status
+            , Map.lookup suite (mutantRuns mutant) == Just status -> do
+                putStrLn (path <> ":" <> show line <> " " <> Text.unpack identifier <> " " <> show status <> " " <> Text.unpack suite)
+                pure (mutant, output, report)
+        _ -> fail ("unexpected upstream report for " <> Text.unpack identifier <> "\n" <> tailOutput output)
+
+activeOutput :: String -> IO String
+activeOutput terminal = case [path | line <- lines terminal, Just path <- [Text.stripPrefix "Test stdout: " (Text.pack line)]] of
+    [path] -> readFile (Text.unpack path)
+    _ -> fail ("missing detecting suite output\n" <> tailOutput terminal)
+
+-- | Compare the named suite's assertion in the plain build and the inactive switch build.
+compareBaseline :: FilePath -> Report -> Text -> String -> String -> IO ()
+compareBaseline project report suite plain witness = do
+    let directory = runsDirectory project
+    runs <- listDirectory directory
+    case (runs, elemIndex suite (map suiteId (reportSuites report))) of
+        ([current], Just index) -> do
+            inactive <- readFile (baselineOutputStandardOutput (baselineOutputPaths (directory </> current) (index + 1)))
+            mapM_ (\output -> contains (unwords (words output)) witness) [plain, inactive]
+        _ -> fail ("missing baseline for " <> Text.unpack suite)
+
+-- | Apply the reported edit and compare the same assertion with the active build.
+comparePatch :: FilePath -> FilePath -> Text -> String -> Text -> ExitCode -> [String] -> IO ()
+comparePatch project path identifier terminal suite expected witness = do
+    report <- readReport (project </> "upstream-report.json") >>= either fail pure
+    record <- case [mutant | file <- reportFiles report, reportedPath file == path, mutant <- reportedMutants file, mutantId mutant == identifier] of
+        [mutant] -> pure mutant
+        _ -> fail "the reported patch is missing"
+    let target = project </> path
+        position = mutantSpan record
+    original <- Bytes.readFile target
+    source <- maybe (fail "invalid upstream source encoding") pure (sourceText original)
+    site <- either (fail . show) pure (Protocol.sourceSpan (spanStartLine position) (spanStartColumn position) (spanEndLine position) (spanEndColumn position))
+    let before = mutantOriginal record
+        after = mutantReplacement record
+    (oldLine, newLine) <- maybe (fail "the patch does not match the source line") pure (patchLine source site before after)
+    mapM_ (contains terminal . Text.unpack) ["- " <> oldLine, "+ " <> newLine]
+    patched <- either (fail . show) pure (patchSpan source site before after)
+    bracket_ (Bytes.writeFile target (encodeUtf8 patched)) (Bytes.writeFile target original) $ do
+        output <- cabalTest project [Text.unpack suite] expected
+        mapM_ (contains output) witness
+
+contains :: String -> String -> IO ()
+contains output expected = unless (expected `isInfixOf` output) (fail ("missing " <> show expected <> "\n" <> tailOutput output))
+
+run :: FilePath -> FilePath -> [String] -> ExitCode -> IO String
+run directory tool arguments expected = do
+    putStrLn (unwords (tool : arguments))
+    (code, out, err) <- readCreateProcessWithExitCode (proc tool arguments){cwd = Just directory} ""
+    let output = out <> err
+    unless (code == expected) (fail (show code <> "\n" <> tailOutput output))
+    pure output
+
+tailOutput :: String -> String
+tailOutput = unlines . reverse . take 60 . reverse . lines

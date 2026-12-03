@@ -49,3 +49,7 @@ run = "cabal run -v0 infector-policy:exe:repository-gates -- e2e"
 [tasks.advisories]
 description = "Match the pinned dependencies with a local copy of the published advisories"
 run = "cabal run -v0 infector-policy:exe:repository-gates -- advisories"
+
+[tasks."test:upstream"]
+description = "Check mutation reports against pinned Parsec and containers test suites"
+run = 'cabal run infector:exe:upstream-acceptance -- "$(cabal list-bin infector:exe:infector)"'
