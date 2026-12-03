@@ -44,6 +44,7 @@ library
     Infector.Core.Workspace
 
   other-modules:
+    Infector.Adapter.GitDiff
     Infector.Adapter.PluginBuild
     Infector.Adapter.PluginSources
     Infector.Core.JsonMembers
@@ -200,6 +201,7 @@ test-suite infector-e2e
     CabalShim
     CapturedRun
     FixtureTree
+    GitSelection
     NativeReport
     PluginBuild
     ProjectCampaign

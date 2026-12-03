@@ -36,6 +36,7 @@ type RunOptions :: Type
 data RunOptions = RunOptions
     { optionPlugin :: Maybe PluginLocation
     , optionMutant :: Maybe MutantId
+    , optionSince :: Maybe String
     , optionReports :: [ReportRequest]
     -- ^ The reports to write, from each @--report@ in their order.
     }
@@ -75,7 +76,7 @@ parseCommandLine arguments = case arguments of
 
 -- | An option of @run@.
 type RunOption :: Type
-data RunOption = PluginPackageDb | PluginUnitId | Mutant | Report
+data RunOption = PluginPackageDb | PluginUnitId | Mutant | Since | Report
     deriving stock (Bounded, Enum, Eq)
 
 -- | The name of an option on the command line.
@@ -84,6 +85,7 @@ optionName option = case option of
     PluginPackageDb -> "--plugin-package-db"
     PluginUnitId -> "--plugin-unit-id"
     Mutant -> "--mutant"
+    Since -> "--since"
     Report -> "--report"
 
 -- | Each option of @run@ by its name on the command line.
@@ -117,6 +119,7 @@ runOptions values =
     RunOptions
         <$> plugin
         <*> (traverse mutantId =<< optionalValue Mutant)
+        <*> optionalValue Since
         <*> traverse reportRequest (valuesOf Report)
   where
     plugin :: Either UsageError (Maybe PluginLocation)
@@ -208,10 +211,11 @@ renderUsageError failure = case failure of
 usageText :: Text
 usageText =
     Text.unlines
-        [ "Usage: infector run [--plugin-package-db DIR --plugin-unit-id ID] [--mutant ID] [--report json=PATH]..."
+        [ "Usage: infector run [--plugin-package-db DIR --plugin-unit-id ID] [--mutant ID] [--since REF] [--report json=PATH]..."
         , ""
         , "  --plugin-package-db DIR  the package database that holds the plugin's package"
         , "  --plugin-unit-id ID      the unit id of the plugin's package"
         , "  --mutant ID              run only this mutant against the current tests"
+        , "  --since REF              select mutations on lines changed since a Git commit"
         , "  --report json=PATH       write the native report in JSON to PATH, once for each option"
         ]

@@ -95,6 +95,7 @@ data CampaignFailure
     | -- | The mutant phase gave this mutant of the campaign no status.
       MutantWithoutStatus MutantId
     | MissingRequestedMutant MutantId
+    | InvalidGitReference String
     | {- | More than one local test suite has this @bin-file@, with the suites' ids in ascending order.
       One capture names one executable, so it can't tell which of those suites it came from.
       -}
@@ -154,6 +155,7 @@ campaignExitStatus failure = case failure of
     UnknownTracedMutant _ _ -> InfrastructureError
     ForeignTracedName{} -> InfrastructureError
     UnexpectedCaptureEntry _ -> InfrastructureError
+    InvalidGitReference _ -> UsageError
     MissingRequestedMutant _ -> UsageError
     MutantWithoutStatus _ -> InfrastructureError
     SharedSuiteExecutable _ _ -> InfrastructureError
@@ -212,6 +214,7 @@ renderCampaignFailure failure = case failure of
     ForeignTracedName mutant suite name ->
         line ("the run of the mutant " <> renderMutantId mutant <> " in the suite " <> inertOf suite <> " left " <> inert name <> " in its trace directory, where only the active mutant writes")
     UnexpectedCaptureEntry name -> line ("the capture directory holds " <> inert name <> ", which is neither a capture nor a failure marker")
+    InvalidGitReference reference -> line ("can't resolve the Git commit " <> inert reference)
     MissingRequestedMutant mutant -> line ("mutant " <> renderMutantId mutant <> " is absent from the current sources")
     MutantWithoutStatus mutant -> line ("the mutant phase gave the mutant " <> renderMutantId mutant <> " no status")
     SharedSuiteExecutable executable suites -> line ("more than one suite has the executable " <> inert executable <> ": " <> Text.intercalate ", " (map inertOf suites))

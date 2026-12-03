@@ -54,6 +54,7 @@ import Infector.Core.CampaignProgram (
         MonotonicNanoseconds,
         ProvisionPlugin,
         RandomBytes,
+        ReadChangedLines,
         ReadFileBytes,
         RegularFilesBelow,
         RegularFilesIn,
@@ -229,6 +230,7 @@ answer world step = case step of
                 ( continue [directory <> drop (length target) path | (path, entry) <- Map.toList (worldEntries world), (target <> "/") `isPrefixOf` path, entry == Unreadable || isFile entry]
                 , logged (Walked directory) world
                 )
+    ReadChangedLines{} -> Left "the scenario supplied no Git changes"
     MonotonicNanoseconds continue -> pure (continue (toInteger (length (worldLog world))), world)
     RunWithDeadline _ run stdout stderr continue -> answer world (RunSuite run stdout stderr (continue . fmap processRunEnding))
     RunSuite run standardOutput standardError continue -> do

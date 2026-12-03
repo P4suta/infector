@@ -31,7 +31,7 @@ import Infector.Core.Campaign (
     packageDescriptionFile,
     packageShape,
  )
-import Infector.Core.CampaignFailure (CampaignFailure (MissingRequestedMutant, PlanWithoutLocalTestSuite, PluginProvisionFailed, UndecodablePlan, UnreadablePackage))
+import Infector.Core.CampaignFailure (CampaignFailure (InvalidGitReference, MissingRequestedMutant, PlanWithoutLocalTestSuite, PluginProvisionFailed, UndecodablePlan, UnreadablePackage))
 import Infector.Core.CampaignProgram (
     Program (Finish),
     Step (
@@ -46,6 +46,7 @@ import Infector.Core.CampaignProgram (
         MonotonicNanoseconds,
         ProvisionPlugin,
         RandomBytes,
+        ReadChangedLines,
         ReadFileBytes,
         RegularFilesBelow,
         RegularFilesIn,
@@ -59,7 +60,7 @@ import Infector.Core.CampaignProgram (
  )
 import Infector.Core.CaptureFile (CaptureFile (captureExecutable), CaptureFileFailure, decodeCaptureFile)
 import Infector.Core.CaptureProtocol (runIdOf, saltLength, snapshotOf, snapshotVariables)
-import Infector.Core.CommandLine (Command (RunCommand), RunOptions (optionMutant, optionPlugin, optionReports), parseCommandLine)
+import Infector.Core.CommandLine (Command (RunCommand), RunOptions (optionMutant, optionPlugin, optionReports, optionSince), parseCommandLine)
 import Infector.Core.MutableSources (ComponentSources, MutableSources (mutablePaths), candidatePaths, componentSources, mutableSources)
 import Infector.Core.MutantPhase (MutantPhase (PhaseComplete, RunNext), startMutantPhase)
 import Infector.Core.Pipeline (
@@ -108,8 +109,8 @@ import Infector.Core.Workspace (
     sessionsDirectory,
  )
 import Infector.Protocol.Digest (digestOf)
-import Infector.Protocol.Manifest (Manifest)
-import Infector.Protocol.MutantIdentity (MutantId)
+import Infector.Protocol.Manifest (Manifest, MutantRecord (mutantSpan))
+import Infector.Protocol.MutantIdentity (MutantId, SourceSpan, spanEndColumn, spanEndLine, spanStartLine)
 import Infector.Protocol.Session (SessionDigest, encodeSession, mutableSourcePath, sessionDigest)
 import Infector.Protocol.SourceText (sourceText)
 
@@ -227,11 +228,16 @@ campaign separator options = do
     manifests <- traverse manifestOf . sort . filter isManifestFile =<< ask (RegularFilesBelow (manifestDirectory root) id)
     contents <- traverse readBytes files
     mutants <- decided (campaignMutants projectSession (currentHashes projectSession (fmap digestOf contents)) manifests)
-    selected <- case optionMutant options of
+    byId <- case optionMutant options of
         Nothing -> pure mutants
         Just mutant
             | any (Map.member mutant) mutants -> pure (fmap (`Map.restrictKeys` Set.singleton mutant) mutants)
             | otherwise -> decided (Left (MissingRequestedMutant mutant))
+    selected <- case optionSince options of
+        Nothing -> pure byId
+        Just reference -> do
+            changes <- decided . maybe (Left (InvalidGitReference reference)) Right =<< ask (ReadChangedLines root reference (Map.keys byId) id)
+            pure (Map.intersectionWith (\ranges -> Map.filter (overlaps ranges . mutantSpan)) changes byId)
     let numbered = numberedSuites setups
         measure directory = do
             runsBySuite <- Map.traverseWithKey (baseline directory) numbered
@@ -251,6 +257,12 @@ campaign separator options = do
     writes <- traverse (\target -> writtenFile target <$> ask (WriteFileAtomically target report id)) (reportTargets root (optionReports options))
     decided (sequence_ writes)
     pure (summarize statuses, terminalReport (optionMutant options) sources reach finished)
+
+-- | GHC's end column is exclusive, including at the start of the next line.
+overlaps :: [(Int, Int)] -> SourceSpan -> Bool
+overlaps ranges site = any (\(firstLine, lastLine) -> firstLine <= end && spanStartLine site <= lastLine) ranges
+  where
+    end = spanEndLine site - if spanEndColumn site == 1 then 1 else 0
 
 -- | Cabal resolves project imports, globs, flags, and local package directories in its dry run.
 projectSourceFiles :: FilePath -> Campaign [FilePath]

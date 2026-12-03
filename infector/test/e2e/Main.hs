@@ -23,6 +23,7 @@ import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8Lenient, encodeUtf8)
 import FixtureTree (TreeDigest, copyFixture, describeTreeChanges, digestTree)
 import GHC.Stack (HasCallStack)
+import GitSelection (gitSelectionTests)
 import NativeReport (
     Mutant (mutantId, mutantOperator, mutantOriginal, mutantReplacement, mutantSpan, mutantStatus),
     MutantStatus (Killed, NotReached, Survived),
@@ -76,6 +77,7 @@ main =
             , testCase "leaves no marker of its environment below dist-infector/infector, in the report, or on either stream, and finds a value that cabal set" (leavesNoMarker =<< campaign)
             , boundaryTests
             , projectTests
+            , gitSelectionTests
             , bundledTests
             ]
 
