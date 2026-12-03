@@ -22,6 +22,7 @@ import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Infector.Ghc.Preprocessed (SourceBuffer, positionFailure)
 import Infector.Protocol.Manifest (
     Instrumentation (Instrumentation, instrumentationMutants, instrumentationRejected, instrumentationSkippedRegions),
     MutantRecord (MutantRecord, mutantBoundaryOperand, mutantDeclarationPath, mutantOccurrences, mutantOperator, mutantOriginal, mutantReplacement, mutantSpan, mutantVariant),
@@ -37,7 +38,7 @@ import Infector.Protocol.MutantIdentity (
     mutantIdOf,
     sourceSpan,
  )
-import Infector.Protocol.SourceText (SourceText, characterAfter, spanOffsets, spanText)
+import Infector.Protocol.SourceText (SourceText, characterAfter, spanText)
 
 -- | A variant of the catalog's operator, by its name and the texts of its original and its replacement in the source.
 type Variant :: Type
@@ -67,12 +68,7 @@ data CandidateFacts = CandidateFacts
     , candidateAdjacentInfix :: Bool
     , candidateRightSectionOperator :: Bool
     -- ^ Whether the candidate is the operator of a right section.
-    , candidateLexedSource :: Bool
-    {- ^ Whether the module's summary holds the buffer that GHC lexed and that buffer equals the source text that the plugin read again.
-    The plugin drops one leading byte order mark from that text and reads the buffer from GHC's current position.
-    The buffer never holds such a mark, since GHC leaves its bytes out of the buffer and keeps the current position at the buffer's start.
-    A summary without a buffer gives false, so its module's candidates count as preprocessed.
-    -}
+    , candidateLexedSource :: SourceBuffer
     , candidateBufferSpan :: Maybe (Int, Int)
     -- ^ The start and the end of the occurrence's span in that buffer, in code points, or nothing when the span has none.
     , candidateLexicalNegation :: Bool
@@ -115,13 +111,9 @@ First, a span that names another file gives @other-file@ with the file's name as
 Then a span whose text isn't exactly the operator gives @span-text-mismatch@ with the text at the span as the original text.
 A span that covers no text gives the same, and the detail of both is empty.
 
-Then the candidate must stand in its place, which takes two conditions.
-The buffer that GHC lexed must equal the source text that the plugin read again, without a leading byte order mark.
-A module whose summary holds no buffer fails that condition.
-The start and the end of the occurrence's span in that buffer must equal the offsets that @spanOffsets@ gives for the reported span.
-A candidate out of its place gives @span-text-mismatch@ with the text at the span as the original text and no replacement.
-Its detail is @preprocessed@ when the buffer differs from the text.
-It's @displaced@ when the offsets differ or the occurrence has no span in the buffer.
+The compiler buffer must place the candidate at the reported token.
+With CPP, line markers associate the physical buffer position with the source file and line.
+A changed source line or an unavailable mapping gives @preprocessed@, and a displaced occurrence in plain source gives @displaced@.
 
 Then the replacement's text must read as an operator at the occurrence.
 A candidate that fails gives @replacement-reads-differently@ with the operator as the original text and the replacement's text as the replacement.
@@ -171,8 +163,7 @@ decideCandidate operator path text facts =
     decided site
         | not (candidateInOwnFile facts) = rejected site "" Nothing OtherFile (candidateFile facts)
         | found /= Just (originalText variant) = rejected site (fromMaybe "" found) Nothing SpanTextMismatch ""
-        | not (candidateLexedSource facts) = rejected site (originalText variant) Nothing SpanTextMismatch "preprocessed"
-        | not inPlace = rejected site (originalText variant) Nothing SpanTextMismatch "displaced"
+        | Just detail <- positionFailure (candidateLexedSource facts) text (candidateFile facts) site (candidateBufferSpan facts) (originalText variant) = rejected site (originalText variant) Nothing SpanTextMismatch detail
         | candidateAdjacentInfix facts && originalText variant `elem` ["&&", "||"] =
             rejected site (originalText variant) (Just (replacementText variant)) ReplacementReadsDifferently "fixity"
         | candidateRightSectionOperator facts && replacementText variant == "-" && not (candidateLexicalNegation facts) =
@@ -197,12 +188,6 @@ decideCandidate operator path text facts =
       where
         found :: Maybe Text
         found = spanText text site
-
-        -- Whether the occurrence's span in the buffer that GHC lexed holds the offsets of the reported span.
-        inPlace :: Bool
-        inPlace = case candidateBufferSpan facts of
-            Just offsets -> Just offsets == spanOffsets text site
-            Nothing -> False
 
         -- Whether the patched minus sign could read as a prefix negation or a negative literal.
         readsAsNegation :: Bool

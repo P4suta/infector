@@ -270,8 +270,8 @@ collision =
         , programBaseline = ["early: 3", "later: 7", "front: 11", "after: 15", "shifted: 7"]
         }
 
-{- | A program whose modules under the C preprocessor lose every mutant, beside a module without the preprocessor that keeps its own.
-One preprocessed module has nothing to expand, and the other expands a macro before a plus sign of the same length, so the sign keeps its column.
+{- | A program with unchanged source lines, a macro expansion, and a macro named like a replacement.
+The expanded line keeps the original plus sign's column.
 -}
 preprocessed :: Program
 preprocessed =
@@ -952,22 +952,27 @@ replacingPlus name method =
             ]
         }
 
--- | The accepted site of 'preprocessed', in the module without the C preprocessor.
+-- | The control site in the module without the C preprocessor.
 keptSite :: Site
 keptSite = Site "the plus sign of the module without the C preprocessor" PlusToMinus (operatorAt "Kept.hs" PlusToMinus 4 15) ("addTo" :| []) [(3, "kept: -1")]
 
 -- | The plus signs of 'preprocessed' in the modules under the C preprocessor, the operator of a right section among them.
 preprocessedPluses :: [Occurrence]
-preprocessedPluses = [operatorAt "Macro.hs" PlusToMinus 7 15, operatorAt "NoMacro.hs" PlusToMinus 5 15, operatorAt "NoMacro.hs" PlusToMinus 8 12]
+preprocessedPluses = [operatorAt "Macro.hs" PlusToMinus 7 15, operatorAt "NoMacro.hs" PlusToMinus 8 12]
+
+cppSite :: Site
+cppSite = Site "the written plus under CPP" PlusToMinus (operatorAt "NoMacro.hs" PlusToMinus 5 15) ("sumOf" :| []) [(0, "sum: -1")]
 
 {- | The candidates that the manifest of each module of 'preprocessed' under the C preprocessor lists as rejected, with the module's file.
-Each has the text @+@ at its span as its original and no replacement, also the right section's sign.
+Each has the text @+@ at its span as its original and no replacement when preprocessing obscures the source line.
 -}
 preprocessedCandidates :: [(FilePath, [IO RejectedCandidate])]
 preprocessedCandidates =
-    [ (file, [rejectedCandidate PlusToMinus occurrence "+" Nothing SpanTextMismatch "preprocessed" | occurrence <- preprocessedPluses, occurrenceFile occurrence == file])
-    | file <- ["Macro.hs", "NoMacro.hs"]
+    [ ("Macro.hs", [rejectedCandidate PlusToMinus (operatorAt "Macro.hs" PlusToMinus 7 15) "+" Nothing SpanTextMismatch "preprocessed", rejectedCandidate foldVariant (operatorAt "Macro.hs" foldVariant 12 16) "sum" (Just "product") SpanTextMismatch "preprocessed replacement"])
+    , ("NoMacro.hs", [rejectedCandidate PlusToMinus (operatorAt "NoMacro.hs" PlusToMinus 8 12) "+" (Just "-") ReplacementReadsDifferently "section"])
     ]
+  where
+    foldVariant = Swap "fold-monoid" "sum-to-product" "sum" "product"
 
 {- | The candidates that the manifest of each module of the programs with moved occurrences lists as rejected, with the module's file.
 A moved plus sign has the span of the occurrence in whose place GHC reports it, the text @+@ there as its original, and no replacement.
@@ -1048,7 +1053,7 @@ sweptPrograms =
     , everyModule laziness [ignoringSite, dividedSite] []
     , everyModule absorbed [absorbedSite] []
     , everyModule collision [earlySite, afterSite] displacedCandidates
-    , everyModule preprocessed [keptSite] preprocessedCandidates
+    , everyModule preprocessed [keptSite, cppSite] preprocessedCandidates
     , everyModule positions positionSites []
     , everyModule scope [listedSite, reexportedSite, qualifiedSite, dashFieldSite, quietFieldSite] (outOfScopeCandidates <> orderCandidates <> [(occurrenceFile hiddenPlusMinus, [rejectedCandidate MinusToPlus hiddenPlusMinus "-" (Just "+") ReplacementNotInScope ""])])
     , everyModule shadowing [untouchedSite, otherOperatorSite, ownFieldSite] shadowedCandidates
@@ -1079,7 +1084,7 @@ namedOccurrences =
     , (laziness, map siteOccurrence [ignoringSite, dividedSite])
     , (absorbed, [siteOccurrence absorbedSite])
     , (collision, map siteOccurrence [earlySite, afterSite] <> [movedPlus])
-    , (preprocessed, siteOccurrence keptSite : preprocessedPluses)
+    , (preprocessed, map siteOccurrence [keptSite, cppSite] <> preprocessedPluses)
     , (positions, map siteOccurrence positionSites)
     , (scope, map siteOccurrence [listedSite, reexportedSite, qualifiedSite, dashFieldSite, quietFieldSite] <> map fst outOfScopePluses <> [occurrence | (occurrence, _, _) <- orderPluses] <> [hiddenPlusMinus])
     , (shadowing, map siteOccurrence [untouchedSite, otherOperatorSite, ownFieldSite] <> shadowedPluses <> [nestedPlus, plusArgumentMinus, mutualPlus])

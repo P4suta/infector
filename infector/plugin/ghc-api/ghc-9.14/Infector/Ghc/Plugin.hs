@@ -33,19 +33,20 @@ import GHC.Data.Strict qualified as Strict
 import GHC.Data.StringBuffer (StringBuffer (cur, len), lexemeToString)
 import GHC.Driver.Config.Core.Lint (initLintConfig)
 import GHC.Driver.DynFlags (DynFlags, getDynFlags)
+import GHC.Driver.Env (HscEnv)
 import GHC.Driver.Plugins (CommandLineOption, Plugin (pluginRecompile, typeCheckResultAction), PluginRecompile (MaybeRecompile), defaultPlugin)
-import GHC.Driver.Session (xopt)
+import GHC.Driver.Session (GeneralFlag (Opt_Pp), gopt, xopt)
 import GHC.Hs (GhcTc, LHsBind, LHsExpr)
 import GHC.HsToCore.Expr (dsLExpr)
 import GHC.HsToCore.Monad (initDsTc)
 import GHC.Iface.Env (lookupOrig)
-import GHC.LanguageExtensions (Extension (LexicalNegation, NegativeLiterals, RebindableSyntax))
+import GHC.LanguageExtensions (Extension (Cpp, LexicalNegation, NegativeLiterals, RebindableSyntax))
 import GHC.Parser.Annotation (getLocA)
 import GHC.Tc.Errors.Types (TcRnMessage)
 import GHC.Tc.Types (TcGblEnv (tcg_binds, tcg_mod, tcg_rdr_env), TcM)
 import GHC.Tc.Types.TcRef (TcRef)
 import GHC.Tc.Utils.Env (tcLookupId)
-import GHC.Tc.Utils.Monad (newTcRef, readTcRef, tryTc, updTcRef)
+import GHC.Tc.Utils.Monad (getTopEnv, newTcRef, readTcRef, tryTc, updTcRef)
 import GHC.Types.Error (Messages, getErrorMessages)
 import GHC.Types.GREInfo (GREInfo)
 import GHC.Types.Name (Name, getOccName, isInternalName, nameModule_maybe)
@@ -105,16 +106,18 @@ import Infector.Ghc.ModuleAction (
     renderPluginFailure,
     sessionFileOption,
  )
+import Infector.Ghc.Preprocessed (SourceBuffer, confirmsReplacement, sourceBuffer)
 import Infector.Ghc.Switch (guardBindings, newGuard, replacementUse, switchOccurrence)
 import Infector.Protocol.Digest (fingerprintDigest)
 import Infector.Protocol.Manifest (
     ModuleOutcome (Instrumented, InternalError),
     PluginIdentity,
-    RejectionReason (CoreLint, DesugarDiagnostic, TypeMismatch),
+    RejectedCandidate (RejectedCandidate),
+    RejectionReason (CoreLint, DesugarDiagnostic, SpanTextMismatch, TypeMismatch),
     SourceFile (sourceFilePath),
     encodeManifest,
  )
-import Infector.Protocol.MutantIdentity (MutantId, OperatorId, SpanRejection, mutantIdOf, parseOperatorId, renderOperatorId)
+import Infector.Protocol.MutantIdentity (MutantId, MutantKey (keyOperator, keyOriginal, keyReplacement, keySpan, keyVariant), OperatorId, SpanRejection, mutantIdOf, parseOperatorId, renderOperatorId)
 import Infector.Protocol.Session (AbsolutePath, parseAbsolutePath, renderAbsolutePath)
 import Infector.Protocol.SourceText (SourceText)
 import Language.Haskell.Syntax.Module.Name (moduleNameString)
@@ -176,6 +179,7 @@ inspect catalog target summary env = do
     bytes <- liftIO (readSource (mutableFile target))
     text <- orAbsorb (checkedSource target bytes)
     variants <- concat <$> traverse (resolveCatalog env) catalog
+    compiler <- getTopEnv
     files <- newTcRef Map.empty
     decisions <- newTcRef []
     guards <- newTcRef Map.empty
@@ -184,7 +188,9 @@ inspect catalog target summary env = do
                 { inspectionModule = target
                 , inspectionOwner = tcg_mod env
                 , inspectionText = text
-                , inspectionLexedSource = maybe False (lexedSource bytes) (ms_hspp_buf summary)
+                , inspectionLexedSource = lexedSource bytes summary
+                , inspectionCompiler = compiler
+                , inspectionFlags = ms_hspp_opts summary
                 , inspectionRebindableSyntax = xopt RebindableSyntax (ms_hspp_opts summary)
                 , inspectionLexicalNegation = xopt LexicalNegation (ms_hspp_opts summary)
                 , inspectionNegativeLiterals = xopt NegativeLiterals (ms_hspp_opts summary)
@@ -220,8 +226,9 @@ data Inspection = Inspection
     -- ^ Whether the module enables @LexicalNegation@.
     , inspectionNegativeLiterals :: Bool
     -- ^ Whether the module enables @NegativeLiterals@.
-    , inspectionLexedSource :: Bool
-    -- ^ Whether the buffer that GHC lexed equals that text, and false when the summary holds no buffer.
+    , inspectionLexedSource :: SourceBuffer
+    , inspectionCompiler :: HscEnv
+    , inspectionFlags :: DynFlags
     , inspectionVariants :: [ResolvedVariant]
     -- ^ The variants of the catalog's operator, each with its methods resolved in the module.
     , inspectionFiles :: TcRef (Map FilePath Bool)
@@ -304,8 +311,12 @@ visitOccurrence inspection spellings occurrence = case find ((== varName (unLoc 
             decision <- case decided of
                 Reject _ -> pure decided
                 Switch key _ _ -> do
-                    replacement <- tcLookupId (resolvedReplacement resolved)
-                    maybe decided (`rejectedSwitch` key) <$> validation replacement occurrence
+                    verified <- liftIO (tryJust synchronous (confirmsReplacement (inspectionLexedSource inspection) (inspectionCompiler inspection) (inspectionFlags inspection) (candidateFile facts) (inspectionText inspection) (keySpan key) (keyOriginal key) (keyReplacement key)))
+                    case verified of
+                        Right True -> do
+                            replacement <- tcLookupId (resolvedReplacement resolved)
+                            maybe decided (`rejectedSwitch` key) <$> validation replacement occurrence
+                        _ -> pure (Reject (RejectedCandidate (keyOperator key) (keyVariant key) (keySpan key) (keyOriginal key) (Just (keyReplacement key)) SpanTextMismatch (Text.pack "preprocessed replacement")))
             replaced <- case decision of
                 Reject _ -> pure node
                 Switch key _ _ -> do
@@ -363,9 +374,11 @@ validation replacement occurrence = do
 The buffer never holds a byte order mark, since GHC leaves its bytes out of the buffer and keeps the current position at the buffer's start.
 With the C preprocessor on, the buffer holds the preprocessor's output.
 -}
-lexedSource :: ByteString -> StringBuffer -> Bool
-lexedSource bytes buffer = Text.pack (lexemeToString buffer (len buffer - cur buffer)) == unmarked
+lexedSource :: ByteString -> ModSummary -> SourceBuffer
+lexedSource bytes summary = sourceBuffer (xopt Cpp flags) unmarked (if gopt Opt_Pp flags then Nothing else contents <$> ms_hspp_buf summary)
   where
+    flags = ms_hspp_opts summary
+    contents buffer = Text.pack (lexemeToString buffer (len buffer - cur buffer))
     unmarked :: Text.Text
     unmarked = let decoded = decodeUtf8Lenient bytes in fromMaybe decoded (Text.stripPrefix (Text.singleton '\xFEFF') decoded)
 

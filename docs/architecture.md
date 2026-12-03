@@ -304,7 +304,7 @@ It checks that the span names the module's own file and that the source text at 
 It checks that the occurrence stands at that span.
 The patch edits the source file at the span while the switch sits at the occurrence, so the two must be one place.
 The text check also filters code that comes from `deriving` clauses and splices.
-The place check rejects an occurrence that a line pragma reported at another occurrence of the same text, and every occurrence of a module under the C preprocessor.
+The place check rejects an occurrence that a line pragma reported at another occurrence of the same text, and preprocessed occurrences without a verified correspondence to the source.
 It then rejects a replacement whose text would read as something other than an operator there, such as the minus sign of a right section or a negation.
 Next, the replacement's spelling must resolve in the module's top-level scope to exactly the intended name.
 Then no binding inside the enclosing top-level declaration may bind that spelling, so the patched source can't call a local binding.
@@ -357,16 +357,12 @@ The patch contract provides for adorned replacements, but until they arrive, tha
 Such an entry carries the operator, the variant, the span, the text at the span as its original text, no replacement, and an empty detail.
 
 A candidate that passes the text check must also stand in its place.
-The buffer that GHC lexed must equal the source text that the plugin read again, without a leading byte order mark.
-The start and the end of the occurrence's span in that buffer must equal the offsets of the reported start and end in that text.
-Each offset counts the code points before its position, a tab as one, and the column rule of the section on source positions gives that position.
-A candidate out of its place gets `span-text-mismatch` with the text at the span as its original text and no replacement.
-Its detail is `preprocessed` when the buffer differs from the text, and `displaced` when the offsets differ or the occurrence has no span in the buffer.
-No decision looks at another candidate, so an occurrence in its place switches also when a displaced candidate reports the same span.
-A module under the C preprocessor thus loses every mutant, also when nothing expands, and the compile suite rejects the plus signs of such a module as `preprocessed`.
-In a measurement, `ghc -E` on that module printed `{-# LINE 1 "fixtures/switch/preprocessed/NoMacro.hs" #-}` and then `# 1 "fixtures/switch/preprocessed/NoMacro.hs"` before the module's own lines.
-By the same rule, a project with `CPP` among its default extensions would get no mutant at all, though no test builds such a project.
-Its manifests would list the candidates as rejected, so a reader could tell that case from a module without candidates.
+For a plain module, the start and end of the occurrence must match the original code point offsets after removal of a leading byte order mark.
+For a module using CPP, the plugin follows the preprocessor's line markers and matches the source file, line, and token offsets against GHC's buffer.
+It checks the full source line and runs the module's preprocessor on a temporary copy with the replacement.
+The output must match the expected edit, including the locations of the other emitted lines.
+A mismatch gives `span-text-mismatch` and records the failed position or replacement check.
+The [preprocessing decision](adr/verify-patches-through-the-c-preprocessor.md) describes the cost.
 
 The plugin resolves the file that a span names from GHC's working directory and takes its real path.
 A span belongs to the module's own file when that path equals the module's canonical source path, whatever spelling the span holds.
@@ -426,7 +422,7 @@ No fixture reaches `desugar-diagnostic`, so no test pins that branch of the vali
 A module summary without the buffer that GHC lexed counts as preprocessed, and no fixture yields such a summary.
 By the position rule, accepted occurrences that share one key come from one written occurrence that the tree holds twice.
 They share one guard and one manifest entry that counts them, and no fixture yields such a key yet.
-A literate module loses its mutants like a module under the C preprocessor, and no test pins that before the next unit adds literate sources.
+A literate module with unmapped source loses its mutants, and no test pins that before the next unit adds literate sources.
 No fixture yields an occurrence without a span in the lexed buffer, so no test pins its rejection as `displaced`.
 No test evaluates one guard for the first time from two threads at once, and that case rests on experiment 2 with the prototype plugin.
 One source file compiled in two units gives two guards with one id in one process.
@@ -648,7 +644,7 @@ Under `CPP`, line numbers stayed those of the original file, but a column after 
 Code inside a removed `#if 0` block yielded no site.
 
 The plugin rejects a candidate whose span names another file as `other-file`.
-Under `CPP`, the buffer that GHC lexed isn't the source text, so the place check rejects every candidate of the module as `span-text-mismatch` with the detail `preprocessed`.
+Under `CPP`, the plugin maps a written occurrence to the compiler buffer and preprocesses its source patch to verify the replacement.
 The compile suite runs that rejection for a module that expands a macro before a plus sign and for one in which nothing expands.
 
 ### Recompilation
@@ -1989,7 +1985,7 @@ That test expects the plugin to drop every switch of the module.
 The collision program puts two plus signs on one reported position with line pragmas, in either order, and moves a third onto a plus sign that isn't a candidate.
 Its manifests list each moved sign as `displaced`, and each sign that a moved one collides with stays a mutant.
 The preprocessed program holds a module under the C preprocessor that expands a macro before a plus sign and one in which nothing expands.
-Both list each plus sign as `preprocessed`, while a module of the same program without the preprocessor keeps its mutant.
+A plus sign on an unchanged input line stays mutable, while the changed line records `preprocessed` and a replacement intercepted by a macro records `preprocessed replacement`.
 The run with the id that a displaced or preprocessed candidate would have prints the baseline, and the program's accepted site changes its line in the same session.
 The positions program holds plus signs after tabs, in a file with a byte order mark, and after characters beyond ASCII on their own lines and on earlier lines.
 Each of them stays a mutant.
