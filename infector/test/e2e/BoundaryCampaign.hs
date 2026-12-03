@@ -160,6 +160,16 @@ boundaryTests =
                 , "  | let used = age >= minimumAge, let unused = age > minimumAge = const used unused"
                 ]
                 [(">=", Survived), (">", NotReached)]
+        , testCase "records the evaluated branches of a multi-way conditional" $
+            assertOperatorStatuses
+                [ "{-# LANGUAGE MultiWayIf #-}"
+                , "module Eligibility (eligible) where"
+                , "eligible age minimumAge = if"
+                , "  | Just True <- Just (age >= minimumAge) -> True"
+                , "  | odd age -> False"
+                , "  | otherwise -> age > minimumAge"
+                ]
+                [(">=", Survived), (">", NotReached)]
         , lazyElementTest "a lazy list" "head [age >= minimumAge, age > minimumAge]"
         , lazyElementTest "a tuple" "fst (age >= minimumAge, age > minimumAge)"
         , testCase "preserves demand through an overloaded list conversion" $

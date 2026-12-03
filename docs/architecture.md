@@ -347,6 +347,7 @@ A type or evidence abstraction around a compound expression still stops the trav
 Instance and class declarations, pattern bindings, and the other expression forms thus stay uninstrumented until later work widens the traversal.
 The traversal visits the expression matched by a [pattern guard](https://www.haskell.org/onlinereport/haskell2010/haskellch3.html#x8-460003.13) and retains the pattern.
 A named function in a `let` guard keeps its enclosing declaration path, as it does in a `where` clause.
+The plugin visits the guards and results of a [multi-way conditional](https://github.com/ghc/ghc/blob/ghc-9.14.1-release/docs/users_guide/exts/multiway_if.rst) in source order.
 Inside an ordinary `do` block, the plugin follows statement expansions and switches an identifier only when its resolved name and span also occur in the renamed source.
 The same check selects written elements from GHC's expansion of an [overloaded list](https://downloads.haskell.org/ghc/9.14.1/docs/users_guide/exts/overloaded_lists.html).
 The traversal also skips a function binding whose name GHC derived, such as the builder of a pattern synonym, whose `where` clause the user wrote.

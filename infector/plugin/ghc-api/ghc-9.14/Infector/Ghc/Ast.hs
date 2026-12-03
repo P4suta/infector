@@ -238,7 +238,7 @@ expression visit context node@(L location body) = case body of
         rewrittenConsequent <- expression visit context consequent
         rewrittenAlternative <- expression visit context alternative
         pure $! HsIf extension rewrittenCondition rewrittenConsequent rewrittenAlternative
-    HsMultiIf{} -> skip
+    HsMultiIf extension alternatives -> rebuilt (HsMultiIf extension <$!> traverse (located (guardedRightHandSide visit context)) alternatives)
     HsLet extension binds inner -> rebuilt $ do
         rewrittenBinds <- localBinds visit (toList (contextDeclarations context)) binds
         rewrittenInner <- expression visit context inner

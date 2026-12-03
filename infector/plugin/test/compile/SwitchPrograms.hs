@@ -12,6 +12,7 @@ module SwitchPrograms (
     rejections,
     notCandidates,
     uncovered,
+    multiWayIf,
     unrepresentable,
     traced,
     laziness,
@@ -193,6 +194,20 @@ notCandidates =
         , programModules = ["Main.hs", "Negation.hs", "Outside.hs", "OwnPlus.hs"]
         , programBaseline = ["negated: -7", "incremented: 8", "own sum: 12", "outside sum: 7"]
         }
+
+multiWayIf :: Program
+multiWayIf = Program "fixtures/switch/multi-way-if" ["Main.hs"] ["[3,-3]"]
+
+multiWaySites :: [Site]
+multiWaySites =
+    [ site "the pattern guard" (Swap "comparison-boundary" "greater-equal-to-greater" ">=" ">") 8 36 [] [(0, "[10,-3]")]
+    , site "the local guard binding" PlusToMinus 9 30 ["points"] [(0, "[-3,-3]")]
+    , site "the second condition" (Swap "comparison-boundary" "less-to-less-equal" "<" "<=") 10 17 [] []
+    , site "the second result" MinusToPlus 10 38 [] [(0, "[3,1]")]
+    , site "the unused result" PlusToMinus 11 30 [] []
+    ]
+  where
+    site name variant line column path = Site name variant (operatorAt "Main.hs" variant line column) ("score" :| path)
 
 uncovered :: Program
 uncovered =
@@ -1087,6 +1102,7 @@ sweptPrograms =
     , everyModule activation activationSites []
     , everyModule rejections rejectionSites rejectedCandidates
     , everyModule notCandidates (nonCandidateSites <> [outsideSite]) []
+    , everyModule multiWayIf multiWaySites []
     , everyModule uncovered (uncoveredModuleSites <> tupleSites <> reversedListSites) []
     , SweptProgram unrepresentable Nothing Nothing
     , everyModule traced [tracedTaken, tracedBranch, tracedBoundary, untakenBranchSite, neverCalledSite, tracedRepeated, tracedSum] []
@@ -1118,6 +1134,7 @@ namedOccurrences =
     , (activation, map siteOccurrence activationSites)
     , (rejections, map siteOccurrence rejectionSites <> [prefixPlus, qualifiedPlus, rightSectionPlus, shiftedPlus])
     , (notCandidates, map siteOccurrence nonCandidateSites <> [ownPlus, outsidePlus])
+    , (multiWayIf, map siteOccurrence multiWaySites)
     , (uncovered, map siteOccurrence (uncoveredModuleSites <> tupleSites <> reversedListSites) <> map snd uncoveredPluses)
     , (unrepresentable, zeroLineNeighbours)
     , (traced, map siteOccurrence [tracedTaken, tracedBranch, tracedRepeated, tracedSum] <> [untakenBranchPlus, neverCalledMinus])
