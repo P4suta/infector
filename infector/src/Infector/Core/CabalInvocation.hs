@@ -6,6 +6,7 @@ The compiler flags of the plugin are the only footprint in the user's build, eac
 module Infector.Core.CabalInvocation (
     CabalTestRequest (..),
     cabalTestArguments,
+    cabalBuildTestsArguments,
 ) where
 
 import Data.Kind (Type)
@@ -37,18 +38,24 @@ Each argument stays one element, whatever spaces or characters beyond ASCII its 
 -}
 cabalTestArguments :: CabalTestRequest -> [String]
 cabalTestArguments request =
-    [ "test"
-    , "all"
-    , "--builddir=" <> requestBuildDirectory request
+    ["test", "all"]
+        <> instrumentationFlags request
+        <> ["--test-wrapper=" <> requestTestWrapper request, "--test-show-details=direct"]
+        <> requestExtraArguments request
+
+-- | Finish local library registrations before Cabal prepares any test environment.
+cabalBuildTestsArguments :: CabalTestRequest -> [String]
+cabalBuildTestsArguments request = ["build", "all:tests"] <> instrumentationFlags request <> requestExtraArguments request
+
+instrumentationFlags :: CabalTestRequest -> [String]
+instrumentationFlags request =
+    [ "--builddir=" <> requestBuildDirectory request
     , ghcOption ("-package-db=" <> requestPluginPackageDb request)
     , ghcOption ("-plugin-package-id=" <> unitIdString (requestPluginUnitId request))
     , ghcOption ("-fplugin=" <> pluginModule)
     , ghcOption ("-fplugin-opt=" <> pluginModule <> ":" <> requestSessionFile request)
     , ghcOption "-fplugin-trustworthy"
-    , "--test-wrapper=" <> requestTestWrapper request
-    , "--test-show-details=direct"
     ]
-        <> requestExtraArguments request
   where
     ghcOption :: String -> String
     ghcOption option = "--ghc-option=" <> option

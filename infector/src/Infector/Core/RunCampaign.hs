@@ -18,8 +18,8 @@ import Data.Maybe (isJust)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Infector.Core.BuildPlan (BuildPlan (planCompilerId, planPlatform), ComponentName (ExecutableComponent, ForeignLibraryComponent, LibraryComponent, SubLibraryComponent), LocalTestSuite (suiteExecutable, suiteId), LocalUnit (localPackageName), decodeBuildPlan, localTestSuites, localUnits, testBuildComponentsFor)
-import Infector.Core.CabalInvocation (cabalTestArguments)
+import Infector.Core.BuildPlan (BuildPlan (planCompilerId, planPlatform), ComponentName (ExecutableComponent, ForeignLibraryComponent, LibraryComponent, SubLibraryComponent), LocalTestSuite (suiteExecutable, suiteId), LocalUnit (localPackageName), decodeBuildPlan, localTestSuites, localUnits, testBuildComponents, testBuildComponentsFor)
+import Infector.Core.CabalInvocation (cabalBuildTestsArguments, cabalTestArguments)
 import Infector.Core.Campaign (
     BaselineRun (BaselineRun),
     CanonicalCapture (CanonicalCapture),
@@ -185,7 +185,7 @@ campaign separator options = do
     let resolve reference = decided . maybe (Left (InvalidGitReference reference)) Right =<< ask (ResolveGitCommit root reference id)
     commit <- traverse resolve (optionSince options)
     entriesAtRoot <- ask (RegularFilesIn root id)
-    canonical <-
+    (canonical, needsBuild) <-
         if "cabal.project" `elem` entriesAtRoot || isJust (optionMutatePackage options)
             then projectSourceFiles root (optionMutatePackage options)
             else do
@@ -193,7 +193,7 @@ campaign separator options = do
                 bytes <- readBytes description
                 components <- decided (snd <$> packageShape description bytes)
                 if null components || (all ((== PublicLibrary) . sourcesComponent) components && testsBuildLibrary bytes)
-                    then sourceFiles root components
+                    then (,False) <$> sourceFiles root components
                     else projectSourceFiles root Nothing
     rootPath <- decided (protocolPath root)
     files <- decided (Map.fromList <$> traverse (\path -> (,path) <$> protocolPath path) canonical)
@@ -222,7 +222,11 @@ campaign separator options = do
     plugin <- case optionPlugin options of
         Just location -> pure location
         Nothing -> decided . either (Left . PluginProvisionFailed) Right =<< ask (ProvisionPlugin root id)
-    ending <- ask (RunCabal (cabalTestArguments (cabalRequest plugin root digest executable)) environment root id)
+    let requestArgs = cabalRequest plugin root digest executable
+    when needsBuild $ do
+        built <- ask (RunCabal (cabalBuildTestsArguments requestArgs) environment root id)
+        decided (buildOutcome built [])
+    ending <- ask (RunCabal (cabalTestArguments requestArgs) environment root id)
     entries <- decided . captureEntries =<< ask (DirectoryEntries captures id)
     markerLines <- traverse (fmap markerLine . readBytes . pathIn captures) (failureMarkerNames entries)
     decided (buildOutcome ending markerLines)
@@ -277,7 +281,7 @@ overlaps ranges site = any (\(firstLine, lastLine) -> firstLine <= end && spanSt
     end = spanEndLine site - if spanEndColumn site == 1 then 1 else 0
 
 -- | Cabal resolves project imports, globs, flags, and local package directories in its dry run.
-projectSourceFiles :: FilePath -> Maybe Text -> Campaign [FilePath]
+projectSourceFiles :: FilePath -> Maybe Text -> Campaign ([FilePath], Bool)
 projectSourceFiles root selected = do
     environment <- snapshotVariables . snapshotOf <$> ask (EnvironmentEntries id)
     ending <- ask (RunCabal ["test", "all:tests", "--dry-run", "--builddir=" <> buildDirectory root] environment root id)
@@ -288,8 +292,12 @@ projectSourceFiles root selected = do
         _ -> pure ()
     if null (localTestSuites plan)
         then decided (Left PlanWithoutLocalTestSuite)
-        else concat <$> traverse (packageFiles plan) (Map.toAscList (testBuildComponentsFor selected plan))
+        else do
+            paths <- concat <$> traverse (packageFiles plan) (Map.toAscList (testBuildComponentsFor selected plan))
+            pure (paths, any (any isInternalLibrary) (testBuildComponents plan))
   where
+    isInternalLibrary SubLibraryComponent{} = True
+    isInternalLibrary _ = False
     packageFiles plan ((path, flags), built) = do
         let directory = reportPath root path
         description <- pathIn directory <$> (decided . packageDescriptionFile =<< ask (RegularFilesIn directory id))
