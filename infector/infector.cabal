@@ -192,6 +192,7 @@ test-suite infector-e2e
   hs-source-dirs: test/e2e
   main-is: Main.hs
   other-modules:
+    BoundaryCampaign
     BundledCampaign
     CabalShim
     CapturedRun

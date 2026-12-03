@@ -19,6 +19,7 @@ import SwitchPrograms (
     mutantIdFor,
     neverCalledMinus,
     traced,
+    tracedBoundary,
     tracedBranch,
     tracedRepeated,
     tracedTaken,
@@ -50,7 +51,7 @@ onceOnlyTest harness =
         repeatedId <- siteId tracedRepeated
         run <- runProgram workspace [("INFECTOR_TRACE", directory), ("FIXTURE_REMOVE", directory </> repeatedId)]
         run @?= printing (programBaseline traced)
-        others <- emptyFiles <$> traverse siteId [tracedTaken, tracedBranch]
+        others <- emptyFiles <$> traverse siteId [tracedTaken, tracedBranch, tracedBoundary]
         files <- listing directory
         files @?= others
 
@@ -155,4 +156,4 @@ buildTraced harness workspace optimisation = void (buildInstrumented harness wor
 
 -- | The listing that a run without an active mutant leaves: an empty file for each of the three sites that the program evaluates.
 reachedSet :: IO [(FilePath, ByteString)]
-reachedSet = emptyFiles <$> traverse siteId [tracedTaken, tracedBranch, tracedRepeated]
+reachedSet = emptyFiles <$> traverse siteId [tracedTaken, tracedBranch, tracedBoundary, tracedRepeated]

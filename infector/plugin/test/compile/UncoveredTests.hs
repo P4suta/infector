@@ -19,6 +19,7 @@ import SwitchPrograms (
     mutantIdFor,
     mutantRecord,
     uncovered,
+    uncoveredBoundary,
     uncoveredPluses,
     uncoveredSite,
  )
@@ -56,7 +57,7 @@ manifestTest :: Harness -> TestTree
 manifestTest harness =
     testCase "lists the accepted plus sign alone and nothing for the plus signs in forms outside the traversal" . withWorkspace $ \workspace -> do
         (result, session) <- buildInstrumented harness workspace O0 uncovered mutableFiles
-        mutant <- mutantRecord uncoveredSite
+        mutants <- traverse mutantRecord [uncoveredSite, uncoveredBoundary]
         synonym <- moduleManifest workspace session uncovered "Synonym" "Synonym.hs" [] []
-        accepted <- moduleManifest workspace session uncovered "Uncovered" "Uncovered.hs" [mutant] []
+        accepted <- moduleManifest workspace session uncovered "Uncovered" "Uncovered.hs" mutants []
         assertOnlyManifests workspace result [("Synonym", synonym), ("Uncovered", accepted)]

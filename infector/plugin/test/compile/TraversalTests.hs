@@ -10,6 +10,7 @@ import SwitchBuilds (activeEnvironment, buildInstrumented, moduleManifest, print
 import SwitchPrograms (
     Site (siteDescription, siteOccurrence, siteVariant),
     activeLines,
+    formBoundaries,
     formSites,
     forms,
     mutantIdFor,
@@ -26,7 +27,7 @@ manifestTest :: Harness -> TestTree
 manifestTest harness =
     testCase "lists one mutant for each form that the traversal covers, with its declaration path" . withWorkspace $ \workspace -> do
         (result, session) <- buildInstrumented harness workspace O0 forms ["Forms.hs"]
-        mutants <- traverse mutantRecord formSites
+        mutants <- traverse mutantRecord (formSites <> formBoundaries)
         assertOnlyManifest workspace result "Forms" =<< moduleManifest workspace session forms "Forms" "Forms.hs" mutants []
 
 -- | The executable with the site's id in @INFECTOR_ACTIVE@ prints the site's own line with the other operator and every other line unchanged.

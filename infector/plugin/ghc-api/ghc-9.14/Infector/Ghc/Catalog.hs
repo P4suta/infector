@@ -8,11 +8,12 @@ module Infector.Ghc.Catalog (
     CatalogVariant (..),
     Method (..),
     productCatalog,
+    arithmeticCatalog,
 ) where
 
 import Data.Kind (Type)
 import Data.Text (Text)
-import GHC.Builtin.Names (gHC_INTERNAL_NUM)
+import GHC.Builtin.Names (gHC_CLASSES, gHC_INTERNAL_NUM)
 import GHC.Unit.Types (Module)
 
 {- | One operator with the variants that the plugin embeds for it.
@@ -45,9 +46,9 @@ data Method = Method
     , methodName :: Text
     }
 
--- | The product's catalog: @arithmetic-operator@ with @plus-to-minus@ and @minus-to-plus@, between the methods @+@ and @-@ of @Num@.
-productCatalog :: Catalog
-productCatalog =
+-- | Arithmetic replacements: @arithmetic-operator@ with @plus-to-minus@ and @minus-to-plus@, between the methods @+@ and @-@ of @Num@.
+arithmeticCatalog :: Catalog
+arithmeticCatalog =
     Catalog
         { catalogOperator = "arithmetic-operator"
         , catalogVariants =
@@ -55,3 +56,17 @@ productCatalog =
             , CatalogVariant{variantId = "minus-to-plus", variantOriginal = Method gHC_INTERNAL_NUM "-", variantReplacement = Method gHC_INTERNAL_NUM "+"}
             ]
         }
+
+productCatalog :: [Catalog]
+productCatalog =
+    [ arithmeticCatalog
+    , Catalog "comparison-boundary" $
+        swaps gHC_CLASSES ("less", "<") ("less-equal", "<=")
+            <> swaps gHC_CLASSES ("greater", ">") ("greater-equal", ">=")
+    ]
+
+swaps :: Module -> (Text, Text) -> (Text, Text) -> [CatalogVariant]
+swaps definingModule (firstName, first) (secondName, second) =
+    [ CatalogVariant (firstName <> "-to-" <> secondName) (Method definingModule first) (Method definingModule second)
+    , CatalogVariant (secondName <> "-to-" <> firstName) (Method definingModule second) (Method definingModule first)
+    ]

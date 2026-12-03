@@ -49,6 +49,9 @@ module SwitchPrograms (
     operatorAt,
     Site (..),
     formSites,
+    formBoundaries,
+    tracedBoundary,
+    uncoveredBoundary,
     monomorphicSite,
     lexicalSectionSite,
     inlinedSite,
@@ -95,7 +98,7 @@ import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import GHC.Builtin.Names (gHC_INTERNAL_NUM, gHC_INTERNAL_REAL)
-import Infector.Ghc.Catalog (Catalog (Catalog, catalogOperator, catalogVariants), CatalogVariant (CatalogVariant, variantId, variantOriginal, variantReplacement), Method (Method, methodName), productCatalog)
+import Infector.Ghc.Catalog (Catalog (Catalog, catalogOperator, catalogVariants), CatalogVariant (CatalogVariant, variantId, variantOriginal, variantReplacement), Method (Method, methodName), arithmeticCatalog)
 import Infector.Protocol.Manifest (
     MutantRecord (MutantRecord, mutantDeclarationPath, mutantOccurrences, mutantOperator, mutantOriginal, mutantReplacement, mutantSpan, mutantVariant),
     RejectedCandidate (RejectedCandidate, candidateDetail, candidateOperator, candidateOriginal, candidateReason, candidateReplacement, candidateSpan, candidateVariant),
@@ -348,6 +351,7 @@ type Variant :: Type
 data Variant
     = PlusToMinus
     | MinusToPlus
+    | GreaterToGreaterEqual
     | -- | A test variant that puts @negate@ of @Num@ in place of @+@, so the two Core types differ.
       PlusToNegate
     | -- | A test variant that puts @/@ of @Fractional@ in place of @+@, so Core Lint rejects the dictionary.
@@ -374,7 +378,7 @@ data Occurrence = Occurrence
 
 -- | The one-character operator of the variant at this line and column.
 operatorAt :: FilePath -> Variant -> Int -> Int -> Occurrence
-operatorAt file variant line column = Occurrence file line column (column + 1) (original variant)
+operatorAt file variant line column = Occurrence file line column (column + Text.length (original variant)) (original variant)
 
 {- | An occurrence that the plugin is to switch, as the manifest lists it, and the lines that its activation changes.
 Each change gives the zero-based index of a printed line and the line printed in its place.
@@ -391,6 +395,16 @@ data Site = Site
 {- | One site per form that the traversal covers in this cycle.
 The sites follow the order of the lines that 'forms' prints, and each changes the line at its own index.
 -}
+formBoundaries :: [Site]
+formBoundaries = [boundarySite "Forms.hs" 29 13 "guardSize", boundarySite "Forms.hs" 55 22 "conditional"]
+
+tracedBoundary, uncoveredBoundary :: Site
+tracedBoundary = boundarySite "Traced.hs" 7 19 "branched"
+uncoveredBoundary = boundarySite "Uncovered.hs" 29 24 "letGuarded"
+
+boundarySite :: FilePath -> Int -> Int -> Text -> Site
+boundarySite file line column binding = Site "comparison at a strict boundary" GreaterToGreaterEqual (operatorAt file GreaterToGreaterEqual line column) (binding :| []) []
+
 formSites :: [Site]
 formSites =
     zipWith
@@ -912,7 +926,7 @@ timesCatalog =
         { catalogOperator = "renamed-operator"
         , catalogVariants =
             CatalogVariant{variantId = "plus-to-times", variantOriginal = Method gHC_INTERNAL_NUM "+", variantReplacement = Method gHC_INTERNAL_NUM "*"}
-                : catalogVariants productCatalog
+                : catalogVariants arithmeticCatalog
         }
 
 -- | The sites of 'validation' under 'timesCatalog'.
@@ -927,10 +941,10 @@ timesSites =
 -- | The product's catalog whose variant for the plus sign has this name and this replacement, beside the product's @minus-to-plus@.
 replacingPlus :: Text -> Method -> Catalog
 replacingPlus name method =
-    productCatalog
+    arithmeticCatalog
         { catalogVariants =
             [ if methodName (variantOriginal variant) == "+" then variant{variantId = name, variantReplacement = method} else variant
-            | variant <- catalogVariants productCatalog
+            | variant <- catalogVariants arithmeticCatalog
             ]
         }
 
@@ -986,13 +1000,13 @@ The manifest of a module without any of these sites or rejected candidates lists
 -}
 sweptPrograms :: [SweptProgram]
 sweptPrograms =
-    [ everyModule forms (formSites <> [monomorphicSite, lexicalSectionSite]) []
+    [ everyModule forms (formSites <> formBoundaries <> [monomorphicSite, lexicalSectionSite]) []
     , everyModule activation activationSites []
     , everyModule rejections rejectionSites rejectedCandidates
     , everyModule notCandidates (nonCandidateSites <> [outsideSite]) []
-    , everyModule uncovered [uncoveredSite] []
+    , everyModule uncovered [uncoveredSite, uncoveredBoundary] []
     , SweptProgram unrepresentable Nothing Nothing
-    , everyModule traced [tracedTaken, tracedBranch, untakenBranchSite, neverCalledSite, tracedRepeated] []
+    , everyModule traced [tracedTaken, tracedBranch, tracedBoundary, untakenBranchSite, neverCalledSite, tracedRepeated] []
     , everyModule laziness [ignoringSite, dividedSite] []
     , everyModule absorbed [absorbedSite] []
     , everyModule collision [earlySite, afterSite] displacedCandidates
@@ -1017,7 +1031,7 @@ sweptPrograms =
 -- | Every occurrence that a test names, with the program whose sources hold it.
 namedOccurrences :: [(Program, [Occurrence])]
 namedOccurrences =
-    [ (forms, map siteOccurrence (formSites <> [monomorphicSite, lexicalSectionSite]))
+    [ (forms, map siteOccurrence (formSites <> formBoundaries <> [monomorphicSite, lexicalSectionSite]))
     , (activation, map siteOccurrence activationSites)
     , (rejections, map siteOccurrence rejectionSites <> [prefixPlus, qualifiedPlus, rightSectionPlus, shiftedPlus])
     , (notCandidates, map siteOccurrence nonCandidateSites <> [ownPlus, outsidePlus])
@@ -1102,6 +1116,7 @@ operatorOf variant = either (\rejection -> assertFailure ("the test expects a re
   where
     name :: Text
     name = case variant of
+        GreaterToGreaterEqual -> "comparison-boundary"
         PlusToTimes -> "renamed-operator"
         RenamedMinusToPlus -> "renamed-operator"
         _ -> "arithmetic-operator"
@@ -1110,6 +1125,7 @@ variantName :: Variant -> Text
 variantName variant = case variant of
     PlusToMinus -> "plus-to-minus"
     MinusToPlus -> "minus-to-plus"
+    GreaterToGreaterEqual -> "greater-to-greater-equal"
     PlusToNegate -> "plus-to-negate"
     PlusToDivide -> "plus-to-divide"
     PlusToTimes -> "plus-to-times"
@@ -1119,6 +1135,7 @@ original :: Variant -> Text
 original variant = case variant of
     PlusToMinus -> "+"
     MinusToPlus -> "-"
+    GreaterToGreaterEqual -> ">"
     PlusToNegate -> "+"
     PlusToDivide -> "+"
     PlusToTimes -> "+"
@@ -1128,6 +1145,7 @@ replacement :: Variant -> Text
 replacement variant = case variant of
     PlusToMinus -> "-"
     MinusToPlus -> "+"
+    GreaterToGreaterEqual -> ">="
     PlusToNegate -> "negate"
     PlusToDivide -> "/"
     PlusToTimes -> "*"

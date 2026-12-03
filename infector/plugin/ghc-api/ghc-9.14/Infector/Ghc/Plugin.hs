@@ -2,6 +2,7 @@
 module Infector.Ghc.Plugin (
     Plugin,
     mkPlugin,
+    mkCatalogPlugin,
 ) where
 
 import Control.Exception (SomeAsyncException, SomeException, bracketOnError, evaluate, fromException, throwIO, try, tryJust)
@@ -140,14 +141,17 @@ Every other failure while it inspects a mutable module leaves the module unchang
 Its recompilation fingerprint covers the option and the identity's build fingerprint.
 -}
 mkPlugin :: Catalog -> PluginIdentity -> Plugin
-mkPlugin catalog identity =
+mkPlugin catalog = mkCatalogPlugin [catalog]
+
+mkCatalogPlugin :: [Catalog] -> PluginIdentity -> Plugin
+mkCatalogPlugin catalog identity =
     defaultPlugin
         { typeCheckResultAction = recordModule catalog identity
         , pluginRecompile = pure . MaybeRecompile . recompilationFingerprint identity
         }
 
 -- | Reads the plugin's instructions, gathers the facts about the module, and performs what 'moduleAction' decides.
-recordModule :: Catalog -> PluginIdentity -> [CommandLineOption] -> ModSummary -> TcGblEnv -> TcM TcGblEnv
+recordModule :: [Catalog] -> PluginIdentity -> [CommandLineOption] -> ModSummary -> TcGblEnv -> TcM TcGblEnv
 recordModule catalog identity options summary env = do
     instructions <- liftIO (readInstructions options)
     facts <- liftIO (moduleFacts summary)
@@ -165,12 +169,11 @@ It compares the buffer that GHC lexed, when the summary holds one, with that tex
 It reads from the summary's flags whether the module enables @LexicalNegation@ and whether it enables @NegativeLiterals@.
 It switches each accepted candidate, and it adds the module's probe and the guard of each mutant when it switched any.
 -}
-inspect :: Catalog -> MutableModule -> ModSummary -> TcGblEnv -> TcM (TcGblEnv, ByteString)
+inspect :: [Catalog] -> MutableModule -> ModSummary -> TcGblEnv -> TcM (TcGblEnv, ByteString)
 inspect catalog target summary env = do
     bytes <- liftIO (readSource (mutableFile target))
     text <- orAbsorb (checkedSource target bytes)
-    operator <- orAbsorb (first InvalidOperator (parseOperatorId (catalogOperator catalog)))
-    variants <- traverse (resolvedVariant env) (catalogVariants catalog)
+    variants <- concat <$> traverse (resolveCatalog env) catalog
     files <- newTcRef Map.empty
     decisions <- newTcRef []
     guards <- newTcRef Map.empty
@@ -182,7 +185,6 @@ inspect catalog target summary env = do
                 , inspectionLexedSource = maybe False (lexedSource bytes) (ms_hspp_buf summary)
                 , inspectionLexicalNegation = xopt LexicalNegation (ms_hspp_opts summary)
                 , inspectionNegativeLiterals = xopt NegativeLiterals (ms_hspp_opts summary)
-                , inspectionOperator = operator
                 , inspectionVariants = variants
                 , inspectionFiles = files
                 , inspectionDecisions = decisions
@@ -216,7 +218,6 @@ data Inspection = Inspection
     -- ^ Whether the module enables @NegativeLiterals@.
     , inspectionLexedSource :: Bool
     -- ^ Whether the buffer that GHC lexed equals that text, and false when the summary holds no buffer.
-    , inspectionOperator :: OperatorId
     , inspectionVariants :: [ResolvedVariant]
     -- ^ The variants of the catalog's operator, each with its methods resolved in the module.
     , inspectionFiles :: TcRef (Map FilePath Bool)
@@ -232,7 +233,8 @@ The original and the replacement resolve through their module and name.
 -}
 type ResolvedVariant :: Type
 data ResolvedVariant = ResolvedVariant
-    { resolvedDecision :: Variant
+    { resolvedOperator :: OperatorId
+    , resolvedDecision :: Variant
     -- ^ The variant in the form that the decision reads.
     , resolvedOriginal :: Name
     , resolvedReplacement :: Name
@@ -240,13 +242,19 @@ data ResolvedVariant = ResolvedVariant
     }
 
 -- | The variant of the catalog with its methods resolved in the module that GHC compiles.
-resolvedVariant :: TcGblEnv -> CatalogVariant -> TcM ResolvedVariant
-resolvedVariant env variant = do
+resolveCatalog :: TcGblEnv -> Catalog -> TcM [ResolvedVariant]
+resolveCatalog env catalog = do
+    operator <- orAbsorb (first InvalidOperator (parseOperatorId (catalogOperator catalog)))
+    traverse (resolvedVariant env operator) (catalogVariants catalog)
+
+resolvedVariant :: TcGblEnv -> OperatorId -> CatalogVariant -> TcM ResolvedVariant
+resolvedVariant env operator variant = do
     original <- methodName' (variantOriginal variant)
     replacement <- methodName' (variantReplacement variant)
     pure
         ResolvedVariant
-            { resolvedDecision = Variant (variantId variant) (methodName (variantOriginal variant)) (methodName (variantReplacement variant))
+            { resolvedOperator = operator
+            , resolvedDecision = Variant (variantId variant) (methodName (variantOriginal variant)) (methodName (variantReplacement variant))
             , resolvedOriginal = original
             , resolvedReplacement = replacement
             , resolvedReplacementEntities = scopedEntities env replacement (Text.unpack (methodName (variantReplacement variant)))
@@ -286,7 +294,7 @@ visitOccurrence inspection spellings occurrence = case find ((== varName (unLoc 
                         , candidateReplacementBound = Set.member (Text.unpack (replacementText (resolvedDecision resolved))) spellings
                         , candidateDeclarations = occurrenceDeclarations occurrence
                         }
-            decided <- orAbsorb (first (unrepresentable facts) (decideCandidate (inspectionOperator inspection) (sourceFilePath (mutableSourceFile (inspectionModule inspection))) (inspectionText inspection) facts))
+            decided <- orAbsorb (first (unrepresentable facts) (decideCandidate (resolvedOperator resolved) (sourceFilePath (mutableSourceFile (inspectionModule inspection))) (inspectionText inspection) facts))
             decision <- case decided of
                 Reject _ -> pure decided
                 Switch key _ -> do

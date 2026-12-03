@@ -6,6 +6,7 @@ The fixture's library has one plus that its suite detects, one that its suite ev
 -}
 module Main (main) where
 
+import BoundaryCampaign (boundaryTests)
 import BundledCampaign (bundledTests)
 import CabalShim (CabalInvocation (invocationArguments, invocationDirectory), CabalShim (shimDirectory), installCabalShim, recordedInvocations)
 import CapturedRun (CapturedRun (runExitCode, runStandardError, runStandardOutput), describeRun, runCaptured)
@@ -72,6 +73,7 @@ main =
             , testCase "builds the project with exactly one cabal invocation that loads the plugin" (buildsOnce =<< campaign)
             , testCase "names a suite that fails with the killed mutant active and passes without it" (replaysKilledMutant =<< campaign)
             , testCase "leaves no marker of its environment below dist-infector/infector, in the report, or on either stream, and finds a value that cabal set" (leavesNoMarker =<< campaign)
+            , boundaryTests
             , bundledTests
             ]
 
