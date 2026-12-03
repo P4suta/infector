@@ -1,6 +1,6 @@
 {- | The traversal of a typechecked module that reaches each use of an identifier in the forms that the plugin covers.
 It enters the function bindings with a user-written name, top-level and in @where@ and @let@ clauses, and their right-hand sides and boolean guards.
-Inside an expression it descends into function applications, infix applications, list elements, parentheses, and @if@ expressions.
+Inside an expression it descends into function applications, infix applications, list and tuple elements, parentheses, and @if@ expressions.
 It also descends into the scrutinee and the alternatives of @case@ expressions, @let@ expressions, the bodies of all three lambda variants, and both sections.
 It follows ordinary do expansions and matches each use to a written identifier by name and span.
 It skips every other form without descending into it.
@@ -82,6 +82,7 @@ import GHC.Hs (
     HsLocalBindsLR (EmptyLocalBinds, HsIPBinds, HsValBinds),
     HsOverLit (OverLit, ol_val),
     HsThingRn (OrigExpr, OrigPat, OrigStmt),
+    HsTupArg (Missing, Present),
     HsValBindsLR (ValBinds, XValBindsLR),
     LHsBind,
     LHsExpr,
@@ -226,7 +227,7 @@ expression visit context node@(L location body) = case body of
     HsPar extension inner -> rebuilt (HsPar extension <$!> expression visit context inner)
     SectionL impossible _ _ -> dataConCantHappen impossible
     SectionR impossible _ _ -> dataConCantHappen impossible
-    ExplicitTuple{} -> skip
+    ExplicitTuple extension arguments boxity -> rebuilt ((\parts -> ExplicitTuple extension parts boxity) <$!> traverse tupleArgument arguments)
     ExplicitSum{} -> skip
     HsCase extension scrutinee group -> rebuilt $ do
         rewrittenScrutinee <- expression visit context scrutinee
@@ -283,6 +284,11 @@ expression visit context node@(L location body) = case body of
 
     rebuilt :: TcM (HsExpr GhcTc) -> TcM (LHsExpr GhcTc)
     rebuilt rewritten = L location <$!> rewritten
+
+    tupleArgument :: HsTupArg GhcTc -> TcM (HsTupArg GhcTc)
+    tupleArgument argument = case argument of
+        Present extension element -> Present extension <$!> expression visit context element
+        Missing{} -> pure argument
 
     occurrence :: TcM (LHsExpr GhcTc)
     occurrence = case usedIdentifier body of

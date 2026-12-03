@@ -144,12 +144,8 @@ boundaryTests =
                 Bytes.writeFile source (Bytes.unlines ["{-# LANGUAGE CPP #-}", "module Eligibility (eligible) where", "#include \"limit.h\"", "eligible age minimumAge = age >= LIMIT"])
                 (result, selected) <- run []
                 assertEqual (describeRun result) (ExitFailure 1, [Survived]) (runExitCode result, map mutantStatus selected)
-        , testCase "measures only the demanded element of a lazy list" $
-            withEligibility $ \project run -> do
-                Bytes.writeFile (project </> "src/Eligibility.hs") (Bytes.unlines ["module Eligibility (eligible) where", "eligible age minimumAge = head [age >= minimumAge, age > minimumAge]"])
-                (result, selected) <- run []
-                assertEqual (describeRun result) (ExitFailure 1) (runExitCode result)
-                [(mutantOriginal m, mutantStatus m) | m <- selected] @?= [(">=", Survived), (">", NotReached)]
+        , lazyElementTest "a lazy list" "head [age >= minimumAge, age > minimumAge]"
+        , lazyElementTest "a tuple" "fst (age >= minimumAge, age > minimumAge)"
         , testCase "replays only the requested mutant" $
             withEligibility $ \project run -> do
                 Bytes.appendFile (project </> "src/Eligibility.hs") "\nextra :: Int -> Int\nextra n = n + 1\n"
@@ -172,6 +168,15 @@ boundaryTests =
                 (missing, _) <- run ["--mutant", Text.unpack boundary]
                 assertBool (describeRun missing) (runExitCode missing /= ExitSuccess && "absent from the current sources" `Text.isInfixOf` runStandardError missing)
         ]
+
+lazyElementTest :: String -> String -> TestTree
+lazyElementTest form expression =
+    testCase ("measures only the demanded element of " <> form) $
+        withEligibility $ \project run -> do
+            Bytes.writeFile (project </> "src/Eligibility.hs") (Bytes.unlines ["module Eligibility (eligible) where", Bytes.pack ("eligible age minimumAge = " <> expression)])
+            (result, selected) <- run []
+            assertEqual (describeRun result) (ExitFailure 1) (runExitCode result)
+            [(mutantOriginal m, mutantStatus m) | m <- selected] @?= [(">=", Survived), (">", NotReached)]
 
 boundaryId :: [Mutant] -> IO Text.Text
 boundaryId mutants = case [mutantId m | m <- mutants, mutantOriginal m == ">="] of

@@ -335,7 +335,9 @@ Unary negation `-x` holds no occurrence of `-`, as the section on typechecked sh
 The traversal reaches the right-hand sides and boolean guards of top-level function and variable bindings with a user-written name, and the `where` and `let` bindings inside them.
 A local function binding that GHC doesn't generalise arrives without an abstraction, and the traversal enters it too.
 Under `MonoLocalBinds`, a local function that uses a variable of its enclosing function is such a binding.
-Inside an expression, it descends into function applications, infix applications, list elements, parentheses, `if` expressions, the scrutinee and the alternatives of `case` expressions, `let` expressions, lambda bodies, and both kinds of section.
+It enters function applications, infix applications, list and tuple elements, parentheses, and both kinds of operator section.
+It also visits `if` and `let` expressions, lambda bodies, and the scrutinee and alternatives of `case` expressions.
+The traversal visits the supplied arguments of boxed and unboxed [tuple sections](https://downloads.haskell.org/ghc/9.14.1/docs/users_guide/exts/tuple_sections.html).
 GHC 9.14 keeps `\case` in the constructor of a plain lambda, so the traversal treats its alternatives like those of other lambdas.
 Under `LexicalNegation`, `(- 1)` is a right section of `-`, and the plugin switches its operator, because the patched `(+ 1)` is a section too.
 It skips every other form without descending into it.
