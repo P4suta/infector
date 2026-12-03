@@ -65,6 +65,15 @@ reportTests =
                 )
                 [minBound .. maxBound]
             ("Reached by: none" `elem` render Nothing NotReached) @?= True
+        , testCase "prints an operator example only for a survivor matching a built-in replacement" $ do
+            path <- valid (parseSourcePath "Example.hs")
+            builtin <- mutant (1, 1, 1, 2) "plus-to-minus" "+" "-"
+            foreignOperator <- mutantOf "custom" (1, 1, 1, 2) "plus-to-minus" "+" "-"
+            let printsExample record status =
+                    "GHCi example (original, mutant):"
+                        `elem` terminalReport (Just (mutantRecordId path record)) Map.empty Map.empty (Report Map.empty (Map.singleton path [ReportedMutant record status]))
+            mapM_ (\status -> printsExample builtin status @?= (status == Survived)) [minBound .. maxBound]
+            mapM_ (\record -> printsExample record Survived @?= False) [foreignOperator, builtin{mutantVariant = "custom"}, builtin{mutantOriginal = "*"}, builtin{mutantReplacement = "/"}]
         , orderTests
         , emptyTests
         ]

@@ -29,11 +29,12 @@ import Infector.Core.EnvironmentChange (
  )
 import Infector.Core.ExitStatus (completedExitStatus, exitStatusCode)
 import Infector.Core.InertText (LineFeeds (EscapeLineFeeds), inertText)
-import Infector.Core.Result (MutantStatus (Ignored, Killed), RunObservation, Summary, observationStatus, renderMutantStatus, summarize, summaryCount)
+import Infector.Core.Result (MutantStatus (Ignored, Killed, Survived), RunObservation, Summary, observationStatus, renderMutantStatus, summarize, summaryCount)
 import Infector.Core.Workspace (MutantRunPaths (mutantRunStandardError, mutantRunStandardOutput))
 import Infector.Protocol.Json (Json (JsonArray, JsonNumber, JsonObject, JsonString), renderJson)
-import Infector.Protocol.Manifest (MutantRecord (mutantOriginal, mutantReplacement, mutantSpan), mutantKeyMembers, mutantOrder, mutantRecordId)
-import Infector.Protocol.MutantIdentity (MutantId, SourcePath, renderMutantId, renderSourcePath, spanStartColumn, spanStartLine)
+import Infector.Protocol.Manifest (MutantRecord (mutantOperator, mutantOriginal, mutantReplacement, mutantSpan, mutantVariant), mutantKeyMembers, mutantOrder, mutantRecordId)
+import Infector.Protocol.MutantIdentity (MutantId, SourcePath, renderMutantId, renderOperatorId, renderSourcePath, spanStartColumn, spanStartLine)
+import Infector.Protocol.OperatorCatalog (exampleFor)
 import Infector.Protocol.SourceText (SourceText, patchLine)
 
 -- | The suites of a campaign and the mutants of each mutable file.
@@ -103,6 +104,7 @@ terminalReportWithRuns executions requested sources reach report =
                 | (suite, SuiteExecution observation paths) <- Map.toAscList (Map.findWithDefault Map.empty mutant executions)
                 , observationStatus observation == Killed
                 ]
+            <> concat [["GHCi example (original, mutant):", example] | status == Survived, Just example <- [exampleFor (renderOperatorId (mutantOperator record)) (mutantVariant record) original replacement]]
             <> ["infector run --mutant " <> identifier]
       where
         pathText = inertText EscapeLineFeeds

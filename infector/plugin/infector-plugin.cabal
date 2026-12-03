@@ -59,6 +59,7 @@ library protocol
     Infector.Protocol.Json
     Infector.Protocol.Manifest
     Infector.Protocol.MutantIdentity
+    Infector.Protocol.OperatorCatalog
     Infector.Protocol.Path
     Infector.Protocol.Session
     Infector.Protocol.SourceText

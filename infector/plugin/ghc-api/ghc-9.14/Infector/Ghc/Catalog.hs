@@ -15,6 +15,7 @@ import Data.Kind (Type)
 import Data.Text (Text)
 import GHC.Builtin.Names (gHC_CLASSES, gHC_INTERNAL_LIST, gHC_INTERNAL_NUM)
 import GHC.Unit.Types (Module, ghcInternalUnit, mkModule)
+import Infector.Protocol.OperatorCatalog (OperatorFamily (Arithmetic, BooleanConnective, ComparisonBoundary, FoldMonoid, ListSlice), OperatorSwap (swapOriginal, swapReplacement, swapVariant), familyName, familySwaps)
 import Language.Haskell.Syntax.Module.Name (mkModuleName)
 
 {- | One operator with the variants that the plugin embeds for it.
@@ -49,32 +50,19 @@ data Method = Method
 
 -- | Arithmetic replacements: @arithmetic-operator@ with @plus-to-minus@ and @minus-to-plus@, between the methods @+@ and @-@ of @Num@.
 arithmeticCatalog :: Catalog
-arithmeticCatalog =
-    Catalog
-        { catalogOperator = "arithmetic-operator"
-        , catalogVariants =
-            [ CatalogVariant{variantId = "plus-to-minus", variantOriginal = Method gHC_INTERNAL_NUM "+", variantReplacement = Method gHC_INTERNAL_NUM "-"}
-            , CatalogVariant{variantId = "minus-to-plus", variantOriginal = Method gHC_INTERNAL_NUM "-", variantReplacement = Method gHC_INTERNAL_NUM "+"}
-            ]
-        }
+arithmeticCatalog = catalogFor Arithmetic
 
 productCatalog :: [Catalog]
-productCatalog =
-    [ arithmeticCatalog
-    , Catalog "comparison-boundary" $
-        swaps gHC_CLASSES ("less", "<") ("less-equal", "<=")
-            <> swaps gHC_CLASSES ("greater", ">") ("greater-equal", ">=")
-    , Catalog "boolean-connective" (swaps gHC_CLASSES ("and", "&&") ("or", "||"))
-    , Catalog "fold-monoid" $
-        swaps foldable ("all", "all") ("any", "any")
-            <> swaps foldable ("and", "and") ("or", "or")
-    , Catalog "list-slice" (swaps gHC_INTERNAL_LIST ("take", "take") ("drop", "drop"))
-    ]
-  where
-    foldable = mkModule ghcInternalUnit (mkModuleName "GHC.Internal.Data.Foldable")
+productCatalog = map catalogFor [minBound .. maxBound]
 
-swaps :: Module -> (Text, Text) -> (Text, Text) -> [CatalogVariant]
-swaps definingModule (firstName, first) (secondName, second) =
-    [ CatalogVariant (firstName <> "-to-" <> secondName) (Method definingModule first) (Method definingModule second)
-    , CatalogVariant (secondName <> "-to-" <> firstName) (Method definingModule second) (Method definingModule first)
-    ]
+catalogFor :: OperatorFamily -> Catalog
+catalogFor family =
+    Catalog (familyName family) [CatalogVariant (swapVariant entry) (method (swapOriginal entry)) (method (swapReplacement entry)) | entry <- familySwaps family]
+  where
+    method = Method definingModule
+    definingModule = case family of
+        Arithmetic -> gHC_INTERNAL_NUM
+        ComparisonBoundary -> gHC_CLASSES
+        BooleanConnective -> gHC_CLASSES
+        FoldMonoid -> mkModule ghcInternalUnit (mkModuleName "GHC.Internal.Data.Foldable")
+        ListSlice -> gHC_INTERNAL_LIST

@@ -5,7 +5,7 @@ module BoundaryCampaign (boundaryTests, withEligibility) where
 import CapturedRun (CapturedRun (runExitCode, runStandardError), describeRun, runCaptured)
 import Control.Monad (when)
 import Data.ByteString.Char8 qualified as Bytes
-import Data.List (isPrefixOf)
+import Data.List (intercalate, isPrefixOf)
 import Data.Text qualified as Text
 import FixtureTree (copyFixture)
 import NativeReport (Mutant (mutantId, mutantOperator, mutantOriginal, mutantReplacement, mutantStatus), MutantStatus (Killed, Survived), Report (reportFiles), ReportedFile (reportedMutants), readReport)
@@ -15,6 +15,7 @@ import System.Environment (getEnvironment)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
+import System.Process (readProcessWithExitCode)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, assertBool, assertEqual, assertFailure, testCase)
 
@@ -39,6 +40,43 @@ boundaryTests =
                             (\line -> assertBool (describeRun result) (line `Text.isInfixOf` runStandardError result))
                             ["src/Eligibility.hs:4:31", "- eligible age minimumAge = age >= minimumAge", "+ eligible age minimumAge = age > minimumAge", "eligibility:test:ages", "infector run --mutant " <> mutantId mutant]
                     _ -> assertFailure (describeRun result)
+        , testCase "GHCi evaluates each surviving operator example in the order original then mutant" $
+            withEligibility $ \project run -> do
+                let probes :: [(String, String)]
+                    probes =
+                        [ ("(2 :: Int) + 1", "(3,1)")
+                        , ("(2 :: Int) - 1", "(1,3)")
+                        , ("(18 :: Int) < 18", "(False,True)")
+                        , ("(18 :: Int) <= 18", "(True,False)")
+                        , ("(18 :: Int) > 18", "(False,True)")
+                        , ("(18 :: Int) >= 18", "(True,False)")
+                        , ("False && True", "(False,True)")
+                        , ("False || True", "(True,False)")
+                        , ("all id ([] :: [Bool])", "(True,False)")
+                        , ("any id ([] :: [Bool])", "(False,True)")
+                        , ("and []", "(True,False)")
+                        , ("or []", "(False,True)")
+                        , ("take 1 [1,2,3 :: Int]", "([1],[2,3])")
+                        , ("drop 1 [1,2,3 :: Int]", "([2,3],[1])")
+                        ]
+                    names = ["probe" <> show n | n <- [1 .. length probes]]
+                    bindings = [name <> " = show (" <> expression <> ")" | (name, (expression, _)) <- zip names probes]
+                writeFile (project </> "src/Eligibility.hs") (unlines ("module Eligibility where" : bindings))
+                writeFile (project </> "test/Main.hs") (unlines ["module Main where", "import Eligibility", "main :: IO ()", "main = mapM_ putStrLn [" <> intercalate "," names <> "]"])
+                (result, mutants) <- run []
+                assertEqual (describeRun result) (replicate (length probes) Survived) (map mutantStatus mutants)
+                let output = Text.lines (runStandardError result)
+                    examples =
+                        [ Text.unpack example
+                        | mutant <- mutants
+                        , (label, example, replay) <- zip3 output (drop 1 output) (drop 2 output)
+                        , label == "GHCi example (original, mutant):"
+                        , replay == "infector run --mutant " <> mutantId mutant
+                        ]
+                assertEqual (describeRun result) (length probes) (length examples)
+                (code, values, errors) <- readProcessWithExitCode "ghc" ["-ignore-dot-ghci", "-e", "mapM_ putStrLn [" <> intercalate "," ["show (" <> example <> ")" | example <- examples] <> "]"] ""
+                assertEqual errors ExitSuccess code
+                assertEqual "values from GHCi" (map snd probes) (lines values)
         , testCase "takes the union of reach from two passing baselines" $
             withEligibility $ \project run -> do
                 Bytes.writeFile (project </> "test/Main.hs") (Bytes.unlines ["module Main where", "import Eligibility (eligible)", "import System.IO.Error (tryIOError)", "main :: IO ()", "main = do", "  previous <- tryIOError (readFile \"first-run\")", "  case previous of", "    Left _ -> writeFile \"first-run\" \"seen\"", "    Right _ -> print (eligible 19 18)"])
