@@ -231,7 +231,7 @@ suiteRuns = do
             Nothing -> RunObservation Failed Unwitnessed
     cover 10 "a mutant runs in two suites" (any ((> 1) . Set.size) (Map.elems reach) && length suites > 1)
     expectedRuns <- evalEither (drive 100 oracle (startMutantPhase (Map.map (Map.fromSet id) reach)))
-    runs === baselines <> [(identifier, Just (Text.unpack (renderMutantId mutant))) | (mutant, identifier) <- expectedRuns]
+    runs === baselines <> baselines <> [(identifier, Just (Text.unpack (renderMutantId mutant))) | (mutant, identifier) <- expectedRuns]
   where
     drive :: Int -> (MutantId -> Text -> RunObservation) -> MutantPhase Text -> Either String [(MutantId, Text)]
     drive budget oracle step = case step of

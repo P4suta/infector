@@ -224,9 +224,10 @@ campaign separator options = do
         Just mutant
             | any (Map.member mutant) mutants -> pure (fmap (`Map.restrictKeys` Set.singleton mutant) mutants)
             | otherwise -> decided (Left (MissingRequestedMutant mutant))
-    baselines <- Map.traverseWithKey (baseline run) (numberedSuites setups)
-    allReach <- decided (baselineReach (foldMap Map.keysSet mutants) baselines)
-    let reach = Map.restrictKeys allReach (foldMap Map.keysSet selected)
+    let measure directory = decided . baselineReach (foldMap Map.keysSet mutants) =<< Map.traverseWithKey (baseline directory) (numberedSuites setups)
+    firstReach <- measure run
+    secondReach <- measure (pathIn run "repeat")
+    let reach = Map.restrictKeys (Map.unionWith Map.union firstReach secondReach) (foldMap Map.keysSet selected)
     statuses <- mutantPhase run (startMutantPhase reach)
     reported <- decided (reportedFiles selected statuses)
     let finished = campaignReport setups reported

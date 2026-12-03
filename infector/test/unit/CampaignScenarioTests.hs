@@ -330,7 +330,7 @@ mixedCampaign = do
         @?= [cabalTestArguments (CabalTestRequest (root </> "dist-infector") "/work/db" (UnitId "infector-plugin-0-inplace") (sessionFile values) "/work/bin/infector" [])]
     [Map.lookup path (worldEntries world) | path <- [root </> "dist-infector/.gitignore", sessionFile values]]
         @?= [Just (RegularFile gitignoreContent), Just (RegularFile (fixtureSession values))]
-    length [() | RanSuite{} <- worldLog world] @?= 4
+    length [() | RanSuite{} <- worldLog world] @?= 5
     -- The first run in a project without a workspace has no earlier run, so it asks for no removal at all.
     [() | RemovedRuns{} <- worldLog world] @?= []
 
@@ -356,18 +356,18 @@ noMutant = do
                 withOutput "build/layout-0/Layout.infector.json" (Just (RegularFile (encodeManifest (manifestOf values (fixtureLayout values) "Layout" layoutSource [])))) (layoutWorld values)
     (outcome, after) <- campaign world arguments
     snd (outcomeExit outcome) @?= GatePassed
-    length [() | RanSuite{} <- worldLog after] @?= 1
+    length [() | RanSuite{} <- worldLog after] @?= 2
 
 replay :: Assertion
 replay = do
     values <- either assertFailure pure fixture
     (_, world) <- campaign (layoutWorld values) arguments
     let environments = [viewEnvironment view | RanSuite view _ _ <- worldLog world]
-    length environments @?= 4
+    length environments @?= 5
     [ (maybe False ((root </> "dist-infector/bin:") `isPrefixOf`) (lookup "PATH" environment), lookup "LANG" environment, lookup "HASKELL_DIST_DIR" environment)
       | environment <- environments
       ]
-        @?= replicate 4 (True, Nothing, Just (root </> "dist-infector/build/layout-0"))
+        @?= replicate 5 (True, Nothing, Just (root </> "dist-infector/build/layout-0"))
 
 secondCampaign :: Assertion
 secondCampaign = do
@@ -669,7 +669,7 @@ unwritableReport = do
     values <- either assertFailure pure fixture
     (outcome, world) <- campaign ((layoutWorld values){worldUnwritable = Set.singleton "/work/report.json"}) arguments
     outcome @?= stopped (UnwritableFile "/work/report.json")
-    length [() | RanSuite{} <- worldLog world] @?= 4
+    length [() | RanSuite{} <- worldLog world] @?= 5
 
 {- | Two report targets, of which the first, the second, or both can't take the report.
 The program writes to every target in the order of the command line, also after a write that failed.

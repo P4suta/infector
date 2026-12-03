@@ -39,6 +39,16 @@ boundaryTests =
                             (\line -> assertBool (describeRun result) (line `Text.isInfixOf` runStandardError result))
                             ["src/Eligibility.hs:4:31", "- eligible age minimumAge = age >= minimumAge", "+ eligible age minimumAge = age > minimumAge", "eligibility:test:ages", "infector run --mutant " <> mutantId mutant]
                     _ -> assertFailure (describeRun result)
+        , testCase "takes the union of reach from two passing baselines" $
+            withEligibility $ \project run -> do
+                Bytes.writeFile (project </> "test/Main.hs") (Bytes.unlines ["module Main where", "import Eligibility (eligible)", "import System.IO.Error (tryIOError)", "main :: IO ()", "main = do", "  previous <- tryIOError (readFile \"first-run\")", "  case previous of", "    Left _ -> writeFile \"first-run\" \"seen\"", "    Right _ -> print (eligible 19 18)"])
+                (result, mutants) <- run []
+                assertEqual (describeRun result) [Survived] (map mutantStatus mutants)
+        , testCase "a failure in the second baseline stops mutant testing" $
+            withEligibility $ \project run -> do
+                Bytes.writeFile (project </> "test/Main.hs") (Bytes.unlines ["module Main where", "import System.IO.Error (tryIOError)", "import System.Exit (exitFailure)", "main :: IO ()", "main = do", "  previous <- tryIOError (readFile \"first-run\")", "  case previous of", "    Left _ -> writeFile \"first-run\" \"seen\"", "    Right _ -> exitFailure"])
+                (result, _) <- run []
+                assertEqual (describeRun result) (ExitFailure 3) (runExitCode result)
         , testCase "replays only the requested mutant" $
             withEligibility $ \project run -> do
                 Bytes.appendFile (project </> "src/Eligibility.hs") "\nextra :: Int -> Int\nextra n = n + 1\n"

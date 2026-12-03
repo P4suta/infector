@@ -568,7 +568,7 @@ twoSuites infector = withProject $ \project -> do
             completesWithReport (ExitFailure 1) run
             reportIs project ["layout-doctests", "layout-test"] [(killed, Killed), (survived, Survived), (notReached, NotReached), (notActivated, NotActivated)]
             logs <- traverse (logOf project) ["layout-doctests", "layout-test"]
-            logs @?= ["baseline" : sort [digits killed, digits notActivated], "baseline" : sort [digits survived, digits notActivated]]
+            logs @?= [replicate 2 "baseline" <> sort [digits killed, digits notActivated], replicate 2 "baseline" <> sort [digits survived, digits notActivated]]
             runStandardOutput run @?= ""
         _ -> assertFailure "expected four mutants"
 
