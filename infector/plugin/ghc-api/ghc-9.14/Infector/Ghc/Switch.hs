@@ -3,6 +3,7 @@ The added code refers only to entities of the package @ghc-internal@, so a modul
 -}
 module Infector.Ghc.Switch (
     switchOccurrence,
+    replacementUse,
     newGuard,
     guardBindings,
 ) where
@@ -44,13 +45,14 @@ Every node below the outer parenthesis has a generated span, so the original use
 -}
 switchOccurrence :: Id -> Id -> Occurrence -> LHsExpr GhcTc
 switchOccurrence guard replacement occurrence =
-    L (getLoc original) (HsPar noExtField (generated (HsIf noExtField (generated (HsVar noExtField (generated guard))) (generated mutant) (generated (HsPar noExtField original)))))
+    L (getLoc original) (HsPar noExtField (generated (HsIf noExtField (generated (HsVar noExtField (generated guard))) (generated (replacementUse replacement occurrence)) (generated (HsPar noExtField original)))))
   where
     original :: LHsExpr GhcTc
     original = occurrenceNode occurrence
 
-    mutant :: HsExpr GhcTc
-    mutant = foldl' (\inner wrapper -> XExpr (WrapExpr wrapper inner)) (HsVar noExtField (generated replacement)) (reverse (occurrenceWrappers occurrence))
+-- | The use of the replacement in place of the original use, inside the original use's wrappers of type and dictionary arguments.
+replacementUse :: Id -> Occurrence -> HsExpr GhcTc
+replacementUse replacement occurrence = foldl' (\inner wrapper -> XExpr (WrapExpr wrapper inner)) (HsVar noExtField (generated replacement)) (reverse (occurrenceWrappers occurrence))
 
 -- | A new top-level binder of type @Bool@ that GHC never inlines, named after the mutant's id.
 newGuard :: Module -> MutantId -> TcM Id

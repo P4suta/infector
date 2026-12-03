@@ -15,19 +15,28 @@ import Data.Kind (Type)
 import Data.List (find)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe, isJust)
+import Data.Maybe (fromMaybe, isJust, isNothing)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8Lenient)
 
+import GHC.Core (CoreExpr)
+import GHC.Core.FVs (exprFreeVarsList)
+import GHC.Core.Lint (LintConfig (l_flags), LintFlags (lf_check_fixed_rep), lintExpr)
+import GHC.Core.TyCo.Compare (eqType)
+import GHC.Core.Utils (exprType)
 import GHC.Data.FastString (unpackFS)
 import GHC.Data.IOEnv (getEnv, runIOEnv)
 import GHC.Data.Strict qualified as Strict
 import GHC.Data.StringBuffer (StringBuffer (cur, len), lexemeToString)
+import GHC.Driver.Config.Core.Lint (initLintConfig)
+import GHC.Driver.DynFlags (DynFlags, getDynFlags)
 import GHC.Driver.Plugins (CommandLineOption, Plugin (pluginRecompile, typeCheckResultAction), PluginRecompile (MaybeRecompile), defaultPlugin)
 import GHC.Driver.Session (xopt)
 import GHC.Hs (GhcTc, LHsBind, LHsExpr)
+import GHC.HsToCore.Expr (dsLExpr)
+import GHC.HsToCore.Monad (initDsTc)
 import GHC.Iface.Env (lookupOrig)
 import GHC.LanguageExtensions (Extension (LexicalNegation, NegativeLiterals))
 import GHC.Parser.Annotation (getLocA)
@@ -41,7 +50,7 @@ import GHC.Types.GREInfo (GREInfo)
 import GHC.Types.Name (Name, getOccName, isInternalName, nameModule_maybe)
 import GHC.Types.Name.Occurrence (mkVarOcc, occNameString)
 import GHC.Types.Name.Reader (FieldsOrSelectors (WantNormal), LookupGRE (LookupRdrName), WhichGREs (RelevantGREs, includeFieldSelectors, lookupTyConsAsWell, lookupVariablesForFields), greName, lookupGRE, mkRdrUnqual)
-import GHC.Types.SrcLoc (BufPos (bufPos), BufSpan (bufSpanEnd, bufSpanStart), SrcSpan (RealSrcSpan, UnhelpfulSpan), srcSpanEndCol, srcSpanEndLine, srcSpanFile, srcSpanStartCol, srcSpanStartLine, unLoc)
+import GHC.Types.SrcLoc (BufPos (bufPos), BufSpan (bufSpanEnd, bufSpanStart), GenLocated (L), SrcSpan (RealSrcSpan, UnhelpfulSpan), getLoc, srcSpanEndCol, srcSpanEndLine, srcSpanFile, srcSpanStartCol, srcSpanStartLine, unLoc)
 import GHC.Types.Var (Id, varName)
 import GHC.Unit.Module.Location (ml_hs_file)
 import GHC.Unit.Module.ModSummary (ModSummary (ms_hs_hash, ms_hspp_buf, ms_hspp_opts, ms_location), msHiFilePath, ms_mod_name, ms_unitid)
@@ -73,6 +82,7 @@ import Infector.Ghc.CandidateDecision (
     Variant (Variant, replacementText),
     decideCandidate,
     instrumentation,
+    rejectedSwitch,
  )
 import Infector.Ghc.Catalog (Catalog (catalogOperator, catalogVariants), CatalogVariant (variantId, variantOriginal, variantReplacement), Method (methodModule, methodName))
 import Infector.Ghc.ModuleAction (
@@ -91,11 +101,12 @@ import Infector.Ghc.ModuleAction (
     renderPluginFailure,
     sessionFileOption,
  )
-import Infector.Ghc.Switch (guardBindings, newGuard, switchOccurrence)
+import Infector.Ghc.Switch (guardBindings, newGuard, replacementUse, switchOccurrence)
 import Infector.Protocol.Digest (fingerprintDigest)
 import Infector.Protocol.Manifest (
     ModuleOutcome (Instrumented, InternalError),
     PluginIdentity,
+    RejectionReason (CoreLint, DesugarDiagnostic, TypeMismatch),
     SourceFile (sourceFilePath),
     encodeManifest,
  )
@@ -267,7 +278,12 @@ visitOccurrence inspection spellings occurrence = case find ((== varName (unLoc 
                         , candidateReplacementBound = Set.member (Text.unpack (replacementText (resolvedDecision resolved))) spellings
                         , candidateDeclarations = occurrenceDeclarations occurrence
                         }
-            decision <- orAbsorb (first (unrepresentable facts) (decideCandidate (inspectionOperator inspection) (sourceFilePath (mutableSourceFile (inspectionModule inspection))) (inspectionText inspection) facts))
+            decided <- orAbsorb (first (unrepresentable facts) (decideCandidate (inspectionOperator inspection) (sourceFilePath (mutableSourceFile (inspectionModule inspection))) (inspectionText inspection) facts))
+            decision <- case decided of
+                Reject _ -> pure decided
+                Switch key _ -> do
+                    replacement <- tcLookupId (resolvedReplacement resolved)
+                    maybe decided (`rejectedSwitch` key) <$> validation replacement occurrence
             replaced <- case decision of
                 Reject _ -> pure node
                 Switch key _ -> do
@@ -282,6 +298,44 @@ visitOccurrence inspection spellings occurrence = case find ((== varName (unLoc 
 
     unrepresentable :: CandidateFacts -> SpanRejection -> InspectionFailure
     unrepresentable facts = UnrepresentableSpan (candidateFile facts) (candidateStartLine facts) (candidateStartColumn facts) (candidateEndLine facts) (candidateEndColumn facts)
+
+{- | The reason why validation rejects the switch of the occurrence to this replacement, or nothing when the switch passes.
+The plugin desugars the original use and the replacement's use alone, each inside the occurrence's wrappers.
+A desugaring that fails, reports an error, or throws gives @desugar-diagnostic@.
+Core Lint then runs on each with the fragment's free variables in scope and without the check of fixed representation.
+A Lint that fails or throws gives @core-lint@, and two Core types that differ give @type-mismatch@.
+Validation catches the synchronous exceptions of its own steps, and an asynchronous exception passes through.
+-}
+validation :: Id -> Occurrence -> TcM (Maybe RejectionReason)
+validation replacement occurrence = do
+    original <- desugared (occurrenceNode occurrence)
+    patched <- desugared (L (getLoc (occurrenceNode occurrence)) (replacementUse replacement occurrence))
+    flags <- getDynFlags
+    case (original, patched) of
+        (Just originalCore, Just patchedCore) -> do
+            linted <- liftIO (tryJust synchronous (evaluate (all (passesLint flags) [originalCore, patchedCore])))
+            compared <- liftIO (tryJust synchronous (evaluate (exprType originalCore `eqType` exprType patchedCore)))
+            pure $ case (linted, compared) of
+                (Right True, Right True) -> Nothing
+                (Right True, _) -> Just TypeMismatch
+                _ -> Just CoreLint
+        _ -> pure (Just DesugarDiagnostic)
+  where
+    desugared :: LHsExpr GhcTc -> TcM (Maybe CoreExpr)
+    desugared expression = do
+        environment <- getEnv
+        attempt <- liftIO (tryJust synchronous (runIOEnv environment (initDsTc (dsLExpr expression))))
+        pure $ case attempt of
+            Right (messages, Just core) | null (getErrorMessages messages) -> Just core
+            _ -> Nothing
+
+    passesLint :: DynFlags -> CoreExpr -> Bool
+    passesLint flags core = isNothing (lintExpr (lintConfig flags core) core)
+
+    lintConfig :: DynFlags -> CoreExpr -> LintConfig
+    lintConfig flags core =
+        let base = initLintConfig flags (exprFreeVarsList core)
+         in base{l_flags = (l_flags base){lf_check_fixed_rep = False}}
 
 {- | Whether the buffer, from its current position on, holds the text of the source file's bytes without a leading byte order mark.
 The buffer never holds a byte order mark, since GHC leaves its bytes out of the buffer and keeps the current position at the buffer's start.
@@ -367,11 +421,12 @@ absorbing action = do
         Right (Just value, messages)
             | null (getErrorMessages messages) -> Right value
             | otherwise -> Left (TypecheckerErrors (renderedErrors messages))
-  where
-    synchronous :: SomeException -> Maybe SomeException
-    synchronous exception
-        | isJust (fromException @SomeAsyncException exception) = Nothing
-        | otherwise = Just exception
+
+-- | The exception when it's synchronous, and nothing for an asynchronous one, which passes through.
+synchronous :: SomeException -> Maybe SomeException
+synchronous exception
+    | isJust (fromException @SomeAsyncException exception) = Nothing
+    | otherwise = Just exception
 
 renderedErrors :: Messages TcRnMessage -> [String]
 renderedErrors = map (renderWithContext defaultSDocContext) . pprMsgEnvelopeBagWithLocDefault . getErrorMessages

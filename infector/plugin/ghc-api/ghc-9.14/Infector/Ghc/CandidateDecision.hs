@@ -10,6 +10,7 @@ module Infector.Ghc.CandidateDecision (
     ScopedEntity (..),
     CandidateDecision (..),
     decideCandidate,
+    rejectedSwitch,
     instrumentation,
 ) where
 
@@ -212,6 +213,22 @@ decideCandidate operator path text facts =
                 , candidateReason = reason
                 , candidateDetail = detail
                 }
+
+{- | The rejection of a candidate that the decision switched, for a reason that a later check found.
+It holds the key's original text and replacement and an empty detail.
+-}
+rejectedSwitch :: RejectionReason -> MutantKey -> CandidateDecision
+rejectedSwitch reason key =
+    Reject
+        RejectedCandidate
+            { candidateOperator = keyOperator key
+            , candidateVariant = keyVariant key
+            , candidateSpan = keySpan key
+            , candidateOriginal = keyOriginal key
+            , candidateReplacement = Just (keyReplacement key)
+            , candidateReason = reason
+            , candidateDetail = ""
+            }
 
 {- | The collections of an instrumented module whose candidates the plugin decided this way.
 Switches that share a mutant's id make one mutant that counts them, with the declaration path of the first of them.
