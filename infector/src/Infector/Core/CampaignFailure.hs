@@ -30,7 +30,7 @@ import Infector.Core.CaptureProtocol (saltLength)
 import Infector.Core.EnvironmentChange (ResolutionFailure)
 import Infector.Core.ExitStatus (ExitStatus (BaselineFailed, BuildFailed, InfrastructureError, UsageError))
 import Infector.Core.InertText (LineFeeds (EscapeLineFeeds, KeepLineFeeds), inertText)
-import Infector.Core.MutableSources (DescriptionError (DescriptionError), PackageDescriptionFailure (UnreadablePackageDescription))
+import Infector.Core.MutableSources (DescriptionError (DescriptionError), PackageDescriptionFailure (IncompletePackageConfiguration, UnreadablePackageDescription))
 import Infector.Core.ProcessEnding (ProcessEnding (ExitedWith, KilledBy))
 import Infector.Protocol.MutantIdentity (MutantId, SourcePath, renderMutantId, renderSourcePath)
 import Infector.Protocol.Path (AbsolutePath, renderAbsolutePath)
@@ -185,6 +185,7 @@ renderCampaignFailure :: CampaignFailure -> Text
 renderCampaignFailure failure = case failure of
     MissingPackageDescription -> line "the project root holds no .cabal file"
     AmbiguousPackageDescriptions names -> line ("the project root holds more than one .cabal file: " <> paths names)
+    UnreadablePackage path IncompletePackageConfiguration -> line ("the build plan cannot resolve the configuration of " <> inert path)
     UnreadablePackage path (UnreadablePackageDescription (DescriptionError row column message :| _)) ->
         line ("Cabal-syntax can't read " <> inert path <> " at line " <> number row <> ", column " <> number column <> ": " <> detail message)
     PluginProvisionFailed reason -> line ("can't provision the bundled plugin: " <> inert (Text.unpack reason))

@@ -7,7 +7,7 @@ import CapturedRun (CapturedRun (runExitCode, runStandardError), describeRun)
 import Data.ByteString.Char8 qualified as Bytes
 import Data.Text qualified as Text
 import NativeReport (Mutant (mutantStatus), MutantStatus (Survived, Timeout))
-import System.Directory (createDirectory, removeFile, renameDirectory, renameFile)
+import System.Directory (copyFile, createDirectory, removeFile, renameDirectory, renameFile)
 import System.Exit (ExitCode (ExitFailure))
 import System.FilePath ((</>))
 import Test.Tasty (TestTree, testGroup)
@@ -39,6 +39,27 @@ projectTests =
                     )
                 (result, mutants) <- run []
                 assertEqual (describeRun result) (ExitFailure 1, [Survived]) (runExitCode result, map mutantStatus mutants)
+        , testCase "selects the source directory of the configured Cabal branch" $
+            withEligibility $ \project run -> do
+                let package = project </> "eligibility.cabal"
+                    projectFile = project </> "cabal.project"
+                    check directory = do
+                        (result, mutants) <- run []
+                        assertEqual (describeRun result) (ExitFailure 1, [Survived]) (runExitCode result, map mutantStatus mutants)
+                        assertBool (describeRun result) ((directory <> "/Eligibility.hs:4:31") `Text.isInfixOf` runStandardError result)
+                createDirectory (project </> "alternate")
+                copyFile (project </> "src/Eligibility.hs") (project </> "alternate/Eligibility.hs")
+                description <- Bytes.readFile package
+                let configure :: Bytes.ByteString -> [Bytes.ByteString]
+                    configure "library" = ["flag alternate", "  default: False", "  manual: True", "", "library"]
+                    configure "  hs-source-dirs: src" = ["  if flag(alternate) && impl(ghc >= 9.14) && !os(windows)", "    hs-source-dirs: alternate", "  else", "    hs-source-dirs: src"]
+                    configure line = [line]
+                Bytes.writeFile package (Bytes.unlines (concatMap configure (Bytes.lines description)))
+                check "src"
+                Bytes.appendFile projectFile "package eligibility\n  flags: +alternate\n"
+                check "alternate"
+                removeFile projectFile
+                check "src"
         , testCase "tests an explicit or implicit project with an executable outside the suite build" $
             withEligibility $ \project run -> do
                 let app = project </> "app"

@@ -16,7 +16,7 @@ import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Infector.Core.BuildPlan (ComponentName (ExecutableComponent, ForeignLibraryComponent, LibraryComponent, SubLibraryComponent), LocalTestSuite (suiteExecutable, suiteId), decodeBuildPlan, localTestSuites, testBuildComponents)
+import Infector.Core.BuildPlan (BuildPlan (planCompilerId, planPlatform), ComponentName (ExecutableComponent, ForeignLibraryComponent, LibraryComponent, SubLibraryComponent), LocalTestSuite (suiteExecutable, suiteId), decodeBuildPlan, localTestSuites, testBuildComponents)
 import Infector.Core.CabalInvocation (cabalTestArguments)
 import Infector.Core.Campaign (
     BaselineRun (BaselineRun),
@@ -61,7 +61,7 @@ import Infector.Core.CampaignProgram (
 import Infector.Core.CaptureFile (CaptureFile (captureExecutable), CaptureFileFailure, decodeCaptureFile)
 import Infector.Core.CaptureProtocol (runIdOf, saltLength, snapshotOf, snapshotVariables)
 import Infector.Core.CommandLine (Command (RunCommand), RunOptions (optionMutant, optionPlugin, optionReports, optionSince), parseCommandLine)
-import Infector.Core.MutableSources (ComponentSources (sourcesComponent), MutableSources (mutablePaths), SourceComponent (Executable, ForeignLibrary, PublicLibrary, SubLibrary), candidatePaths, componentSources, mutableSources, testsBuildLibrary)
+import Infector.Core.MutableSources (ComponentSources (sourcesComponent), MutableSources (mutablePaths), SourceComponent (Executable, ForeignLibrary, PublicLibrary, SubLibrary), candidatePaths, configuredSources, mutableSources, testsBuildLibrary)
 import Infector.Core.MutantPhase (MutantPhase (PhaseComplete, RunNext), startMutantPhase)
 import Infector.Core.Pipeline (
     CaptureEntries (captureFileNames, failureMarkerNames),
@@ -275,12 +275,12 @@ projectSourceFiles root = do
     plan <- decided . first (UndecodablePlan (planPath root)) . decodeBuildPlan =<< readBytes (planPath root)
     if null (localTestSuites plan)
         then decided (Left PlanWithoutLocalTestSuite)
-        else concat <$> traverse packageFiles (Map.toAscList (testBuildComponents plan))
+        else concat <$> traverse (packageFiles plan) (Map.toAscList (testBuildComponents plan))
   where
-    packageFiles (path, built) = do
+    packageFiles plan ((path, flags), built) = do
         let directory = reportPath root path
         description <- pathIn directory <$> (decided . packageDescriptionFile =<< ask (RegularFilesIn directory id))
-        components <- decided . first (UnreadablePackage description) . componentSources =<< readBytes description
+        components <- decided . first (UnreadablePackage description) . configuredSources (planPlatform plan) (planCompilerId plan) flags =<< readBytes description
         sourceFiles directory [component | component <- components, Set.member (componentNameOf (sourcesComponent component)) built]
 
     componentNameOf kind = case kind of

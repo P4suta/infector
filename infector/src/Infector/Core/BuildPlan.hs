@@ -13,6 +13,8 @@ module Infector.Core.BuildPlan (
     PlanComponent (..),
     ComponentName (..),
     BuildPlanDecodeFailure (..),
+    JsonType (..),
+    MemberStep (..),
     LocalTestSuite (..),
     localTestSuites,
     testBuildComponents,
@@ -40,10 +42,11 @@ import Data.Text qualified as Text
 import Infector.Core.JsonMembers (
     Defect (AbsentMember, FormatDefect, WrongType),
     Fault (Fault),
-    JsonType,
-    MemberStep (MemberKey),
+    JsonType (ArrayType, BooleanType, IntegerType, ObjectType, StringType),
+    MemberStep (ArrayElement, MemberKey),
     arrayOf,
     below,
+    boolean,
     formatFault,
     member,
     objectOf,
@@ -78,6 +81,8 @@ decodeBuildPlan bytes = do
 type BuildPlan :: Type
 data BuildPlan = BuildPlan
     { planCompilerId :: Text
+    , planPlatform :: Maybe Text
+    -- ^ Cabal's target as @arch-os@ when both fields are present.
     , planUnits :: [PlanUnit]
     }
     deriving stock (Eq, Show)
@@ -98,6 +103,7 @@ data PlanUnit = PlanUnit
     -- ^ The member @style@: @local@ for a package of the project, and @global@ for a package in the store.
     , unitSource :: Maybe PackageSource
     , unitDistDir :: Maybe FilePath
+    , unitFlags :: Map Text Bool
     , unitComponents :: [PlanComponent]
     }
     deriving stock (Eq, Show)
@@ -184,11 +190,11 @@ localTestSuites plan =
     ]
 
 -- | Local components built for the test targets, including their build tools.
-testBuildComponents :: BuildPlan -> Map FilePath (Set ComponentName)
+testBuildComponents :: BuildPlan -> Map (FilePath, Map Text Bool) (Set ComponentName)
 testBuildComponents plan =
     Map.fromListWith
         Set.union
-        [ (directory, Set.fromList (map componentName (unitComponents unit)))
+        [ ((directory, unitFlags unit), Set.fromList (map componentName (unitComponents unit)))
         | unit <- planUnits plan
         , isLocal unit
         , unitId unit `Set.member` needed
@@ -257,7 +263,11 @@ pathComponents :: FilePath -> [Text]
 pathComponents = filter (not . Text.null) . Text.splitOn "/" . Text.pack
 
 buildPlan :: Object -> Either PlanFault BuildPlan
-buildPlan members = BuildPlan <$> member "compiler-id" string members <*> member "install-plan" (arrayOf (objectOf planUnit)) members
+buildPlan members = do
+    arch <- optionalMember "arch" string members
+    os <- optionalMember "os" string members
+    let platform = (\a o -> a <> "-" <> o) <$> arch <*> os
+    BuildPlan <$> member "compiler-id" string members <*> pure platform <*> member "install-plan" (arrayOf (objectOf planUnit)) members
 
 planUnit :: Object -> Either PlanFault PlanUnit
 planUnit members = unitHeader members <*> planComponents members
@@ -272,6 +282,10 @@ unitHeader members =
         <*> optionalMember "style" string members
         <*> optionalMember "pkg-src" (objectOf packageSource) members
         <*> optionalMember "dist-dir" filePath members
+        <*> (fromMaybe Map.empty <$> optionalMember "flags" (objectOf readFlags) members)
+  where
+    readFlags :: Object -> Either PlanFault (Map Text Bool)
+    readFlags = Map.traverseWithKey (\key -> first (below (MemberKey key)) . boolean) . KeyMap.toMapText
 
 packageSource :: Object -> Either PlanFault PackageSource
 packageSource members = do

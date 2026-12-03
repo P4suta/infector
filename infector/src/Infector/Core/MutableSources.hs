@@ -7,6 +7,7 @@ Paths are relative to the package directory, with @/@ between their components.
 -}
 module Infector.Core.MutableSources (
     componentSources,
+    configuredSources,
     testSuiteNames,
     testsBuildLibrary,
     packageContents,
@@ -21,17 +22,22 @@ module Infector.Core.MutableSources (
     LeftOutReason (..),
 ) where
 
+import Control.Monad (unless)
+import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import Data.Either (partitionEithers)
 import Data.Foldable (find, toList)
 import Data.Kind (Type)
 import Data.List (isSuffixOf, nub)
 import Data.List.NonEmpty (NonEmpty)
+import Data.Map.Strict (Map)
+import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Distribution.Compiler (AbiTag (NoAbiTag), unknownCompilerInfo)
 import Distribution.ModuleName (ModuleName, components)
 import Distribution.PackageDescription (
     BuildInfo,
@@ -39,8 +45,10 @@ import Distribution.PackageDescription (
     Executable,
     GenericPackageDescription,
     Library,
+    LibraryName (LMainLibName, LSubLibName),
     TestSuite,
     UnqualComponentName,
+    allLibraries,
     autogenModules,
     buildInfo,
     buildable,
@@ -49,11 +57,21 @@ import Distribution.PackageDescription (
     condLibrary,
     condSubLibraries,
     condTestSuites,
+    condTreeComponents,
     condTreeData,
+    exeName,
+    executables,
     exposedModules,
+    flagName,
     foreignLibBuildInfo,
+    foreignLibName,
+    foreignLibs,
+    genPackageFlags,
     hsSourceDirs,
     libBuildInfo,
+    libName,
+    mkFlagAssignment,
+    mkFlagName,
     modulePath,
     otherModules,
     package,
@@ -63,9 +81,12 @@ import Distribution.PackageDescription (
     testBuildInfo,
     unUnqualComponentName,
  )
+import Distribution.PackageDescription.Configuration (finalizePD)
 import Distribution.PackageDescription.Parsec (parseGenericPackageDescription, runParseResult)
-import Distribution.Parsec (PError (PError), Position (Position))
+import Distribution.Parsec (PError (PError), Position (Position), simpleParsec)
+import Distribution.Types.ComponentRequestedSpec (ComponentRequestedSpec (ComponentRequestedSpec))
 import Distribution.Types.Dependency (depPkgName)
+import Distribution.Types.DependencySatisfaction (DependencySatisfaction (Satisfied))
 import Distribution.Types.PackageId (pkgName)
 import Distribution.Utils.Path (getSymbolicPath)
 
@@ -84,6 +105,27 @@ A description that Cabal-syntax can't read fails with the errors of Cabal-syntax
 -}
 componentSources :: ByteString -> Either PackageDescriptionFailure [ComponentSources]
 componentSources bytes = snd <$> packageContents bytes
+
+-- | Resolve source directories, modules, and main files under the configuration Cabal actually built.
+configuredSources :: Maybe Text -> Text -> Map Text Bool -> ByteString -> Either PackageDescriptionFailure [ComponentSources]
+configuredSources target compiler flags bytes = do
+    description <- readDescription bytes
+    platform <- maybe (Left IncompletePackageConfiguration) Right (target >>= simpleParsec . Text.unpack)
+    compilerId <- maybe (Left IncompletePackageConfiguration) Right (simpleParsec (Text.unpack compiler))
+    let assignments = [(mkFlagName (Text.unpack name), enabled) | (name, enabled) <- Map.toList flags]
+        declared = Set.fromList (map flagName (genPackageFlags description))
+    unless (declared == Set.fromList (map fst assignments)) (Left IncompletePackageConfiguration)
+    -- Cabal has already solved dependencies and fixed every flag in the plan.
+    (resolved, _) <-
+        first (const IncompletePackageConfiguration) $
+            finalizePD (mkFlagAssignment assignments) (ComponentRequestedSpec True False) (const Satisfied) platform (unknownCompilerInfo compilerId NoAbiTag) [] description
+    pure $
+        [componentFrom (libraryComponent (libName lib)) librarySources [lib] | lib <- allLibraries resolved]
+            <> [componentFrom (ForeignLibrary (nameText (foreignLibName lib))) (buildInfoSources . foreignLibBuildInfo) [lib] | lib <- foreignLibs resolved]
+            <> [executableSources (exeName exe) [exe] | exe <- executables resolved]
+  where
+    libraryComponent LMainLibName = PublicLibrary
+    libraryComponent (LSubLibName name) = SubLibrary (nameText name)
 
 {- | The names of the test suites that a package description declares, in the order of the description.
 A description without a test suite gives no name, and a description that Cabal-syntax can't read fails as 'componentSources' fails.
@@ -104,8 +146,10 @@ testsBuildLibrary bytes = case readDescription bytes of
     Right description ->
         let name = pkgName (package (packageDescription description))
             usesLibrary :: CondTree variable constraint TestSuite -> Bool
-            usesLibrary tree = let info = testBuildInfo (condTreeData tree) in buildable info && name `elem` map depPkgName (targetBuildDepends info)
-         in any (usesLibrary . snd) (condTestSuites description)
+            usesLibrary tree =
+                let info = testBuildInfo (condTreeData tree)
+                 in null (condTreeComponents tree) && buildable info && name `elem` map depPkgName (targetBuildDepends info)
+         in all (null . condTreeComponents) (condLibrary description) && any (usesLibrary . snd) (condTestSuites description)
 
 -- | Reads the bytes of a package description with Cabal-syntax, whose errors carry their lines and columns.
 readDescription :: ByteString -> Either PackageDescriptionFailure GenericPackageDescription
@@ -126,13 +170,13 @@ packageSources description =
     [componentFrom PublicLibrary librarySources tree | tree <- toList (condLibrary description)]
         <> [componentFrom (SubLibrary (nameText name)) librarySources tree | (name, tree) <- condSubLibraries description]
         <> [componentFrom (ForeignLibrary (nameText name)) (buildInfoSources . foreignLibBuildInfo) tree | (name, tree) <- condForeignLibs description]
-        <> [ (componentFrom (Executable (nameText name)) (buildInfoSources . buildInfo) tree){sourcesMainFiles = mainFiles tree}
-           | (name, tree) <- condExecutables description
-           ]
-  where
-    -- The main-is of the executable's own stanza and of every conditional branch, where Cabal-syntax gives the empty path for a stanza without one.
-    mainFiles :: CondTree variable constraint Executable -> Set FilePath
-    mainFiles tree = Set.fromList (filter (not . null) [getSymbolicPath (modulePath stanza) | stanza <- toList tree])
+        <> [executableSources name tree | (name, tree) <- condExecutables description]
+
+executableSources :: (Foldable f) => UnqualComponentName -> f Executable -> ComponentSources
+executableSources name stanzas =
+    (componentFrom (Executable (nameText name)) (buildInfoSources . buildInfo) stanzas)
+        { sourcesMainFiles = Set.fromList (filter (not . null) [getSymbolicPath (modulePath stanza) | stanza <- toList stanzas])
+        }
 
 -- | The sources that one stanza of a component's tree lists.
 type StanzaSources :: Type
@@ -156,7 +200,7 @@ librarySources library = sources{stanzaModules = exposedModules library <> stanz
 {- | The sources of a component, as the union over the stanzas of its tree.
 The stanza's own sources come first, then each conditional's branches depth first, the branch of the condition before its @else@.
 -}
-componentFrom :: SourceComponent -> (stanza -> StanzaSources) -> CondTree variable constraint stanza -> ComponentSources
+componentFrom :: (Foldable f) => SourceComponent -> (stanza -> StanzaSources) -> f stanza -> ComponentSources
 componentFrom component sourcesOf tree =
     ComponentSources
         { sourcesComponent = component
@@ -212,9 +256,9 @@ data ComponentSources = ComponentSources
     }
     deriving stock (Eq, Show)
 
--- | Why bytes aren't a package description: the errors of Cabal-syntax.
+-- | The description failed to parse or its build configuration could not be resolved.
 type PackageDescriptionFailure :: Type
-newtype PackageDescriptionFailure = UnreadablePackageDescription (NonEmpty DescriptionError)
+data PackageDescriptionFailure = UnreadablePackageDescription (NonEmpty DescriptionError) | IncompletePackageConfiguration
     deriving stock (Eq, Show)
 
 -- | One error of Cabal-syntax, with the line and the column where it starts, both counted from 1.

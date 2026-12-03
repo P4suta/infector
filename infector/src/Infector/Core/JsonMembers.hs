@@ -17,10 +17,11 @@ module Infector.Core.JsonMembers (
     objectOf,
     arrayOf,
     string,
+    boolean,
     integer,
 ) where
 
-import Data.Aeson (Object, Value (Array, Number, Object, String))
+import Data.Aeson (Object, Value (Array, Bool, Number, Object, String))
 import Data.Aeson.Key qualified as Key
 import Data.Aeson.KeyMap qualified as KeyMap
 import Data.Bifunctor (first)
@@ -44,6 +45,7 @@ data JsonType
     = ObjectType
     | ArrayType
     | StringType
+    | BooleanType
     | -- | A number whose value is an integer within the range of 'Int', in any notation.
       IntegerType
     deriving stock (Eq, Show)
@@ -106,6 +108,11 @@ string :: Value -> Either (Fault defect) Text
 string value = case value of
     String text -> Right text
     _ -> Left (Fault [] (WrongType StringType))
+
+boolean :: Value -> Either (Fault defect) Bool
+boolean value = case value of
+    Bool flag -> Right flag
+    _ -> Left (Fault [] (WrongType BooleanType))
 
 -- | Reads a number whose value is an integer within the range of 'Int', in any notation.
 integer :: Value -> Either (Fault defect) Int
