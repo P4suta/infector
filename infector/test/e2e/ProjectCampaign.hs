@@ -7,7 +7,7 @@ import CapturedRun (CapturedRun (runExitCode, runStandardError), describeRun)
 import Data.ByteString.Char8 qualified as Bytes
 import Data.List (isPrefixOf, nub)
 import Data.Text qualified as Text
-import NativeReport (Mutant (mutantStatus), MutantStatus (Survived, Timeout))
+import NativeReport (Mutant (mutantId, mutantStatus), MutantStatus (Survived, Timeout))
 import System.Directory (copyFile, createDirectory, doesDirectoryExist, doesFileExist, removeFile, renameDirectory, renameFile)
 import System.Exit (ExitCode (ExitFailure))
 import System.FilePath ((</>))
@@ -28,6 +28,7 @@ projectTests =
                     )
                 (result, mutants) <- run []
                 assertEqual (describeRun result) (ExitFailure 2, [Timeout]) (runExitCode result, map mutantStatus mutants)
+                mapM_ (\m -> assertBool (describeRun result) (("infector run --mutant " <> mutantId m) `Text.isInfixOf` runStandardError result)) mutants
         , testCase "isolates temporary files and actual HPC coverage for each suite run" $
             withEligibility $ \project run -> do
                 Bytes.appendFile (project </> "cabal.project") "package eligibility\n  ghc-options: -fhpc\n"

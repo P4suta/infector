@@ -26,7 +26,7 @@ import Infector.Core.EnvironmentChange (
  )
 import Infector.Core.ExitStatus (completedExitStatus, exitStatusCode)
 import Infector.Core.InertText (LineFeeds (EscapeLineFeeds), inertText)
-import Infector.Core.Result (MutantStatus (Survived), Summary, renderMutantStatus, summarize, summaryCount)
+import Infector.Core.Result (MutantStatus (Ignored, Killed), Summary, renderMutantStatus, summarize, summaryCount)
 import Infector.Protocol.Json (Json (JsonArray, JsonNumber, JsonObject, JsonString), renderJson)
 import Infector.Protocol.Manifest (MutantRecord (mutantOriginal, mutantReplacement, mutantSpan), mutantKeyMembers, mutantOrder, mutantRecordId)
 import Infector.Protocol.MutantIdentity (MutantId, SourcePath, renderMutantId, renderSourcePath, spanStartColumn, spanStartLine)
@@ -62,10 +62,15 @@ data ReportedMutant = ReportedMutant
     }
     deriving stock (Eq, Show)
 
--- | The missed changes, their reaching suites and the command to reproduce each result.
+-- | Show undetected and inconclusive changes, and any result requested by ID.
 terminalReport :: Maybe MutantId -> Map SourcePath SourceText -> Map MutantId (Map Text suite) -> Report -> [Text]
 terminalReport requested sources reach report =
-    concat [details path record status | (path, mutants) <- Map.toAscList (reportFiles report), ReportedMutant record status <- mutants, status == Survived || Just (mutantRecordId path record) == requested]
+    concat
+        [ details path record status
+        | (path, mutants) <- Map.toAscList (reportFiles report)
+        , ReportedMutant record status <- mutants
+        , status `notElem` [Killed, Ignored] || Just (mutantRecordId path record) == requested
+        ]
         <> ["infector: " <> if null counts then "no mutants selected" else Text.intercalate ", " counts]
   where
     summary = summarize [reportedStatus mutant | mutants <- Map.elems (reportFiles report), mutant <- mutants]
@@ -77,7 +82,7 @@ terminalReport requested sources reach report =
         [ safe (renderSourcePath path) <> ":" <> number (spanStartLine site) <> ":" <> number (spanStartColumn site) <> "  " <> renderMutantStatus status <> " " <> identifier
         , "- " <> safe before
         , "+ " <> safe after
-        , "Reached by: " <> Text.intercalate ", " (map safe suites)
+        , "Reached by: " <> if null suites then "none" else Text.intercalate ", " (map safe suites)
         , "infector run --mutant " <> identifier
         ]
       where

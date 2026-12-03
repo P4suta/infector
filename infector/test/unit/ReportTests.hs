@@ -22,8 +22,9 @@ import Infector.Core.Report (
     ReportedMutant (ReportedMutant),
     SuiteRecord (SuiteRecord, suiteEnvironment, suiteExecutable, suiteWorkingDirectory),
     encodeReport,
+    terminalReport,
  )
-import Infector.Core.Result (MutantStatus (Ignored, Killed, NotReached, Survived, Timeout))
+import Infector.Core.Result (MutantStatus (Ignored, Killed, NotReached, Survived, Timeout), renderMutantStatus)
 import Infector.Protocol.Manifest (
     MutantRecord (
         MutantRecord,
@@ -39,7 +40,7 @@ import Infector.Protocol.Manifest (
  )
 import Infector.Protocol.MutantIdentity (parseOperatorId, parseSourcePath, renderMutantId, sourceSpan)
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
+import Test.Tasty.HUnit (assertEqual, assertFailure, testCase, (@?=))
 import ToolFixtures (readToolFixture)
 
 reportTests :: TestTree
@@ -50,6 +51,20 @@ reportTests =
             golden <- readToolFixture "reports/example.json"
             report <- exampleReport
             encodeReport report @?= golden
+        , testCase "prints a replay command for every undetected or inconclusive status" $ do
+            path <- valid (parseSourcePath "src/Layout.hs")
+            record <- mutant (5, 14, 5, 15) "plus-to-minus" "+" "-"
+            let identifier = mutantRecordId path record
+                replay = "infector run --mutant " <> renderMutantId identifier
+                render requested status = terminalReport requested Map.empty Map.empty (Report Map.empty (Map.singleton path [ReportedMutant record status]))
+            mapM_
+                ( \status -> do
+                    let output = render Nothing status
+                    assertEqual (Text.unpack (renderMutantStatus status)) (status `notElem` [Killed, Ignored]) (replay `elem` output)
+                    (replay `elem` render (Just identifier) status) @?= True
+                )
+                [minBound .. maxBound]
+            ("Reached by: none" `elem` render Nothing NotReached) @?= True
         , orderTests
         , emptyTests
         ]
