@@ -997,7 +997,7 @@ data SweptProgram = SweptProgram
     }
 
 operations :: Program
-operations = Program "fixtures/switch/operators" ["Operations.hs", "Main.hs"] ["True", "False", "True", "False", "False", "True", "False", "True", "True", "exception", "True", "True"]
+operations = Program "fixtures/switch/operators" ["Operations.hs", "Main.hs"] ["True", "False", "True", "False", "False", "True", "False", "True", "True", "exception", "True", "True", "False", "True", "True", "False"]
 
 operationSites :: [Site]
 operationSites =
@@ -1011,10 +1011,13 @@ operationSites =
     , site "some" 10 21 (Swap "fold-monoid" "any-to-all" "any" "all") "exception"
     , site "prefix" 11 19 (Swap "list-slice" "take-to-drop" "take" "drop") "exception"
     , site "suffix" 12 19 (Swap "list-slice" "drop-to-take" "drop" "take") "True"
+    , foldSite "conjunction" 17 18 (Swap "fold-monoid" "and-to-or" "and" "or") [(12, "exception"), (14, "False")]
+    , foldSite "disjunction" 18 18 (Swap "fold-monoid" "or-to-and" "or" "and") [(13, "exception"), (15, "True")]
     ]
   where
     site binding line column variant changed =
-        Site (Text.unpack binding) variant (operatorAt "Operations.hs" variant line column) (binding :| []) [(line - 3, changed)]
+        foldSite binding line column variant [(line - 3, changed)]
+    foldSite binding line column variant = Site (Text.unpack binding) variant (operatorAt "Operations.hs" variant line column) (binding :| [])
 
 operationRefusals :: [(FilePath, [IO RejectedCandidate])]
 operationRefusals =

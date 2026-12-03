@@ -65,9 +65,13 @@ productCatalog =
         swaps gHC_CLASSES ("less", "<") ("less-equal", "<=")
             <> swaps gHC_CLASSES ("greater", ">") ("greater-equal", ">=")
     , Catalog "boolean-connective" (swaps gHC_CLASSES ("and", "&&") ("or", "||"))
-    , Catalog "fold-monoid" (swaps (mkModule ghcInternalUnit (mkModuleName "GHC.Internal.Data.Foldable")) ("all", "all") ("any", "any"))
+    , Catalog "fold-monoid" $
+        swaps foldable ("all", "all") ("any", "any")
+            <> swaps foldable ("and", "and") ("or", "or")
     , Catalog "list-slice" (swaps gHC_INTERNAL_LIST ("take", "take") ("drop", "drop"))
     ]
+  where
+    foldable = mkModule ghcInternalUnit (mkModuleName "GHC.Internal.Data.Foldable")
 
 swaps :: Module -> (Text, Text) -> (Text, Text) -> [CatalogVariant]
 swaps definingModule (firstName, first) (secondName, second) =

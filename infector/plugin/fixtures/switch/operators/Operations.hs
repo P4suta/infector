@@ -13,3 +13,6 @@ suffix count xs = drop count xs
 shadow take = take 1 [False, True]
 
 mixed a b c = a && b || c
+
+conjunction xs = and xs
+disjunction xs = or xs

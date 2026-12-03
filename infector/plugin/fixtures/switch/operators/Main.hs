@@ -22,3 +22,7 @@ main = do
     observe (null (suffix 0 undefined))
     observe (shadow (\_ _ -> True))
     observe (mixed False True True)
+    observe (conjunction (False : undefined))
+    observe (disjunction (True : undefined))
+    observe (conjunction [])
+    observe (disjunction [])
