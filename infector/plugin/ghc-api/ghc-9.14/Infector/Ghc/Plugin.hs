@@ -36,9 +36,10 @@ import GHC.Tc.Types.TcRef (TcRef)
 import GHC.Tc.Utils.Env (tcLookupId)
 import GHC.Tc.Utils.Monad (newTcRef, readTcRef, tryTc, updTcRef)
 import GHC.Types.Error (Messages, getErrorMessages)
+import GHC.Types.GREInfo (GREInfo)
 import GHC.Types.Name (Name, getOccName, nameIsLocalOrFrom, nameModule_maybe)
 import GHC.Types.Name.Occurrence (mkVarOcc, occNameString)
-import GHC.Types.Name.Reader (LookupGRE (LookupRdrName), WhichGREs (SameNameSpace), greName, lookupGRE, mkRdrUnqual)
+import GHC.Types.Name.Reader (FieldsOrSelectors (WantNormal), LookupGRE (LookupRdrName), WhichGREs (RelevantGREs, includeFieldSelectors, lookupTyConsAsWell, lookupVariablesForFields), greName, lookupGRE, mkRdrUnqual)
 import GHC.Types.SrcLoc (BufPos (bufPos), BufSpan (bufSpanEnd, bufSpanStart), SrcSpan (RealSrcSpan, UnhelpfulSpan), srcSpanEndCol, srcSpanEndLine, srcSpanFile, srcSpanStartCol, srcSpanStartLine, unLoc)
 import GHC.Types.Var (Id, varName)
 import GHC.Unit.Module.Location (ml_hs_file)
@@ -300,14 +301,19 @@ declarationSpellings owner = Set.fromList . spellingsIn
         Just variable -> [occNameString (getOccName variable) | nameIsLocalOrFrom owner (varName variable)]
         Nothing -> concat (gmapQ spellingsIn node)
 
-{- | The entities that the spelling names, unqualified, in the module's top-level scope, each marked when it's the method with this name.
+{- | The entities that the spelling can name as an unqualified variable in an expression of the module, each marked when it's the method with this name.
+The lookup is the one of a variable occurrence, so a record field counts where the module has its selector as a function, and a field under @NoFieldSelectors@ doesn't.
 Each entity carries the name of the module that defines it, or an empty name for an entity without a module.
 -}
 scopedEntities :: TcGblEnv -> Name -> String -> [ScopedEntity]
 scopedEntities env method spelling =
     [ ScopedEntity (greName element == method) (maybe Text.empty (Text.pack . moduleNameString . moduleName) (nameModule_maybe (greName element)))
-    | element <- lookupGRE (tcg_rdr_env env) (LookupRdrName (mkRdrUnqual (mkVarOcc spelling)) SameNameSpace)
+    | element <- lookupGRE (tcg_rdr_env env) (LookupRdrName (mkRdrUnqual (mkVarOcc spelling)) variableOccurrence)
     ]
+  where
+    -- The relevant names of a variable occurrence in an expression, as GHC's pattern @RelevantGREsFOS WantNormal@ spells them.
+    variableOccurrence :: WhichGREs GREInfo
+    variableOccurrence = RelevantGREs{includeFieldSelectors = WantNormal, lookupVariablesForFields = False, lookupTyConsAsWell = False}
 
 -- | The variant of a candidate that uses this identifier, and nothing for an identifier that names neither @+@ nor @-@ of @Num@.
 arithmeticVariant :: Inspection -> Id -> Maybe Variant
