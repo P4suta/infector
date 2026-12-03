@@ -56,7 +56,7 @@ Completion also requires that counters recomputed from the results equal the cou
 ## Pipeline
 
 One `infector run` command passes through a fixed sequence of stages, and each stage hands a concrete artifact to the next.
-The command first takes an exclusive lock on its build directory, by default `dist-infector` in the project root, and holds it until it exits.
+The command holds an exclusive lock on the project directory while using its `dist-infector` build directory.
 In experiment 4, two concurrent cabal invocations on one build directory raced, one of them failed in `ghc-pkg`, and the race reset cabal's record of a unit.
 That race shows that cabal doesn't lock a build directory itself, so infector can't treat its own lock as optional.
 The command creates that directory with a `.gitignore` file containing `*`, and it writes nothing in the project outside that directory.
@@ -92,7 +92,7 @@ The report stage reads the final results and writes the terminal summary and the
 In the first campaign, `runCampaign` of `Infector.Core.RunCampaign` holds the whole of `infector run` as one pure program of requests.
 `Infector.Core.CampaignProgram` defines that program: it finishes with its result, or it performs one request of the closed type `Step` and continues with the answer.
 The result of `runCampaign` is a `RunOutcome`: a usage error, a campaign failure, or a completed campaign.
-The program builds no line and picks no status, and `outcomeExit` alone turns that ending into the lines for standard error and the exit status.
+A completed campaign carries the terminal report and result counts, which `outcomeExit` uses to produce standard error and the exit status.
 Each check that can fail is a named pure function of the core that gives its result or a campaign failure, and the program only threads those results.
 The interpreter in the adapter answers each request and decides nothing, since every choice and the order of every step live in the program.
 A request answers the failures that its documentation names, such as a file that the interpreter can't read, and the program decides on that answer.
@@ -147,8 +147,7 @@ A usage error into a pipe without a reader drops the failed final write and stil
 The stand-ins of cabal and of a suite find the disposition that infector itself started with, as under plain `cabal test`.
 These rules of standard error hold for the command-line mode alone.
 In wrapper mode, a broken standard error stays one of the three known cases that end with another status.
-The requests form the sequential subset of the first campaign, which runs one process at a time without a deadline.
-Parallel runs and deadlines extend `Step` with the engine's later units.
+The campaign runs one suite process at a time and enforces a deadline for each active mutation.
 
 ## Instrumentation
 
@@ -794,27 +793,31 @@ Experiments 3 and 4 ran cabal-install 3.16.1.0 on a project of three local packa
 One package used the Custom build type, and another had C sources, data files, and a dependency from the store.
 The record [drive the user build with compiler flags alone](adr/drive-the-user-build-with-compiler-flags-alone.md) summarizes the choice.
 
-### The first campaign
+### Cabal project discovery
 
-The first implementation of `infector run` covers one package in the project root, runs each baseline once, has no deadline, and starts one run at a time.
+For an explicit `cabal.project`, `cabal test all:tests --dry-run` resolves the test targets and supplies the local package directories in `plan.json`.
+The instrumented build captures each suite's working directory, arguments, and environment.
 `Infector.Core.Campaign` and `Infector.Core.Workspace` hold its decisions as pure functions.
-The root is the working directory, and exactly one of its regular files has a name that ends in `.cabal` and doesn't start with a dot.
+For an implicit project, the working directory must contain one package description with a name ending in `.cabal` and starting with a character other than a dot.
 A probe of cabal-install 3.16.1.0 found no package in a root with only `.cabal` or only `.layout.cabal`.
 Beside `dotpkg.cabal`, a file named `.cabal` changed nothing, and cabal built `dotpkg` alone, so a name that starts with a dot never counts.
-That package must declare a test suite, which the campaign checks before cabal starts.
+An implicit project must declare a test suite.
+An explicit project can place its library and test suites in separate packages.
 `dist-infector` gets a `.gitignore` that holds `*` and a line feed.
 The session file goes below `dist-infector/infector/sessions`, and each run gets a fresh directory below `dist-infector/infector/runs`, named by its run id.
 The adapter removes the directories of earlier runs, which are the other entries of `runs` named by 16 lowercase hexadecimal digits.
 A run's directory holds the capture directory, a trace directory for each suite's baseline, and the trace and output files of each mutant run.
 The capture files stay there until a later run removes the whole directory.
 An early design note had the raw capture files deleted after reading, and the capture file now holds only cabal's changes, so that note no longer applies.
-A baseline's standard output and standard error go to `baseline/<number>.stdout` and `baseline/<number>.stderr`.
+The first baseline writes `baseline/<number>.stdout` and `baseline/<number>.stderr`.
+The second baseline uses the same layout under `repeat/`.
 They sit beside the baseline's trace directory and never inside it, since every name in a trace directory counts as a traced mutant.
 The suites there have numbers from 1 in the ascending order of their ids.
 
 `Infector.Core.Pipeline` holds the decisions that the adapter of `infector run` would otherwise make on its own.
 The one cabal request comes from the run options, the project root, the session digest, and the path of the infector executable.
-Its build directory and session file come from the workspace, the plugin's package database and unit id come from the options, and the executable is the test wrapper.
+The workspace supplies the build directory and session file.
+The bundled plugin supplies the package database and unit ID by default, and the executable serves as the test wrapper.
 The request passes no extra argument.
 The capture directory is fresh, and only wrappers write there.
 A capture's name is 16 lowercase hexadecimal digits and `.json`.
@@ -1129,7 +1132,8 @@ Pure functions under `Infector.Core` make every decision: what to run, deadlines
 Thin adapters under `Infector.Adapter` perform the effects on files, the clock, the environment, and processes.
 The ports cover the build, the project, manifests, traces, processes, timers, the journal, version control, sources, and the report sink.
 
-The first campaign runs each suite's baseline once with `INFECTOR_TRACE`, and the names in each trace directory give every mutant's reaching suites.
+Each suite runs twice with `INFECTOR_TRACE` set to a fresh directory.
+A suite reaches a mutant if either successful baseline records the mutant ID.
 A baseline that doesn't exit with status 0 fails the campaign, and the failure names its output files.
 A traced name that isn't the id of a mutant of the campaign fails the campaign too.
 Every suite's ending counts before any traced name, so a failed baseline wins over an unknown name in another suite.
@@ -1166,8 +1170,9 @@ The pipeline's other decisions sit around that phase.
 `currentHashes` keys each mutable file's digest by its source path for `campaignMutants`, and a file without a digest has no entry.
 `reportedFiles` joins the campaign's mutants with the phase's statuses for the report, and a mutant without a status fails the campaign.
 `outcomeExit` turns how a run of `infector` ended into the lines for standard error and the exit status.
-A usage error gives its line and then the usage text, a campaign failure gives the lines of its rendering, and a completed campaign gives no line.
-The first campaign has no deadline, so a mutant that never terminates keeps the whole run waiting forever.
+Completed campaigns print survivor locations, source changes, reaching suites, replay commands, and result counts.
+A replay also prints the verdict for the requested mutant.
+A mutant that exceeds its suite's deadline receives the `timeout` verdict.
 Its runs get no `TMPDIR` or `HPCTIXFILE` of their own yet, which the section on process supervision plans for every run.
 `Infector.Core.SuiteRun` holds a run as a value.
 
@@ -1182,8 +1187,8 @@ A suite that fails there becomes serial, and its runs never overlap any other ru
 ### Deadlines
 
 A run's deadline is the larger of a floor and a factor times that suite's baseline duration, measured on a monotonic clock.
-The defaults are a factor of 3 and a floor of 5 seconds, and the report records both.
-Expiry is a pure comparison, and tests check it one nanosecond before, exactly at, and after the boundary.
+The runner uses a factor of 3 and a floor of 5 seconds.
+The native report counts expired runs under `timeout`.
 
 ### Process supervision
 
@@ -1369,7 +1374,7 @@ infector show ID [--patch]
 A scope is a file, a directory, a module, or a package.
 `--suite` narrows the suites, `--operators` chooses the operators, and `--since` narrows the selection to changes since a version-control reference.
 `--plugin-package-db` and `--plugin-unit-id` name the package database and the unit id of an already built plugin, which the CLI passes to GHC as `-package-db` and `-plugin-package-id`.
-Until plugin provisioning exists, `infector run` requires both options, and afterward they remain the way to use an already built plugin instead of a cache entry.
+By default, Cabal builds the bundled plugin offline using the project's compiler and reuses the completed registration.
 Such a plugin's unit id identifies nothing, and cabal doesn't notice a plugin rebuilt in place.
 The user must not rebuild a plugin supplied this way in place.
 The check that all manifests of a campaign agree on the plugin's build fingerprint detects a violation.
@@ -1377,9 +1382,13 @@ The check that all manifests of a campaign agree on the plugin's build fingerpri
 `infector show` prints a mutant's diff, status, reaching suites, captured output, and reproduce command.
 The output that `--patch` adds to the default diff remains an open design point.
 
-The first implementation pins the subset `infector run --plugin-package-db DIR --plugin-unit-id ID [--report json=PATH]...` in `Infector.Core.CommandLine`.
+The implemented command is `infector run [--mutant ID] [--since REF] [--report json=PATH]...`, with an optional pair of plugin overrides.
+`--mutant` selects an ID in the current sources and runs the current test suites.
+`--since` compares the working tree with a Git commit and selects source spans that overlap added or modified lines.
+New, untracked source files count as additions unless Git ignores them.
+Combining the options selects their intersection.
 The first argument names the command, and an option takes its value after `=` or as the next argument, whatever that argument looks like.
-Both plugin options must appear exactly once, and `--report` may appear any number of times with the one format `json`.
+An explicit plugin registration requires both plugin options, and `--report` accepts repeated JSON destinations.
 An unknown option fails whether a value follows it or not, and a bare `--` is an unknown option too.
 Each usage error has a constructor of its own and renders as one line that names the error and the offending argument.
 The argument goes through `inertText` with line feeds escaped, so a steering character in it appears as an escape that names its code point.
@@ -1717,7 +1726,8 @@ The acceptance test also searches its campaign's outputs for a marker variable a
 ### Planned product verification
 
 The rest of this section describes the verification of the plugin and of the `infector` executable.
-The `protocol` library and the plugin's plumbing hold working code, the plugin switches the arithmetic operator, and the executable holds the test wrapper and the first campaign of `infector run`.
+The plugin supports arithmetic, comparison boundaries, Boolean connectives, `all` and `any`, and `take` and `drop`.
+The compile suite compares the active mutations with independently compiled source changes at `-O0` and `-O1`.
 The gates already cover the sources of the product packages.
 `mise run check` already runs the fast suite `infector-plugin-test`, which tests the `protocol` library.
 That suite also holds the tests of the column mapping.

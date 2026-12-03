@@ -12,7 +12,8 @@ Concurrent first runs and a terminated build must leave a usable path for the ne
 
 ## Decision
 
-Query the project's compiler path and ABI tag with Cabal and build the bundled sources in a private attempt directory under the cache key.
+Read `compiler.path` and `compiler.abi-tag` from the output of `cabal path --compiler-info --output-format=json`.
+Key the cache by the tag and bundled sources, and build in a private directory under the key.
 Use an operating system lock for the key and publish a link to the completed attempt after checking its registration.
 Build offline with a repository-free configuration and the selected compiler.
 
@@ -29,5 +30,5 @@ Reconsider the directory layout if Cabal provides relocatable in-place registrat
 
 ## Confirmation
 
-Exercise cold and warm runs, concurrent construction, and a retry after interruption against Cabal.
+Use Cabal to test cold and warm runs, concurrent builds, and a retry after interruption.
 Verify that the installed executable can load the published registration in an independent project.

@@ -5,7 +5,7 @@
 {- | The whole of @infector run@ as one pure program of effect requests.
 A program either finishes with its result or performs one request and continues with the request's answer.
 The interpreter in the adapter answers each request and decides nothing: every choice and the order of every step live in the program.
-The requests form the sequential subset of the first campaign, which runs one process at a time without a deadline.
+The campaign runs each suite in a separate process and gives active mutations a deadline.
 -}
 module Infector.Core.CampaignProgram (
     Program (..),
@@ -162,9 +162,11 @@ data Step next
       The process gets its three standard streams and no other descriptor of infector.
       -}
       RunSuite SuiteRun FilePath FilePath (Maybe ProcessEnding -> next)
-    | ReadChangedLines FilePath String [SourcePath] (Maybe (Map SourcePath [(Int, Int)]) -> next)
+    | -- | Inclusive working tree line intervals for each source, or nothing for an unknown revision.
+      ReadChangedLines FilePath String [SourcePath] (Maybe (Map SourcePath [(Int, Int)]) -> next)
     | MonotonicNanoseconds (Integer -> next)
-    | RunWithDeadline Int SuiteRun FilePath FilePath (Maybe RunEnding -> next)
+    | -- | Start a suite in a process group and bound its runtime in microseconds.
+      RunWithDeadline Int SuiteRun FilePath FilePath (Maybe RunEnding -> next)
     deriving stock (Functor)
 
 -- | The program that performs one request and finishes with its answer.

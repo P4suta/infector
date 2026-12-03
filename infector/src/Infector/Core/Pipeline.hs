@@ -117,7 +117,7 @@ captureEntries names = case sort [name | name <- names, not (isCapture name || i
     digitsBefore suffix name = maybe False (isRight . parseDigest) (Text.stripSuffix suffix (Text.pack name))
 
 {- | The one invocation of cabal, given the run options, the project root, the session digest, and the path of the infector executable.
-The build directory and the session file come from the workspace, the plugin comes from the options, and the executable is the test wrapper.
+The workspace provides the build directory and session file, and the executable serves as the test wrapper.
 The request passes no extra argument.
 -}
 cabalRequest :: PluginLocation -> FilePath -> SessionDigest -> FilePath -> CabalTestRequest
@@ -165,7 +165,7 @@ data RunOutcome
 {- | The lines that @infector@ writes to its standard error, each without its line feed, and the status that it exits with.
 A usage error gives its line, then the lines of the usage text, and @UsageError@.
 A campaign failure gives the lines of its rendering and its own exit status.
-A completed campaign gives no line and the status of its counts.
+A completed campaign gives its terminal report and the status derived from its counts.
 -}
 outcomeExit :: RunOutcome -> ([Text], ExitStatus)
 outcomeExit outcome = case outcome of

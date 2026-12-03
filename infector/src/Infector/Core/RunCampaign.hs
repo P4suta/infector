@@ -116,13 +116,12 @@ import Infector.Protocol.SourceText (sourceText)
 
 {- | The campaign of these arguments, given the platform's search-path separator.
 
-The program ends with a usage error, a campaign failure, or a completed campaign, and it builds no line and picks no status.
-@outcomeExit@ alone turns that ending into the lines for standard error and the exit status.
+The program returns a usage error, a campaign failure, or a completed campaign with its report lines and counts.
+@outcomeExit@ translates the outcome into standard error and an exit status.
 
 A usage error ends the program at once, without a request.
-The program decides everything that it can decide from reads before its first write, so a run that can't start leaves the project without @dist-infector@.
-That covers the package description and its test suites, a path that isn't Unicode, the session, the environment, and the random bytes.
-Otherwise the program reads the project root, its one package description, its test suites, and its mutable sources, and it makes the session.
+The session covers mutable sources in local Cabal components built for the tests.
+A project with multiple packages uses Cabal's dry run to resolve the local dependency graph.
 It takes the environment's snapshot, 16 random bytes for the salt, and the path of the running executable.
 It then makes the workspace's directories, lists the runs directory, removes the earlier runs if there are any, and makes the run's new directory.
 It writes the @.gitignore@ and the session file.
@@ -131,7 +130,7 @@ It then reads the capture directory, the markers' lines, and the build's outcome
 It reads the plan and the captures and decodes the captures.
 It asks for the canonical path of each suite's @bin-file@ in the plan's order and then of each capture's executable, and it takes the suites' setups.
 It then reads the manifests below the build directory, the mutable files' hashes, and the campaign's mutants.
-It runs each suite's baseline in ascending order of the suites' ids, each in a trace directory that it makes just before the run, and takes the reach.
+Two baseline runs per suite establish reach and measure the time allowed for active mutations.
 The mutant phase then asks for each run, which gets a trace directory made just before it.
 The run's observation comes from its ending and that directory's entries.
 Last, the program writes the report's bytes to each target and ends with the completed campaign's counts.
@@ -315,7 +314,7 @@ manifestOf :: FilePath -> Campaign (FilePath, Maybe Manifest)
 manifestOf path = (path,) . usableManifest <$> ask (ReadFileBytes path id)
 
 {- | The baseline run of the suite with this id, number, and setup, in a trace directory made just before the run.
-The run comes back beside the suite's number and setup, which the mutant phase then carries.
+The elapsed time is measured in nanoseconds and includes the lifetime of the suite process.
 -}
 baseline :: FilePath -> Text -> (Int, SuiteSetup) -> Campaign (BaselineRun, Integer)
 baseline run suite (number, setup) = do
