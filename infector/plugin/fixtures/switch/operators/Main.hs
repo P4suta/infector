@@ -1,6 +1,7 @@
 module Main (main) where
 
 import Control.Exception (SomeException, evaluate, try)
+import Data.List.NonEmpty (NonEmpty ((:|)))
 import Operations
 
 observe value = do
@@ -26,3 +27,7 @@ main = do
     observe (disjunction (True : undefined))
     observe (conjunction [])
     observe (disjunction [])
+    print (total ([] :: [Integer]))
+    print (multiply ([] :: [Integer]))
+    print (total (2 :| [3, 4 :: Integer]))
+    print (multiply (2 :| [3, 4 :: Integer]))

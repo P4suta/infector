@@ -57,6 +57,8 @@ boundaryTests =
                         , ("any id ([] :: [Bool])", "(False,True)")
                         , ("and []", "(True,False)")
                         , ("or []", "(False,True)")
+                        , ("sum ([] :: [Int])", "(0,1)")
+                        , ("product ([] :: [Int])", "(1,0)")
                         , ("take 1 [1,2,3 :: Int]", "([1],[2,3])")
                         , ("drop 1 [1,2,3 :: Int]", "([2,3],[1])")
                         ]

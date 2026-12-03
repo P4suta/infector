@@ -38,6 +38,7 @@ familySwaps family = case family of
     FoldMonoid ->
         swaps ("all", "all") ("any", "any") (<> " id ([] :: [Bool])")
             <> swaps ("and", "and") ("or", "or") (<> " []")
+            <> swaps ("sum", "sum") ("product", "product") (<> " ([] :: [Int])")
     ListSlice -> swaps ("take", "take") ("drop", "drop") (<> " 1 [1,2,3 :: Int]")
   where
     boundary :: Text -> Text

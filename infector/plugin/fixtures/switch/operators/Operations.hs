@@ -16,3 +16,8 @@ mixed a b c = a && b || c
 
 conjunction xs = and xs
 disjunction xs = or xs
+
+total :: (Foldable f, Num a) => f a -> a
+total = sum
+multiply :: (Foldable f, Num a) => f a -> a
+multiply = product

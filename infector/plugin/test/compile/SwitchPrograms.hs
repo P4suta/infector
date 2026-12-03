@@ -997,7 +997,7 @@ data SweptProgram = SweptProgram
     }
 
 operations :: Program
-operations = Program "fixtures/switch/operators" ["Operations.hs", "Main.hs"] ["True", "False", "True", "False", "False", "True", "False", "True", "True", "exception", "True", "True", "False", "True", "True", "False"]
+operations = Program "fixtures/switch/operators" ["Operations.hs", "Main.hs"] ["True", "False", "True", "False", "False", "True", "False", "True", "True", "exception", "True", "True", "False", "True", "True", "False", "0", "1", "9", "24"]
 
 operationSites :: [Site]
 operationSites =
@@ -1013,6 +1013,8 @@ operationSites =
     , site "suffix" 12 19 (Swap "list-slice" "drop-to-take" "drop" "take") "True"
     , foldSite "conjunction" 17 18 (Swap "fold-monoid" "and-to-or" "and" "or") [(12, "exception"), (14, "False")]
     , foldSite "disjunction" 18 18 (Swap "fold-monoid" "or-to-and" "or" "and") [(13, "exception"), (15, "True")]
+    , foldSite "total" 21 9 (Swap "fold-monoid" "sum-to-product" "sum" "product") [(16, "1"), (18, "24")]
+    , foldSite "multiply" 23 12 (Swap "fold-monoid" "product-to-sum" "product" "sum") [(17, "0"), (19, "9")]
     ]
   where
     site binding line column variant changed =
