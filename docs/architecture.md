@@ -358,7 +358,7 @@ Such an entry carries the operator, the variant, the span, the text at the span 
 
 A candidate that passes the text check must also stand in its place.
 For a plain module, the start and end of the occurrence must match the original code point offsets after removal of a leading byte order mark.
-For a module using CPP, the plugin follows the preprocessor's line markers and matches the source file, line, and token offsets against GHC's buffer.
+For a module using the C preprocessor, the plugin follows its line markers to find the source file, line, and token offsets in GHC's buffer.
 It checks the full source line and runs the module's preprocessor on a temporary copy with the replacement.
 The output must match the expected edit, including the locations of the other emitted lines.
 A mismatch gives `span-text-mismatch` and records the failed position or replacement check.
@@ -1328,7 +1328,9 @@ Each changed variable has exactly one change, so a name appears in at most one o
 Suites follow their ids, and the names in each object and in `cabal-removed` follow their ascending order.
 
 The `summary` object has the counters `killed`, `survived`, `not-reached`, `not-activated`, `timeout`, `output-limit`, and `ignored`, and the campaign's exit status in `exit-code`.
-The encoder derives the counters and the exit code from the statuses of the listed mutants, so a caller can't give a summary that disagrees with them.
+The encoder derives the counters from the statuses of the listed mutants.
+A completed campaign also derives its exit code from the mutant statuses.
+A request for a rejected candidate records exit code 64.
 Each element of `files` names a mutable source file by its `path` relative to the project root and lists its `mutants` and `rejected` candidates.
 A rejected candidate carries its operator, variant, span, reason, detail, and the available source text.
 The `id` identifies the proposed edit when the compiler can reconstruct it.

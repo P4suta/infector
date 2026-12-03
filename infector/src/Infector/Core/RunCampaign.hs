@@ -33,7 +33,7 @@ import Infector.Core.Campaign (
     packageDescriptionFile,
     packageShape,
  )
-import Infector.Core.CampaignFailure (CampaignFailure (InvalidGitReference, MissingRequestedMutant, PlanWithoutLocalTestSuite, PluginProvisionFailed, RejectedRequestedMutant, UndecodablePlan, UnknownLocalPackage, UnreadablePackage))
+import Infector.Core.CampaignFailure (CampaignFailure (InvalidGitReference, MissingRequestedMutant, PlanWithoutLocalTestSuite, PluginProvisionFailed, RejectedRequestedMutant, UndecodablePlan, UnknownLocalPackage, UnreadablePackage), campaignExitStatus)
 import Infector.Core.CampaignProgram (
     Program (Finish),
     Step (
@@ -253,8 +253,9 @@ campaign separator options = do
             decided (sequence_ writes)
     case (requested, concat (Map.elems refusals)) of
         (Just identifier, reason : _) | all Map.null selected -> do
-            writeReports (encodeReportWithRejections refusals Map.empty (campaignReport setups ([] <$ selected)))
-            decided (Left (RejectedRequestedMutant identifier (renderRejectionReason (candidateReason reason)) (candidateDetail reason)))
+            let failure = RejectedRequestedMutant identifier (renderRejectionReason (candidateReason reason)) (candidateDetail reason)
+            writeReports (encodeReportWithRejections (Just (campaignExitStatus failure)) refusals Map.empty (campaignReport setups ([] <$ selected)))
+            decided (Left failure)
         _ -> pure ()
     let numbered = numberedSuites setups
         measure directory = do
@@ -269,7 +270,7 @@ campaign separator options = do
     (statuses, executions) <- mutantPhase run Map.empty (startMutantPhase reach)
     reported <- decided (reportedFiles selected statuses)
     let finished = campaignReport setups reported
-        report = encodeReportWithRejections refusals (fmap (fmap (\(SuiteExecution observation _) -> observationStatus observation)) executions) finished
+        report = encodeReportWithRejections Nothing refusals (fmap (fmap (\(SuiteExecution observation _) -> observationStatus observation)) executions) finished
         sources = Map.fromList [(file, source) | (path, bytes) <- Map.toList contents, Just file <- [mutableSourcePath projectSession path], Just source <- [sourceText bytes]]
     writeReports report
     pure (summarize statuses, terminalReportWithRuns executions (optionMutant options) sources reach finished)

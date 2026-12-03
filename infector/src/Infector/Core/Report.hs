@@ -29,7 +29,7 @@ import Infector.Core.EnvironmentChange (
     VariableChange (ComposedOf, Removed, SetTo),
     compositionJson,
  )
-import Infector.Core.ExitStatus (completedExitStatus, exitStatusCode)
+import Infector.Core.ExitStatus (ExitStatus, completedExitStatus, exitStatusCode)
 import Infector.Core.InertText (LineFeeds (EscapeLineFeeds), inertText)
 import Infector.Core.Result (MutantStatus (Ignored, Killed, NotActivated, NotReached, OutputLimit, Survived, Timeout), RunObservation, Summary, observationStatus, renderMutantStatus, summarize, summaryCount)
 import Infector.Core.Workspace (MutantRunPaths (mutantRunStandardError, mutantRunStandardOutput))
@@ -166,16 +166,16 @@ encodeReport = encodeReportWithRuns Map.empty
 
 -- | Include the verdict of each suite that actually ran the mutant.
 encodeReportWithRuns :: Map MutantId (Map Text MutantStatus) -> Report -> ByteString
-encodeReportWithRuns = encodeReportWithRejections Map.empty
+encodeReportWithRuns = encodeReportWithRejections Nothing Map.empty
 
-encodeReportWithRejections :: Map SourcePath [RejectedCandidate] -> Map MutantId (Map Text MutantStatus) -> Report -> ByteString
-encodeReportWithRejections rejected runs report =
+encodeReportWithRejections :: Maybe ExitStatus -> Map SourcePath [RejectedCandidate] -> Map MutantId (Map Text MutantStatus) -> Report -> ByteString
+encodeReportWithRejections failure rejected runs report =
     renderJson $
         JsonObject
             [ ("format", JsonString "infector-report")
             , ("format-number", JsonNumber 1)
             , ("suites", JsonArray [suiteJson suiteId suite | (suiteId, suite) <- Map.toAscList (reportSuites report)])
-            , ("summary", summaryJson (foldMap (map reportedStatus) (reportFiles report)))
+            , ("summary", summaryJson failure (foldMap (map reportedStatus) (reportFiles report)))
             , ("files", JsonArray [fileJson runs path mutants (Map.findWithDefault [] path rejected) | (path, mutants) <- Map.toAscList (reportFiles report)])
             ]
 
@@ -213,12 +213,12 @@ mutantJson runs path (ReportedMutant record status) =
   where
     suites = Map.findWithDefault Map.empty (mutantRecordId path record) runs
 
--- | The counters of the statuses, in the order of 'MutantStatus', and the exit code of a completed campaign with those statuses.
-summaryJson :: [MutantStatus] -> Json
-summaryJson statuses =
+-- | Count the observed outcomes and report the command's exit status.
+summaryJson :: Maybe ExitStatus -> [MutantStatus] -> Json
+summaryJson failure statuses =
     JsonObject $
         [(renderMutantStatus status, JsonNumber (summaryCount status summary)) | status <- [minBound .. maxBound]]
-            <> [("exit-code", JsonNumber (exitStatusCode (completedExitStatus summary)))]
+            <> [("exit-code", JsonNumber (exitStatusCode (fromMaybe (completedExitStatus summary) failure)))]
   where
     summary :: Summary
     summary = summarize statuses

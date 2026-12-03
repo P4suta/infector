@@ -124,7 +124,7 @@ boundaryTests =
                 assertEqual (describeRun result) (ExitFailure 64) (runExitCode result)
                 assertBool (describeRun result) ("span-text-mismatch (preprocessed)" `Text.isInfixOf` runStandardError result)
                 bytes <- Bytes.readFile (project </> ".." </> "report.json")
-                mapM_ (\field -> assertBool (Bytes.unpack bytes) (field `Bytes.isInfixOf` bytes)) ["\"rejected\"", "\"3675ea67442a428a\"", "\"preprocessed\""]
+                mapM_ (\field -> assertBool (Bytes.unpack bytes) (field `Bytes.isInfixOf` bytes)) ["\"rejected\"", "\"3675ea67442a428a\"", "\"preprocessed\"", "\"exit-code\": 64"]
         , testCase "replays only the requested mutant" $
             withEligibility $ \project run -> do
                 Bytes.appendFile (project </> "src/Eligibility.hs") "\nextra :: Int -> Int\nextra n = n + 1\n"
