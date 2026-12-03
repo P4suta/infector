@@ -368,7 +368,7 @@ lexedSource bytes buffer = Text.pack (lexemeToString buffer (len buffer - cur bu
 {- | The spellings of the local variables in a top-level declaration.
 The declaration itself binds every local variable that it uses, so the set holds the spelling of every variable that the declaration binds.
 A use of an entity that a module defines, such as a record field named in a pattern, binds nothing, so it adds no spelling.
-The query walks every node of the declaration, also the forms that the rewrite doesn't enter, such as a statement of a @do@ block.
+The query walks every node of the declaration, also the forms that the rewrite doesn't enter, such as a pattern guard.
 It also finds the variable that a record wildcard binds, which has no text in the declaration.
 -}
 declarationSpellings :: LHsBind GhcTc -> Set String

@@ -59,6 +59,7 @@ module SwitchPrograms (
     rejectionSites,
     nonCandidateSites,
     uncoveredSite,
+    doSite,
     uncoveredPluses,
     zeroLineNeighbours,
     tracedTaken,
@@ -508,13 +509,15 @@ nonCandidateSites =
 uncoveredSite :: Site
 uncoveredSite = Site "the plus sign of the top-level function" PlusToMinus (operatorAt "Uncovered.hs" PlusToMinus 9 16) ("accepted" :| []) [(0, "accepted: 40")]
 
+doSite :: Site
+doSite = Site "the written operator in a do statement" PlusToMinus (operatorAt "Uncovered.hs" PlusToMinus 20 17) ("stepped" :| []) [(4, "do statement: Just 38")]
+
 -- | The plus signs of 'uncovered' in forms that the traversal skips, each with the name of its form.
 uncoveredPluses :: [(String, Occurrence)]
 uncoveredPluses =
     [ ("an instance method", operatorAt "Uncovered.hs" PlusToMinus 6 31)
     , ("a pattern binding", operatorAt "Uncovered.hs" PlusToMinus 12 30)
     , ("a list element", operatorAt "Uncovered.hs" PlusToMinus 15 17)
-    , ("a statement of a do block", operatorAt "Uncovered.hs" PlusToMinus 20 17)
     , ("a pattern guard", operatorAt "Uncovered.hs" PlusToMinus 24 25)
     , ("a let guard", operatorAt "Uncovered.hs" PlusToMinus 29 17)
     , ("the builder of a pattern synonym", operatorAt "Synonym.hs" PlusToMinus 8 19)
@@ -1039,7 +1042,7 @@ sweptPrograms =
     , everyModule activation activationSites []
     , everyModule rejections rejectionSites rejectedCandidates
     , everyModule notCandidates (nonCandidateSites <> [outsideSite]) []
-    , everyModule uncovered [uncoveredSite, uncoveredBoundary] []
+    , everyModule uncovered [uncoveredSite, uncoveredBoundary, doSite] []
     , SweptProgram unrepresentable Nothing Nothing
     , everyModule traced [tracedTaken, tracedBranch, tracedBoundary, untakenBranchSite, neverCalledSite, tracedRepeated] []
     , everyModule laziness [ignoringSite, dividedSite] []
@@ -1070,7 +1073,7 @@ namedOccurrences =
     , (activation, map siteOccurrence activationSites)
     , (rejections, map siteOccurrence rejectionSites <> [prefixPlus, qualifiedPlus, rightSectionPlus, shiftedPlus])
     , (notCandidates, map siteOccurrence nonCandidateSites <> [ownPlus, outsidePlus])
-    , (uncovered, siteOccurrence uncoveredSite : map snd uncoveredPluses)
+    , (uncovered, siteOccurrence doSite : siteOccurrence uncoveredSite : map snd uncoveredPluses)
     , (unrepresentable, zeroLineNeighbours)
     , (traced, map siteOccurrence [tracedTaken, tracedBranch, tracedRepeated] <> [untakenBranchPlus, neverCalledMinus])
     , (laziness, map siteOccurrence [ignoringSite, dividedSite])

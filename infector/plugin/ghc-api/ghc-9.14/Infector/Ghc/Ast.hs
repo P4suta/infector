@@ -2,6 +2,7 @@
 It enters the function bindings with a user-written name, top-level and in @where@ and @let@ clauses, and their right-hand sides and boolean guards.
 Inside an expression it descends into function applications, infix applications, parentheses, and @if@ expressions.
 It also descends into the scrutinee and the alternatives of @case@ expressions, @let@ expressions, the bodies of all three lambda variants, and both sections.
+It follows ordinary do expansions and matches each use to a written identifier by name and span.
 It skips every other form without descending into it.
 Each case names its constructor, so a constructor that a later GHC adds stops the compilation until the traversal decides about it.
 -}
@@ -12,10 +13,12 @@ module Infector.Ghc.Ast (
 
 import Control.Monad ((<$!>))
 import Data.Bifunctor (first)
+import Data.Data (Data, cast, gmapQ)
 import Data.Foldable (toList)
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import GHC.Hs (
@@ -25,6 +28,7 @@ import GHC.Hs (
     GhcRn,
     GhcTc,
     HsBindLR (FunBind, PatBind, PatSynBind, VarBind, XHsBindsLR, fun_id, fun_matches),
+    HsDoFlavour (DoExpr),
     HsExpr (
         ArithSeq,
         ExplicitList,
@@ -83,10 +87,11 @@ import GHC.Hs (
 import GHC.Parser.Annotation (getLocA)
 import GHC.Tc.Types (TcM)
 import GHC.Tc.Types.Evidence (HsWrapper)
-import GHC.Types.Name (getOccName)
+import GHC.Types.Name (Name, getOccName)
 import GHC.Types.Name.Occurrence (OccName, isDerivedOccName, occNameString)
-import GHC.Types.SrcLoc (GenLocated (L), SrcSpan)
-import GHC.Types.Var (Id)
+import GHC.Types.Name.Reader (WithUserRdr (WithUserRdr))
+import GHC.Types.SrcLoc (GenLocated (L), RealSrcSpan, SrcSpan (RealSrcSpan), unLoc)
+import GHC.Types.Var (Id, varName)
 import Language.Haskell.Syntax.Extension (dataConCantHappen)
 
 -- | A use of an identifier that the traversal reaches.
@@ -246,11 +251,14 @@ expression visit context node@(L location body) = case body of
     XExpr extension -> case extension of
         WrapExpr{} -> occurrence
         ExpandedThingTc original expanded -> case original of
+            OrigExpr written@(HsDo _ DoExpr{} _) -> enterExpansion (writtenUses written visit) context
             OrigExpr source -> case expansionContext context source of
                 Nothing -> skip
-                Just inner -> rebuilt ((\(L _ rewritten) -> XExpr (ExpandedThingTc original rewritten)) <$!> expression visit inner (L location expanded))
-            OrigStmt{} -> skip
+                Just inner -> enterExpansion visit inner
+            OrigStmt{} -> enterExpansion visit context
             OrigPat{} -> skip
+          where
+            enterExpansion action inner = rebuilt ((\(L _ rewritten) -> XExpr (ExpandedThingTc original rewritten)) <$!> expression action inner (L location expanded))
         ConLikeTc{} -> skip
         HsTick{} -> skip
         HsBinTick{} -> skip
@@ -275,6 +283,21 @@ expression visit context node@(L location body) = case body of
                     , occurrenceAdjacentInfix = getLocA node `elem` contextAdjacentOperators context
                     , occurrenceRightSectionOperator = contextSectionOperator context == Just (getLocA node)
                     }
+
+-- | Visit only identifiers present at the same position in the written do block.
+writtenUses :: HsExpr GhcRn -> (Occurrence -> TcM (LHsExpr GhcTc)) -> Occurrence -> TcM (LHsExpr GhcTc)
+writtenUses source visit = select
+  where
+    names = Set.fromList (uses source)
+    select occurrence
+        | RealSrcSpan site _ <- getLocA (occurrenceNode occurrence)
+        , (site, varName (unLoc (occurrenceIdentifier occurrence))) `Set.member` names =
+            visit occurrence
+        | otherwise = pure (occurrenceNode occurrence)
+    uses :: (Data a) => a -> [(RealSrcSpan, Name)]
+    uses node = case cast node :: Maybe (LHsExpr GhcRn) of
+        Just expr@(L _ (HsVar _ (L _ (WithUserRdr _ name)))) | RealSrcSpan site _ <- getLocA expr -> [(site, name)]
+        _ -> concat (gmapQ uses node)
 
 {- | The context in which the traversal enters the expansion of an infix operator or a section, and nothing for the expansion of any other form.
 The operator of a right section is the use whose span equals the span of the operator in the original section.
