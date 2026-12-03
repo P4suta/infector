@@ -7,6 +7,7 @@ import CapturedRun (CapturedRun (runExitCode, runStandardError), describeRun)
 import Data.ByteString.Char8 qualified as Bytes
 import Data.Text qualified as Text
 import NativeReport (Mutant (mutantOriginal))
+import System.Directory (doesDirectoryExist, listDirectory)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath ((</>))
 import System.Process (callProcess)
@@ -25,6 +26,11 @@ gitSelectionTests =
                 git ["init", "--quiet"]
                 git ["add", "."]
                 git ["commit", "--quiet", "-m", "Fixture"]
+                let rejectUnknown = do
+                        (invalid, _) <- run ["--since", "missing-commit"]
+                        assertBool (describeRun invalid) (runExitCode invalid == ExitFailure 64 && Text.isInfixOf "missing-commit" (runStandardError invalid))
+                rejectUnknown
+                assertEqual "a rejected revision creates no build directory" False =<< doesDirectoryExist (project </> "dist-infector")
                 (clean, empty) <- run ["--since", "HEAD"]
                 assertEqual (describeRun clean) (ExitSuccess, []) (runExitCode clean, map mutantOriginal empty)
                 original <- Bytes.readFile source
@@ -32,6 +38,9 @@ gitSelectionTests =
                 git ["add", "src/Eligibility.hs"]
                 (changed, selected) <- run ["--since=HEAD"]
                 assertEqual (describeRun changed) (ExitFailure 1, [">="]) (runExitCode changed, map mutantOriginal selected)
-                (invalid, _) <- run ["--since", "missing-commit"]
-                assertBool (describeRun invalid) (runExitCode invalid == ExitFailure 64 && Text.isInfixOf "missing-commit" (runStandardError invalid))
+                let runs = project </> "dist-infector/infector/runs"
+                before <- listDirectory runs
+                Bytes.writeFile (project </> "eligibility.cabal") "invalid package\n"
+                rejectUnknown
+                assertEqual "a rejected revision preserves the previous run" before =<< listDirectory runs
         ]

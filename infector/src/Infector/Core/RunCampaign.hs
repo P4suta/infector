@@ -51,6 +51,7 @@ import Infector.Core.CampaignProgram (
         RegularFilesBelow,
         RegularFilesIn,
         RemoveRuns,
+        ResolveGitCommit,
         RunCabal,
         RunSuite,
         RunWithDeadline,
@@ -180,6 +181,8 @@ writeBytes path bytes = decided . writtenFile path =<< ask (WriteFileAtomically 
 campaign :: Char -> RunOptions -> Campaign (Summary, [Text])
 campaign separator options = do
     root <- ask (CanonicalWorkingDirectory id)
+    let resolve reference = decided . maybe (Left (InvalidGitReference reference)) Right =<< ask (ResolveGitCommit root reference id)
+    commit <- traverse resolve (optionSince options)
     entriesAtRoot <- ask (RegularFilesIn root id)
     canonical <-
         if "cabal.project" `elem` entriesAtRoot
@@ -236,10 +239,10 @@ campaign separator options = do
         Just mutant
             | any (Map.member mutant) mutants -> pure (fmap (`Map.restrictKeys` Set.singleton mutant) mutants)
             | otherwise -> decided (Left (MissingRequestedMutant mutant))
-    selected <- case optionSince options of
+    selected <- case commit of
         Nothing -> pure byId
-        Just reference -> do
-            changes <- decided . maybe (Left (InvalidGitReference reference)) Right =<< ask (ReadChangedLines root reference (Map.keys byId) id)
+        Just resolved -> do
+            changes <- ask (ReadChangedLines root resolved (Map.keys byId) id)
             pure (Map.intersectionWith (\ranges -> Map.filter (overlaps ranges . mutantSpan)) changes byId)
     let numbered = numberedSuites setups
         measure directory = do

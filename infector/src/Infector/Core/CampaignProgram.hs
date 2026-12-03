@@ -9,6 +9,7 @@ The campaign runs each suite in a separate process and gives active mutations a 
 -}
 module Infector.Core.CampaignProgram (
     Program (..),
+    GitCommit (..),
     Step (..),
     request,
     abortLine,
@@ -28,6 +29,10 @@ import Infector.Core.ProcessEnding (ProcessEnding)
 import Infector.Core.Result (RunEnding)
 import Infector.Core.SuiteRun (SuiteRun (runExecutable))
 import Infector.Protocol.MutantIdentity (SourcePath)
+
+-- | The object name that Git resolved before the campaign started.
+type GitCommit :: Type
+newtype GitCommit = GitCommit String
 
 {- | A program that finishes with a value of this type.
 It has no 'Show' instance, since a program that performs a request holds the continuation.
@@ -162,8 +167,9 @@ data Step next
       The process gets its three standard streams and no other descriptor of infector.
       -}
       RunSuite SuiteRun FilePath FilePath (Maybe ProcessEnding -> next)
-    | -- | Inclusive working tree line intervals for each source, or nothing for an unknown revision.
-      ReadChangedLines FilePath String [SourcePath] (Maybe (Map SourcePath [(Int, Int)]) -> next)
+    | ResolveGitCommit FilePath String (Maybe GitCommit -> next)
+    | -- | Inclusive working tree line intervals for each source compared with the resolved commit.
+      ReadChangedLines FilePath GitCommit [SourcePath] (Map SourcePath [(Int, Int)] -> next)
     | MonotonicNanoseconds (Integer -> next)
     | -- | Start a suite in a process group and bound its runtime in microseconds.
       RunWithDeadline Int SuiteRun FilePath FilePath (Maybe RunEnding -> next)
@@ -196,7 +202,8 @@ abortLine step = case step of
     RunCabal{} -> line "can't run cabal"
     DirectoryEntries directory _ -> line ("can't list " <> inert directory)
     RegularFilesBelow directory _ -> line ("can't walk " <> inert directory)
-    ReadChangedLines _ reference _ _ -> line ("can't read Git changes since " <> inert reference)
+    ResolveGitCommit _ reference _ -> line ("can't resolve Git revision " <> inert reference)
+    ReadChangedLines _ (GitCommit commit) _ _ -> line ("can't read Git changes since " <> inert commit)
     MonotonicNanoseconds _ -> line "can't read the monotonic clock"
     RunWithDeadline _ run _ _ _ -> line ("can't run the suite " <> inert (runExecutable run))
     RunSuite run _ _ _ -> line ("can't run the suite " <> inert (runExecutable run))

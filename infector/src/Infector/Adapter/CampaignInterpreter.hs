@@ -43,7 +43,7 @@ import Foreign.C.Types (CInt (CInt))
 import GHC.Clock (getMonotonicTimeNSec)
 import GHC.IO.Exception (IOException (ioe_errno))
 import GHC.IO.Handle (hDuplicate)
-import Infector.Adapter.GitDiff (changedLines)
+import Infector.Adapter.GitDiff (changedLines, resolveCommit)
 import Infector.Adapter.PluginBuild (provisionPlugin)
 import Infector.Core.CampaignProgram (
     Program (Finish, Perform),
@@ -64,6 +64,7 @@ import Infector.Core.CampaignProgram (
         RegularFilesBelow,
         RegularFilesIn,
         RemoveRuns,
+        ResolveGitCommit,
         RunCabal,
         RunSuite,
         RunWithDeadline,
@@ -110,7 +111,8 @@ perform step = case step of
     RunCabal arguments environment directory continue -> answered (continue <$> runCabal arguments environment directory)
     DirectoryEntries directory continue -> answered (continue <$> listDirectory directory)
     RegularFilesBelow directory continue -> answered (continue <$> regularFilesBelow directory)
-    ReadChangedLines root reference paths continue -> answered (continue <$> changedLines root reference paths)
+    ResolveGitCommit root reference continue -> answered (continue <$> resolveCommit root reference)
+    ReadChangedLines root commit paths continue -> answered (continue <$> changedLines root commit paths)
     MonotonicNanoseconds continue -> answered (continue . toInteger <$> getMonotonicTimeNSec)
     RunSuite run output errors continue -> answered (continue <$> childEnding reapedEnding (startSuite False run output errors))
     RunWithDeadline deadline run output errors continue -> answered (continue <$> childEnding (waitWithDeadline deadline) (startSuite True run output errors))
