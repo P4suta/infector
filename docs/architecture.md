@@ -364,6 +364,7 @@ It looks up the span using [GHC's filename spelling](https://github.com/ghc/ghc/
 It matches the token and its adjacent characters, then runs the module's preprocessor on a temporary copy with the replacement.
 The output must match the expected edit, including the locations of the other emitted lines.
 A mismatch gives `span-text-mismatch` and records the failed position or replacement check.
+Only the original preprocessing pass writes warnings and errors to the compiler log.
 The [preprocessing decision](adr/verify-patches-through-the-c-preprocessor.md) describes the cost.
 
 The plugin resolves the file that a span names from GHC's working directory and takes its real path.

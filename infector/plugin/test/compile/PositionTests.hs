@@ -6,9 +6,10 @@ A run with the id of an accepted site of the same build changes that site's line
 module PositionTests (positionTests) where
 
 import Data.Foldable (for_)
-import Harness.Session (Harness, Optimisation)
-import Harness.Workspace (withWorkspace)
-import SwitchBuilds (activeEnvironment, buildInstrumented, printing, runProgram, siteId)
+import Data.List (isInfixOf)
+import Harness.Session (CompileResult (resultOutcome), Diagnostic (diagnosticKind, diagnosticText), Harness, MessageKind (ErrorMessage, FatalMessage, WarningMessage), Optimisation (O0), Outcome (Compiled, NotCompiled), PluginUse (WithoutPlugin))
+import Harness.Workspace (copyFixture, withWorkspace)
+import SwitchBuilds (activeEnvironment, buildInstrumented, buildWith, printing, runProgram, siteId)
 import SwitchPrograms (
     Occurrence,
     Program (programBaseline, programDirectory, programModules),
@@ -23,17 +24,38 @@ import SwitchPrograms (
     preprocessed,
     preprocessedPluses,
  )
+import System.FilePath ((</>))
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (assertEqual, testCase, (@?=))
+import Test.Tasty.HUnit (assertBool, assertEqual, testCase, (@?=))
 
 positionTests :: Harness -> TestTree
 positionTests harness =
     testGroup
         "positions"
-        [ behaviourTest harness program occurrences control optimisation
-        | (program, occurrences, control) <- [(collision, [movedPlus], earlySite), (preprocessed, preprocessedPluses, keptSite)]
-        , optimisation <- [minBound .. maxBound]
-        ]
+        ( diagnosticsTest harness
+            : [ behaviourTest harness program occurrences control optimisation
+              | (program, occurrences, control) <- [(collision, [movedPlus], earlySite), (preprocessed, preprocessedPluses, keptSite)]
+              , optimisation <- [minBound .. maxBound]
+              ]
+        )
+
+diagnosticsTest :: Harness -> TestTree
+diagnosticsTest harness =
+    testCase "reports the plain compiler diagnostics when a preprocessed replacement fails" . withWorkspace $ \plain -> do
+        directory <- copyFixture plain (programDirectory preprocessed)
+        appendFile (directory </> "Macro.hs") "\n#warning source-warning-control\n"
+        let program = preprocessed{programDirectory = directory}
+            mutable = programModules program
+        (baseline, _) <- buildWith (\_ _ -> WithoutPlugin) harness plain O0 program mutable
+        let expected = diagnostics baseline
+        assertBool (show expected) (any (isInfixOf "source-warning-control" . diagnosticText) expected)
+        withWorkspace $ \instrumented -> do
+            (result, _) <- buildInstrumented harness instrumented O0 program mutable
+            diagnostics result @?= expected
+  where
+    diagnostics result = case resultOutcome result of
+        Compiled messages -> filter (\message -> diagnosticKind message `elem` [WarningMessage, ErrorMessage, FatalMessage]) messages
+        NotCompiled messages -> messages
 
 behaviourTest :: Harness -> Program -> [Occurrence] -> Site -> Optimisation -> TestTree
 behaviourTest harness program occurrences control optimisation =

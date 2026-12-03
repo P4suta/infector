@@ -19,6 +19,7 @@ import GHC.Driver.Env (HscEnv (hsc_logger, hsc_tmpfs, hsc_unit_env))
 import GHC.Driver.Session (DynFlags (includePaths, tmpDir), IncludeSpecs (includePathsQuote))
 import GHC.SysTools.Cpp (CppOpts (CppOpts), doCpp)
 import GHC.SysTools.Tasks (SourceCodePreprocessor (SCPHsCpp))
+import GHC.Utils.Logger (pushLogHook)
 import GHC.Utils.TmpFs (TempFileLifetime (TFL_CurrentModule), newTempName)
 import Infector.Protocol.MutantIdentity (SourceSpan, sourceSpan, spanStartLine)
 import Infector.Protocol.SourceText (SourceText, patchLine, patchSpan, spanOffsets)
@@ -132,7 +133,7 @@ confirmsReplacement :: SourceBuffer -> HscEnv -> DynFlags -> Text -> SourceText 
 confirmsReplacement (Preprocessed rows positions) env flags file source site original replacement
     | Right edited <- patchSpan source site original replacement
     , Just (MappedToken _ name prefix suffix) <- mappedToken positions source file site original = do
-        let logger = hsc_logger env
+        let logger = pushLogHook (\_ _ _ _ _ -> pure ()) (hsc_logger env)
             temps = hsc_tmpfs env
             temporary = newTempName logger temps (tmpDir flags) TFL_CurrentModule
             includes = includePaths flags
