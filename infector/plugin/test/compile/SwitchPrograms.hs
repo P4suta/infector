@@ -545,6 +545,12 @@ tracedRepeated =
         ("repeated" :| [])
         [(2, "repeated once: -3"), (3, "repeated many: 497500")]
 
+-- | The final statement folds a thousand consecutive machine integers.
+tracedSum :: Site
+tracedSum = Site "the sum in the last do statement" variant (operatorAt "Main.hs" variant 20 42) ("main" :| []) [(3, "repeated many: 0")]
+  where
+    variant = Swap "fold-monoid" "sum-to-product" "sum" "product"
+
 -- | The plus sign of 'traced' in the branch that the program never takes.
 untakenBranchPlus :: Occurrence
 untakenBranchPlus = operatorAt "Traced.hs" PlusToMinus 7 41
@@ -1049,7 +1055,7 @@ sweptPrograms =
     , everyModule notCandidates (nonCandidateSites <> [outsideSite]) []
     , everyModule uncovered [uncoveredSite, uncoveredBoundary, doSite] []
     , SweptProgram unrepresentable Nothing Nothing
-    , everyModule traced [tracedTaken, tracedBranch, tracedBoundary, untakenBranchSite, neverCalledSite, tracedRepeated] []
+    , everyModule traced [tracedTaken, tracedBranch, tracedBoundary, untakenBranchSite, neverCalledSite, tracedRepeated, tracedSum] []
     , everyModule laziness [ignoringSite, dividedSite] []
     , everyModule absorbed [absorbedSite] []
     , everyModule collision [earlySite, afterSite] displacedCandidates
@@ -1080,7 +1086,7 @@ namedOccurrences =
     , (notCandidates, map siteOccurrence nonCandidateSites <> [ownPlus, outsidePlus])
     , (uncovered, siteOccurrence doSite : siteOccurrence uncoveredSite : map snd uncoveredPluses)
     , (unrepresentable, zeroLineNeighbours)
-    , (traced, map siteOccurrence [tracedTaken, tracedBranch, tracedRepeated] <> [untakenBranchPlus, neverCalledMinus])
+    , (traced, map siteOccurrence [tracedTaken, tracedBranch, tracedRepeated, tracedSum] <> [untakenBranchPlus, neverCalledMinus])
     , (laziness, map siteOccurrence [ignoringSite, dividedSite])
     , (absorbed, [siteOccurrence absorbedSite])
     , (collision, map siteOccurrence [earlySite, afterSite] <> [movedPlus])
