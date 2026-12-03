@@ -13,6 +13,7 @@ module SwitchPrograms (
     notCandidates,
     uncovered,
     multiWayIf,
+    booleanFixity,
     unrepresentable,
     traced,
     laziness,
@@ -194,6 +195,33 @@ notCandidates =
         , programModules = ["Main.hs", "Negation.hs", "Outside.hs", "OwnPlus.hs"]
         , programBaseline = ["negated: -7", "incremented: 8", "own sum: 12", "outside sum: 7"]
         }
+
+booleanFixity :: Program
+booleanFixity = Program "fixtures/switch/boolean-fixity" ["Main.hs"] ["[False,False,True]", "False", "True", "False", "False", "[False,True]", "False"]
+
+andToOr, orToAnd :: Variant
+andToOr = Swap "boolean-connective" "and-to-or" "&&" "||"
+orToAnd = Swap "boolean-connective" "or-to-and" "||" "&&"
+
+fixitySites :: [Site]
+fixitySites =
+    [ site "between" (Swap "comparison-boundary" "less-to-less-equal" "<" "<=") 11 19 0 "[False,True,True]"
+    , site "between" andToOr 11 23 0 "[True,True,True]"
+    , site "between" (Swap "comparison-boundary" "less-equal-to-less" "<=" "<") 11 28 0 "[False,False,False]"
+    , site "ands" andToOr 12 16 1 "True"
+    , site "ors" orToAnd 13 20 2 "False"
+    , site "loose" andToOr 15 23 4 "True"
+    , site "parenthesized" andToOr 16 26 5 "[True,True]"
+    , site "parenthesized" orToAnd 16 32 5 "[False,False]"
+    ]
+  where
+    site name variant line column index changed = Site (Text.unpack name) variant (operatorAt "Main.hs" variant line column) (name :| []) [(index, changed)]
+
+fixityRefusals :: [(FilePath, [IO RejectedCandidate])]
+fixityRefusals =
+    [("Main.hs", [refused andToOr 12 21, refused orToAnd 13 15, refused andToOr 14 20, refused andToOr 17 18, refused orToAnd 17 23])]
+  where
+    refused variant line column = rejectedCandidate variant (operatorAt "Main.hs" variant line column) (original variant) (Just (replacement variant)) ReplacementReadsDifferently "fixity"
 
 multiWayIf :: Program
 multiWayIf = Program "fixtures/switch/multi-way-if" ["Main.hs"] ["[3,-3]"]
@@ -1102,6 +1130,7 @@ sweptPrograms =
     , everyModule activation activationSites []
     , everyModule rejections rejectionSites rejectedCandidates
     , everyModule notCandidates (nonCandidateSites <> [outsideSite]) []
+    , everyModule booleanFixity fixitySites fixityRefusals
     , everyModule multiWayIf multiWaySites []
     , everyModule uncovered (uncoveredModuleSites <> tupleSites <> reversedListSites) []
     , SweptProgram unrepresentable Nothing Nothing
@@ -1134,6 +1163,7 @@ namedOccurrences =
     , (activation, map siteOccurrence activationSites)
     , (rejections, map siteOccurrence rejectionSites <> [prefixPlus, qualifiedPlus, rightSectionPlus, shiftedPlus])
     , (notCandidates, map siteOccurrence nonCandidateSites <> [ownPlus, outsidePlus])
+    , (booleanFixity, map siteOccurrence fixitySites)
     , (multiWayIf, map siteOccurrence multiWaySites)
     , (uncovered, map siteOccurrence (uncoveredModuleSites <> tupleSites <> reversedListSites) <> map snd uncoveredPluses)
     , (unrepresentable, zeroLineNeighbours)

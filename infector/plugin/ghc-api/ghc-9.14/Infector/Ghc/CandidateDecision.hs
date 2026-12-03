@@ -65,7 +65,7 @@ data CandidateFacts = CandidateFacts
     -- ^ The name of the file that the span names, as the span holds it.
     , candidateInOwnFile :: Bool
     -- ^ Whether the real path of that file is the module's canonical source path.
-    , candidateAdjacentInfix :: Bool
+    , candidateBooleanFixityConflict :: Bool
     , candidateRightSectionOperator :: Bool
     -- ^ Whether the candidate is the operator of a right section.
     , candidateLexedSource :: SourceBuffer
@@ -164,7 +164,7 @@ decideCandidate operator path text facts =
         | not (candidateInOwnFile facts) = rejected site "" Nothing OtherFile (candidateFile facts)
         | found /= Just (originalText variant) = rejected site (fromMaybe "" found) Nothing SpanTextMismatch ""
         | Just detail <- positionFailure (candidateLexedSource facts) text (candidateFile facts) site (candidateBufferSpan facts) (originalText variant) = rejected site (originalText variant) Nothing SpanTextMismatch detail
-        | candidateAdjacentInfix facts && originalText variant `elem` ["&&", "||"] =
+        | candidateBooleanFixityConflict facts && originalText variant `elem` ["&&", "||"] =
             rejected site (originalText variant) (Just (replacementText variant)) ReplacementReadsDifferently "fixity"
         | candidateRightSectionOperator facts && replacementText variant == "-" && not (candidateLexicalNegation facts) =
             rejected site (originalText variant) (Just (replacementText variant)) ReplacementReadsDifferently "section"

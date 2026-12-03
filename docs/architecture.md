@@ -310,7 +310,9 @@ Next, the replacement's spelling must resolve in the module's top-level scope to
 Then no binding inside the enclosing top-level declaration may bind that spelling, so the patched source can't call a local binding.
 Last, the validation that the section on candidate validation describes must pass.
 When the two operators share a fixity, the patch replaces the text of the whole occurrence span.
-When their fixities differ, the patch replaces the whole expression and adds parentheses, so the displayed patch and the compiled mutant agree.
+A Boolean connective can change fixity without changing how its operands group.
+The plugin accepts the single-token edit when grouping holds and rejects a changed or ambiguous parse with the detail `fixity`.
+The [Boolean replacement decision](adr/accept-boolean-replacements-that-preserve-operator-grouping.md) describes the comparison.
 
 ### Exclusions
 

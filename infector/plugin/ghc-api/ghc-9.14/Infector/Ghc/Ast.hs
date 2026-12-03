@@ -99,6 +99,7 @@ import GHC.Hs.Syn.Type (hsExprType)
 import GHC.Parser.Annotation (getLocA)
 import GHC.Tc.Types (TcM)
 import GHC.Tc.Types.Evidence (HsWrapper (WpCast))
+import GHC.Types.Fixity (Fixity (Fixity), FixityDirection (InfixR), compareFixity)
 import GHC.Types.Name (Name, getOccName)
 import GHC.Types.Name.Occurrence (OccName, isDerivedOccName, occNameString)
 import GHC.Types.Name.Reader (WithUserRdr (WithUserRdr))
@@ -117,7 +118,7 @@ data Occurrence = Occurrence
     , occurrenceIdentifier :: LIdOccP GhcTc
     , occurrenceDeclarations :: NonEmpty Text
     -- ^ The names of the function bindings that enclose the use, outermost first.
-    , occurrenceAdjacentInfix :: Bool
+    , occurrenceBooleanFixityConflict :: Bool
     , occurrenceLiteral :: Maybe Literal
     , occurrenceRightSectionOperator :: Bool
     -- ^ Whether the use is the operator of the right section that the traversal last entered.
@@ -128,7 +129,7 @@ type Context :: Type
 data Context = Context
     { contextDeclarations :: NonEmpty Text
     , contextLiteral :: Maybe (SrcSpan, Literal)
-    , contextAdjacentOperators :: [SrcSpan]
+    , contextBooleanFixityConflicts :: [SrcSpan]
     , contextSectionOperator :: Maybe SrcSpan
     -- ^ The span of the operator of the right section that the traversal last entered, if it entered one since the last expansion of an infix operator or a left section.
     }
@@ -163,7 +164,7 @@ abstracted visit enclosing (L location bind) =
 function :: (Occurrence -> TcM (LHsExpr GhcTc)) -> [Text] -> Id -> MatchGroup GhcTc (LHsExpr GhcTc) -> TcM (MatchGroup GhcTc (LHsExpr GhcTc))
 function visit enclosing identifier matches
     | isDerivedOccName name = pure matches
-    | otherwise = matchGroup visit Context{contextDeclarations = NonEmpty.prependList enclosing (Text.pack (occNameString name) :| []), contextSectionOperator = Nothing, contextLiteral = Nothing, contextAdjacentOperators = []} matches
+    | otherwise = matchGroup visit Context{contextDeclarations = NonEmpty.prependList enclosing (Text.pack (occNameString name) :| []), contextSectionOperator = Nothing, contextLiteral = Nothing, contextBooleanFixityConflicts = []} matches
   where
     name :: OccName
     name = getOccName identifier
@@ -305,7 +306,7 @@ expression visit context node@(L location body) = case body of
                     , occurrenceIdentifier = identifier
                     , occurrenceDeclarations = contextDeclarations context
                     , occurrenceLiteral = lookup (getLocA node) (toList (contextLiteral context))
-                    , occurrenceAdjacentInfix = getLocA node `elem` contextAdjacentOperators context
+                    , occurrenceBooleanFixityConflict = getLocA node `elem` contextBooleanFixityConflicts context
                     , occurrenceRightSectionOperator = contextSectionOperator context == Just (getLocA node)
                     }
 
@@ -329,9 +330,9 @@ The operator of a right section is the use whose span equals the span of the ope
 -}
 expansionContext :: Context -> HsExpr GhcRn -> Maybe Context
 expansionContext context source = case source of
-    OpApp _ left operator right -> infixContext Nothing operator [left, right]
-    SectionL _ left operator -> infixContext Nothing operator [left]
-    SectionR _ operator right -> infixContext (Just (getLocA operator)) operator [right]
+    OpApp fixity left operator right -> infixContext (Just fixity) Nothing operator [(LeftOperand, left), (RightOperand, right)]
+    SectionL _ left operator -> infixContext Nothing Nothing operator [(LeftOperand, left)]
+    SectionR _ operator right -> infixContext Nothing (Just (getLocA operator)) operator [(RightOperand, right)]
     HsVar{} -> Nothing
     HsOverLabel{} -> Nothing
     HsIPVar{} -> Nothing
@@ -373,12 +374,31 @@ expansionContext context source = case source of
         PopErrCtxt{} -> Nothing
         HsRecSelRn{} -> Nothing
   where
-    -- An unparenthesized infix operand shares its grouping with the enclosing operator.
-    infixContext :: Maybe SrcSpan -> LHsExpr GhcRn -> [LHsExpr GhcRn] -> Maybe Context
-    infixContext section operator operands =
-        let neighbours = [getLocA child | L _ (OpApp _ _ child _) <- operands]
-            adjacent = [getLocA operator | not (null neighbours)] <> neighbours <> contextAdjacentOperators context
-         in Just context{contextSectionOperator = section, contextAdjacentOperators = adjacent, contextLiteral = (getLocA operator,) <$> foldr ((<|>) . literal) Nothing (reverse operands)}
+    infixContext :: Maybe Fixity -> Maybe SrcSpan -> LHsExpr GhcRn -> [(OperandSide, LHsExpr GhcRn)] -> Maybe Context
+    infixContext fixity section operator operands =
+        Just
+            context
+                { contextSectionOperator = section
+                , contextBooleanFixityConflicts = concatMap (booleanFixityConflicts fixity (getLocA operator)) operands <> contextBooleanFixityConflicts context
+                , contextLiteral = (getLocA operator,) <$> foldr ((<|>) . literal . snd) Nothing (reverse operands)
+                }
+
+type OperandSide :: Type
+data OperandSide = LeftOperand | RightOperand
+
+-- | For each adjacent pair, find the endpoints where a Boolean replacement would change the parse.
+booleanFixityConflicts :: Maybe Fixity -> SrcSpan -> (OperandSide, LHsExpr GhcRn) -> [SrcSpan]
+booleanFixityConflicts parentFixity parent (side, L _ (OpApp childFixity _ child _)) = case parentFixity of
+    Nothing -> [parent, getLocA child]
+    Just fixity ->
+        [parent | not (all (`keepsGrouping` childFixity) booleanFixities)]
+            <> [getLocA child | not (all (keepsGrouping fixity) booleanFixities)]
+  where
+    booleanFixities = [Fixity 3 InfixR, Fixity 2 InfixR]
+    keepsGrouping outer inner = case side of
+        LeftOperand -> compareFixity inner outer == (False, False)
+        RightOperand -> compareFixity outer inner == (False, True)
+booleanFixityConflicts _ _ _ = []
 
 type Literal :: Type
 data Literal = Character Char | Numeric String
