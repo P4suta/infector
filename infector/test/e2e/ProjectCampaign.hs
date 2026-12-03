@@ -123,6 +123,19 @@ projectTests =
                 mapM_
                     (\name -> assertBool (describeRun result) (Text.isInfixOf name (runStandardError result)))
                     ["specs:test:ages", "properties:test:ages", "lib/src/Eligibility.hs"]
+                let specs = project </> "specs"
+                    package = specs </> "specs.cabal"
+                packageText <- Bytes.readFile package
+                Bytes.writeFile package (Bytes.unlines [if line == "  build-depends: base, eligibility" then line <> ", specs" else line | line <- Bytes.lines packageText])
+                Bytes.appendFile package "\nlibrary\n  exposed-modules: Helper\n  build-depends: base\n  default-language: Haskell2010\n"
+                Bytes.writeFile (specs </> "Helper.hs") "module Helper where\nhelper :: Int -> Int\nhelper n = n + 1\n"
+                (_, allSources) <- run []
+                assertEqual "both local libraries" 2 (length allSources)
+                (focused, selected) <- run ["--mutate-package", "eligibility"]
+                assertEqual (describeRun focused) (map mutantId mutants) (map mutantId selected)
+                assertBool (describeRun focused) ("specs:test:ages" `Text.isInfixOf` runStandardError focused)
+                (missing, _) <- run ["--mutate-package=absent"]
+                assertBool (describeRun missing) ("unknown local package: absent" `Text.isInfixOf` runStandardError missing)
         ]
 
 makeSuite :: FilePath -> String -> IO ()

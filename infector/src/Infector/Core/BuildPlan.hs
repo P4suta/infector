@@ -18,6 +18,7 @@ module Infector.Core.BuildPlan (
     LocalTestSuite (..),
     localTestSuites,
     testBuildComponents,
+    testBuildComponentsFor,
     LocalUnit (..),
     localUnits,
     owningUnit,
@@ -191,12 +192,17 @@ localTestSuites plan =
 
 -- | Local components built for the test targets, including their build tools.
 testBuildComponents :: BuildPlan -> Map (FilePath, Map Text Bool) (Set ComponentName)
-testBuildComponents plan =
+testBuildComponents = testBuildComponentsFor Nothing
+
+-- | Keep the dependency closure of every test suite and select its mutable components by package.
+testBuildComponentsFor :: Maybe Text -> BuildPlan -> Map (FilePath, Map Text Bool) (Set ComponentName)
+testBuildComponentsFor selected plan =
     Map.fromListWith
         Set.union
         [ ((directory, unitFlags unit), Set.fromList (map componentName (unitComponents unit)))
         | unit <- planUnits plan
         , isLocal unit
+        , maybe True (== unitPackageName unit) selected
         , unitId unit `Set.member` needed
         , Just (LocalPackageSource directory) <- [unitSource unit]
         ]

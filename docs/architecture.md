@@ -1361,6 +1361,8 @@ The proposed GitHub report would write escaped GitHub Actions annotations with a
 The supported command is `infector run [--mutant ID] [--since REF] [--report json=PATH]...`, with an optional pair of plugin overrides.
 `infector --help`, `infector run -h`, and `infector help run` show the available options without opening a project.
 
+`--mutate-package PACKAGE` limits mutable files to the chosen local Cabal package while running all local test suites.
+A second component compiling a selected file uses its canonical project-relative path and the same mutant ID.
 `--mutant` selects an ID in the current sources and runs the current test suites.
 `--since` compares the working tree with a Git commit and selects source spans that overlap added or modified lines.
 The command resolves the revision before starting Cabal or removing a previous run.

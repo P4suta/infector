@@ -15,7 +15,7 @@ import Infector.Core.CommandLine (
     Command (RunCommand),
     PluginLocation (PluginLocation),
     ReportRequest (JsonReport),
-    RunOptions (RunOptions, optionMutant, optionPlugin, optionReports, optionSince),
+    RunOptions (RunOptions, optionMutant, optionMutatePackage, optionPlugin, optionReports, optionSince),
     UsageError (
         EmptyValue,
         InvalidMutantId,
@@ -56,11 +56,14 @@ commandLineTests =
             , parses
                 "takes the next argument as the value whatever it looks like"
                 ["run", "--plugin-package-db", "--plugin-unit-id", "--plugin-unit-id", "--report"]
-                RunOptions{optionPlugin = Just (PluginLocation "--plugin-unit-id" (UnitId "--report")), optionMutant = Nothing, optionSince = Nothing, optionReports = []}
+                RunOptions{optionPlugin = Just (PluginLocation "--plugin-unit-id" (UnitId "--report")), optionMutant = Nothing, optionMutatePackage = Nothing, optionSince = Nothing, optionReports = []}
             , parses
                 "keeps help flags used as option values"
                 ["run", "--plugin-package-db", "--help", "--plugin-unit-id=-h"]
-                RunOptions{optionPlugin = Just (PluginLocation "--help" (UnitId "-h")), optionMutant = Nothing, optionSince = Nothing, optionReports = []}
+                RunOptions{optionPlugin = Just (PluginLocation "--help" (UnitId "-h")), optionMutant = Nothing, optionMutatePackage = Nothing, optionSince = Nothing, optionReports = []}
+            , testCase "refuses a repeated package selector" $
+                parseCommandLine ["run", "--mutate-package=lib", "--mutate-package", "tests"] @?= Left (RepeatedOption "--mutate-package")
+            , parses "reads a local package name" (complete <> ["--mutate-package", "containers"]) (runOptions []){optionMutatePackage = Just "containers"}
             , parses "reads a Git revision" (complete <> ["--since=HEAD~1"]) (runOptions []){optionSince = Just "HEAD~1"}
             , parses "reads no report when no --report appears" ["run", "--plugin-unit-id", "infector-plugin-0-inplace", "--plugin-package-db", "/work/db"] (runOptions [])
             , parses
@@ -74,7 +77,7 @@ commandLineTests =
             , parses
                 "keeps a package database and a report's path that aren't valid Unicode as given"
                 ["run", "--plugin-package-db", "/work/db\xDCFF", "--plugin-unit-id", "infector-plugin-0-inplace", "--report", "json=/work/r\xDCFE.json"]
-                RunOptions{optionPlugin = Just (PluginLocation "/work/db\xDCFF" (UnitId "infector-plugin-0-inplace")), optionMutant = Nothing, optionSince = Nothing, optionReports = [JsonReport "/work/r\xDCFE.json"]}
+                RunOptions{optionPlugin = Just (PluginLocation "/work/db\xDCFF" (UnitId "infector-plugin-0-inplace")), optionMutant = Nothing, optionMutatePackage = Nothing, optionSince = Nothing, optionReports = [JsonReport "/work/r\xDCFE.json"]}
             , testProperty "reads the options in any order as the same options" $ property $ do
                 reports <- forAll (Gen.list (Range.linear 0 3) (Gen.element ["/work/a.json", "/work/b.json", "/work/c d.json"]))
                 groups <- forAll (Gen.shuffle (["--plugin-package-db", "/work/db"] : ["--plugin-unit-id=infector-plugin-0-inplace"] : [["--report", "json=" <> path] | path <- reports]))
@@ -164,7 +167,7 @@ complete = ["run", "--plugin-package-db", "/work/db", "--plugin-unit-id", "infec
 
 -- | The options of the complete command line with these reports.
 runOptions :: [ReportRequest] -> RunOptions
-runOptions reports = RunOptions{optionPlugin = Just (PluginLocation "/work/db" (UnitId "infector-plugin-0-inplace")), optionMutant = Nothing, optionSince = Nothing, optionReports = reports}
+runOptions reports = RunOptions{optionPlugin = Just (PluginLocation "/work/db" (UnitId "infector-plugin-0-inplace")), optionMutant = Nothing, optionMutatePackage = Nothing, optionSince = Nothing, optionReports = reports}
 
 parses :: String -> [String] -> RunOptions -> TestTree
 parses description arguments options = testCase description (parseCommandLine arguments @?= Right (RunCommand options))

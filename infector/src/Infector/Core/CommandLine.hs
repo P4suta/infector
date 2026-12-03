@@ -35,6 +35,7 @@ type RunOptions :: Type
 data RunOptions = RunOptions
     { optionPlugin :: Maybe PluginLocation
     , optionMutant :: Maybe MutantId
+    , optionMutatePackage :: Maybe Text
     , optionSince :: Maybe String
     , optionReports :: [ReportRequest]
     -- ^ The reports to write, from each @--report@ in their order.
@@ -92,7 +93,7 @@ hasHelpFlag (argument : rest)
 
 -- | An option of @run@.
 type RunOption :: Type
-data RunOption = PluginPackageDb | PluginUnitId | Mutant | Since | Report
+data RunOption = PluginPackageDb | PluginUnitId | Mutant | MutatePackage | Since | Report
     deriving stock (Bounded, Enum, Eq)
 
 -- | The name of an option on the command line.
@@ -101,6 +102,7 @@ optionName option = case option of
     PluginPackageDb -> "--plugin-package-db"
     PluginUnitId -> "--plugin-unit-id"
     Mutant -> "--mutant"
+    MutatePackage -> "--mutate-package"
     Since -> "--since"
     Report -> "--report"
 
@@ -135,6 +137,7 @@ runOptions values =
     RunOptions
         <$> plugin
         <*> (traverse mutantId =<< optionalValue Mutant)
+        <*> (fmap Text.pack <$> optionalValue MutatePackage)
         <*> optionalValue Since
         <*> traverse reportRequest (valuesOf Report)
   where
@@ -227,13 +230,14 @@ renderUsageError failure = case failure of
 usageText :: Text
 usageText =
     Text.unlines
-        [ "Usage: infector run [--plugin-package-db DIR --plugin-unit-id ID] [--mutant ID] [--since REF] [--report json=PATH]..."
+        [ "Usage: infector run [--plugin-package-db DIR --plugin-unit-id ID] [--mutate-package PACKAGE] [--mutant ID] [--since REF] [--report json=PATH]..."
         , ""
         , "Find changes to Haskell source that the project's tests miss."
         , ""
         , "  -h, --help               show this help"
         , "  --plugin-package-db DIR  the package database that holds the plugin's package"
         , "  --plugin-unit-id ID      the unit id of the plugin's package"
+        , "  --mutate-package PACKAGE select mutable sources from this local Cabal package"
         , "  --mutant ID              run only this mutant against the current tests"
         , "  --since REF              select mutations on lines changed since a Git commit"
         , "  --report json=PATH       write the native report in JSON to PATH, once for each option"

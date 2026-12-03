@@ -47,6 +47,7 @@ import Infector.Core.CampaignFailure (
         UndecodableCapture,
         UndecodablePlan,
         UnexpectedCaptureEntry,
+        UnknownLocalPackage,
         UnknownTracedMutant,
         UnreadableFile,
         UnreadablePackage,
@@ -265,6 +266,7 @@ expectedStatus failure = case failure of
     UnexpectedCaptureEntry _ -> InfrastructureError
     InvalidGitReference _ -> UsageError
     MissingRequestedMutant _ -> UsageError
+    UnknownLocalPackage _ -> UsageError
     MutantWithoutStatus _ -> InfrastructureError
     SharedSuiteExecutable _ _ -> InfrastructureError
     PlanWithoutLocalTestSuite -> InfrastructureError
@@ -327,6 +329,7 @@ examples = do
         , (ForeignTracedName mutant "layout:test:layout-test" "fedcba9876543210", "infector: the run of the mutant 0123456789abcdef in the suite layout:test:layout-test left fedcba9876543210 in its trace directory, where only the active mutant writes")
         , (UnexpectedCaptureEntry ".0123456789abcdef.json4242.tmp", "infector: the capture directory holds .0123456789abcdef.json4242.tmp, which is neither a capture nor a failure marker")
         , (InvalidGitReference "missing", "infector: can't resolve the Git commit missing")
+        , (UnknownLocalPackage "absent", "infector: unknown local package: absent")
         , (MissingRequestedMutant mutant, "infector: mutant 0123456789abcdef is absent from the current sources")
         , (MutantWithoutStatus mutant, "infector: the mutant phase gave the mutant 0123456789abcdef no status")
         , (SharedSuiteExecutable "/work/layout/layout-test" ["layout:test:a", "layout:test:b"], "infector: more than one suite has the executable /work/layout/layout-test: layout:test:a, layout:test:b")
