@@ -307,7 +307,7 @@ A mutant's span is that whole occurrence span, and the mutant id covers it.
 The replacement text reproduces the occurrence's adornment, so backticks, prefix parentheses, and a module qualifier stay as the source wrote them.
 Only the name inside changes, so `P.+` becomes `P.-` and `(+)` becomes `(-)`.
 
-Before accepting a candidate, the plugin runs six checks in a fixed order, and the first one that fails decides.
+Before accepting a candidate, the plugin runs seven checks in a fixed order, and the first one that fails decides.
 It checks that the span names the module's own file and that the source text at the span equals the expected occurrence, adornment included.
 It checks that the occurrence stands at that span.
 The patch edits the source file at the span while the switch sits at the occurrence, so the two must be one place.
@@ -316,7 +316,7 @@ The place check rejects an occurrence that a line pragma reported at another occ
 It then rejects a replacement whose text would read as something other than an operator there, such as the minus sign of a right section or a negation.
 Next, the replacement's spelling must resolve in the module's top-level scope to exactly the intended name.
 Then no binding inside the enclosing top-level declaration may bind that spelling, so the patched source can't call a local binding.
-Last, the validation that the next section describes must pass.
+Last, the validation that the section on candidate validation describes must pass.
 When the two operators share a fixity, the patch replaces the text of the whole occurrence span.
 When their fixities differ, the patch replaces the whole expression and adds parentheses, so the displayed patch and the compiled mutant agree.
 
@@ -347,6 +347,10 @@ Inside an expression, it descends into function applications, infix applications
 GHC 9.14 keeps `\case` in the constructor of a plain lambda, so the traversal treats its alternatives like those of other lambdas.
 Under `LexicalNegation`, `(- 1)` is a right section of `-`, and the plugin switches its operator, because the patched `(+ 1)` is a section too.
 It skips every other form without descending into it.
+An expression that GHC wraps for a cast or for a type or evidence abstraction is such a form.
+The traversal drops it with everything in it, unless the wrapped thing is a variable.
+The verifier measured that, with the typechecked tree, a `+` whose operands have a type family's result as their type appears nowhere in the manifest.
+A lambda whose expected type is a rank-2 type appears nowhere either.
 Instance and class declarations, pattern bindings, and the other expression forms thus stay uninstrumented until later work widens the traversal.
 Lists, the statements of `do` blocks, pattern guards, and `let` guards are such forms.
 The traversal also skips a function binding whose name GHC derived, such as the builder of a pattern synonym, whose `where` clause the user wrote.
@@ -381,11 +385,16 @@ A `LINE` pragma that names the module's own file can put a span beyond the file'
 In GHC 9.14.1, the path that such a span holds keeps the pragma's spelling, a leading `./` included.
 GHC's diagnostics and its dump of the parsed syntax tree print that path without the leading `./`, so only the span itself shows the spelling.
 The replacement's text must read as an operator at the occurrence, or the candidate gets `replacement-reads-differently` with the original text and the replacement.
-The plus sign of a right section such as `(+ 1)` gets the detail `section`, since the patched text `(- 1)` would be a negative number and not a section.
-A left section such as `(1 +)` stays a candidate.
-A replacement whose text is `-` gets the detail `negation` when the module enables `LexicalNegation` or `NegativeLiterals`, unless a space, a tab, or the end of the line follows the occurrence.
-Under those extensions, the patched `a -b` reads as `a` applied to `-b`, and the patched `a -1` as `a` applied to a negative literal.
-The rule is conservative on purpose: it also rejects `a+b`, whose patched text would still be a subtraction, and without both extensions it rejects nothing.
+Without `LexicalNegation`, the plus sign of a right section such as `(+ 1)` gets the detail `section`, since the patched `(- 1)` would be a negative number and not a section.
+Under `LexicalNegation`, `(- 1)` is a right section, so the negation rule alone judges a right section there.
+The negation rule applies to a replacement whose text is `-`, and it gives the detail `negation`.
+Under `LexicalNegation`, it rejects the candidate unless a space, a tab, a closing parenthesis, or the end of the line follows the occurrence.
+A line ends at a line feed, a carriage return before a line feed, or the end of the file.
+There the patched `a -b` reads as `a` applied to the negation `-b`, and the patched `a -1` as `a` applied to the negation of `1`.
+Under `NegativeLiterals` without `LexicalNegation`, it rejects the candidate only when an ASCII digit follows, since the patched `a -1` reads as `a` applied to the literal `-1` while `a -b` stays a subtraction.
+Without both extensions, it rejects nothing, and a left section such as `(1 +)` stays a candidate under every extension.
+The rule is conservative on purpose under `LexicalNegation`: it also rejects `a+b` and `a +{- c -}b`, whose patched texts would still be subtractions.
+GHC's own predicate for a prefix occurrence would keep them, and later work may use it.
 
 The replacement's spelling, unqualified, must resolve in the module's top-level scope to exactly one entity, the method of `Num`.
 A candidate that fails gets `replacement-not-in-scope` with the operator as its original text and the replacement's text as its replacement.
@@ -683,11 +692,12 @@ The manifest encoder writes its bytes with the JSON writer in `Infector.Protocol
 It also encodes and decodes the session file.
 It depends only on GHC boot packages.
 
-The internal library `ghc-api` is the only library that depends on the `ghc` library.
+The internal library `ghc-api` is the only library that depends on the `ghc` library, and it also depends on `ghc-boot` for the names of the language extensions.
 It holds the traversal in `Infector.Ghc.Ast`, the synthesis in `Infector.Ghc.Switch`, the decision in `Infector.Ghc.CandidateDecision`, and the catalog in `Infector.Ghc.Catalog`.
 A catalog names one operator by its id and lists its variants, each with a name, an original class method, and a replacement class method.
 It gives each method by its module and its name.
-No two variants share an original, so one occurrence gets at most one variant, and a method's name is also its text in the source and in a manifest.
+When two variants share an original, the first in the list applies, so one occurrence gets at most one variant.
+A method's name is also its text in the source and in a manifest.
 It also exports `mkPlugin`, which builds the plugin record from a catalog and an identity, and it re-exports the `Plugin` type.
 The public library applies `mkPlugin` to the product's catalog, `arithmetic-operator` with `plus-to-minus` and `minus-to-plus`, and a test applies it to a catalog of its own.
 It keeps one source directory per supported GHC series.
@@ -695,7 +705,7 @@ The catalog resolves names with `lookupOrig` and `tcLookupId`, and their definit
 The prototype of experiment 2 resolved `+`, `-`, `negate`, `/`, `==`, and `<` this way.
 Adding GHC 9.12 or 9.10 means adding another `ghc-api` source directory that passes the same conformance tests.
 
-The public library defines `plugin` by applying `mkPlugin` to the plugin's identity, which consists of its version and its build fingerprint.
+The public library defines `plugin` by applying `mkPlugin` to the product's catalog and to the plugin's identity, which consists of its version and its build fingerprint.
 It holds the Template Haskell splice that computes the build fingerprint.
 It still doesn't depend on the `ghc` library, because `ghc-api` re-exports the `Plugin` type.
 The splice sits in the public library because cabal rebuilds that library after any of its dependencies changes, so every change to the package's sources changes the digest.
@@ -2075,8 +2085,8 @@ The helper answers `purePlugin`, since a helper with GHC's default answer made e
 The section on recompilation gives what each later session type-checks and writes.
 The target is that a generated module with 5,000 mutation sites compiles in at most three times its uninstrumented compile time at the default optimization level, `-O1`.
 The present plugin doesn't meet it, before this unit as well.
-For 5,000 candidates, the instrumented build took more than three times the plain build at `-O1` in the verifier's and Green's measurements.
-With every candidate decided and none switched, the plugin's build took the time of the plain build.
+For 5,000 candidates, the verifier measured the instrumented build at more than three times the plain build at `-O1`, and so did Green.
+With every candidate decided and none switched, the verifier measured the plugin's build at 1.03 times the plain build at `-O0` and 1.10 times at `-O1`.
 The compiler's work on the code that the plugin adds thus dominates.
 The unit that owns the budget decides the fix.
 Experiment 2 measured such a module at 2.2 times the plain compile time at `-O1` and 4.5 times at `-O0`, with an object file about four times as large.

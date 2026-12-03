@@ -125,8 +125,11 @@ A test gives it a catalog of its own, and every behaviour that the product's cat
 The last check validates a candidate that passes every check of @decideCandidate@.
 The plugin desugars the original occurrence and the replacement occurrence alone, each with the occurrence's wrapper.
 It runs Core Lint on each with the fragment's free variables in scope, and it compares the two Core types.
+It desugars the replacement also when the original fails, and it runs Lint on both fragments, so each candidate costs two desugarings and two Lint passes.
+The first step that fails, in the order of desugaring, Lint, and comparison, gives the reason.
 A desugaring that fails or throws gives @desugar-diagnostic@, and a Lint that fails or throws gives @core-lint@.
-Two Core types that differ give @type-mismatch@.
+Two Core types that differ give @type-mismatch@, and so does a comparison that throws.
+The plugin catches the synchronous exceptions of each step, and no test reaches a step that throws.
 Each such entry holds the operator as its original text and the replacement's text, with an empty detail, so no name that the compiler generated reaches the manifest.
 A rejected candidate never fails the user's build, and its id activates nothing.
 It takes exactly one option, the path of the session file.
