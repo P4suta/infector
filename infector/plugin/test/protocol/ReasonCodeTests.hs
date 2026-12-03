@@ -49,7 +49,7 @@ parserTests =
           , testCase "reads the code of every skip reason as that reason" $
                 [parseSkipReason (renderSkipReason reason) | reason <- [minBound .. maxBound]] @?= map Just [minBound .. maxBound]
           ]
-            <> map noRejectionReason ["", "Core-Lint", "core-lint ", "splice"]
+            <> map noRejectionReason ["", "Core-Lint", "core-lint ", "splice", "section-minus-ambiguity"]
             <> map noSkipReason ["", "Splice", "splice ", "core-lint"]
         )
   where
