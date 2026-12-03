@@ -37,7 +37,7 @@ import GHC.Tc.Utils.Env (tcLookupId)
 import GHC.Tc.Utils.Monad (newTcRef, readTcRef, tryTc, updTcRef)
 import GHC.Types.Error (Messages, getErrorMessages)
 import GHC.Types.GREInfo (GREInfo)
-import GHC.Types.Name (Name, getOccName, nameIsLocalOrFrom, nameModule_maybe)
+import GHC.Types.Name (Name, getOccName, isInternalName, nameModule_maybe)
 import GHC.Types.Name.Occurrence (mkVarOcc, occNameString)
 import GHC.Types.Name.Reader (FieldsOrSelectors (WantNormal), LookupGRE (LookupRdrName), WhichGREs (RelevantGREs, includeFieldSelectors, lookupTyConsAsWell, lookupVariablesForFields), greName, lookupGRE, mkRdrUnqual)
 import GHC.Types.SrcLoc (BufPos (bufPos), BufSpan (bufSpanEnd, bufSpanStart), SrcSpan (RealSrcSpan, UnhelpfulSpan), srcSpanEndCol, srcSpanEndLine, srcSpanFile, srcSpanStartCol, srcSpanStartLine, unLoc)
@@ -179,7 +179,7 @@ inspect target summary env = do
     rewritten <-
         concat
             <$> traverse
-                (\declaration -> rewriteOccurrences (visitOccurrence inspection (declarationSpellings (tcg_mod env) declaration)) [declaration])
+                (\declaration -> rewriteOccurrences (visitOccurrence inspection (declarationSpellings declaration)) [declaration])
                 (tcg_binds env)
     switched <- Map.toList <$> readTcRef guards
     result <-
@@ -288,17 +288,18 @@ replacementSpelling variant = case variant of
     PlusToMinus -> "-"
     MinusToPlus -> "+"
 
-{- | The spellings of the variables in a top-level declaration that are local or defined in the module that GHC compiles.
-The declaration itself binds every local variable that it uses, so the set holds every spelling that the declaration binds, and it may hold more.
+{- | The spellings of the local variables in a top-level declaration.
+The declaration itself binds every local variable that it uses, so the set holds the spelling of every variable that the declaration binds.
+A use of an entity that a module defines, such as a record field named in a pattern, binds nothing, so it adds no spelling.
 The query walks every node of the declaration, also the forms that the rewrite doesn't enter, such as a statement of a @do@ block.
 It also finds the variable that a record wildcard binds, which has no text in the declaration.
 -}
-declarationSpellings :: Module -> LHsBind GhcTc -> Set String
-declarationSpellings owner = Set.fromList . spellingsIn
+declarationSpellings :: LHsBind GhcTc -> Set String
+declarationSpellings = Set.fromList . spellingsIn
   where
     spellingsIn :: (Data node) => node -> [String]
     spellingsIn node = case cast node of
-        Just variable -> [occNameString (getOccName variable) | nameIsLocalOrFrom owner (varName variable)]
+        Just variable -> [occNameString (getOccName variable) | isInternalName (varName variable)]
         Nothing -> concat (gmapQ spellingsIn node)
 
 {- | The entities that the spelling can name as an unqualified variable in an expression of the module, each marked when it's the method with this name.
