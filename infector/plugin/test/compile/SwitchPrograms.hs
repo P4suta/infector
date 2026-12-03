@@ -94,7 +94,7 @@ import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import GHC.Builtin.Names (gHC_INTERNAL_NUM, gHC_INTERNAL_REAL)
-import Infector.Ghc.Catalog (Catalog (catalogVariants), CatalogVariant (variantId, variantOriginal, variantReplacement), Method (Method, methodName), productCatalog)
+import Infector.Ghc.Catalog (Catalog (Catalog, catalogOperator, catalogVariants), CatalogVariant (CatalogVariant, variantId, variantOriginal, variantReplacement), Method (Method, methodName), productCatalog)
 import Infector.Protocol.Manifest (
     MutantRecord (MutantRecord, mutantDeclarationPath, mutantOccurrences, mutantOperator, mutantOriginal, mutantReplacement, mutantSpan, mutantVariant),
     RejectedCandidate (RejectedCandidate, candidateDetail, candidateOperator, candidateOriginal, candidateReason, candidateReplacement, candidateSpan, candidateVariant),
@@ -351,6 +351,10 @@ data Variant
       PlusToNegate
     | -- | A test variant that puts @/@ of @Fractional@ in place of @+@, so Core Lint rejects the dictionary.
       PlusToDivide
+    | -- | The first variant of 'timesCatalog', which puts @*@ of @Num@ in place of @+@.
+      PlusToTimes
+    | -- | The product's @minus-to-plus@ as 'timesCatalog' holds it, under that catalog's operator.
+      RenamedMinusToPlus
     deriving stock (Eq, Show)
 
 {- | A span of source text on one line of a file of a program, and the text that it covers.
@@ -871,6 +875,29 @@ negateCatalog = replacingPlus "plus-to-negate" (Method gHC_INTERNAL_NUM "negate"
 divideCatalog :: Catalog
 divideCatalog = replacingPlus "plus-to-divide" (Method gHC_INTERNAL_REAL "/")
 
+{- | A catalog whose operator is @renamed-operator@ and whose first variant, @plus-to-times@, puts @*@ of @Num@ in place of @+@.
+The product's @plus-to-minus@ follows with the same original, and the first variant applies, so every plus sign gets @plus-to-times@.
+The product's @minus-to-plus@ comes last.
+No name of the catalog is one that the plugin's code could hold as a constant, so the manifest's texts and operator must come from the catalog.
+-}
+timesCatalog :: Catalog
+timesCatalog =
+    Catalog
+        { catalogOperator = "renamed-operator"
+        , catalogVariants =
+            CatalogVariant{variantId = "plus-to-times", variantOriginal = Method gHC_INTERNAL_NUM "+", variantReplacement = Method gHC_INTERNAL_NUM "*"}
+                : catalogVariants productCatalog
+        }
+
+-- | The sites of 'validation' under 'timesCatalog'.
+timesSites :: [Site]
+timesSites =
+    [ Site "the plus sign at Int under the renamed catalog" PlusToTimes (operatorAt "Validation.hs" PlusToTimes 4 15) ("atInt" :| []) [(0, "int: 12")]
+    , Site "the plus sign at Double under the renamed catalog" PlusToTimes (operatorAt "Validation.hs" PlusToTimes 7 18) ("atDouble" :| []) [(1, "double: 3.0")]
+    , Site "the plus sign at a polymorphic type under the renamed catalog" PlusToTimes (operatorAt "Validation.hs" PlusToTimes 10 15) ("atAny" :| []) [(2, "any: 12")]
+    , Site "the minus sign at Int under the renamed catalog" RenamedMinusToPlus (operatorAt "Validation.hs" RenamedMinusToPlus 13 20) ("difference" :| []) [(3, "difference: 7")]
+    ]
+
 -- | The product's catalog whose variant for the plus sign has this name and this replacement, beside the product's @minus-to-plus@.
 replacingPlus :: Text -> Method -> Catalog
 replacingPlus name method =
@@ -951,6 +978,7 @@ sweptPrograms =
     , everyModule validation validationSites []
     , (everyModule validation [differenceSite] (validatedCandidates PlusToNegate TypeMismatch)){sweptCatalog = Just ("plus-to-negate", negateCatalog)}
     , (everyModule validation [differenceSite] (validatedCandidates PlusToDivide CoreLint)){sweptCatalog = Just ("plus-to-divide", divideCatalog)}
+    , (everyModule validation timesSites []){sweptCatalog = Just ("renamed-operator", timesCatalog)}
     ]
   where
     everyModule :: Program -> [Site] -> [(FilePath, [IO RejectedCandidate])] -> SweptProgram
@@ -988,7 +1016,7 @@ activeLines program site = [fromMaybe line (lookup index (siteChanges site)) | (
 -- | The mutant that the manifest lists for the site.
 mutantRecord :: Site -> IO MutantRecord
 mutantRecord site = do
-    operator <- arithmeticOperator
+    operator <- operatorOf (siteVariant site)
     span' <- occurrenceSpan (siteOccurrence site)
     pure
         MutantRecord
@@ -1004,7 +1032,7 @@ mutantRecord site = do
 -- | A candidate of @arithmetic-operator@ that the manifest lists as rejected at the occurrence, with this original text, replacement, reason, and detail.
 rejectedCandidate :: Variant -> Occurrence -> Text -> Maybe Text -> RejectionReason -> Text -> IO RejectedCandidate
 rejectedCandidate variant occurrence originalText replacementText reason detail = do
-    operator <- arithmeticOperator
+    operator <- operatorOf variant
     span' <- occurrenceSpan occurrence
     pure
         RejectedCandidate
@@ -1029,7 +1057,7 @@ A test gives it to @INFECTOR_ACTIVE@, also for an occurrence that the plugin mus
 -}
 mutantIdFor :: Variant -> Occurrence -> IO String
 mutantIdFor variant occurrence = do
-    operator <- arithmeticOperator
+    operator <- operatorOf variant
     path <- either (\rejection -> assertFailure ("the test expects a rejected source path: " <> show rejection)) pure (parseSourcePath (Text.pack (occurrenceFile occurrence)))
     span' <- occurrenceSpan occurrence
     pure . Text.unpack . renderMutantId . mutantIdOf $
@@ -1042,8 +1070,15 @@ mutantIdFor variant occurrence = do
             , keyReplacement = replacement variant
             }
 
-arithmeticOperator :: IO OperatorId
-arithmeticOperator = either (\rejection -> assertFailure ("the test expects a rejected operator id: " <> show rejection)) pure (parseOperatorId "arithmetic-operator")
+-- | The operator of the catalog that holds the variant, @renamed-operator@ for the variants of 'timesCatalog' and @arithmetic-operator@ for the others.
+operatorOf :: Variant -> IO OperatorId
+operatorOf variant = either (\rejection -> assertFailure ("the test expects a rejected operator id: " <> show rejection)) pure (parseOperatorId name)
+  where
+    name :: Text
+    name = case variant of
+        PlusToTimes -> "renamed-operator"
+        RenamedMinusToPlus -> "renamed-operator"
+        _ -> "arithmetic-operator"
 
 variantName :: Variant -> Text
 variantName variant = case variant of
@@ -1051,6 +1086,8 @@ variantName variant = case variant of
     MinusToPlus -> "minus-to-plus"
     PlusToNegate -> "plus-to-negate"
     PlusToDivide -> "plus-to-divide"
+    PlusToTimes -> "plus-to-times"
+    RenamedMinusToPlus -> "minus-to-plus"
 
 original :: Variant -> Text
 original variant = case variant of
@@ -1058,6 +1095,8 @@ original variant = case variant of
     MinusToPlus -> "-"
     PlusToNegate -> "+"
     PlusToDivide -> "+"
+    PlusToTimes -> "+"
+    RenamedMinusToPlus -> "-"
 
 replacement :: Variant -> Text
 replacement variant = case variant of
@@ -1065,3 +1104,5 @@ replacement variant = case variant of
     MinusToPlus -> "+"
     PlusToNegate -> "negate"
     PlusToDivide -> "/"
+    PlusToTimes -> "*"
+    RenamedMinusToPlus -> "+"

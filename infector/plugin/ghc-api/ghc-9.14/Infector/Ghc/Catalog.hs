@@ -16,7 +16,9 @@ import GHC.Builtin.Names (gHC_INTERNAL_NUM)
 import GHC.Unit.Types (Module)
 
 {- | One operator with the variants that the plugin embeds for it.
-No two variants share an original method, so one occurrence gets at most one variant.
+When two variants share an original method, the first in the list applies, so one occurrence gets at most one variant.
+A variant's texts in the source and in a manifest are its methods' names, and a manifest's operator is the catalog's.
+A method that resolves to nothing and an original that's no class method lie outside this unit, and no test pins what the plugin does with them.
 -}
 type Catalog :: Type
 data Catalog = Catalog
