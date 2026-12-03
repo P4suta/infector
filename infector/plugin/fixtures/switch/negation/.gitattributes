@@ -1,2 +1,2 @@
-CarriageLiterals.hs -text
-CarriageReturn.hs -text
+CarriageLiterals.hs -text -whitespace
+CarriageReturn.hs -text -whitespace
