@@ -26,60 +26,79 @@ boundaryTests :: TestTree
 boundaryTests =
     testGroup
         "age boundary"
-        [ testCase "seventeen and nineteen miss the inclusive boundary" $
-            withEligibility $ \_ run -> do
+        [ testCase "replays each comparison independently when only the inclusive boundary survives" $
+            withEligibility $ \project run -> do
+                let source = project </> "src/Eligibility.hs"
+                definitions <- TextIO.readFile source
+                TextIO.writeFile source (Text.replace "module Eligibility (eligible) where" "module Eligibility where" definitions)
+                Bytes.appendFile source "\nsame :: Char -> Char -> Bool\nsame x y = x == y\n\ndifferent :: Char -> Char -> Bool\ndifferent = (Prelude./=)\n"
+                Bytes.writeFile (project </> "test/Main.hs") (Bytes.unlines ["module Main where", "import Control.Monad (unless)", "import System.Exit (exitFailure)", "import Eligibility", "main = unless (and [not (eligible 17 18), eligible 19 18, same 'x' 'x', different 'x' 'y']) exitFailure"])
                 (result, mutants) <- run []
                 assertEqual (describeRun result) (ExitFailure 1) (runExitCode result)
                 assertEqual
                     "replacement and status"
-                    [("comparison-boundary", ">=", ">", Survived)]
+                    [ ("comparison-boundary", ">=", ">", Survived)
+                    , ("comparison-negation", ">=", "<", Killed)
+                    , ("comparison-negation", "==", "/=", Killed)
+                    , ("comparison-negation", "(Prelude./=)", "(Prelude.==)", Killed)
+                    ]
                     [(mutantOperator mutant, mutantOriginal mutant, mutantReplacement mutant, mutantStatus mutant) | mutant <- mutants]
+                boundary <- boundaryId mutants
+                boundary @?= "3675ea67442a428a"
+                mapM_
+                    ( \mutant -> do
+                        (replay, selected) <- run ["--mutant", Text.unpack (mutantId mutant)]
+                        assertEqual (describeRun replay) [mutant] selected
+                        mutantRuns mutant @?= Map.singleton "eligibility:test:ages" (mutantStatus mutant)
+                    )
+                    (take 2 mutants)
         , testCase "prints the missed change, reaching suite, and replay command" $
             withEligibility $ \_ run -> do
                 (result, mutants) <- run []
-                case mutants of
-                    [mutant] ->
-                        mapM_
-                            (\line -> assertBool (describeRun result) (line `Text.isInfixOf` runStandardError result))
-                            ["src/Eligibility.hs:4:31", "- eligible age minimumAge = age >= minimumAge", "+ eligible age minimumAge = age > minimumAge", "eligibility:test:ages", "Generic GHCi operator example", "infector run --mutant " <> mutantId mutant]
-                    _ -> assertFailure (describeRun result)
+                boundary <- boundaryId mutants
+                mapM_
+                    (\line -> assertBool (describeRun result) (line `Text.isInfixOf` runStandardError result))
+                    ["src/Eligibility.hs:4:31", "- eligible age minimumAge = age >= minimumAge", "+ eligible age minimumAge = age > minimumAge", "eligibility:test:ages", "Generic GHCi operator example", "infector run --mutant " <> boundary]
         , testCase "GHCi evaluates each surviving operator example in the order original then mutant" $
             withEligibility $ \project run -> do
-                let probes :: [(String, String)]
+                let probes :: [(String, [String])]
                     probes =
-                        [ ("(2 :: Int) + 1", "(3,1)")
-                        , ("(2 :: Int) - 1", "(1,3)")
-                        , ("(-7 :: Int) `div` 3", "(-3,2)")
-                        , ("Prelude.mod (-7 :: Int) 3", "(2,-3)")
-                        , ("(`quot` 3) (-7 :: Int)", "(-2,-1)")
-                        , ("((-7 :: Int) `Prelude.rem`) 3", "(-1,-2)")
-                        , ("(18 :: Int) < 18", "(False,True)")
-                        , ("(18 :: Int) <= 18", "(True,False)")
-                        , ("(18 :: Int) > 18", "(False,True)")
-                        , ("(18 :: Int) >= 18", "(True,False)")
-                        , ("'a' > '\\026'", "(False,True)")
-                        , ("42 <= (123 :: Integer)", "(True,False)")
-                        , ("(42 :: Int) > (- (-7))", "(False,True)")
-                        , ("False && True", "(False,True)")
-                        , ("False || True", "(True,False)")
-                        , ("all id ([] :: [Bool])", "(True,False)")
-                        , ("any id ([] :: [Bool])", "(False,True)")
-                        , ("and []", "(True,False)")
-                        , ("or []", "(False,True)")
-                        , ("sum ([] :: [Int])", "(0,1)")
-                        , ("product ([] :: [Int])", "(1,0)")
-                        , ("take 1 [1,2,3 :: Int]", "([1],[2,3])")
-                        , ("drop 1 [1,2,3 :: Int]", "([2,3],[1])")
-                        , ("( {- + -} + ) (2 :: Int) 1", "(3,1)")
-                        , ("1 `Prelude.take` [1,2,3 :: Int]", "([1],[2,3])")
-                        , ("'a' Prelude.>= '\\026'", "(True,False)")
+                        [ ("(2 :: Int) + 1", ["(3,1)"])
+                        , ("(2 :: Int) - 1", ["(1,3)"])
+                        , ("(-7 :: Int) `div` 3", ["(-3,2)"])
+                        , ("Prelude.mod (-7 :: Int) 3", ["(2,-3)"])
+                        , ("(`quot` 3) (-7 :: Int)", ["(-2,-1)"])
+                        , ("((-7 :: Int) `Prelude.rem`) 3", ["(-1,-2)"])
+                        , ("(18 :: Int) < 18", ["(False,True)", "(False,True)"])
+                        , ("(18 :: Int) <= 18", ["(True,False)", "(True,False)"])
+                        , ("(18 :: Int) > 18", ["(False,True)", "(False,True)"])
+                        , ("(18 :: Int) >= 18", ["(True,False)", "(True,False)"])
+                        , ("'a' > '\\026'", ["(False,True)", "(False,True)"])
+                        , ("42 <= (123 :: Integer)", ["(True,False)", "(True,False)"])
+                        , ("(42 :: Int) > (- (-7))", ["(False,True)", "(False,True)"])
+                        , ("'x' == 'y'", ["(True,False)"])
+                        , ("'x' /= 'y'", ["(False,True)"])
+                        , ("False && True", ["(False,True)"])
+                        , ("False || True", ["(True,False)"])
+                        , ("all id ([] :: [Bool])", ["(True,False)"])
+                        , ("any id ([] :: [Bool])", ["(False,True)"])
+                        , ("and []", ["(True,False)"])
+                        , ("or []", ["(False,True)"])
+                        , ("sum ([] :: [Int])", ["(0,1)"])
+                        , ("product ([] :: [Int])", ["(1,0)"])
+                        , ("take 1 [1,2,3 :: Int]", ["([1],[2,3])"])
+                        , ("drop 1 [1,2,3 :: Int]", ["([2,3],[1])"])
+                        , ("( {- + -} + ) (2 :: Int) 1", ["(3,1)"])
+                        , ("1 `Prelude.take` [1,2,3 :: Int]", ["([1],[2,3])"])
+                        , ("'a' Prelude.>= '\\026'", ["(True,False)", "(True,False)"])
                         ]
+                    expectedValues = concatMap snd probes
                     names = ["probe" <> show n | n <- [1 .. length probes]]
                     bindings = [name <> " = show (" <> expression <> ")" | (name, (expression, _)) <- zip names probes]
                 writeFile (project </> "src/Eligibility.hs") (unlines ("module Eligibility where" : bindings))
                 writeFile (project </> "test/Main.hs") (unlines ["module Main where", "import Eligibility", "main :: IO ()", "main = mapM_ putStrLn [" <> intercalate "," names <> "]"])
                 (result, mutants) <- run []
-                assertEqual (describeRun result) (replicate (length probes) Survived) (map mutantStatus mutants)
+                assertEqual (describeRun result) (replicate (length expectedValues) Survived) (map mutantStatus mutants)
                 let output = Text.lines (runStandardError result)
                     examples =
                         [ Text.unpack example
@@ -88,34 +107,43 @@ boundaryTests =
                         , "GHCi" `Text.isInfixOf` label
                         , ["infector", "run", "--mutant", mutantId mutant] `isPrefixOf` Text.words replay
                         ]
-                assertEqual (describeRun result) (length probes) (length examples)
+                assertEqual (describeRun result) (length expectedValues) (length examples)
                 assertBool "the character boundary is executable at Char" (any ("'\\026'" `isPrefixOf`) [drop 1 example | example <- examples])
                 assertBool "the numeric boundary retains its type" (any (Text.isInfixOf ":: Integer" . Text.pack) examples)
                 assertBool "nested negation preserves the signed literal value" (any ("(7 :: Int)" `isInfixOf`) examples)
                 (code, values, errors) <- readProcessWithExitCode "ghc" ["-ignore-dot-ghci", "-e", "mapM_ putStrLn [" <> intercalate "," ["show (" <> example <> ")" | example <- examples] <> "]"] ""
                 assertEqual errors ExitSuccess code
-                assertEqual "values from GHCi" (map snd probes) (lines values)
+                assertEqual "values from GHCi" expectedValues (lines values)
         , testCase "uses a direct literal from either argument of a prefix comparison" $
             withEligibility $ \project run -> do
                 writeFile (project </> "src/Eligibility.hs") (unlines ["module Eligibility where", "right x = (Prelude.>) x '\\026'", "left x = ((<=) (-42 :: Integer)) x", "both = (>=) 'x' 'y'", "computed x = (>=) (id (12 :: Int)) x"])
                 writeFile (project </> "test/Main.hs") (unlines ["module Main where", "import Eligibility", "main :: IO ()", "main = print [right 'a', left 0, both, computed 0]"])
                 (result, mutants) <- run []
-                assertEqual (describeRun result) (replicate 4 Survived) (map mutantStatus mutants)
+                assertEqual (describeRun result) (replicate 8 Survived) (map mutantStatus mutants)
                 let linesPrinted = Text.lines (runStandardError result)
                     examples = [example | (label, example) <- zip linesPrinted (drop 1 linesPrinted), "GHCi" `Text.isInfixOf` label]
-                examples @?= ["('\\026' > '\\026', '\\026' >= '\\026')", "((-42 :: Integer) <= (-42 :: Integer), (-42 :: Integer) < (-42 :: Integer))", "('y' >= 'y', 'y' > 'y')", "((18 :: Int) >= 18, (18 :: Int) > 18)"]
+                examples
+                    @?= [ "('\\026' > '\\026', '\\026' >= '\\026')"
+                        , "('\\026' > '\\026', '\\026' <= '\\026')"
+                        , "((-42 :: Integer) <= (-42 :: Integer), (-42 :: Integer) < (-42 :: Integer))"
+                        , "((-42 :: Integer) <= (-42 :: Integer), (-42 :: Integer) > (-42 :: Integer))"
+                        , "('y' >= 'y', 'y' > 'y')"
+                        , "('y' >= 'y', 'y' < 'y')"
+                        , "((18 :: Int) >= 18, (18 :: Int) > 18)"
+                        , "((18 :: Int) >= 18, (18 :: Int) < 18)"
+                        ]
         , testCase "selects each literal boundary under rebindable syntax" $
             withEligibility $ \project run -> do
-                let probes :: [(String, String, Maybe Text.Text, Text.Text, Text.Text)]
+                let probes :: [(String, String, Maybe Text.Text, Text.Text, [Text.Text])]
                     probes =
-                        [ ("character x = x > '\\026'", "character 'a'", Just "'\\026'", ">", ">=")
-                        , ("integer x = (>=) x (37 :: Int)", "integer 50", Just "(37 :: Int)", ">=", ">")
-                        , ("fraction x = x < (1.25 :: Double)", "fraction 0", Just "(1.25 :: Double)", "<", "<=")
-                        , ("negative x = (<) (-7 :: Int) x", "negative 3", Just "(-7 :: Int)", "<", "<=")
-                        , ("alteredInteger x = let fromInteger _ = maxBound :: Int in x > 37", "alteredInteger 0", Nothing, ">", ">=")
-                        , ("alteredFraction x = let fromRational _ = pi :: Double in (<=) x 1.25", "alteredFraction 4", Nothing, "<=", "<")
-                        , ("alteredNegation x = let negate = id in (>=) x (-7 :: Int)", "alteredNegation 8", Nothing, ">=", ">")
-                        , ("otherOperand = let negate = id in (37 :: Int) > (-7)", "otherOperand", Just "(37 :: Int)", ">", ">=")
+                        [ ("character x = x > '\\026'", "character 'a'", Just "'\\026'", ">", [">=", "<="])
+                        , ("integer x = (>=) x (37 :: Int)", "integer 50", Just "(37 :: Int)", ">=", [">", "<"])
+                        , ("fraction x = x < (1.25 :: Double)", "fraction 0", Just "(1.25 :: Double)", "<", ["<=", ">="])
+                        , ("negative x = (<) (-7 :: Int) x", "negative 3", Just "(-7 :: Int)", "<", ["<=", ">="])
+                        , ("alteredInteger x = let fromInteger _ = maxBound :: Int in x > 37", "alteredInteger 0", Nothing, ">", [">=", "<="])
+                        , ("alteredFraction x = let fromRational _ = pi :: Double in (<=) x 1.25", "alteredFraction 4", Nothing, "<=", ["<", ">"])
+                        , ("alteredNegation x = let negate = id in (>=) x (-7 :: Int)", "alteredNegation 8", Nothing, ">=", [">", "<"])
+                        , ("otherOperand = let negate = id in (37 :: Int) > (-7)", "otherOperand", Just "(37 :: Int)", ">", [">=", "<="])
                         ]
                     expected :: Maybe Text.Text -> Text.Text -> Text.Text -> (Bool, Text.Text)
                     expected operand original replacement =
@@ -126,10 +154,10 @@ boundaryTests =
                 writeFile (project </> "src/Eligibility.hs") (unlines (["{-# LANGUAGE RebindableSyntax #-}", "module Eligibility where", "import Prelude"] <> [definition | (definition, _, _, _, _) <- probes]))
                 writeFile (project </> "test/Main.hs") (unlines ["module Main where", "import Eligibility", "main = print [" <> intercalate "," [call | (_, call, _, _, _) <- probes] <> "]"])
                 (result, mutants) <- run []
-                assertEqual (describeRun result) (replicate (length probes) Survived) (map mutantStatus mutants)
+                assertEqual (describeRun result) (replicate (sum [length replacements | (_, _, _, _, replacements) <- probes]) Survived) (map mutantStatus mutants)
                 let output = Text.lines (runStandardError result)
                     examples = [("GHCi boundary" `Text.isPrefixOf` label, expression) | (label, expression) <- zip output (drop 1 output), "GHCi" `Text.isInfixOf` label]
-                examples @?= [expected operand original replacement | (_, _, operand, original, replacement) <- probes]
+                examples @?= [expected operand original replacement | (_, _, operand, original, replacements) <- probes, replacement <- replacements]
                 let command = "print (all (uncurry (/=)) [" <> intercalate "," [Text.unpack expression | (_, expression) <- examples] <> "])"
                 (code, values, errors) <- readProcessWithExitCode "ghc" ["-ignore-dot-ghci", "-e", command] ""
                 assertEqual errors (ExitSuccess, "True\n") (code, values)
@@ -139,8 +167,9 @@ boundaryTests =
                 writeFile (project </> "test/Main.hs") (unlines ["module Main where", "import Eligibility", "main = print (eligible 38)"])
                 (before, mutants) <- run []
                 case mutants of
-                    [comparison, division] -> do
-                        map mutantStatus mutants @?= [Survived, NotReached]
+                    [comparison, opposite, division] -> do
+                        map mutantStatus mutants @?= [Survived, Survived, NotReached]
+                        (mutantOriginal opposite, mutantReplacement opposite) @?= ("(Prelude.>=)", "(Prelude.<)")
                         (mutantOriginal comparison, mutantReplacement comparison) @?= ("(Prelude.>=)", "(Prelude.>)")
                         mutantRuns division @?= Map.empty
                         let output = runStandardError before
@@ -153,7 +182,7 @@ boundaryTests =
             withEligibility $ \project run -> do
                 Bytes.writeFile (project </> "test/Main.hs") (Bytes.unlines ["module Main where", "import Eligibility (eligible)", "import System.IO.Error (tryIOError)", "main :: IO ()", "main = do", "  previous <- tryIOError (readFile \"first-run\")", "  case previous of", "    Left _ -> writeFile \"first-run\" \"seen\"", "    Right _ -> print (eligible 19 18)"])
                 (result, mutants) <- run []
-                assertEqual (describeRun result) [Survived] (map mutantStatus mutants)
+                assertEqual (describeRun result) [Survived, Survived] (map mutantStatus mutants)
         , testCase "a focused replay points to the suite and the shrunk QuickCheck counterexample that killed it" $
             withEligibility $ \project run -> do
                 (_, initial) <- run []
@@ -222,7 +251,7 @@ boundaryTests =
                 Bytes.writeFile (directory </> "limit.h") "#define LIMIT minimumAge\n"
                 Bytes.writeFile source (Bytes.unlines ["{-# LANGUAGE CPP #-}", "module Eligibility (eligible) where", "#include \"limit.h\"", "eligible age minimumAge = age >= LIMIT"])
                 (result, selected) <- run []
-                assertEqual (describeRun result) (ExitFailure 1, [Survived]) (runExitCode result, map mutantStatus selected)
+                assertEqual (describeRun result) (ExitFailure 1, [Survived, Killed]) (runExitCode result, map mutantStatus selected)
         , testCase "records pattern guard expressions only when the suite evaluates them" $
             assertOperatorStatuses
                 [ "module Eligibility (eligible) where"
@@ -231,7 +260,7 @@ boundaryTests =
                 , "  | False <- odd age, True <- age > minimumAge = True"
                 , "  | otherwise = False"
                 ]
-                [(">=", Survived), (">", NotReached)]
+                (inclusiveAges <> unusedStrict)
         , testCase "measures a demanded state update inside runST" $
             assertOperatorStatuses
                 [ "module Eligibility (eligible) where"
@@ -244,14 +273,14 @@ boundaryTests =
                 , "    value <- readSTRef ref"
                 , "    pure (fst (value > minimumAge, age - 1 == minimumAge))"
                 ]
-                [("+", Killed), (">", Killed), ("-", NotReached)]
+                ([("+", "-", Killed)] <> killedStrict <> [("-", "+", NotReached), ("==", "/=", NotReached)])
         , testCase "preserves laziness of local guard bindings" $
             assertOperatorStatuses
                 [ "module Eligibility (eligible) where"
                 , "eligible age minimumAge"
                 , "  | let used = age >= minimumAge, let unused = age > minimumAge = const used unused"
                 ]
-                [(">=", Survived), (">", NotReached)]
+                (inclusiveAges <> unusedStrict)
         , testCase "preserves demand in lazy and strict pattern bindings" $
             assertOperatorStatuses
                 [ "{-# LANGUAGE BangPatterns #-}"
@@ -262,7 +291,7 @@ boundaryTests =
                 , "      !((), ()) = if age == 17 && age + 2 /= 19 then error \"strict binding\" else ((), ())"
                 , "  in used > threshold"
                 ]
-                [("+", Killed), ("-", NotReached), ("&&", Killed), ("+", Killed), (">", Killed)]
+                ([("+", "-", Killed), ("-", "+", NotReached), ("==", "/=", Killed), ("&&", "||", Killed), ("+", "-", Killed), ("/=", "==", Killed)] <> killedStrict)
         , testCase "traces only the terms a custom enumeration demands" $
             assertOperatorStatuses
                 [ "module Eligibility (eligible) where"
@@ -276,7 +305,7 @@ boundaryTests =
                 , "  Age n : _ -> n > limit"
                 , "  [] -> False"
                 ]
-                [("+", Killed), ("-", NotReached), ("+", NotReached), (">", Killed)]
+                ([("+", "-", Killed), ("-", "+", NotReached), ("+", "-", NotReached)] <> killedStrict)
         , testCase "skips a failed comprehension pattern and the undemanded tail" $
             assertOperatorStatuses
                 [ "module Eligibility (eligible) where"
@@ -286,7 +315,7 @@ boundaryTests =
                 , "    first : _ -> first"
                 , "    [] -> False"
                 ]
-                [(">=", Survived), (">", NotReached), ("+", NotReached)]
+                (inclusiveAges <> unusedStrict <> [("+", "-", NotReached)])
         , testCase "reaches the default method only through the selected instance" $
             assertOperatorStatuses
                 [ "module Eligibility (eligible) where"
@@ -303,7 +332,7 @@ boundaryTests =
                 , "eligible :: Int -> Int -> Bool"
                 , "eligible n = if odd n then allows (Adult n) else allows (Child n)"
                 ]
-                [(">=", Survived), (">", NotReached)]
+                (inclusiveAges <> unusedStrict)
         , testCase "records the evaluated branches of a multi-way conditional" $
             assertOperatorStatuses
                 [ "{-# LANGUAGE MultiWayIf #-}"
@@ -313,7 +342,7 @@ boundaryTests =
                 , "  | odd age -> False"
                 , "  | otherwise -> age > minimumAge"
                 ]
-                [(">=", Survived), (">", NotReached)]
+                (inclusiveAges <> unusedStrict)
         , lazyElementTest "a lazy list" "head [age >= minimumAge, age > minimumAge]"
         , lazyElementTest "a tuple" "fst (age >= minimumAge, age > minimumAge)"
         , lazyElementTest "a tuple with an expression type signature" "fst ((age >= minimumAge, age > minimumAge) :: (Bool, Bool))"
@@ -333,12 +362,12 @@ boundaryTests =
                 , "  Checks (x : _) -> x"
                 , "  Checks [] -> False"
                 ]
-                [(">=", NotReached), (">", Survived)]
+                [(">=", ">", NotReached), (">=", "<", NotReached), (">", ">=", Survived), (">", "<=", Killed)]
         , testCase "replays only the requested mutant" $
             withEligibility $ \project run -> do
                 Bytes.appendFile (project </> "src/Eligibility.hs") "\nextra :: Int -> Int\nextra n = n + 1\n"
                 (_, allMutants) <- run []
-                assertEqual "two available mutants" 2 (length allMutants)
+                assertEqual "two comparison edits and one addition" 3 (length allMutants)
                 boundary <- boundaryId allMutants
                 (result, selected) <- run ["--mutant", Text.unpack boundary]
                 assertEqual (describeRun result) [(boundary, Survived)] [(mutantId m, mutantStatus m) | m <- selected]
@@ -362,18 +391,23 @@ lazyElementTest form expression =
     testCase ("measures only the demanded element of " <> form) $
         assertOperatorStatuses
             ["module Eligibility (eligible) where", Bytes.pack ("eligible age minimumAge = " <> expression)]
-            [(">=", Survived), (">", NotReached)]
+            (inclusiveAges <> unusedStrict)
 
-assertOperatorStatuses :: [Bytes.ByteString] -> [(Text.Text, MutantStatus)] -> Assertion
+inclusiveAges, unusedStrict, killedStrict :: [(Text.Text, Text.Text, MutantStatus)]
+inclusiveAges = [(">=", ">", Survived), (">=", "<", Killed)]
+unusedStrict = [(">", ">=", NotReached), (">", "<=", NotReached)]
+killedStrict = [(">", ">=", Killed), (">", "<=", Killed)]
+
+assertOperatorStatuses :: [Bytes.ByteString] -> [(Text.Text, Text.Text, MutantStatus)] -> Assertion
 assertOperatorStatuses source expected =
     withEligibility $ \project run -> do
         Bytes.writeFile (project </> "src/Eligibility.hs") (Bytes.unlines source)
         (result, selected) <- run []
         assertEqual (describeRun result) (ExitFailure 1) (runExitCode result)
-        [(mutantOriginal m, mutantStatus m) | m <- selected] @?= expected
+        [(mutantOriginal m, mutantReplacement m, mutantStatus m) | m <- selected] @?= expected
 
 boundaryId :: [Mutant] -> IO Text.Text
-boundaryId mutants = case [mutantId m | m <- mutants, mutantOriginal m == ">="] of
+boundaryId mutants = case [mutantId m | m <- mutants, mutantOriginal m == ">=", mutantReplacement m == ">"] of
     [identifier] -> pure identifier
     _ -> assertFailure "expected one inclusive boundary"
 

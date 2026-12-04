@@ -7,7 +7,7 @@ import CapturedRun (CapturedRun (runExitCode, runStandardError), describeRun, ru
 import Data.ByteString.Char8 qualified as Bytes
 import Data.List (isPrefixOf, nub)
 import Data.Text qualified as Text
-import NativeReport (Mutant (mutantId, mutantOriginal, mutantStatus), MutantStatus (Killed, Survived, Timeout), Report (reportFiles, reportSuites), ReportedFile (reportedPath), SuiteRecord (suiteId), readReport)
+import NativeReport (Mutant (mutantId, mutantOriginal, mutantReplacement, mutantStatus), MutantStatus (Killed, Survived, Timeout), Report (reportFiles, reportSuites), ReportedFile (reportedMutants, reportedPath), SuiteRecord (suiteId), readReport)
 import PluginBuild (PluginBuild (pluginPackageDb, pluginUnitId), locatePluginBuild)
 import System.Directory (copyFile, createDirectory, createDirectoryLink, doesDirectoryExist, doesFileExist, removeFile, renameDirectory, renameFile)
 import System.Environment (getEnvironment)
@@ -29,14 +29,15 @@ projectTests =
                         ["module Main where", "import Control.Concurrent (threadDelay)", "import Control.Monad (when)", "import Eligibility (eligible)", "import System.Environment (lookupEnv)", "main :: IO ()", "main = do", "  print (eligible 19 18)", "  active <- lookupEnv \"INFECTOR_ACTIVE\"", "  when (active /= Nothing) (threadDelay 8000000)"]
                     )
                 (result, mutants) <- run []
-                assertEqual (describeRun result) (ExitFailure 2, [Timeout]) (runExitCode result, map mutantStatus mutants)
+                assertEqual (describeRun result) (ExitFailure 2, [Timeout, Timeout]) (runExitCode result, map mutantStatus mutants)
                 mapM_ (\m -> assertBool (describeRun result) (("infector run --mutant " <> mutantId m) `Text.isInfixOf` runStandardError result)) mutants
                 let output = Text.lines (runStandardError result)
                 assertBool (describeRun result) ("Timed out in: eligibility:test:ages" `elem` output)
                 mapM_
-                    ( \prefix -> case [Text.unpack path | line <- output, Just path <- [Text.stripPrefix prefix line]] of
-                        [path] -> assertBool path =<< doesFileExist path
-                        _ -> assertBool (describeRun result) False
+                    ( \prefix -> do
+                        let paths = [Text.unpack path | line <- output, Just path <- [Text.stripPrefix prefix line]]
+                        assertEqual (describeRun result) (length mutants) (length (nub paths))
+                        mapM_ (\path -> assertBool path =<< doesFileExist path) paths
                     )
                     ["Test stdout: ", "Test stderr: "]
         , testCase "isolates temporary files and actual HPC coverage for each suite run" $
@@ -48,14 +49,14 @@ projectTests =
                         ["module Main where", "import Eligibility (eligible)", "import System.Environment (lookupEnv)", "main :: IO ()", "main = do", "  tmp <- lookupEnv \"TMPDIR\"", "  tix <- lookupEnv \"HPCTIXFILE\"", "  appendFile \"observed-paths\" (show (tmp, tix) ++ \"\\n\")", "  print (eligible 19 18)"]
                     )
                 (result, mutants) <- run []
-                assertEqual (describeRun result) (ExitFailure 1, [Survived]) (runExitCode result, map mutantStatus mutants)
+                assertEqual (describeRun result) (ExitFailure 1, [Survived, Survived]) (runExitCode result, map mutantStatus mutants)
                 observations <- lines <$> readFile (project </> "observed-paths")
                 let paths :: [(FilePath, FilePath)]
                     paths = [(tmp, tix) | line <- observations, Just (Just tmp, Just tix) <- [readMaybe line]]
                     inside = isPrefixOf (project </> "dist-infector" <> "/")
-                assertEqual "baseline, repeated baseline, active mutation" 3 (length observations)
-                assertEqual "distinct temporary directories" 3 (length (nub (map fst paths)))
-                assertEqual "distinct coverage files" 3 (length (nub (map snd paths)))
+                assertEqual "two baselines and two active mutations" 4 (length observations)
+                assertEqual "distinct temporary directories" 4 (length (nub (map fst paths)))
+                assertEqual "distinct coverage files" 4 (length (nub (map snd paths)))
                 mapM_
                     ( \(tmp, tix) -> do
                         assertBool "paths belong to the campaign" (inside tmp && inside tix)
@@ -76,14 +77,14 @@ projectTests =
                         ["module Main where", "import Eligibility (eligible)", "import Test.Hspec (hspec)", "import Test.Hspec.QuickCheck (prop)", "import Test.QuickCheck (elements, forAll)", "main :: IO ()", "main = hspec $ prop \"ages around the minimum\" $ forAll (elements [17, 19]) $ \\age -> eligible age 18 == (age >= 18)"]
                     )
                 (result, mutants) <- run []
-                assertEqual (describeRun result) (ExitFailure 1, [Survived]) (runExitCode result, map mutantStatus mutants)
+                assertEqual (describeRun result) (ExitFailure 1, [Survived, Killed]) (runExitCode result, map mutantStatus mutants)
         , testCase "selects the source directory of the configured Cabal branch" $
             withEligibility $ \project run -> do
                 let package = project </> "eligibility.cabal"
                     projectFile = project </> "cabal.project"
                     check directory = do
                         (result, mutants) <- run []
-                        assertEqual (describeRun result) (ExitFailure 1, [Survived]) (runExitCode result, map mutantStatus mutants)
+                        assertEqual (describeRun result) (ExitFailure 1, [Survived, Killed]) (runExitCode result, map mutantStatus mutants)
                         assertBool (describeRun result) ((directory <> "/Eligibility.hs:4:31") `Text.isInfixOf` runStandardError result)
                 createDirectory (project </> "alternate")
                 copyFile (project </> "src/Eligibility.hs") (project </> "alternate/Eligibility.hs")
@@ -106,7 +107,7 @@ projectTests =
                 Bytes.appendFile (project </> "eligibility.cabal") (Bytes.unlines ["", "executable greet", "  main-is: Main.hs", "  hs-source-dirs: app", "  build-depends: base", "  default-language: Haskell2010"])
                 let check = do
                         (result, mutants) <- run []
-                        assertEqual (describeRun result) (ExitFailure 1, [Survived]) (runExitCode result, map mutantStatus mutants)
+                        assertEqual (describeRun result) (ExitFailure 1, [Survived, Killed]) (runExitCode result, map mutantStatus mutants)
                 check
                 removeFile (project </> "cabal.project")
                 check
@@ -123,7 +124,7 @@ projectTests =
                     _ -> assertFailure (describeRun single)
                 Bytes.appendFile (project </> "eligibility.cabal") (Bytes.unlines ["", "test-suite copied", "  type: exitcode-stdio-1.0", "  main-is: Main.hs", "  hs-source-dirs: test src", "  other-modules: Eligibility", "  build-depends: base", "  cpp-options: -DTEST_COPY", "  default-language: Haskell2010"])
                 (both, shared) <- run []
-                assertEqual (describeRun both) (ExitSuccess, [(">", Killed)]) (runExitCode both, [(mutantOriginal m, mutantStatus m) | m <- shared])
+                assertEqual (describeRun both) (ExitSuccess, [(">", ">=", Killed), (">", "<=", Killed)]) (runExitCode both, [(mutantOriginal m, mutantReplacement m, mutantStatus m) | m <- shared])
                 (refused, _) <- run ["--mutant", Text.unpack partial]
                 assertEqual (describeRun refused) (ExitFailure 64) (runExitCode refused)
                 assertBool (describeRun refused) ("partial-occurrence" `Text.isInfixOf` runStandardError refused && "not instrumented in " `Text.isInfixOf` runStandardError refused)
@@ -138,7 +139,7 @@ projectTests =
                 mapM_ (makeSuite project) ["specs", "properties"]
                 Bytes.writeFile (project </> "cabal.project") "packages: lib specs properties\nactive-repositories: :none\ntest-options: --age 18\n"
                 (result, mutants) <- run []
-                assertEqual (describeRun result) (ExitFailure 1, [Survived]) (runExitCode result, map mutantStatus mutants)
+                assertEqual (describeRun result) (ExitFailure 1, [Survived, Killed]) (runExitCode result, map mutantStatus mutants)
                 mapM_
                     (\name -> assertBool (describeRun result) (Text.isInfixOf name (runStandardError result)))
                     ["specs:test:ages", "properties:test:ages", "lib/src/Eligibility.hs"]
@@ -149,7 +150,7 @@ projectTests =
                 Bytes.appendFile package "\nlibrary\n  exposed-modules: Helper\n  build-depends: base\n  default-language: Haskell2010\n"
                 Bytes.writeFile (specs </> "Helper.hs") "module Helper where\nhelper :: Int -> Int\nhelper n = n + 1\n"
                 (_, allSources) <- run []
-                assertEqual "both local libraries" 2 (length allSources)
+                assertEqual "three edits across both local libraries" 3 (length allSources)
                 (focused, selected) <- run ["--mutate-package", "eligibility", "--report", "json=focused.json"]
                 assertEqual (describeRun focused) (map mutantId mutants) (map mutantId selected)
                 assertBool (describeRun focused) ("specs:test:ages" `Text.isInfixOf` runStandardError focused)
@@ -165,7 +166,7 @@ projectTests =
                         before <- report "focused.json"
                         after <- report "replayed.json"
                         assertEqual "replay selects the same source files" (map reportedPath (reportFiles before)) (map reportedPath (reportFiles after))
-                        assertEqual "identities, verdicts, and reaching suites" (reportFiles before) (reportFiles after)
+                        assertEqual "identities, verdicts, and reaching suites" (survivingFiles before) (reportFiles after)
                         assertEqual "local test suites" (map suiteId (reportSuites before)) (map suiteId (reportSuites after))
                     _ -> assertFailure (describeRun focused)
                 (missing, _) <- run ["--mutate-package=absent"]
@@ -190,8 +191,11 @@ checkPluginDirectory database = withEligibility $ \project _ -> do
             before <- report "original.json"
             after <- report "replayed.json"
             assertEqual "nested library source" ["project/src/Eligibility.hs"] (map reportedPath (reportFiles before))
-            assertEqual "replayed mutations" (reportFiles before) (reportFiles after)
+            assertEqual "replayed mutations" (survivingFiles before) (reportFiles after)
         _ -> assertFailure (describeRun original)
+
+survivingFiles :: Report -> [ReportedFile]
+survivingFiles report = [file{reportedMutants = filter ((== Survived) . mutantStatus) (reportedMutants file)} | file <- reportFiles report]
 
 makeSuite :: FilePath -> String -> IO ()
 makeSuite project name = do

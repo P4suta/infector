@@ -6,7 +6,7 @@ import BoundaryCampaign (withEligibility)
 import CapturedRun (CapturedRun (runExitCode, runStandardError), describeRun)
 import Data.ByteString.Char8 qualified as Bytes
 import Data.Text qualified as Text
-import NativeReport (Mutant (mutantOriginal))
+import NativeReport (Mutant (mutantOriginal, mutantReplacement))
 import System.Directory (doesDirectoryExist, listDirectory)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath ((</>))
@@ -37,7 +37,7 @@ gitSelectionTests =
                 Bytes.writeFile source (Bytes.unlines [if Bytes.isPrefixOf "eligible age " line then line <> " " else line | line <- Bytes.lines original])
                 git ["add", "src/Eligibility.hs"]
                 (changed, selected) <- run ["--since=HEAD"]
-                assertEqual (describeRun changed) (ExitFailure 1, [">="]) (runExitCode changed, map mutantOriginal selected)
+                assertEqual (describeRun changed) (ExitFailure 1, [(">=", ">"), (">=", "<")]) (runExitCode changed, [(mutantOriginal m, mutantReplacement m) | m <- selected])
                 let runs = project </> "dist-infector/infector/runs"
                 before <- listDirectory runs
                 Bytes.writeFile (project </> "eligibility.cabal") "invalid package\n"
