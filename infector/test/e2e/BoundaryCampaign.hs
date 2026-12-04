@@ -48,6 +48,10 @@ boundaryTests =
                     probes =
                         [ ("(2 :: Int) + 1", "(3,1)")
                         , ("(2 :: Int) - 1", "(1,3)")
+                        , ("(-7 :: Int) `div` 3", "(-3,2)")
+                        , ("Prelude.mod (-7 :: Int) 3", "(2,-3)")
+                        , ("(`quot` 3) (-7 :: Int)", "(-2,-1)")
+                        , ("((-7 :: Int) `Prelude.rem`) 3", "(-1,-2)")
                         , ("(18 :: Int) < 18", "(False,True)")
                         , ("(18 :: Int) <= 18", "(True,False)")
                         , ("(18 :: Int) > 18", "(False,True)")
