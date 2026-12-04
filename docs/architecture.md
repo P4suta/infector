@@ -1397,6 +1397,8 @@ New, untracked source files count as additions unless Git ignores them.
 Combining the options selects their intersection.
 The first argument names the command, and an option takes its value after `=` or as the next argument, whatever that argument looks like.
 An explicit plugin registration requires both plugin options, and `--report` accepts repeated JSON destinations.
+A relative plugin database resolves from the project root for every Cabal package.
+When the directory name ends in whitespace, a trailing slash preserves the name as GHC parses `-package-db`.
 An unknown option fails whether a value follows it or not, and a bare `--` is an unknown option too.
 Each usage error has a constructor of its own and renders as one line that names the error and the offending argument.
 The argument goes through `inertText` with line feeds escaped, so a steering character in it appears as an escape that names its code point.
