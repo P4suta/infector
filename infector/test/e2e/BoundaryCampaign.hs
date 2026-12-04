@@ -90,6 +90,15 @@ boundaryTests =
                 (code, values, errors) <- readProcessWithExitCode "ghc" ["-ignore-dot-ghci", "-e", "mapM_ putStrLn [" <> intercalate "," ["show (" <> example <> ")" | example <- examples] <> "]"] ""
                 assertEqual errors ExitSuccess code
                 assertEqual "values from GHCi" (map snd probes) (lines values)
+        , testCase "uses a direct literal from either argument of a prefix comparison" $
+            withEligibility $ \project run -> do
+                writeFile (project </> "src/Eligibility.hs") (unlines ["module Eligibility where", "right x = (Prelude.>) x '\\026'", "left x = ((<=) (-42 :: Integer)) x", "both = (>=) 'x' 'y'", "computed x = (>=) (id (12 :: Int)) x"])
+                writeFile (project </> "test/Main.hs") (unlines ["module Main where", "import Eligibility", "main :: IO ()", "main = print [right 'a', left 0, both, computed 0]"])
+                (result, mutants) <- run []
+                assertEqual (describeRun result) (replicate 4 Survived) (map mutantStatus mutants)
+                let linesPrinted = Text.lines (runStandardError result)
+                    examples = [example | (label, example) <- zip linesPrinted (drop 1 linesPrinted), "GHCi" `Text.isInfixOf` label]
+                examples @?= ["('\\026' > '\\026', '\\026' >= '\\026')", "((-42 :: Integer) <= (-42 :: Integer), (-42 :: Integer) < (-42 :: Integer))", "('y' >= 'y', 'y' > 'y')", "((18 :: Int) >= 18, (18 :: Int) > 18)"]
         , testCase "takes the union of reach from two passing baselines" $
             withEligibility $ \project run -> do
                 Bytes.writeFile (project </> "test/Main.hs") (Bytes.unlines ["module Main where", "import Eligibility (eligible)", "import System.IO.Error (tryIOError)", "main :: IO ()", "main = do", "  previous <- tryIOError (readFile \"first-run\")", "  case previous of", "    Left _ -> writeFile \"first-run\" \"seen\"", "    Right _ -> print (eligible 19 18)"])

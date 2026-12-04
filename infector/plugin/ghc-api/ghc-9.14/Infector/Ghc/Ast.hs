@@ -32,6 +32,7 @@ import GHC.Hs (
     AbsBinds (abs_binds),
     GRHS (GRHS),
     GRHSs (GRHSs),
+    GhcPass,
     GhcRn,
     GhcTc,
     HsBindLR (FunBind, PatBind, PatSynBind, VarBind, XHsBindsLR, fun_id, fun_matches),
@@ -219,7 +220,7 @@ expression visit context node@(L location body) = case body of
     HsLit{} -> skip
     HsLam extension variant group -> rebuilt (HsLam extension variant <$!> matchGroup visit context group)
     HsApp extension applied argument -> rebuilt $ do
-        rewrittenFunction <- expression visit context applied
+        rewrittenFunction <- expression visit (applicationContext context applied argument) applied
         rewrittenArgument <- expression visit context argument
         pure $! HsApp extension rewrittenFunction rewrittenArgument
     HsAppType{} -> skip
@@ -403,7 +404,26 @@ booleanFixityConflicts _ _ _ = []
 type Literal :: Type
 data Literal = Character Char | Numeric String
 
-literal :: LHsExpr GhcRn -> Maybe Literal
+{- | Associate a direct argument with the identifier at the head of a unary or binary application.
+The outer application supplies the right operand before the inner application visits the left.
+-}
+applicationContext :: Context -> LHsExpr GhcTc -> LHsExpr GhcTc -> Context
+applicationContext context functionNode argument
+    | Just value <- literal argument
+    , Just _ <- usedIdentifier (unLoc operator)
+    , let site = getLocA operator
+    , fmap fst (contextLiteral context) /= Just site =
+        context{contextLiteral = Just (site, value)}
+    | otherwise = context
+  where
+    operator = case unparenthesized functionNode of
+        L _ (HsApp _ applied _) -> unparenthesized applied
+        direct -> direct
+    unparenthesized :: LHsExpr GhcTc -> LHsExpr GhcTc
+    unparenthesized (L _ (HsPar _ inner)) = unparenthesized inner
+    unparenthesized node = node
+
+literal :: LHsExpr (GhcPass pass) -> Maybe Literal
 literal (L _ expr) = case expr of
     HsLit _ (HsChar _ value) -> Just (Character value)
     HsOverLit _ OverLit{ol_val = HsIntegral value} -> Just (Numeric (show (il_value value)))
