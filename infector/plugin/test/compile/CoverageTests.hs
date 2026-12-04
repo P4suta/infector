@@ -1,31 +1,58 @@
+{-# LANGUAGE OverloadedStrings #-}
+
 module CoverageTests (coverageTests) where
 
 import Control.Monad (forM_, when)
 import Data.Kind (Type)
 import Data.List (sort, sortOn)
+import Data.List.NonEmpty (NonEmpty ((:|)))
 import Harness.Session (Harness, Optimisation (O0), PluginUse (WithPlugin), compileWithCoverage)
 import Harness.Workspace (Workspace (workspaceRoot), withWorkspace)
 import Outcomes (assertCompiled)
-import SwitchBuilds (instrumentedRequest, plainRequest, printing, programSession, runProgram)
-import SwitchPrograms (Program (programBaseline, programModules), forms)
+import SwitchBuilds (activeEnvironment, instrumentedRequest, patchedCopy, plainRequest, printing, programSession, runProgram, siteId)
+import SwitchPrograms (Program (programBaseline, programModules), Site (siteDeclarationPath), activeLines, formSites, forms, mutantRecord)
 import System.FilePath (takeBaseName, takeFileName, (</>))
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (Assertion, assertEqual, assertFailure, testCase, (@?=))
+import Test.Tasty.HUnit (Assertion, assertBool, assertEqual, assertFailure, testCase, (@?=))
 import Trace.Hpc.Mix (Mix (Mix), MixEntry, readMix)
 import Trace.Hpc.Tix (Tix (Tix), TixModule (TixModule), readTix)
 
 coverageTests :: Harness -> TestTree
 coverageTests harness =
-    testGroup "Haskell Program Coverage" [neutral optimisation | optimisation <- [minBound .. maxBound]]
+    testGroup "Haskell Program Coverage" [testGroup (show optimisation) [neutral optimisation, active optimisation] | optimisation <- [minBound .. maxBound]]
   where
-    neutral optimisation = testCase ("inactive switches preserve source coverage at " <> show optimisation) $
+    neutral optimisation = testCase "inactive switches preserve source coverage" $
         withWorkspace $ \plain -> withWorkspace $ \instrumented -> do
-            compileWithCoverage harness (mixDirectory plain) (plainRequest plain optimisation forms) >>= assertCompiled
-            session <- programSession instrumented forms ["Forms.hs"]
-            compileWithCoverage harness (mixDirectory instrumented) (instrumentedRequest WithPlugin instrumented optimisation forms session) >>= assertCompiled
+            buildPlainCoverage plain optimisation forms
+            buildSwitchCoverage instrumented optimisation
             expected <- runCovered plain "original" [] (programBaseline forms)
             actual <- runCovered instrumented "inactive" [] (programBaseline forms)
             assertCoverage optimisation expected actual
+
+    active optimisation = testCase "an active arithmetic mutation covers the same guard branch as a source edit" $
+        withWorkspace $ \edited -> withWorkspace $ \instrumented -> do
+            guardAddition <- case filter ((== "guardSize" :| []) . siteDeclarationPath) formSites of
+                [site] -> pure site
+                _ -> assertFailure "expected one addition in the size guard"
+            patched <- patchedCopy edited forms "Forms.hs" =<< mutantRecord guardAddition
+            buildPlainCoverage edited optimisation patched
+            buildSwitchCoverage instrumented optimisation
+            let output = activeLines forms guardAddition
+            expected <- runCovered edited "edited" [] output
+            inactive <- runCovered instrumented "inactive" [] (programBaseline forms)
+            let guardCoverage :: Coverage -> Maybe [Bool]
+                guardCoverage = fmap covered . lookup "Forms"
+            assertBool "the source edit must change guard coverage" (guardCoverage expected /= guardCoverage inactive)
+            identity <- siteId guardAddition
+            actual <- runCovered instrumented "active" (activeEnvironment identity) output
+            assertCoverage optimisation expected actual
+
+    buildPlainCoverage workspace optimisation program =
+        compileWithCoverage harness (mixDirectory workspace) (plainRequest workspace optimisation program) >>= assertCompiled
+
+    buildSwitchCoverage workspace optimisation = do
+        session <- programSession workspace forms ["Forms.hs"]
+        compileWithCoverage harness (mixDirectory workspace) (instrumentedRequest WithPlugin workspace optimisation forms session) >>= assertCompiled
 
 type Coverage :: Type
 type Coverage = [(String, [(MixEntry, Integer)])]
@@ -53,7 +80,11 @@ assertCoverage :: Optimisation -> Coverage -> Coverage -> Assertion
 assertCoverage optimisation expected actual = do
     map fst actual @?= map fst expected
     forM_ (zip expected actual) $ \((name, reference), (_, observed)) -> do
+        assertEqual (name <> " number of source boxes") (length reference) (length observed)
         assertEqual (name <> " source boxes") (map fst reference) (map fst observed)
-        assertEqual (name <> " covered boxes") (map ((> 0) . snd) reference) (map ((> 0) . snd) observed)
+        assertEqual (name <> " covered boxes") (covered reference) (covered observed)
         when (optimisation == O0) $
             assertEqual (name <> " execution counts") (map snd reference) (map snd observed)
+
+covered :: [(MixEntry, Integer)] -> [Bool]
+covered = map ((> 0) . snd)
