@@ -262,7 +262,9 @@ cabalTest project targets = run project "cabal" (["test", "--jobs=1", "--test-sh
 replay :: FilePath -> FilePath -> [String] -> FilePath -> Text -> Int -> Int -> Text -> Text -> MutantStatus -> Maybe Text -> IO (Mutant, String, Report)
 replay project infector options path identifier line column original replacement status suite = do
     let reportFile = project </> "upstream-report.json"
+        command = unwords (["infector", "run"] <> options <> ["--mutant", Text.unpack identifier])
     output <- run project infector (["run", "--mutant", Text.unpack identifier, "--report", "json=" <> reportFile] <> options) (if status == Killed then ExitSuccess else ExitFailure 1)
+    unless (command `elem` lines output) (fail ("missing replay command: " <> command <> "\n" <> tailOutput output))
     report <- readReport reportFile >>= either fail pure
     case [(reportedPath file, mutant) | file <- reportFiles report, mutant <- reportedMutants file] of
         [(file, mutant)]
