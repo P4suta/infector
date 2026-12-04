@@ -748,8 +748,8 @@ The two comparison families use the `Eq` and `Ord` methods from the occurrence's
 For example, `x < y` can become `x <= y` or `x >= y`.
 With a `Double` NaN operand, all three comparisons return `False`.
 A method's name is also its text in the source and in a manifest.
-It also exports `mkPlugin`, which builds the plugin record from a catalog and an identity, and it re-exports the `Plugin` type.
-The public library uses the built-in catalog, and compiler tests can pass their own catalog to `mkPlugin`.
+The `ghc-api` library exports `mkPlugin` for a single catalog and `mkCatalogPlugin` for a list of catalogs.
+Compiler tests pass their own catalog to `mkPlugin`.
 The `ghc-api` library keeps one source directory per supported GHC series and resolves names with `lookupOrig` and `tcLookupId`.
 The `integral-division` family resolves the `Integral` methods in `GHC.Internal.Real` and swaps `div` with `mod` and `quot` with `rem`.
 The GHCi examples use a negative dividend to show how each pair rounds the quotient.
@@ -757,9 +757,10 @@ For a dividend of −7 and a divisor of 3, `divMod` returns `(-3,2)` and `quotRe
 The prototype of experiment 2 resolved `+`, `-`, `negate`, `/`, `==`, and `<` this way.
 Adding GHC 9.12 or 9.10 means adding another `ghc-api` source directory that passes the same conformance tests.
 
-The public library defines `plugin` by applying `mkPlugin` to the product's catalog and to the plugin's identity, which consists of its version and its build fingerprint.
-It holds the Template Haskell splice that computes the build fingerprint.
-It still doesn't depend on the `ghc` library, because `ghc-api` re-exports the `Plugin` type.
+The public library defines `plugin` by applying `mkCatalogPlugin` to `productCatalog` and the plugin identity.
+The identity contains the package version and the plugin's build fingerprint.
+The public library computes the build fingerprint with a Template Haskell splice.
+The `ghc-api` library re-exports the `Plugin` type, so the public library can define `plugin` without a direct dependency on `ghc`.
 The splice sits in the public library because cabal rebuilds that library after any of its dependencies changes, so every change to the package's sources changes the digest.
 In experiment 7, a splice in `ghc-api` kept a stale digest after an edit to the public library.
 With the splice in the public library, an edit to `protocol`, to `ghc-api`, or to the public library each changed the digest.
