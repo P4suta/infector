@@ -10,7 +10,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 
 type OperatorFamily :: Type
-data OperatorFamily = Arithmetic | ComparisonBoundary | ComparisonNegation | BooleanConnective | FoldMonoid | ListSlice | IntegralDivision
+data OperatorFamily = Arithmetic | ComparisonBoundary | ComparisonNegation | BooleanConnective | FoldMonoid | ListSlice | IntegralDivision | BooleanConstant
     deriving stock (Bounded, Enum)
 
 familyName :: OperatorFamily -> Text
@@ -22,6 +22,7 @@ familyName family = case family of
     FoldMonoid -> "fold-monoid"
     ListSlice -> "list-slice"
     IntegralDivision -> "integral-division"
+    BooleanConstant -> "boolean-constant"
 
 -- | Both comparison families can demonstrate their edit at a verified source literal.
 usesComparisonOperand :: Text -> Bool
@@ -54,6 +55,7 @@ familySwaps family = case family of
     IntegralDivision ->
         swaps ("div", "div") ("mod", "mod") signedDivision
             <> swaps ("quot", "quot") ("rem", "rem") signedDivision
+    BooleanConstant -> swaps ("true", "True") ("false", "False") id
   where
     signedDivision :: Text -> Text
     signedDivision = (<> " (-7 :: Int) 3")

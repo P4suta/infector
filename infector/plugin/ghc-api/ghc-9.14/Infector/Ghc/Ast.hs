@@ -28,6 +28,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import GHC.Builtin.Names (negateName)
 import GHC.Builtin.Types (charTy, doubleTy, floatTy, intTy, integerTy, wordTy)
+import GHC.Core.ConLike (ConLike (RealDataCon))
 import GHC.Core.TyCo.Compare (eqType)
 import GHC.Core.Type (splitFunTy_maybe)
 import GHC.Data.FastString (unpackFS)
@@ -97,7 +98,6 @@ import GHC.Hs (
     LHsBind,
     LHsExpr,
     LHsRecUpdFields (OverloadedRecUpdFields, RegularRecUpdFields),
-    LIdOccP,
     LPat,
     Match (Match),
     MatchGroup (MG),
@@ -122,7 +122,7 @@ import GHC.Tc.Types (TcM)
 import GHC.Tc.Types.Evidence (HsWrapper (WpTyApp), idHsWrapper, (<.>))
 import GHC.Types.Basic (isGenerated)
 import GHC.Types.Fixity (Fixity (Fixity), FixityDirection (InfixR), compareFixity)
-import GHC.Types.Name (Name, getOccName)
+import GHC.Types.Name (Name, getName, getOccName)
 import GHC.Types.Name.Occurrence (OccName, isDerivedOccName, occNameString)
 import GHC.Types.Name.Reader (WithUserRdr (WithUserRdr))
 import GHC.Types.SourceText (FractionalLit (fl_text), IntegralLit (il_value), SourceText (SourceText))
@@ -140,7 +140,7 @@ data Occurrence = Occurrence
     -- ^ The written name with its qualification and delimiters.
     , occurrenceWrapper :: HsWrapper
     -- ^ The type and evidence arguments needed by the replacement.
-    , occurrenceIdentifier :: LIdOccP GhcTc
+    , occurrenceName :: Name
     , occurrenceDeclarations :: NonEmpty Text
     -- ^ The declarations that enclose the use, outermost first.
     , occurrenceBooleanFixityConflict :: Bool
@@ -335,7 +335,7 @@ expression visit context node@(L location body) = case body of
             fromWritten :: HsExpr GhcRn -> TcM (LHsExpr GhcTc)
             fromWritten written = enterExpansion (writtenUses written visit) context
             enterExpansion action inner = rebuilt ((\(L _ rewritten) -> XExpr (ExpandedThingTc original rewritten)) <$!> expression action inner (L location expanded))
-        ConLikeTc{} -> skip
+        ConLikeTc{} -> visitIdentifierOr skip
         HsTick{} -> skip
         HsBinTick{} -> skip
         HsRecSelTc{} -> skip
@@ -390,7 +390,7 @@ expression visit context node@(L location body) = case body of
                     { occurrenceNode = node
                     , occurrenceNameSpan = site
                     , occurrenceWrapper = wrapper
-                    , occurrenceIdentifier = identifier
+                    , occurrenceName = identifier
                     , occurrenceDeclarations = contextDeclarations context
                     , occurrenceLiteral = lookup site (toList (contextLiteral context))
                     , occurrenceBooleanFixityConflict = site `elem` contextBooleanFixityConflicts context
@@ -404,7 +404,7 @@ writtenUses source visit = select
     names = Set.fromList (uses source)
     select occurrence
         | RealSrcSpan site _ <- occurrenceNameSpan occurrence
-        , (site, varName (unLoc (occurrenceIdentifier occurrence))) `Set.member` names =
+        , (site, occurrenceName occurrence) `Set.member` names =
             visit occurrence
         | otherwise = pure (occurrenceNode occurrence)
     uses :: (Data a) => a -> [(RealSrcSpan, Name)]
@@ -529,7 +529,7 @@ typedLiteral = literal (\(OverLitTc rebound _ _) -> not rebound) standardNegatio
   where
     standardNegation :: SyntaxExprTc -> Bool
     standardNegation SyntaxExprTc{syn_expr = negation}
-        | Just (_, _, identifier) <- usedIdentifier (noLocA negation) = varName (unLoc identifier) == negateName
+        | Just (_, _, identifier) <- usedIdentifier (noLocA negation) = identifier == negateName
     standardNegation _ = False
 
 -- | Read a literal whose conversion and any unary negation have their Prelude meanings.
@@ -566,12 +566,13 @@ boundaryOperand occurrence = do
     pad digits = replicate (3 - length digits) '0' <> digits
 
 -- | Recover the name's span and the instantiation that turns the identifier into the typed function.
-usedIdentifier :: LHsExpr GhcTc -> Maybe (SrcSpan, HsWrapper, LIdOccP GhcTc)
+usedIdentifier :: LHsExpr GhcTc -> Maybe (SrcSpan, HsWrapper, Name)
 usedIdentifier node@(L location body) = case body of
-    HsVar _ identifier -> Just (getLocA node, idHsWrapper, identifier)
+    HsVar _ identifier -> Just (getLocA node, idHsWrapper, varName (unLoc identifier))
     XExpr extension -> case extension of
         WrapExpr wrapper inner -> applied wrapper (L location inner)
         ExpandedThingTc{} -> Nothing
+        ConLikeTc (RealDataCon constructor) [] [] -> Just (getLocA node, idHsWrapper, getName constructor)
         ConLikeTc{} -> Nothing
         HsTick{} -> Nothing
         HsBinTick{} -> Nothing

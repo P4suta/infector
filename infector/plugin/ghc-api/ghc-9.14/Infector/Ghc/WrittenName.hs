@@ -1,6 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 
--- | Recover the written qualifier and change only the variable token in a GHC occurrence.
+-- | Recover the written qualifier and change the name token in a GHC occurrence.
 module Infector.Ghc.WrittenName (replaceWrittenName) where
 
 import Control.Monad (guard)
@@ -9,7 +9,7 @@ import Data.Text qualified as Text
 import GHC.Data.FastString (FastString, unpackFS)
 import GHC.Data.Strict qualified as Strict
 import GHC.Data.StringBuffer (stringToStringBuffer)
-import GHC.Parser.Lexer (ParserOpts, Token (ITbackquote, ITblockComment, ITcparen, ITlineComment, ITminus, IToparen, ITqvarid, ITqvarsym, ITvarid, ITvarsym), lexTokenStream)
+import GHC.Parser.Lexer (ParserOpts, Token (ITbackquote, ITblockComment, ITconid, ITcparen, ITlineComment, ITminus, IToparen, ITqconid, ITqvarid, ITqvarsym, ITvarid, ITvarsym), lexTokenStream)
 import GHC.Parser.Lexer qualified as Lexer
 import GHC.Types.SrcLoc (BufPos (bufPos), BufSpan (bufSpanEnd, bufSpanStart), GenLocated (L), Located, SrcSpan (RealSrcSpan), mkRealSrcLoc, unLoc)
 import GHC.Unit.Module (ModuleName, mkModuleNameFS)
@@ -42,9 +42,11 @@ replaceWrittenName options original replacement written
 
     spelling :: Token -> Maybe (Maybe FastString, Text)
     spelling (ITvarid name) = Just (Nothing, pack name)
+    spelling (ITconid name) = Just (Nothing, pack name)
     spelling (ITvarsym name) = Just (Nothing, pack name)
     spelling ITminus = Just (Nothing, "-")
     spelling (ITqvarid (qualifier, name)) = Just (Just qualifier, pack name)
+    spelling (ITqconid (qualifier, name)) = Just (Just qualifier, pack name)
     spelling (ITqvarsym (qualifier, name)) = Just (Just qualifier, pack name)
     spelling _ = Nothing
 

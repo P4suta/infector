@@ -23,6 +23,7 @@ import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8Lenient)
 
 import GHC.Core (CoreExpr)
+import GHC.Core.DataCon (dataConWorkId)
 import GHC.Core.FVs (exprFreeVarsList)
 import GHC.Core.Lint (LintConfig (l_flags), LintFlags (lf_check_fixed_rep), lintExpr)
 import GHC.Core.TyCo.Compare (eqType)
@@ -47,13 +48,13 @@ import GHC.Parser.Annotation (getLocA)
 import GHC.Tc.Errors.Types (TcRnMessage)
 import GHC.Tc.Types (TcGblEnv (tcg_binds, tcg_mod, tcg_rdr_env, tcg_rn_decls), TcM)
 import GHC.Tc.Types.TcRef (TcRef)
-import GHC.Tc.Utils.Env (tcLookupId)
+import GHC.Tc.Utils.Env (tcLookupDataCon, tcLookupId)
 import GHC.Tc.Utils.Monad (getNamePprCtx, getTopEnv, newTcRef, readTcRef, tryTc, updTcRef)
 import GHC.Types.Error (Messages, getErrorMessages)
 import GHC.Types.GREInfo (GREInfo)
 import GHC.Types.Name (Name, getOccName, isInternalName, isVarName, nameModule_maybe)
-import GHC.Types.Name.Occurrence (mkVarOcc, occNameString)
-import GHC.Types.Name.Reader (FieldsOrSelectors (WantNormal), LookupGRE (LookupRdrName), WhichGREs (RelevantGREs, includeFieldSelectors, lookupTyConsAsWell, lookupVariablesForFields), greName, lookupGRE, mkRdrQual, mkRdrUnqual)
+import GHC.Types.Name.Occurrence (isDataOcc, occNameString)
+import GHC.Types.Name.Reader (FieldsOrSelectors (WantNormal), LookupGRE (LookupRdrName), WhichGREs (RelevantGREs, SameNameSpace, includeFieldSelectors, lookupTyConsAsWell, lookupVariablesForFields), greName, lookupGRE, mkRdrQual, mkRdrUnqual)
 import GHC.Types.SrcLoc (BufPos (bufPos), BufSpan (bufSpanEnd, bufSpanStart), GenLocated (L), RealSrcSpan, SrcSpan (RealSrcSpan), getLoc, srcSpanEndCol, srcSpanEndLine, srcSpanFile, srcSpanStartCol, srcSpanStartLine, unLoc)
 import GHC.Types.Var (Id, varName)
 import GHC.Unit.Module (ModuleName)
@@ -63,7 +64,7 @@ import GHC.Unit.Types (Module, moduleName, unitIdString)
 import GHC.Utils.Error (pprMsgEnvelopeBagWithLocDefault)
 import GHC.Utils.Outputable (Depth (AllTheWay), defaultSDocContext, mkUserStyle, renderWithContext)
 import GHC.Utils.Panic (GhcException (ProgramError), throwGhcExceptionIO)
-import Infector.Ghc.Ast (Occurrence (occurrenceBooleanFixityConflict, occurrenceDeclarations, occurrenceIdentifier, occurrenceNameSpan, occurrenceNode, occurrenceRightSectionOperator), boundaryOperand, rewriteOccurrences)
+import Infector.Ghc.Ast (Occurrence (occurrenceBooleanFixityConflict, occurrenceDeclarations, occurrenceName, occurrenceNameSpan, occurrenceNode, occurrenceRightSectionOperator), boundaryOperand, rewriteOccurrences)
 import Infector.Ghc.CandidateDecision (
     CandidateDecision (Reject, Switch),
     CandidateFacts (
@@ -93,7 +94,7 @@ import Infector.Ghc.CandidateDecision (
     instrumentation,
     rejectedSwitch,
  )
-import Infector.Ghc.Catalog (Catalog (catalogOperator, catalogVariants), CatalogVariant (variantId, variantOriginal, variantReplacement), Method (methodModule, methodName))
+import Infector.Ghc.Catalog (Catalog (catalogOperator, catalogVariants), CatalogName (catalogModule, catalogOccurrence), CatalogVariant (variantId, variantOriginal, variantReplacement))
 import Infector.Ghc.MethodDeclarations (methodDeclarations)
 import Infector.Ghc.ModuleAction (
     InspectionFailure (InvalidOperator, TypecheckerErrors, UnexpectedException, UnreadableSource, UnrepresentableSpan),
@@ -259,7 +260,7 @@ data ResolvedVariant = ResolvedVariant
     , resolvedReplacementEntities :: Maybe ModuleName -> [ScopedEntity]
     }
 
--- | The variant of the catalog with its methods resolved in the module that GHC compiles.
+-- | Resolve catalog names in the module that GHC compiles.
 resolveCatalog :: TcGblEnv -> Catalog -> TcM [ResolvedVariant]
 resolveCatalog env catalog = do
     operator <- orAbsorb (first InvalidOperator (parseOperatorId (catalogOperator catalog)))
@@ -267,19 +268,21 @@ resolveCatalog env catalog = do
 
 resolvedVariant :: TcGblEnv -> OperatorId -> CatalogVariant -> TcM ResolvedVariant
 resolvedVariant env operator variant = do
-    original <- methodName' (variantOriginal variant)
-    replacement <- methodName' (variantReplacement variant)
+    original <- resolve (variantOriginal variant)
+    replacement <- resolve (variantReplacement variant)
     pure
         ResolvedVariant
             { resolvedOperator = operator
-            , resolvedDecision = Variant (variantId variant) (methodName (variantOriginal variant)) (methodName (variantReplacement variant))
+            , resolvedDecision = Variant (variantId variant) (spelling original) (spelling replacement)
             , resolvedOriginal = original
             , resolvedReplacement = replacement
-            , resolvedReplacementEntities = scopedEntities env replacement (Text.unpack (methodName (variantReplacement variant)))
+            , resolvedReplacementEntities = scopedEntities env replacement
             }
   where
-    methodName' :: Method -> TcM Name
-    methodName' method = lookupOrig (methodModule method) (mkVarOcc (Text.unpack (methodName method)))
+    resolve :: CatalogName -> TcM Name
+    resolve name = lookupOrig (catalogModule name) (catalogOccurrence name)
+    spelling :: Name -> Text.Text
+    spelling = Text.pack . occNameString . getOccName
 
 {- | The node that replaces a use of an identifier.
 A use of a variant's original method with a real source span is a candidate, and the plugin records its decision about it.
@@ -287,7 +290,7 @@ The switch of an accepted candidate replaces its node.
 -}
 visitOccurrence :: Inspection -> Set String -> Occurrence -> TcM (LHsExpr GhcTc)
 visitOccurrence inspection spellings occurrence
-    | Just variants <- Map.lookup (varName (unLoc (occurrenceIdentifier occurrence))) (inspectionVariants inspection)
+    | Just variants <- Map.lookup (occurrenceName occurrence) (inspectionVariants inspection)
     , RealSrcSpan site buffered <- occurrenceNameSpan occurrence = do
         let file = Text.pack (unpackFS (srcSpanFile site))
         own <- inOwnFile inspection (Text.unpack (sourceFileAt (inspectionLexedSource inspection) file (srcSpanStartLine site)))
@@ -327,7 +330,8 @@ visitOccurrence inspection spellings occurrence
                 verified <- liftIO (tryJust synchronous (confirmsReplacement (inspectionLexedSource inspection) (inspectionCompiler inspection) (inspectionFlags inspection) (candidateFile facts) (inspectionText inspection) (keySpan key) (keyOriginal key) (keyReplacement key)))
                 case verified of
                     Right True -> do
-                        replacement <- tcLookupId (resolvedReplacement resolved)
+                        let name = resolvedReplacement resolved
+                        replacement <- if isDataOcc (getOccName name) then dataConWorkId <$> tcLookupDataCon name else tcLookupId name
                         rejection <- validation replacement occurrence
                         case rejection of
                             Just reason -> pure (rejectedSwitch reason key, Nothing)
@@ -427,19 +431,20 @@ declarationSpellings renamed = Set.fromList . spellingsIn
             Just (Match _ _ patterns _) | RealSrcSpan site buffer <- getLocA patterns -> Map.findWithDefault [] (site, buffer) renamed
             _ -> []
 
-{- | The entities that the spelling can name as an unqualified variable in an expression of the module, each marked when it's the method with this name.
-The lookup is the one of a variable occurrence, so a record field counts where the module has its selector as a function, and a field under @NoFieldSelectors@ doesn't.
-Each entity carries the name of the module that defines it, or an empty name for an entity without a module.
+{- | Resolve the written replacement in its expression namespace.
+Variable lookup includes record selectors when the module exposes them as functions.
 -}
-scopedEntities :: TcGblEnv -> Name -> String -> Maybe ModuleName -> [ScopedEntity]
-scopedEntities env method spelling qualifier =
-    [ ScopedEntity (greName element == method) (maybe Text.empty (Text.pack . moduleNameString . moduleName) (nameModule_maybe (greName element)))
-    | element <- lookupGRE (tcg_rdr_env env) (LookupRdrName (maybe mkRdrUnqual mkRdrQual qualifier (mkVarOcc spelling)) variableOccurrence)
+scopedEntities :: TcGblEnv -> Name -> Maybe ModuleName -> [ScopedEntity]
+scopedEntities env replacement qualifier =
+    [ ScopedEntity (greName element == replacement) (maybe Text.empty (Text.pack . moduleNameString . moduleName) (nameModule_maybe (greName element)))
+    | element <- lookupGRE (tcg_rdr_env env) (LookupRdrName (maybe mkRdrUnqual mkRdrQual qualifier occurrence) which)
     ]
   where
-    -- The relevant names of a variable occurrence in an expression, as GHC's pattern @RelevantGREsFOS WantNormal@ spells them.
-    variableOccurrence :: WhichGREs GREInfo
-    variableOccurrence = RelevantGREs{includeFieldSelectors = WantNormal, lookupVariablesForFields = False, lookupTyConsAsWell = False}
+    occurrence = getOccName replacement
+    which :: WhichGREs GREInfo
+    which
+        | isDataOcc occurrence = SameNameSpace
+        | otherwise = RelevantGREs{includeFieldSelectors = WantNormal, lookupVariablesForFields = False, lookupTyConsAsWell = False}
 
 -- | The guard of the mutant with this id, which the plugin creates the first time that it switches the mutant.
 guardOf :: Inspection -> MutantId -> TcM Id

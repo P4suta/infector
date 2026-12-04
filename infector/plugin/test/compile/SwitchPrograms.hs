@@ -100,7 +100,8 @@ import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import GHC.Builtin.Names (gHC_INTERNAL_NUM, gHC_INTERNAL_REAL)
-import Infector.Ghc.Catalog (Catalog (Catalog, catalogOperator, catalogVariants), CatalogVariant (CatalogVariant, variantId, variantOriginal, variantReplacement), Method (Method, methodName), arithmeticCatalog)
+import GHC.Types.Name.Occurrence (mkVarOcc)
+import Infector.Ghc.Catalog (Catalog (Catalog, catalogOperator, catalogVariants), CatalogName (catalogOccurrence), CatalogVariant (CatalogVariant, variantId, variantOriginal, variantReplacement), arithmeticCatalog, variable)
 import Infector.Protocol.Manifest (
     MutantRecord (MutantRecord, mutantBoundaryOperand, mutantDeclarationPath, mutantOccurrences, mutantOperator, mutantOriginal, mutantReplacement, mutantSpan, mutantVariant),
     RejectedCandidate (RejectedCandidate, candidateDetail, candidateOperator, candidateOriginal, candidateReason, candidateReplacement, candidateSpan, candidateVariant),
@@ -235,6 +236,27 @@ lessEqualToGreater = Swap "comparison-negation" "less-equal-to-greater" "<=" ">"
 equalToNotEqual = Swap "comparison-negation" "equal-to-not-equal" "==" "/="
 notEqualToEqual = Swap "comparison-negation" "not-equal-to-equal" "/=" "=="
 
+booleanConstants :: Program
+booleanConstants = Program "fixtures/switch/boolean-constants" ["Main.hs"] ["\"tf\""]
+
+booleanConstantSites :: [Site]
+booleanConstantSites =
+    [ site "base" 13 29 trueToFalse "\"ff\""
+    , site "relaxed" 16 40 (Swap "boolean-constant" "false-to-true" "P.False" "P.True") "\"tt\""
+    ]
+  where
+    site name line column variant changed = Site (Text.unpack name) variant (operatorAt "Main.hs" variant line column) (name :| []) [(0, changed)]
+
+trueToFalse, falseToTrue :: Variant
+trueToFalse = Swap "boolean-constant" "true-to-false" "True" "False"
+falseToTrue = Swap "boolean-constant" "false-to-true" "False" "True"
+
+booleanSite :: FilePath -> NonEmpty Text -> Int -> Int -> Variant -> [(Int, String)] -> Site
+booleanSite file path line column variant = Site ("Boolean at " <> file <> ":" <> show line <> ":" <> show column) variant (operatorAt file variant line column) path
+
+mainBoolean :: Int -> Int -> Variant -> [(Int, String)] -> Site
+mainBoolean = booleanSite "Main.hs" ("main" :| [])
+
 recordPuns :: Program
 recordPuns = Program "fixtures/switch/record-puns" ["Main.hs"] ["(5,5,5)"]
 
@@ -294,6 +316,7 @@ extendedComprehensionSites =
     , site "Monadic.hs" "rows" less 15 50 5 "[]"
     , site "Monadic.hs" "select" lessToGreaterEqual 9 48 0 "[Nothing,Nothing,Nothing,Just 8]"
     , site "Monadic.hs" "rows" lessToGreaterEqual 15 50 5 "[]"
+    , mainBoolean 14 27 trueToFalse [(5, "[False]")]
     , site "Parallel.hs" "pairs" lessToGreaterEqual 6 40 1 "[(3,4)]"
     , site "Transformed.hs" "groups" greaterToLessEqual 8 31 3 "[[0]]"
     , site "Transformed.hs" "groups" lessToGreaterEqual 8 52 3 "[[1,2],[3]]"
@@ -316,6 +339,27 @@ fixitySites =
     , site "<.>" (Swap "comparison-negation" "equal-to-not-equal" "(==)" "(/=)") 9 9 4 "True"
     , site "between" lessToGreaterEqual 11 19 0 "[False,True,False]"
     , site "between" lessEqualToGreater 11 28 0 "[True,False,False]"
+    , mainBoolean 22 17 falseToTrue [(1, "True")]
+    , mainBoolean 22 23 trueToFalse []
+    , mainBoolean 22 28 trueToFalse []
+    , mainBoolean 23 16 falseToTrue []
+    , mainBoolean 23 22 trueToFalse [(2, "False")]
+    , mainBoolean 23 27 falseToTrue []
+    , mainBoolean 24 21 falseToTrue [(3, "True")]
+    , mainBoolean 24 27 trueToFalse []
+    , mainBoolean 24 32 falseToTrue [(3, "True")]
+    , mainBoolean 25 18 trueToFalse [(4, "True")]
+    , mainBoolean 25 23 falseToTrue [(4, "True")]
+    , mainBoolean 25 29 trueToFalse []
+    , mainBoolean 26 26 falseToTrue [(5, "[True,True]")]
+    , mainBoolean 26 32 trueToFalse []
+    , mainBoolean 26 37 falseToTrue [(5, "[True,True]")]
+    , mainBoolean 26 58 falseToTrue []
+    , mainBoolean 26 64 falseToTrue []
+    , mainBoolean 26 70 trueToFalse [(5, "[False,False]")]
+    , mainBoolean 27 20 falseToTrue [(6, "True")]
+    , mainBoolean 27 26 trueToFalse []
+    , mainBoolean 27 31 falseToTrue [(6, "True")]
     ]
   where
     site name variant line column index changed = Site (Text.unpack name) variant (operatorAt "Main.hs" variant line column) (name :| []) [(index, changed)]
@@ -745,6 +789,7 @@ tupleSites =
     [ Site "the first tuple element" PlusToMinus (operatorAt "Main.hs" PlusToMinus 32 15) ("paired" :| []) [(8, "pair: (8,7)")]
     , Site "the second tuple element" MinusToPlus (operatorAt "Main.hs" MinusToPlus 32 22) ("paired" :| []) [(8, "pair: (12,13)")]
     , Site "the present tuple section argument" PlusToMinus (operatorAt "Main.hs" PlusToMinus 35 20) ("withMiddle" :| []) [(9, "section: (True,6,'x')")]
+    , mainBoolean 25 46 trueToFalse [(9, "section: (False,14,'x')")]
     , Site "the demanded unboxed tuple element" PlusToMinus (operatorAt "Main.hs" PlusToMinus 38 23) ("unboxed" :| []) [(10, "unboxed: 5")]
     , Site "the unused unboxed tuple element" MinusToPlus (operatorAt "Main.hs" MinusToPlus 38 30) ("unboxed" :| []) []
     ]
@@ -1011,6 +1056,17 @@ mutualPlus :: Occurrence
 mutualPlus = operatorAt "Mutual.hs" PlusToMinus 3 25
 
 -- | The candidates of 'shadowing' as their manifests list them, each with the operator as the original, the replacement's text as the replacement, and an empty detail.
+shadowingSites :: [Site]
+shadowingSites =
+    [ untouchedSite
+    , otherOperatorSite
+    , ownFieldSite
+    , mainBoolean 28 38 trueToFalse [(15, "branch: 4")]
+    , mainBoolean 32 48 trueToFalse []
+    , booleanSite "Mutual.hs" ("second" :| []) 5 43 trueToFalse []
+    , booleanSite "Shadowing.hs" ("letGuard" :| ["helper"]) 65 47 trueToFalse []
+    ]
+
 shadowedCandidates :: [(FilePath, [IO RejectedCandidate])]
 shadowedCandidates =
     [ ("Shadowing.hs", [rejectedCandidate PlusToMinus occurrence "+" (Just "-") ReplacementShadowed "" | occurrence <- shadowedPluses])
@@ -1159,11 +1215,11 @@ validatedCandidates variant reason = [("Validation.hs", [rejectedCandidate varia
 
 -- | The product's catalog with @plus-to-negate@ in place of its variant for the plus sign.
 negateCatalog :: Catalog
-negateCatalog = replacingPlus "plus-to-negate" (Method gHC_INTERNAL_NUM "negate")
+negateCatalog = replacingPlus "plus-to-negate" (variable gHC_INTERNAL_NUM "negate")
 
 -- | The product's catalog with @plus-to-divide@ in place of its variant for the plus sign.
 divideCatalog :: Catalog
-divideCatalog = replacingPlus "plus-to-divide" (Method gHC_INTERNAL_REAL "/")
+divideCatalog = replacingPlus "plus-to-divide" (variable gHC_INTERNAL_REAL "/")
 
 -- | Two valid replacements and an ill-typed replacement for the same plus sign.
 timesCatalog :: Catalog
@@ -1171,11 +1227,11 @@ timesCatalog =
     Catalog
         { catalogOperator = "renamed-operator"
         , catalogVariants =
-            [ CatalogVariant "plus-to-times" (Method gHC_INTERNAL_NUM "+") (Method gHC_INTERNAL_NUM "*")
-            , CatalogVariant "plus-to-negate" (Method gHC_INTERNAL_NUM "+") (Method gHC_INTERNAL_NUM "negate")
+            [ CatalogVariant "plus-to-times" (variable gHC_INTERNAL_NUM "+") (variable gHC_INTERNAL_NUM "*")
+            , CatalogVariant "plus-to-negate" (variable gHC_INTERNAL_NUM "+") (variable gHC_INTERNAL_NUM "negate")
             ]
                 <> catalogVariants arithmeticCatalog
-                <> [CatalogVariant "plus-to-times" (Method gHC_INTERNAL_NUM "+") (Method gHC_INTERNAL_NUM "*")]
+                <> [CatalogVariant "plus-to-times" (variable gHC_INTERNAL_NUM "+") (variable gHC_INTERNAL_NUM "*")]
         }
 
 -- | The sites of 'validation' under 'timesCatalog'.
@@ -1189,11 +1245,11 @@ timesSites =
         <> [site{siteVariant = Swap "renamed-operator" "plus-to-minus" "+" "-"} | site <- validationSites, siteVariant site == PlusToMinus]
 
 -- | The product's catalog whose variant for the plus sign has this name and this replacement, beside the product's @minus-to-plus@.
-replacingPlus :: Text -> Method -> Catalog
+replacingPlus :: Text -> CatalogName -> Catalog
 replacingPlus name method =
     arithmeticCatalog
         { catalogVariants =
-            [ if methodName (variantOriginal variant) == "+" then variant{variantId = name, variantReplacement = method} else variant
+            [ if catalogOccurrence (variantOriginal variant) == mkVarOcc "+" then variant{variantId = name, variantReplacement = method} else variant
             | variant <- catalogVariants arithmeticCatalog
             ]
         }
@@ -1365,6 +1421,20 @@ operationSites =
     , foldSite "multiply" 23 12 (Swap "fold-monoid" "product-to-sum" "product" "sum") [(17, "0"), (19, "9")]
     , foldSite "matches" 25 17 equalToNotEqual [(20, "False"), (22, "exception")]
     , foldSite "differs" 26 17 notEqualToEqual [(21, "True"), (23, "True")]
+    , booleanSite "Main.hs" ("instance Eq Probe" :| ["=="]) 10 14 trueToFalse [(22, "False")]
+    , booleanSite "Main.hs" ("instance Eq Probe" :| ["/="]) 11 28 falseToTrue []
+    , mainBoolean 24 19 falseToTrue [(4, "exception")]
+    , mainBoolean 25 24 trueToFalse [(5, "exception")]
+    , mainBoolean 26 24 falseToTrue [(6, "exception")]
+    , mainBoolean 27 23 trueToFalse [(7, "exception")]
+    , mainBoolean 30 30 trueToFalse [(10, "False")]
+    , mainBoolean 31 20 falseToTrue []
+    , mainBoolean 31 26 trueToFalse []
+    , mainBoolean 31 31 trueToFalse [(11, "False")]
+    , mainBoolean 32 27 falseToTrue [(12, "exception")]
+    , mainBoolean 33 27 trueToFalse [(13, "exception")]
+    , booleanSite "Operations.hs" ("shadow" :| []) 13 23 falseToTrue []
+    , booleanSite "Operations.hs" ("shadow" :| []) 13 30 trueToFalse []
     ]
   where
     site binding line column variant changed =
@@ -1393,6 +1463,7 @@ sweptPrograms =
     , everyModule comprehensions comprehensionSites []
     , everyModule recordFields recordFieldSites []
     , everyModule recordPuns [explicitFieldSum] []
+    , everyModule booleanConstants booleanConstantSites []
     , everyModule extendedComprehensions extendedComprehensionSites []
     , everyModule forms (formSites <> formBoundaries <> [monomorphicSite, lexicalSectionSite] <> signatureSites) []
     , everyModule activation activationSites []
@@ -1410,7 +1481,7 @@ sweptPrograms =
     , everyModule preprocessed ([keptSite, cppSite] <> cppOperandSites) preprocessedCandidates
     , everyModule positions positionSites []
     , everyModule scope [listedSite, reexportedSite, qualifiedSite, dashFieldSite, quietFieldSite] (outOfScopeCandidates <> orderCandidates <> [(occurrenceFile hiddenPlusMinus, [rejectedCandidate MinusToPlus hiddenPlusMinus "-" (Just "+") ReplacementNotInScope ""])])
-    , everyModule shadowing [untouchedSite, otherOperatorSite, ownFieldSite] shadowedCandidates
+    , everyModule shadowing shadowingSites shadowedCandidates
     , everyModule negation negationSites negationCandidates
     , everyModule validation validationSites []
     , (everyModule validation [differenceSite] (validatedCandidates PlusToNegate TypeMismatch)){sweptCatalog = Just ("plus-to-negate", negateCatalog)}
@@ -1437,6 +1508,7 @@ namedOccurrences =
     , (comprehensions, map siteOccurrence comprehensionSites)
     , (recordFields, map siteOccurrence recordFieldSites)
     , (recordPuns, [siteOccurrence explicitFieldSum])
+    , (booleanConstants, map siteOccurrence booleanConstantSites)
     , (extendedComprehensions, map siteOccurrence extendedComprehensionSites)
     , (activation, map siteOccurrence activationSites)
     , (rejections, map siteOccurrence rejectionSites <> [rightSectionPlus, shiftedPlus])
@@ -1453,7 +1525,7 @@ namedOccurrences =
     , (preprocessed, map siteOccurrence ([keptSite, cppSite] <> cppOperandSites) <> preprocessedPluses)
     , (positions, map siteOccurrence positionSites)
     , (scope, map siteOccurrence [listedSite, reexportedSite, qualifiedSite, dashFieldSite, quietFieldSite] <> map fst outOfScopePluses <> [occurrence | (occurrence, _, _) <- orderPluses] <> [hiddenPlusMinus])
-    , (shadowing, map siteOccurrence [untouchedSite, otherOperatorSite, ownFieldSite] <> shadowedPluses <> [nestedPlus, plusArgumentMinus, mutualPlus])
+    , (shadowing, map siteOccurrence shadowingSites <> shadowedPluses <> [nestedPlus, plusArgumentMinus, mutualPlus])
     , (negation, map siteOccurrence negationSites <> map fst negationPluses <> [displacedSectionPlus])
     , (validation, map siteOccurrence validationSites)
     ]
