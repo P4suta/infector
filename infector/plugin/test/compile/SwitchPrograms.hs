@@ -1249,6 +1249,24 @@ typeBinderSites =
 termBinderOccurrences :: [Occurrence]
 termBinderOccurrences = [operatorAt "Main.hs" typedDivision 8 20, operatorAt "PlainTypes.hs" typedDivision 12 21]
 
+higherRankExpressions :: Program
+higherRankExpressions = Program "fixtures/switch/higher-rank-expressions" ["Main.hs"] ["(True,True,False)", "(False,True)", "13", "5", "2", "2"]
+
+higherRankSites :: [Site]
+higherRankSites =
+    [ site "ordered" (Swap "comparison-boundary" "greater-equal-to-greater" ">=" ">") 17 32 [(0, "(False,True,False)")]
+    , site "below" (Swap "comparison-boundary" "less-to-less-equal" "<" "<=") 26 51 [(1, "(True,True)")]
+    , site "localState" PlusToMinus 31 31 [(2, "7")]
+    , site "localState" MinusToPlus 33 20 []
+    , site "continued" MinusToPlus 41 49 [(3, "9")]
+    , site "qualified" (Swap "integral-division" "div-to-mod" "Prelude.div" "Prelude.mod") 47 21 [(5, "1")]
+    ]
+  where
+    site name variant line column = Site (Text.unpack name) variant (operatorAt "Main.hs" variant line column) (name :| [])
+
+shadowedLambdaDivision :: Occurrence
+shadowedLambdaDivision = operatorAt "Main.hs" typedDivision 44 20
+
 operationSites :: [Site]
 operationSites =
     [ site "inclusive" 3 32 (Swap "comparison-boundary" "greater-equal-to-greater" ">=" ">") "False"
@@ -1288,6 +1306,7 @@ sweptPrograms =
     , everyModule integralDivision divisionSites [("Main.hs", [rejectedCandidate infixDivision shadowedDivision "`div`" (Just "`mod`") ReplacementShadowed ""])]
     , everyModule visibleApplications visibleSites [("Main.hs", [rejectedCandidate typedDivision shadowedTypedDivision "div" (Just "mod") ReplacementShadowed ""])]
     , everyModule typeAndTermBinders typeBinderSites [(occurrenceFile at, [rejectedCandidate typedDivision at "div" (Just "mod") ReplacementShadowed ""]) | at <- termBinderOccurrences]
+    , everyModule higherRankExpressions higherRankSites [("Main.hs", [rejectedCandidate typedDivision shadowedLambdaDivision "div" (Just "mod") ReplacementShadowed ""])]
     , everyModule enumerations enumerationSites []
     , everyModule comprehensions comprehensionSites []
     , everyModule extendedComprehensions extendedComprehensionSites []
@@ -1328,6 +1347,7 @@ namedOccurrences =
     , (integralDivision, shadowedDivision : map siteOccurrence divisionSites)
     , (visibleApplications, shadowedTypedDivision : map siteOccurrence visibleSites)
     , (typeAndTermBinders, termBinderOccurrences <> map siteOccurrence typeBinderSites)
+    , (higherRankExpressions, shadowedLambdaDivision : map siteOccurrence higherRankSites)
     , (enumerations, map siteOccurrence enumerationSites)
     , (comprehensions, map siteOccurrence comprehensionSites)
     , (extendedComprehensions, map siteOccurrence extendedComprehensionSites)

@@ -1,6 +1,7 @@
 {- | The traversal of a typechecked module that reaches each use of an identifier in the forms that the plugin covers.
 It visits source function and pattern bindings, including written class defaults, instance methods, and local declarations in @where@ clauses, @let@ expressions, and @let@ guards.
 It visits arguments, infix operands, list and tuple elements, arithmetic sequence terms, and expressions inside parentheses or type signatures.
+It retains GHC's type and evidence wrappers around the expressions it visits.
 It visits results, qualifiers, and transform functions in list and monad comprehensions.
 It also visits the condition and branches of an @if@ expression.
 It also descends into the scrutinee and the alternatives of @case@ expressions, @let@ expressions, the bodies of all three lambda variants, and both sections.
@@ -106,7 +107,7 @@ import GHC.Hs.Syn.Type (hsExprType)
 import GHC.Hs.Utils (CollectFlag (CollNoDictBinders), collectPatBinders)
 import GHC.Parser.Annotation (getLocA)
 import GHC.Tc.Types (TcM)
-import GHC.Tc.Types.Evidence (HsWrapper (WpCast, WpTyApp), idHsWrapper, (<.>))
+import GHC.Tc.Types.Evidence (HsWrapper (WpTyApp), idHsWrapper, (<.>))
 import GHC.Types.Basic (isGenerated)
 import GHC.Types.Fixity (Fixity (Fixity), FixityDirection (InfixR), compareFixity)
 import GHC.Types.Name (Name, getOccName)
@@ -221,7 +222,7 @@ statement visit context original = case original of
     ParStmt extension blocks mzip bind -> (\rewritten -> ParStmt extension rewritten mzip bind) <$!> traverse parallelBlock blocks
     TransStmt{trS_stmts = qualifiers, trS_using = using, trS_by = key} -> do
         rewrittenQualifiers <- statements visit context qualifiers
-        rewrittenUsing <- transformFunction using
+        rewrittenUsing <- expression visit context using
         rewrittenKey <- traverse (expression visit context) key
         pure $! original{trS_stmts = rewrittenQualifiers, trS_using = rewrittenUsing, trS_by = rewrittenKey}
     RecStmt{} -> pure original
@@ -229,12 +230,6 @@ statement visit context original = case original of
   where
     parallelBlock :: ParStmtBlock GhcTc GhcTc -> TcM (ParStmtBlock GhcTc GhcTc)
     parallelBlock (ParStmtBlock extension qualifiers binders ret) = (\rewritten -> ParStmtBlock extension rewritten binders ret) <$!> statements visit context qualifiers
-
-    -- GHC abstracts the transform over the row type and then applies it to the bound variables' tuple type.
-    transformFunction :: LHsExpr GhcTc -> TcM (LHsExpr GhcTc)
-    transformFunction (L location (XExpr (WrapExpr wrapper inner)))
-        | Nothing <- usedIdentifier (L location inner) = L location . XExpr . WrapExpr wrapper . unLoc <$!> transformFunction (L location inner)
-    transformFunction node = expression visit context node
 
 {- | The bindings of a @where@ or @let@ clause below the declarations with these names, outermost first.
 The type checker holds value bindings as 'NValBinds' alone, so the traversal skips the renamer's form 'ValBinds' like every other form that it doesn't cover.
@@ -249,7 +244,7 @@ localBinds visit enclosing binds = case binds of
 
 expression :: (Occurrence -> TcM (LHsExpr GhcTc)) -> Context -> LHsExpr GhcTc -> TcM (LHsExpr GhcTc)
 expression visit context node@(L location body) = case body of
-    HsVar{} -> occurrence
+    HsVar{} -> visitIdentifierOr skip
     HsOverLabel impossible _ -> dataConCantHappen impossible
     HsIPVar impossible _ -> dataConCantHappen impossible
     HsOverLit{} -> skip
@@ -259,7 +254,7 @@ expression visit context node@(L location body) = case body of
         rewrittenFunction <- expression visit (applicationContext context applied argument) applied
         rewrittenArgument <- expression visit context argument
         pure $! HsApp extension rewrittenFunction rewrittenArgument
-    HsAppType{} -> occurrence
+    HsAppType argument applied syntax -> visitIdentifierOr (rebuilt ((\rewritten -> HsAppType argument rewritten syntax) <$!> expression visit context applied))
     OpApp impossible _ _ _ -> dataConCantHappen impossible
     NegApp{} -> skip
     HsPar extension inner -> rebuilt (HsPar extension <$!> expression visit context inner)
@@ -304,9 +299,7 @@ expression visit context node@(L location body) = case body of
     HsQual impossible _ _ -> dataConCantHappen impossible
     HsFunArr impossible _ _ _ -> dataConCantHappen impossible
     XExpr extension -> case extension of
-        WrapExpr wrapper@WpCast{} inner
-            | Nothing <- usedIdentifier (L location inner) -> rebuilt ((\(L _ rewritten) -> XExpr (WrapExpr wrapper rewritten)) <$!> expression visit context (L location inner))
-        WrapExpr{} -> occurrence
+        WrapExpr wrapper inner -> visitIdentifierOr (rebuilt (XExpr . WrapExpr wrapper . unLoc <$!> expression visit context (L location inner)))
         ExpandedThingTc original expanded -> case original of
             OrigExpr written@(HsDo _ DoExpr{} _) -> fromWritten written
             OrigExpr written@ExplicitList{} -> fromWritten written
@@ -343,9 +336,9 @@ expression visit context node@(L location body) = case body of
       where
         term = expression visit context
 
-    occurrence :: TcM (LHsExpr GhcTc)
-    occurrence = case usedIdentifier node of
-        Nothing -> rebuilt (insideTypeApplication body)
+    visitIdentifierOr :: TcM (LHsExpr GhcTc) -> TcM (LHsExpr GhcTc)
+    visitIdentifierOr descend = case usedIdentifier node of
+        Nothing -> descend
         Just (site, wrapper, identifier) ->
             visit
                 Occurrence
@@ -358,12 +351,6 @@ expression visit context node@(L location body) = case body of
                     , occurrenceBooleanFixityConflict = site `elem` contextBooleanFixityConflicts context
                     , occurrenceRightSectionOperator = contextSectionOperator context == Just site
                     }
-
-    -- A type argument can follow a term application whose operands have mutation sites of their own.
-    insideTypeApplication :: HsExpr GhcTc -> TcM (HsExpr GhcTc)
-    insideTypeApplication (HsAppType argument applied syntax) = (\rewritten -> HsAppType argument rewritten syntax) <$!> expression visit context applied
-    insideTypeApplication (XExpr (WrapExpr wrapper inner)) = XExpr . WrapExpr wrapper <$!> insideTypeApplication inner
-    insideTypeApplication other = pure other
 
 -- | Visit only identifiers present at the same position in the written expression.
 writtenUses :: HsExpr GhcRn -> (Occurrence -> TcM (LHsExpr GhcTc)) -> Occurrence -> TcM (LHsExpr GhcTc)
