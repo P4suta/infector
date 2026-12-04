@@ -297,7 +297,7 @@ expression visit context node@(L location body) = case body of
         | flavour `elem` [ListComp, MonadComp] -> rebuilt (HsDo extension flavour <$!> located (statements visit context) qualifiers)
         | otherwise -> skip
     ExplicitList extension elements -> rebuilt (ExplicitList extension <$!> traverse (expression visit context) elements)
-    RecordCon extension constructor fields -> rebuilt (RecordCon extension constructor <$!> recordFields fields)
+    RecordCon extension constructor fields -> visitIdentifierOr (rebuilt (RecordCon extension constructor <$!> recordFields fields))
     RecordUpd impossible _ _ -> dataConCantHappen impossible
     HsGetField impossible _ _ -> dataConCantHappen impossible
     HsProjection impossible _ -> dataConCantHappen impossible
@@ -413,6 +413,10 @@ writtenUses source visit = select
     uses :: (Data a) => a -> [(RealSrcSpan, Name)]
     uses node = case cast node :: Maybe (LHsExpr GhcRn) of
         Just expr@(L _ (HsVar _ (L _ (WithUserRdr _ name)))) | RealSrcSpan site _ <- getLocA expr -> [(site, name)]
+        Just (L _ (RecordCon _ constructor fields))
+            | RealSrcSpan site _ <- getLocA constructor
+            , WithUserRdr _ name <- unLoc constructor ->
+                (site, name) : uses fields
         _ -> concat (gmapQ uses node)
 
 -- | A pun's name belongs to the field label in a source patch.
@@ -590,6 +594,7 @@ usedIdentifier node@(L location body) = case body of
     OpApp{} -> Nothing
     NegApp{} -> Nothing
     HsPar _ inner -> usedIdentifier inner
+    RecordCon (XExpr (ConLikeTc (RealDataCon constructor) [] [])) name _ -> Just (getLocA name, idHsWrapper, getName constructor)
     SectionL{} -> Nothing
     SectionR{} -> Nothing
     ExplicitTuple{} -> Nothing

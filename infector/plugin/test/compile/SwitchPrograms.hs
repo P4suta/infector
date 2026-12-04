@@ -271,6 +271,26 @@ booleanCoverageRefusals = [("Main.hs", [at 6 12 trueToFalse, at 9 23 falseToTrue
   where
     at = patternCoverageRejection "Main.hs"
 
+booleanScope :: Program
+booleanScope = Program "fixtures/switch/boolean-constructor-scope" ["Local.hs", "Main.hs"] ["(True,True,False)", "False"]
+
+qualifiedFalse :: Variant
+qualifiedFalse = Swap "boolean-constant" "false-to-true" "P.False" "P.True"
+
+booleanScopeSites :: [Site]
+booleanScopeSites =
+    [ booleanSite "Local.hs" ("swappedName" :| []) 18 11 qualifiedFalse [(0, "(True,True,True)")]
+    , mainBoolean 14 12 qualifiedFalse [(1, "True")]
+    ]
+
+booleanScopeRefusals :: [(FilePath, [IO RejectedCandidate])]
+booleanScopeRefusals =
+    [ ("Local.hs", [refusal "Local.hs" 14 13 trueToFalse "Local"])
+    , ("Main.hs", [refusal "Main.hs" 9 10 (Swap "boolean-constant" "true-to-false" "One.True" "One.False") ""])
+    ]
+  where
+    refusal file line column variant = rejectedCandidate variant (operatorAt file variant line column) (original variant) (Just (replacement variant)) ReplacementNotInScope
+
 recordPuns :: Program
 recordPuns = Program "fixtures/switch/record-puns" ["Main.hs"] ["(5,5,5)"]
 
@@ -1069,7 +1089,6 @@ GHC types the two as one element of the bindings, so they count as one declarati
 mutualPlus :: Occurrence
 mutualPlus = operatorAt "Mutual.hs" PlusToMinus 3 25
 
--- | The candidates of 'shadowing' as their manifests list them, each with the operator as the original, the replacement's text as the replacement, and an empty detail.
 shadowingSites :: [Site]
 shadowingSites =
     [ untouchedSite
@@ -1080,6 +1099,7 @@ shadowingSites =
     , booleanSite "Mutual.hs" ("second" :| []) 5 43 trueToFalse []
     ]
 
+-- | The rejected candidates of 'shadowing' as their manifests list them.
 shadowedCandidates :: [(FilePath, [IO RejectedCandidate])]
 shadowedCandidates =
     [ ("Shadowing.hs", patternCoverageRejection "Shadowing.hs" 65 47 trueToFalse : [rejectedCandidate PlusToMinus occurrence "+" (Just "-") ReplacementShadowed "" | occurrence <- shadowedPluses])
@@ -1478,6 +1498,7 @@ sweptPrograms =
     , everyModule recordPuns [explicitFieldSum] []
     , everyModule booleanConstants booleanConstantSites []
     , everyModule booleanPatternCoverage [conditionalFlag] booleanCoverageRefusals
+    , everyModule booleanScope booleanScopeSites booleanScopeRefusals
     , everyModule extendedComprehensions extendedComprehensionSites []
     , everyModule forms (formSites <> formBoundaries <> [monomorphicSite, lexicalSectionSite] <> signatureSites) []
     , everyModule activation activationSites []
@@ -1524,6 +1545,7 @@ namedOccurrences =
     , (recordPuns, [siteOccurrence explicitFieldSum])
     , (booleanConstants, map siteOccurrence booleanConstantSites)
     , (booleanPatternCoverage, [siteOccurrence conditionalFlag])
+    , (booleanScope, map siteOccurrence booleanScopeSites)
     , (extendedComprehensions, map siteOccurrence extendedComprehensionSites)
     , (activation, map siteOccurrence activationSites)
     , (rejections, map siteOccurrence rejectionSites <> [rightSectionPlus, shiftedPlus])

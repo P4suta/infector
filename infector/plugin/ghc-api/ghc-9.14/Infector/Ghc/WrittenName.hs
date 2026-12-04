@@ -19,7 +19,7 @@ replaceWrittenName options original replacement written
     | written == original = Just (Nothing, replacement)
     | otherwise = case lexTokenStream options (stringToStringBuffer (Text.unpack written)) (mkRealSrcLoc "<occurrence>" 1 1) of
         Lexer.POk _ tokens -> do
-            L (RealSrcSpan _ (Strict.Just offsets)) token <- variable (filter (not . comment . unLoc) tokens)
+            L (RealSrcSpan _ (Strict.Just offsets)) token <- nameToken (filter (not . comment . unLoc) tokens)
             (qualifier, name) <- spelling token
             guard (name == original)
             let start = bufPos (bufSpanStart offsets)
@@ -29,11 +29,11 @@ replaceWrittenName options original replacement written
             pure (mkModuleNameFS <$> qualifier, Text.take (end - Text.length original) written <> replacement <> Text.drop end written)
         _ -> Nothing
   where
-    variable :: [Located Token] -> Maybe (Located Token)
-    variable [token] = Just token
-    variable [L _ IToparen, token, L _ ITcparen] = Just token
-    variable [L _ ITbackquote, token, L _ ITbackquote] = Just token
-    variable _ = Nothing
+    nameToken :: [Located Token] -> Maybe (Located Token)
+    nameToken [token] = Just token
+    nameToken [L _ IToparen, token, L _ ITcparen] = Just token
+    nameToken [L _ ITbackquote, token, L _ ITbackquote] = Just token
+    nameToken _ = Nothing
 
     comment :: Token -> Bool
     comment (ITblockComment _ _) = True
