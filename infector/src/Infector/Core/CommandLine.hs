@@ -8,6 +8,7 @@ module Infector.Core.CommandLine (
     PluginLocation (..),
     ReportRequest (..),
     parseCommandLine,
+    replayCommand,
     UsageError (..),
     renderUsageError,
     usageText,
@@ -20,7 +21,7 @@ import Data.Text qualified as Text
 import Infector.Core.BuildPlan (UnitId (UnitId))
 import Infector.Core.EnvironmentChange (unicodeText)
 import Infector.Core.InertText (LineFeeds (EscapeLineFeeds), inertText)
-import Infector.Protocol.MutantIdentity (MutantId, parseMutantId)
+import Infector.Protocol.MutantIdentity (MutantId, parseMutantId, renderMutantId)
 
 -- | What the command line asks @infector@ to do.
 type Command :: Type
@@ -109,6 +110,13 @@ optionName option = case option of
 -- | Each option of @run@ by its name on the command line.
 runOptionNames :: [(String, RunOption)]
 runOptionNames = [(optionName option, option) | option <- [minBound .. maxBound]]
+
+-- | The command to run one reported mutant in the selected local package.
+replayCommand :: RunOptions -> MutantId -> Text
+replayCommand options identifier =
+    Text.unwords (["infector", "run"] <> package <> [Text.pack (optionName Mutant), renderMutantId identifier])
+  where
+    package = foldMap (\name -> [Text.pack (optionName MutatePackage), name]) (optionMutatePackage options)
 
 {- | The options after the command, each with its nonempty value, in the order of the arguments.
 An option takes its value after @=@ in the same argument, or else as the next argument.

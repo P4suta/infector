@@ -15,6 +15,7 @@ module Infector.Core.Report (
     encodeReportWithRejections,
     terminalReport,
     terminalReportWithRuns,
+    terminalReportForRun,
 ) where
 
 import Data.ByteString (ByteString)
@@ -25,6 +26,7 @@ import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Infector.Core.CommandLine (RunOptions (RunOptions, optionMutant), replayCommand)
 import Infector.Core.EnvironmentChange (
     VariableChange (ComposedOf, Removed, SetTo),
     compositionJson,
@@ -81,12 +83,16 @@ terminalReport :: Maybe MutantId -> Map SourcePath SourceText -> Map MutantId (M
 terminalReport = terminalReportWithRuns Map.empty
 
 terminalReportWithRuns :: SuiteExecutions -> Maybe MutantId -> Map SourcePath SourceText -> Map MutantId (Map Text suite) -> Report -> [Text]
-terminalReportWithRuns executions requested sources reach report =
+terminalReportWithRuns executions requested = terminalReportForRun (RunOptions Nothing requested Nothing Nothing []) executions
+
+-- | Print findings with a replay command for the campaign's selected sources.
+terminalReportForRun :: RunOptions -> SuiteExecutions -> Map SourcePath SourceText -> Map MutantId (Map Text suite) -> Report -> [Text]
+terminalReportForRun options executions sources reach report =
     concat
         [ details path record status
         | (path, mutants) <- Map.toAscList (reportFiles report)
         , ReportedMutant record status <- sortOn (mutantOrder . reportedRecord) mutants
-        , status `notElem` [Killed, Ignored] || Just (mutantRecordId path record) == requested
+        , status `notElem` [Killed, Ignored] || Just (mutantRecordId path record) == optionMutant options
         ]
         <> ["infector: " <> if null counts then "no mutants selected" else Text.intercalate ", " counts]
   where
@@ -108,7 +114,7 @@ terminalReportWithRuns executions requested sources reach report =
                 , observationStatus observation == status
                 ]
             <> concat [exampleLines swap | status == Survived, Just swap <- [swapForPatch (renderOperatorId (mutantOperator record)) (mutantVariant record) original replacement]]
-            <> ["infector run --mutant " <> identifier]
+            <> [replayCommand options mutant]
       where
         pathText = inertText EscapeLineFeeds
         site = mutantSpan record

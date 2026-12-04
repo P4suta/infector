@@ -87,7 +87,7 @@ import Infector.Core.Pipeline (
     usableManifest,
     writtenFile,
  )
-import Infector.Core.Report (SuiteExecution (SuiteExecution), SuiteExecutions, encodeReportWithRejections, terminalReportWithRuns)
+import Infector.Core.Report (SuiteExecution (SuiteExecution), SuiteExecutions, encodeReportWithRejections, terminalReportForRun)
 import Infector.Core.Result (MutantStatus, Summary, observationStatus, summarize)
 import Infector.Core.SuiteRun (SuiteSetup (setupExecutable), baselineRun, deadlineMicroseconds, mutantRun, observeRunEnding)
 import Infector.Core.Workspace (
@@ -274,7 +274,7 @@ campaign separator options = do
         report = encodeReportWithRejections Nothing refusals (fmap (fmap (\(SuiteExecution observation _) -> observationStatus observation)) executions) finished
         sources = Map.fromList [(file, source) | (path, bytes) <- Map.toList contents, Just file <- [mutableSourcePath projectSession path], Just source <- [sourceText bytes]]
     writeReports report
-    pure (summarize statuses, terminalReportWithRuns executions (optionMutant options) sources reach finished)
+    pure (summarize statuses, terminalReportForRun options executions sources reach finished)
 
 -- | GHC's end column is exclusive, including at the start of the next line.
 overlaps :: [(Int, Int)] -> SourceSpan -> Bool

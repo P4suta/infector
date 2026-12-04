@@ -3,12 +3,13 @@
 module ProjectCampaign (projectTests) where
 
 import BoundaryCampaign (withEligibility)
-import CapturedRun (CapturedRun (runExitCode, runStandardError), describeRun)
+import CapturedRun (CapturedRun (runExitCode, runStandardError), describeRun, runCaptured)
 import Data.ByteString.Char8 qualified as Bytes
 import Data.List (isPrefixOf, nub)
 import Data.Text qualified as Text
-import NativeReport (Mutant (mutantId, mutantOriginal, mutantStatus), MutantStatus (Killed, Survived, Timeout))
+import NativeReport (Mutant (mutantId, mutantOriginal, mutantStatus), MutantStatus (Killed, Survived, Timeout), Report (reportFiles, reportSuites), ReportedFile (reportedPath), SuiteRecord (suiteId), readReport)
 import System.Directory (copyFile, createDirectory, doesDirectoryExist, doesFileExist, removeFile, renameDirectory, renameFile)
+import System.Environment (getEnvironment)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath ((</>))
 import Test.Tasty (TestTree, testGroup)
@@ -144,9 +145,20 @@ projectTests =
                 Bytes.writeFile (specs </> "Helper.hs") "module Helper where\nhelper :: Int -> Int\nhelper n = n + 1\n"
                 (_, allSources) <- run []
                 assertEqual "both local libraries" 2 (length allSources)
-                (focused, selected) <- run ["--mutate-package", "eligibility"]
+                (focused, selected) <- run ["--mutate-package", "eligibility", "--report", "json=focused.json"]
                 assertEqual (describeRun focused) (map mutantId mutants) (map mutantId selected)
                 assertBool (describeRun focused) ("specs:test:ages" `Text.isInfixOf` runStandardError focused)
+                let report file = readReport (project </> file) >>= either assertFailure pure
+                case filter (Text.isPrefixOf "infector run ") (Text.lines (runStandardError focused)) of
+                    [command] -> do
+                        replayed <- runCaptured project "sh" ["-c", Text.unpack command <> " --report json=replayed.json"] =<< getEnvironment
+                        assertEqual (describeRun replayed) (runExitCode focused) (runExitCode replayed)
+                        before <- report "focused.json"
+                        after <- report "replayed.json"
+                        assertEqual "replay selects the same source files" (map reportedPath (reportFiles before)) (map reportedPath (reportFiles after))
+                        assertEqual "identities, verdicts, and reaching suites" (reportFiles before) (reportFiles after)
+                        assertEqual "local test suites" (map suiteId (reportSuites before)) (map suiteId (reportSuites after))
+                    _ -> assertFailure (describeRun focused)
                 (missing, _) <- run ["--mutate-package=absent"]
                 assertBool (describeRun missing) ("unknown local package: absent" `Text.isInfixOf` runStandardError missing)
         ]
