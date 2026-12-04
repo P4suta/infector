@@ -74,9 +74,9 @@ guardBindings :: Module -> [(MutantId, Id)] -> TcM [LHsBind GhcTc]
 guardBindings owner guards = do
     internals <- lookupInternals
     probeName <- newGlobalBinder owner (mkVarOcc "$infector_probe") generatedSrcSpan
-    let probe = mkLocalId probeName manyDataConTy (mkVisFunTyMany stringTy (mkTyConApp (internalIO internals) [boolTy]))
+    let probe = mkLocalId probeName manyDataConTy (mkVisFunTyMany stringTy boolTy) `setInlinePragma` neverInlinePragma
     probeBody <- probeExpression internals
-    guardBodies <- traverse (\(identity, guard) -> (,) guard <$> guardBody internals probe identity) guards
+    guardBodies <- traverse (\(identity, guard) -> (,) guard <$> guardBody probe identity) guards
     traverse (uncurry embedded) ((probe, probeBody) : guardBodies)
 
 -- | The entities of @ghc-internal@ that the probe and the guards use.
@@ -117,7 +117,7 @@ lookupInternals = do
             , internalIO = io
             }
 
-{- | The probe of type @String -> IO Bool@, which gives @True@ for an id exactly when @INFECTOR_ACTIVE@ holds that id.
+{- | The probe of type @String -> Bool@, which gives @True@ for an id exactly when @INFECTOR_ACTIVE@ holds that id.
 An empty @INFECTOR_ACTIVE@ or @INFECTOR_TRACE@ counts as an absent one.
 When @INFECTOR_TRACE@ names a directory, the probe creates the empty file named after the id in that directory before it returns.
 It creates the file when no mutant is active or when the id is the active one, which leaves the active mutant's witness alone.
@@ -150,7 +150,8 @@ probeExpression internals = do
         lookedUp :: CoreExpr -> Id -> CoreExpr -> CoreExpr
         lookedUp name variable continuation = apply (internalBindIO internals) [Type maybeString, Type boolTy, apply (internalLookupEnv internals) [name], mkCoreLams [variable] continuation]
     traced <- matchNonEmpty trace (mkTyConApp (internalIO internals) [boolTy]) answer (\directory -> mkIfThenElse (Var record) (created directory) answer)
-    pure (mkCoreLams [mutant] (lookedUp activeName active (lookedUp traceName trace (mkCoreLet (NonRec hit hitBody) (mkCoreLet (NonRec record recordBody) traced)))))
+    let action = lookedUp activeName active (lookedUp traceName trace (mkCoreLet (NonRec hit hitBody) (mkCoreLet (NonRec record recordBody) traced)))
+    pure (mkCoreLams [mutant] (apply (internalUnsafePerformIO internals) [Type boolTy, action]))
 
 {- | The Core that matches a variable that holds what @lookupEnv@ gave and that gives a value of this type.
 It gives the first expression for @Nothing@ and the function's expression for the string of @Just@.
@@ -176,11 +177,11 @@ apply function = mkCoreApps (Var function)
 maybeString :: Type
 maybeString = mkTyConApp maybeTyCon [stringTy]
 
--- | @unsafePerformIO (probe "<id>")@ for the mutant's id.
-guardBody :: Internals -> Id -> MutantId -> TcM CoreExpr
-guardBody internals probe mutant = do
+-- | The shared probe applied to the mutant's id.
+guardBody :: Id -> MutantId -> TcM CoreExpr
+guardBody probe mutant = do
     identity <- mkStringExpr (Text.unpack (renderMutantId mutant))
-    pure (mkCoreApps (Var (internalUnsafePerformIO internals)) [Type boolTy, mkCoreApps (Var probe) [identity]])
+    pure (apply probe [identity])
 
 {- | A top-level binding of the binder to the Core expression, embedded in the typechecked syntax tree as the right-hand side of an evidence binding.
 It evaluates the expression before it returns the binding.
