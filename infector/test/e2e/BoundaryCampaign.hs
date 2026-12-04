@@ -7,7 +7,7 @@ import Control.Monad (when)
 import Data.ByteString.Char8 qualified as Bytes
 import Data.List (intercalate, isInfixOf, isPrefixOf)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (isJust)
+import Data.Maybe (catMaybes, isJust)
 import Data.Text qualified as Text
 import Data.Text.IO qualified as TextIO
 import FixtureTree (copyFixture)
@@ -61,8 +61,8 @@ boundaryTests =
                     ["src/Eligibility.hs:4:31", "- eligible age minimumAge = age >= minimumAge", "+ eligible age minimumAge = age > minimumAge", "eligibility:test:ages", "Generic GHCi operator example", "infector run --mutant " <> boundary]
         , testCase "GHCi evaluates each surviving operator example in the order original then mutant" $
             withEligibility $ \project run -> do
-                let probes :: [(String, [String])]
-                    probes =
+                let fullyEvaluated :: [(String, [String])]
+                    fullyEvaluated =
                         [ ("(2 :: Int) + 1", ["(3,1)"])
                         , ("(2 :: Int) - 1", ["(1,3)"])
                         , ("(-7 :: Int) `div` 3", ["(-3,2)"])
@@ -78,8 +78,7 @@ boundaryTests =
                         , ("(42 :: Int) > (- (-7))", ["(False,True)", "(False,True)"])
                         , ("'x' == 'y'", ["(True,False)"])
                         , ("'x' /= 'y'", ["(False,True)"])
-                        , ("False && True", ["(False,True)"])
-                        , ("False || True", ["(True,False)"])
+                        , ("False || True", ["(False,True)", "(True,False)", "(True,False)"])
                         , ("all id ([] :: [Bool])", ["(True,False)"])
                         , ("any id ([] :: [Bool])", ["(False,True)"])
                         , ("and []", ["(True,False)"])
@@ -92,13 +91,15 @@ boundaryTests =
                         , ("1 `Prelude.take` [1,2,3 :: Int]", ["([1],[2,3])"])
                         , ("'a' Prelude.>= '\\026'", ["(True,False)", "(True,False)"])
                         ]
-                    expectedValues = concatMap snd probes
+                    probes = [(source, map Just values) | (source, values) <- fullyEvaluated] <> [("False && True", [Just "(False,True)", Just "(False,True)", Nothing])]
+                    expected = concatMap snd probes
+                    expectedValues = catMaybes expected
                     names = ["probe" <> show n | n <- [1 .. length probes]]
                     bindings = [name <> " = show (" <> expression <> ")" | (name, (expression, _)) <- zip names probes]
                 writeFile (project </> "src/Eligibility.hs") (unlines ("module Eligibility where" : bindings))
                 writeFile (project </> "test/Main.hs") (unlines ["module Main where", "import Eligibility", "main :: IO ()", "main = mapM_ putStrLn [" <> intercalate "," names <> "]"])
                 (result, mutants) <- run []
-                assertEqual (describeRun result) (replicate (length expectedValues) Survived) (map mutantStatus mutants)
+                assertEqual (describeRun result) (map (maybe NotReached (const Survived)) expected) (map mutantStatus mutants)
                 let output = Text.lines (runStandardError result)
                     examples =
                         [ Text.unpack example
@@ -281,7 +282,7 @@ boundaryTests =
                 , "  | False <- odd age, True <- age > minimumAge = True"
                 , "  | otherwise = False"
                 ]
-                (inclusiveAges <> unusedStrict)
+                (inclusiveAges <> [("True", "False", Killed)] <> unusedStrict <> [("True", "False", NotReached), ("False", "True", Killed)])
         , testCase "measures a demanded state update inside runST" $
             assertOperatorStatuses
                 [ "module Eligibility (eligible) where"
@@ -326,7 +327,7 @@ boundaryTests =
                 , "  Age n : _ -> n > limit"
                 , "  [] -> False"
                 ]
-                ([("+", "-", Killed), ("-", "+", NotReached), ("+", "-", NotReached)] <> killedStrict)
+                ([("+", "-", Killed), ("-", "+", NotReached), ("+", "-", NotReached)] <> killedStrict <> [("False", "True", NotReached)])
         , testCase "skips a failed comprehension pattern and the undemanded tail" $
             assertOperatorStatuses
                 [ "module Eligibility (eligible) where"
@@ -336,7 +337,7 @@ boundaryTests =
                 , "    first : _ -> first"
                 , "    [] -> False"
                 ]
-                (inclusiveAges <> unusedStrict <> [("+", "-", NotReached)])
+                (inclusiveAges <> unusedStrict <> [("+", "-", NotReached), ("False", "True", NotReached)])
         , testCase "reaches the default method only through the selected instance" $
             assertOperatorStatuses
                 [ "module Eligibility (eligible) where"
@@ -363,7 +364,7 @@ boundaryTests =
                 , "  | odd age -> False"
                 , "  | otherwise -> age > minimumAge"
                 ]
-                (inclusiveAges <> unusedStrict)
+                (inclusiveAges <> [("True", "False", Killed), ("False", "True", Killed)] <> unusedStrict)
         , lazyElementTest "a lazy list" "head [age >= minimumAge, age > minimumAge]"
         , lazyElementTest "a tuple" "fst (age >= minimumAge, age > minimumAge)"
         , lazyElementTest "a tuple with an expression type signature" "fst ((age >= minimumAge, age > minimumAge) :: (Bool, Bool))"
@@ -383,7 +384,7 @@ boundaryTests =
                 , "  Checks (x : _) -> x"
                 , "  Checks [] -> False"
                 ]
-                [(">=", ">", NotReached), (">=", "<", NotReached), (">", ">=", Survived), (">", "<=", Killed)]
+                [(">=", ">", NotReached), (">=", "<", NotReached), (">", ">=", Survived), (">", "<=", Killed), ("False", "True", NotReached)]
         , testCase "replays only the requested mutant" $
             withEligibility $ \project run -> do
                 Bytes.appendFile (project </> "src/Eligibility.hs") "\nextra :: Int -> Int\nextra n = n + 1\n"
