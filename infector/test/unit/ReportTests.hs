@@ -81,9 +81,11 @@ reportTests =
         , testCase "renders a qualified boundary with the literal and a closed Prelude comparison" $ do
             path <- valid (parseSourcePath "Example.hs")
             comparison <- mutantOf "comparison-boundary" (1, 1, 1, 5) "greater-equal-to-greater" "P.>=" "P.>"
-            let record = comparison{mutantBoundaryOperand = Just "'x'"}
-                output = terminalReport Nothing Map.empty Map.empty (Report Map.empty (Map.singleton path [ReportedMutant record Survived]))
-            filter (Text.isPrefixOf "('x'") output @?= ["('x' >= 'x', 'x' > 'x')"]
+            opposite <- mutantOf "comparison-negation" (1, 1, 1, 5) "greater-equal-to-less" "P.>=" "P.<"
+            equality <- mutantOf "comparison-negation" (2, 1, 2, 5) "equal-to-not-equal" "P.==" "P./="
+            let records = [ReportedMutant m{mutantBoundaryOperand = Just "'x'"} Survived | m <- [comparison, opposite, equality]]
+                output = terminalReport Nothing Map.empty Map.empty (Report Map.empty (Map.singleton path records))
+            filter (Text.isPrefixOf "('x'") output @?= ["('x' >= 'x', 'x' > 'x')", "('x' >= 'x', 'x' < 'x')", "('x' == 'x', 'x' /= 'x')"]
         , testCase "names the suite whose execution explains a kill or an inconclusive result" $ do
             path <- valid (parseSourcePath "src/Layout.hs")
             record <- mutant (5, 14, 5, 15) "plus-to-minus" "+" "-"

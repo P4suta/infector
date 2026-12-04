@@ -38,7 +38,7 @@ import Infector.Core.Workspace (MutantRunPaths (mutantRunStandardError, mutantRu
 import Infector.Protocol.Json (Json (JsonArray, JsonNumber, JsonObject, JsonString), renderJson)
 import Infector.Protocol.Manifest (MutantRecord (mutantBoundaryOperand, mutantOperator, mutantOriginal, mutantReplacement, mutantSpan, mutantVariant), RejectedCandidate, mutantKeyMembers, mutantOrder, mutantRecordId, reportedCandidateJson)
 import Infector.Protocol.MutantIdentity (MutantId, SourcePath, renderMutantId, renderOperatorId, renderSourcePath, spanStartColumn, spanStartLine)
-import Infector.Protocol.OperatorCatalog (OperatorSwap (swapExample, swapOriginal, swapReplacement), swapForPatch)
+import Infector.Protocol.OperatorCatalog (OperatorSwap (swapExample, swapOriginal, swapReplacement), swapForPatch, usesComparisonOperand)
 import Infector.Protocol.SourceText (SourceText, patchLine)
 
 -- | The suites of a campaign and the mutants of each mutable file.
@@ -123,7 +123,7 @@ terminalReportForRun options executions sources reach report =
         suites = maybe [] Map.keys (Map.lookup mutant reach)
         exampleLines swap = case mutantBoundaryOperand record of
             Just operand
-                | renderOperatorId (mutantOperator record) == "comparison-boundary" ->
+                | usesComparisonOperand (renderOperatorId (mutantOperator record)) ->
                     let comparison sign = safe operand <> " " <> sign <> " " <> safe operand
                      in ["GHCi boundary (original, mutant):", "(" <> comparison (swapOriginal swap) <> ", " <> comparison (swapReplacement swap) <> ")"]
             _ -> ["Generic GHCi operator example (original, mutant):", swapExample swap]
