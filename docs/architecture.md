@@ -725,6 +725,9 @@ A catalog names one operator by its id and lists its variants, each with a name,
 It gives each method by its module and its name.
 The plugin [checks every distinct replacement](adr/validate-all-replacements-at-a-source-occurrence.md) for a written name and nests the accepted guards at the function head.
 Repeating a catalog entry counts the source occurrence once.
+The two comparison families use the `Eq` and `Ord` methods from the occurrence's dictionary.
+For example, `x < y` can become `x <= y` or `x >= y`.
+With a `Double` NaN operand, all three comparisons return `False`.
 A method's name is also its text in the source and in a manifest.
 It also exports `mkPlugin`, which builds the plugin record from a catalog and an identity, and it re-exports the `Plugin` type.
 The public library uses the built-in catalog, and compiler tests can pass their own catalog to `mkPlugin`.
