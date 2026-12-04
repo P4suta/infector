@@ -177,6 +177,7 @@ checkContainers root infector project = do
     checkSequenceSplits infector project
     checkBitQueueDisplay root infector project
     checkGraphIndegree root infector project
+    checkGraphKeyComparisons root infector project
 
 checkSequenceSplits :: FilePath -> FilePath -> IO ()
 checkSequenceSplits infector project = do
@@ -242,6 +243,27 @@ checkGraphIndegree root infector project = do
         compareBaseline project extended suite [counts "[0,2,1,0]"]
         activeOutput output >>= (`contains` counts "[0,-2,-1,0]")
         comparePatch project path identifier output suite (ExitFailure 1) [counts "[0,-2,-1,0]"]
+
+checkGraphKeyComparisons :: FilePath -> FilePath -> FilePath -> IO ()
+checkGraphKeyComparisons root infector project = do
+    let path :: FilePath
+        path = "containers/src/Data/Graph.hs"
+        identifier, public :: Text
+        identifier = "42e88709453bf3ac"
+        public = "containers-tests:test:graph-properties"
+        search = replay project infector ["--mutate-package", "containers"] path identifier 558 51 "`div`" "`mod`"
+        graphTests, slowLookup :: [String]
+        graphTests = ["graphFromEdges: OK", "All 10 tests passed"]
+        slowLookup = ["Just 1022", "key comparisons: 512"]
+    (_, original, publicReport) <- search Survived (Just public)
+    checkLibraryManifests project "Data/Graph" identifier
+    compareBaseline project publicReport public graphTests
+    comparePatch project path identifier original public ExitSuccess graphTests
+    withContainersSuite root project "infector-graph-key-comparisons" "GraphKeyComparisons.hs" ["process"] $ \suite -> do
+        (_, changed, extended) <- search Killed (Just suite)
+        compareBaseline project extended suite ["Just 1022", "key comparisons: 10"]
+        activeOutput changed >>= \output -> mapM_ (contains output) slowLookup
+        comparePatch project path identifier changed suite (ExitFailure 1) slowLookup
 
 withContainersSuite :: FilePath -> FilePath -> String -> FilePath -> [String] -> (Text -> IO ()) -> IO ()
 withContainersSuite root project name file =
