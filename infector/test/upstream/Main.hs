@@ -149,6 +149,8 @@ checkContainers root infector project = do
     compareBaseline project report intSetSuite ["prop_isProperSubsetOf: OK", "All 102 tests passed"]
     activeOutput output >>= \actual -> mapM_ (containsWords actual) witnesses
     comparePatch project path properSubset output intSetSuite (ExitFailure 1) witnesses
+    partial <- run project infector ["run", "--mutate-package", "containers", "--mutant", "12c421c830a635d6"] (ExitFailure 64)
+    contains partial "mutant 12c421c830a635d6 was rejected: partial-occurrence (not instrumented in containers-tests-0-inplace)"
     checkChunksOf infector project
     checkGraphIndegree root infector project
 

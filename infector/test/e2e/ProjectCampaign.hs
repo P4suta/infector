@@ -7,12 +7,12 @@ import CapturedRun (CapturedRun (runExitCode, runStandardError), describeRun)
 import Data.ByteString.Char8 qualified as Bytes
 import Data.List (isPrefixOf, nub)
 import Data.Text qualified as Text
-import NativeReport (Mutant (mutantId, mutantStatus), MutantStatus (Survived, Timeout))
+import NativeReport (Mutant (mutantId, mutantOriginal, mutantStatus), MutantStatus (Killed, Survived, Timeout))
 import System.Directory (copyFile, createDirectory, doesDirectoryExist, doesFileExist, removeFile, renameDirectory, renameFile)
-import System.Exit (ExitCode (ExitFailure))
+import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath ((</>))
 import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (assertBool, assertEqual, testCase)
+import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 import Text.Read (readMaybe)
 
 projectTests :: TestTree
@@ -108,6 +108,19 @@ projectTests =
                 check
                 removeFile (project </> "cabal.project")
                 check
+        , testCase "runs shared edits despite traces from a switch missing in another unit" $
+            withEligibility $ \project run -> do
+                Bytes.writeFile (project </> "src/Eligibility.hs") (Bytes.unlines ["{-# LANGUAGE CPP #-}", "module Eligibility (eligible) where", "eligible :: Int -> Int -> Bool", "eligible age limit = bump age > limit", "bump :: Int -> Int", "#ifdef TEST_COPY", "bump = succ", "#else", "bump n = n + 1", "#endif"])
+                (single, initial) <- run []
+                partial <- case [mutantId m | m <- initial, mutantOriginal m == "+"] of
+                    [identifier] -> pure identifier
+                    _ -> assertFailure (describeRun single)
+                Bytes.appendFile (project </> "eligibility.cabal") (Bytes.unlines ["", "test-suite copied", "  type: exitcode-stdio-1.0", "  main-is: Main.hs", "  hs-source-dirs: test src", "  other-modules: Eligibility", "  build-depends: base", "  cpp-options: -DTEST_COPY", "  default-language: Haskell2010"])
+                (both, shared) <- run []
+                assertEqual (describeRun both) (ExitSuccess, [(">", Killed)]) (runExitCode both, [(mutantOriginal m, mutantStatus m) | m <- shared])
+                (refused, _) <- run ["--mutant", Text.unpack partial]
+                assertEqual (describeRun refused) (ExitFailure 64) (runExitCode refused)
+                assertBool (describeRun refused) ("partial-occurrence" `Text.isInfixOf` runStandardError refused && "not instrumented in " `Text.isInfixOf` runStandardError refused)
         , testCase "replays suites in separate packages with their arguments and working directories" $
             withEligibility $ \project run -> do
                 let library = project </> "lib"
