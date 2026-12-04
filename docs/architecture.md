@@ -183,6 +183,10 @@ The switch for `a + b` at `Int` desugared to the following Core expression.
 
 In experiment 2, with the original occurrence placed directly in the conditional, HPC added one alternative box per site and changed the output of `hpc report`.
 With the original occurrence under the generated-span parenthesis node, the coverage mix entries and the report matched the plain build exactly, which is why the design keeps that node.
+A runtime switch can still change how often an optimized program records a tick.
+GHC 9.14.1 merged the ticks for `eligible 17 18` and `eligible 19 18` when it simplified the ordinary build of `eligible age limit = age >= limit` at `-O1`.
+The ordinary build recorded one execution of the comparison and the build with inactive switches recorded two.
+Both runs reached the same source boxes.
 A module that turns on the `Strict` extension also built and switched correctly.
 
 Only the swap of `+` to `-` ran as a switch in the experiments.
@@ -2156,7 +2160,10 @@ The switch tests cover a switch in a top-level constant, neutrality, activation,
 They also cover inlining across modules and polymorphic functions with dictionaries.
 Later tests add preserved laziness and rejection of out-of-scope or shadowed spellings.
 The inlining tests compile at `-O1` or higher, because at `-O0` the interface carries no unfolding.
-A coverage test expects the mix entries and the `hpc report` output of an instrumented build to equal those of the plain build.
+The coverage tests compare the source positions and labels in each module's mix file and check which boxes the program reached.
+They compare inactive switches with an ordinary build of the original source at `-O0` and `-O1`.
+For an active switch, the reference build changes `n + 1` to `n - 1` in a guard and takes the other branch.
+At `-O0`, the tests also compare every execution count.
 Exclusion fixtures cover Template Haskell, `deriving`, record selectors, linear types, and a `-Wall -Werror` file pragma.
 They also cover Safe Haskell, `Strict`, `RebindableSyntax`, and `OverloadedStrings`.
 Golden manifests complete the plugin suite.
