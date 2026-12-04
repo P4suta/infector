@@ -200,6 +200,20 @@ boundaryTests =
                 , "  in used > threshold"
                 ]
                 [("+", Killed), ("-", NotReached), ("&&", Killed), ("+", Killed), (">", Killed)]
+        , testCase "traces only the terms a custom enumeration demands" $
+            assertOperatorStatuses
+                [ "module Eligibility (eligible) where"
+                , "newtype Age = Age Int"
+                , "instance Enum Age where"
+                , "  toEnum = Age"
+                , "  fromEnum (Age n) = n"
+                , "  enumFromThenTo first _ _ = [first]"
+                , "eligible :: Int -> Int -> Bool"
+                , "eligible age limit = case [Age (age + 1), Age (age - 1) .. Age (age + 3)] of"
+                , "  Age n : _ -> n > limit"
+                , "  [] -> False"
+                ]
+                [("+", Killed), ("-", NotReached), ("+", NotReached), (">", Killed)]
         , testCase "reaches the default method only through the selected instance" $
             assertOperatorStatuses
                 [ "module Eligibility (eligible) where"
