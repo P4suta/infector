@@ -6,7 +6,7 @@ Every test that expects no file also expects a file in the same session, so a pl
 -}
 module TraceTests (traceTests) where
 
-import Control.Monad (void)
+import Control.Monad (forM_, void)
 import Data.ByteString (ByteString)
 import Data.List (isInfixOf)
 import Harness.Session (Harness, Optimisation (O0))
@@ -21,6 +21,7 @@ import SwitchPrograms (
     traced,
     tracedBoundary,
     tracedBranch,
+    tracedOpposite,
     tracedRepeated,
     tracedTaken,
  )
@@ -41,7 +42,7 @@ traceTests harness =
 
 {- | A guard evaluates at most once per process, so a file that the run removes after the guard's first evaluation never comes back.
 @FIXTURE_REMOVE@ names the file of the repeated site, and the program removes that file between the site's first call and its thousand further calls.
-The files of the two other sites stay.
+The other evaluated guards keep their files.
 -}
 onceOnlyTest :: Harness -> TestTree
 onceOnlyTest harness =
@@ -51,7 +52,7 @@ onceOnlyTest harness =
         repeatedId <- siteId tracedRepeated
         run <- runProgram workspace [("INFECTOR_TRACE", directory), ("FIXTURE_REMOVE", directory </> repeatedId)]
         run @?= printing (programBaseline traced)
-        others <- emptyFiles <$> traverse siteId [tracedTaken, tracedBranch, tracedBoundary]
+        others <- emptyFiles <$> traverse siteId [tracedTaken, tracedBranch, tracedBoundary, tracedOpposite]
         files <- listing directory
         files @?= others
 
@@ -122,19 +123,20 @@ inactiveTest harness description active =
         files <- listing directory
         files @?= reached
 
-{- | With an active mutant whose site the run evaluates, the run leaves that mutant's witness alone and shows its switch.
-The run evaluates the guards of the other two sites as well, and they leave no file.
+{- | An active site writes its own witness, including when a sibling replacement shares the site.
+The observed program output identifies the selected replacement.
 -}
 witnessTest :: Harness -> TestTree
 witnessTest harness =
     testCase "leaves the active mutant's witness alone, although the run evaluates other guards" . withWorkspace $ \workspace -> do
         buildTraced harness workspace O0
-        directory <- traceDirectory workspace "witness"
-        active <- siteId tracedTaken
-        run <- runProgram workspace [("INFECTOR_ACTIVE", active), ("INFECTOR_TRACE", directory)]
-        run @?= printing (activeLines traced tracedTaken)
-        files <- listing directory
-        files @?= emptyFiles [active]
+        forM_ [tracedTaken, tracedBoundary, tracedOpposite] $ \site -> do
+            active <- siteId site
+            directory <- traceDirectory workspace active
+            run <- runProgram workspace [("INFECTOR_ACTIVE", active), ("INFECTOR_TRACE", directory)]
+            run @?= printing (activeLines traced site)
+            files <- listing directory
+            files @?= emptyFiles [active]
 
 {- | Without an active mutant, the run leaves an empty file for each site that it evaluates and for no other site.
 The branch that the run doesn't take and the function that it never calls leave no file.
@@ -154,6 +156,6 @@ reachedSetTest harness optimisation =
 buildTraced :: Harness -> Workspace -> Optimisation -> IO ()
 buildTraced harness workspace optimisation = void (buildInstrumented harness workspace optimisation traced ["Traced.hs"])
 
--- | The listing that a run without an active mutant leaves: an empty file for each of the three sites that the program evaluates.
+-- | A baseline writes one empty file per evaluated mutant ID.
 reachedSet :: IO [(FilePath, ByteString)]
-reachedSet = emptyFiles <$> traverse siteId [tracedTaken, tracedBranch, tracedBoundary, tracedRepeated]
+reachedSet = emptyFiles <$> traverse siteId [tracedTaken, tracedBranch, tracedBoundary, tracedOpposite, tracedRepeated]

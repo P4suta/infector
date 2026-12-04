@@ -123,6 +123,7 @@ import Infector.Protocol.Manifest (
     encodeManifest,
  )
 import Infector.Protocol.MutantIdentity (MutantId, MutantKey (keyOperator, keyOriginal, keyReplacement, keySpan, keyVariant), OperatorId, SpanRejection, mutantIdOf, parseOperatorId, renderOperatorId)
+import Infector.Protocol.OperatorCatalog (usesComparisonOperand)
 import Infector.Protocol.Session (AbsolutePath, parseAbsolutePath, renderAbsolutePath)
 import Infector.Protocol.SourceText (SourceText)
 import Language.Haskell.Syntax.Module.Name (moduleNameString)
@@ -310,7 +311,7 @@ visitOccurrence inspection spellings occurrence
                     , candidateParserOptions = initParserOpts (inspectionFlags inspection)
                     , candidateReplacementEntities = resolvedReplacementEntities resolved
                     , candidateReplacementBound = Set.member (Text.unpack (replacementText (resolvedDecision resolved))) spellings
-                    , candidateBoundaryOperand = if renderOperatorId (resolvedOperator resolved) == Text.pack "comparison-boundary" then boundaryOperand occurrence else Nothing
+                    , candidateBoundaryOperand = if usesComparisonOperand (renderOperatorId (resolvedOperator resolved)) then boundaryOperand occurrence else Nothing
                     , candidateDeclarations = occurrenceDeclarations occurrence
                     }
         alternatives <- traverse (\resolved -> check resolved (facts resolved)) variants

@@ -4,6 +4,12 @@ import Control.Exception (SomeException, evaluate, try)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Operations
 
+data Probe = Probe
+
+instance Eq Probe where
+    _ == _ = True
+    left /= _ = left `seq` False
+
 observe value = do
     outcome <- try (evaluate value)
     case outcome of
@@ -31,3 +37,9 @@ main = do
     print (multiply ([] :: [Integer]))
     print (total (2 :| [3, 4 :: Integer]))
     print (multiply (2 :| [3, 4 :: Integer]))
+    observe (matches 'x' 'x')
+    observe (differs 'x' 'x')
+    observe (matches undefined Probe)
+    observe (differs undefined Probe)
+    let nan = 0 / 0 :: Double
+    print [inclusive nan 0, lower nan 0, upper nan 0, strict nan 0]

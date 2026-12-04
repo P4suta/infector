@@ -21,3 +21,6 @@ total :: (Foldable f, Num a) => f a -> a
 total = sum
 multiply :: (Foldable f, Num a) => f a -> a
 multiply = product
+
+matches a b = a == b
+differs a b = a /= b

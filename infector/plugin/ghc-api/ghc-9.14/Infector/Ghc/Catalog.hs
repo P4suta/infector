@@ -15,7 +15,7 @@ import Data.Kind (Type)
 import Data.Text (Text)
 import GHC.Builtin.Names (gHC_CLASSES, gHC_INTERNAL_LIST, gHC_INTERNAL_NUM, gHC_INTERNAL_REAL)
 import GHC.Unit.Types (Module, ghcInternalUnit, mkModule)
-import Infector.Protocol.OperatorCatalog (OperatorFamily (Arithmetic, BooleanConnective, ComparisonBoundary, FoldMonoid, IntegralDivision, ListSlice), OperatorSwap (swapOriginal, swapReplacement, swapVariant), familyName, familySwaps)
+import Infector.Protocol.OperatorCatalog (OperatorFamily (Arithmetic, BooleanConnective, ComparisonBoundary, ComparisonNegation, FoldMonoid, IntegralDivision, ListSlice), OperatorSwap (swapOriginal, swapReplacement, swapVariant), familyName, familySwaps)
 import Language.Haskell.Syntax.Module.Name (mkModuleName)
 
 {- | One operator with the variants that the plugin embeds for it.
@@ -63,6 +63,7 @@ catalogFor family =
     definingModule = case family of
         Arithmetic -> gHC_INTERNAL_NUM
         ComparisonBoundary -> gHC_CLASSES
+        ComparisonNegation -> gHC_CLASSES
         BooleanConnective -> gHC_CLASSES
         FoldMonoid -> mkModule ghcInternalUnit (mkModuleName "GHC.Internal.Data.Foldable")
         ListSlice -> gHC_INTERNAL_LIST

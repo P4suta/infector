@@ -53,6 +53,7 @@ module SwitchPrograms (
     formSites,
     formBoundaries,
     tracedBoundary,
+    tracedOpposite,
     uncoveredModuleSites,
     methodSites,
     monomorphicSite,
@@ -226,6 +227,14 @@ andToOr, orToAnd :: Variant
 andToOr = Swap "boolean-connective" "and-to-or" "&&" "||"
 orToAnd = Swap "boolean-connective" "or-to-and" "||" "&&"
 
+lessToGreaterEqual, greaterEqualToLess, greaterToLessEqual, lessEqualToGreater, equalToNotEqual, notEqualToEqual :: Variant
+lessToGreaterEqual = Swap "comparison-negation" "less-to-greater-equal" "<" ">="
+greaterEqualToLess = Swap "comparison-negation" "greater-equal-to-less" ">=" "<"
+greaterToLessEqual = Swap "comparison-negation" "greater-to-less-equal" ">" "<="
+lessEqualToGreater = Swap "comparison-negation" "less-equal-to-greater" "<=" ">"
+equalToNotEqual = Swap "comparison-negation" "equal-to-not-equal" "==" "/="
+notEqualToEqual = Swap "comparison-negation" "not-equal-to-equal" "/=" "=="
+
 comprehensions :: Program
 comprehensions = Program "fixtures/switch/list-comprehensions" ["Main.hs"] ["([(1,10)],[(3,30)])", "[6]"]
 
@@ -237,6 +246,9 @@ comprehensionSites =
     , site "nested generator" MinusToPlus 10 29 ("gather" :| []) 1 "[7,8]"
     , site "local binding" PlusToMinus 10 59 ("gather" :| ["y"]) 1 "[]"
     , site "filter" greater 10 66 ("gather" :| []) 1 "[5,6]"
+    , site "lower pivot" lessToGreaterEqual 5 33 ("splitModel" :| []) 0 "([(2,20),(3,30)],[(3,30)])"
+    , site "upper pivot" greaterToLessEqual 6 33 ("splitModel" :| []) 0 "([(1,10)],[(1,10),(2,20)])"
+    , site "filter" greaterToLessEqual 10 66 ("gather" :| []) 1 "[5]"
     ]
   where
     greater = Swap "comparison-boundary" "greater-to-greater-equal" ">" ">="
@@ -262,6 +274,11 @@ extendedComprehensionSites =
     , site "Transformed.hs" "prefix" (Swap "list-slice" "take-to-drop" "take" "drop") 11 34 4 "[3,4]"
     , site "Transformed.hs" "prefix" MinusToPlus 11 42 4 "[1,2,3,4]"
     , site "Monadic.hs" "rows" less 15 50 5 "[]"
+    , site "Monadic.hs" "select" lessToGreaterEqual 9 48 0 "[Nothing,Nothing,Nothing,Just 8]"
+    , site "Monadic.hs" "rows" lessToGreaterEqual 15 50 5 "[]"
+    , site "Parallel.hs" "pairs" lessToGreaterEqual 6 40 1 "[(3,4)]"
+    , site "Transformed.hs" "groups" greaterToLessEqual 8 31 3 "[[0]]"
+    , site "Transformed.hs" "groups" lessToGreaterEqual 8 52 3 "[[1,2],[3]]"
     ]
   where
     less = Swap "comparison-boundary" "less-to-less-equal" "<" "<="
@@ -277,6 +294,10 @@ fixitySites =
     , site "loose" andToOr 15 23 4 "True"
     , site "parenthesized" andToOr 16 26 5 "[True,True]"
     , site "parenthesized" orToAnd 16 32 5 "[False,False]"
+    , site "<+>" (Swap "comparison-negation" "not-equal-to-equal" "(/=)" "(==)") 5 9 3 "True"
+    , site "<.>" (Swap "comparison-negation" "equal-to-not-equal" "(==)" "(/=)") 9 9 4 "True"
+    , site "between" lessToGreaterEqual 11 19 0 "[False,True,False]"
+    , site "between" lessEqualToGreater 11 28 0 "[True,False,False]"
     ]
   where
     site name variant line column index changed = Site (Text.unpack name) variant (operatorAt "Main.hs" variant line column) (name :| []) [(index, changed)]
@@ -297,6 +318,8 @@ multiWaySites =
     , site "the second condition" (Swap "comparison-boundary" "less-to-less-equal" "<" "<=") 10 17 [] []
     , site "the second result" MinusToPlus 10 38 [] [(0, "[3,1]")]
     , site "the unused result" PlusToMinus 11 30 [] []
+    , site "the pattern guard" greaterEqualToLess 8 36 [] [(0, "[10,2]")]
+    , site "the second condition" lessToGreaterEqual 10 17 [] [(0, "[3,9]")]
     ]
   where
     site name variant line column path = Site name variant (operatorAt "Main.hs" variant line column) ("score" :| path)
@@ -509,10 +532,17 @@ data Site = Site
 The sites follow the order of the lines that 'forms' prints, and each changes the line at its own index.
 -}
 formBoundaries :: [Site]
-formBoundaries = [boundarySite "Forms.hs" 29 13 "guardSize", boundarySite "Forms.hs" 55 22 "conditional"]
+formBoundaries =
+    [ boundarySite "Forms.hs" 29 13 "guardSize"
+    , boundarySite "Forms.hs" 55 22 "conditional"
+    , Site "the size guard" greaterToLessEqual (operatorAt "Forms.hs" greaterToLessEqual 29 13) ("guardSize" :| []) [(2, "guard: small")]
+    , Site "the conditional" greaterToLessEqual (operatorAt "Forms.hs" greaterToLessEqual 55 22) ("conditional" :| []) [(9, "if: 0")]
+    , Site "the equality around an infix operand" equalToNotEqual (operatorAt "Forms.hs" equalToNotEqual 49 24) ("infixOperand" :| []) [(7, "infix operand: False")]
+    ]
 
-tracedBoundary, uncoveredBoundary :: Site
+tracedBoundary, tracedOpposite, uncoveredBoundary :: Site
 tracedBoundary = boundarySite "Traced.hs" 7 19 "branched"
+tracedOpposite = Site "the opposite branch" greaterToLessEqual (operatorAt "Traced.hs" greaterToLessEqual 7 19) ("branched" :| []) [(1, "branched: 105")]
 uncoveredBoundary = boundarySite "Uncovered.hs" 29 24 "letGuarded"
 
 boundarySite :: FilePath -> Int -> Int -> Text -> Site
@@ -570,6 +600,7 @@ signatureSites :: [Site]
 signatureSites =
     [ Site "the subtraction at Word" MinusToPlus (operatorAt "Main.hs" MinusToPlus 49 23) ("annotated" :| []) [(17, "expression signatures: (False,13)")]
     , Site "the addition at an explicit function type" prefix (operatorAt "Main.hs" prefix 50 8) ("annotated" :| []) [(17, "expression signatures: (True,7)")]
+    , Site "equality after an explicit conversion" equalToNotEqual (operatorAt "Main.hs" equalToNotEqual 49 36) ("annotated" :| []) [(17, "expression signatures: (False,13)")]
     ]
   where
     prefix = Swap "arithmetic-operator" "plus-to-minus" "(+)" "(-)"
@@ -647,6 +678,8 @@ uncoveredModuleSites =
     [ uncoveredSite
     , Site "the written Show method" PlusToMinus (operatorAt "Uncovered.hs" PlusToMinus 6 31) ("instance Show Meters" :| ["show"]) [(1, "instance method: 40")]
     , uncoveredBoundary
+    , Site "the let guard comparison" greaterToLessEqual (operatorAt "Uncovered.hs" greaterToLessEqual 29 24) ("letGuarded" :| []) [(6, "let guard: 0")]
+    , Site "the tuple guard equality" equalToNotEqual (operatorAt "Uncovered.hs" equalToNotEqual 36 17) ("grouped" :| ["result, _spare"]) [(2, "pattern binding: (42,0)")]
     , doSite
     , listElementSite
     , Site "the constructor pattern binding" PlusToMinus (operatorAt "Uncovered.hs" PlusToMinus 12 30) ("patternBound" :| []) [(2, "pattern binding: (38,3)")]
@@ -662,6 +695,7 @@ methodSites =
     [ site "the class default" PlusToMinus 10 25 ("class Weight" :| ["adjust"]) "(-1,7,0)"
     , site "the instance method used by the default" MinusToPlus 15 24 ("instance Weight Rod" :| ["factor"]) "(7,7,0)"
     , site "the overriding method guard" (Swap "comparison-boundary" "greater-equal-to-greater" ">=" ">") 23 15 ("instance Weight Disk" :| ["adjust"]) "(5,0,0)"
+    , site "the overriding method guard" greaterEqualToLess 23 15 ("instance Weight Disk" :| ["adjust"]) "(5,0,5)"
     , site "the local function of an overriding method" PlusToMinus 26 21 ("instance Weight Disk" :| ["adjust", "local"]) "(5,-1,0)"
     ]
   where
@@ -1185,7 +1219,7 @@ data SweptProgram = SweptProgram
     }
 
 operations :: Program
-operations = Program "fixtures/switch/operators" ["Operations.hs", "Main.hs"] ["True", "False", "True", "False", "False", "True", "False", "True", "True", "exception", "True", "True", "False", "True", "True", "False", "0", "1", "9", "24"]
+operations = Program "fixtures/switch/operators" ["Operations.hs", "Main.hs"] ["True", "False", "True", "False", "False", "True", "False", "True", "True", "exception", "True", "True", "False", "True", "True", "False", "0", "1", "9", "24", "True", "False", "True", "exception", "[False,False,False,False]"]
 
 integralDivision :: Program
 integralDivision =
@@ -1222,6 +1256,7 @@ visibleSites =
     , site "total" foldSum 19 10 1 "24"
     , site "marked" foldSum 22 10 2 "43"
     , site "inclusive" (Swap "comparison-boundary" "greater-equal-to-greater" "(P.>=)" "(P.>)") 25 17 3 "False"
+    , site "inclusive" (Swap "comparison-negation" "greater-equal-to-less" "(P.>=)" "(P.<)") 25 17 3 "False"
     , site "main" (Swap "list-slice" "take-to-drop" "P.take" "P.drop") 36 12 4 "[10]"
     , site "fromTerm" PlusToMinus 45 22 6 "4"
     , site "fromConstrainedTerm" MinusToPlus 51 38 7 "8"
@@ -1256,6 +1291,8 @@ higherRankSites :: [Site]
 higherRankSites =
     [ site "ordered" (Swap "comparison-boundary" "greater-equal-to-greater" ">=" ">") 17 32 [(0, "(False,True,False)")]
     , site "below" (Swap "comparison-boundary" "less-to-less-equal" "<" "<=") 26 51 [(1, "(True,True)")]
+    , site "ordered" greaterEqualToLess 17 32 [(0, "(False,False,True)")]
+    , site "below" lessToGreaterEqual 26 51 [(1, "(True,False)")]
     , site "localState" PlusToMinus 31 31 [(2, "7")]
     , site "localState" MinusToPlus 33 20 []
     , site "continued" MinusToPlus 41 49 [(3, "9")]
@@ -1273,6 +1310,10 @@ operationSites =
     , site "lower" 4 15 (Swap "comparison-boundary" "less-to-less-equal" "<" "<=") "True"
     , site "upper" 5 15 (Swap "comparison-boundary" "less-equal-to-less" "<=" "<") "False"
     , site "strict" 6 16 (Swap "comparison-boundary" "greater-to-greater-equal" ">" ">=") "True"
+    , site "inclusive" 3 32 greaterEqualToLess "False"
+    , site "lower" 4 15 lessToGreaterEqual "True"
+    , site "upper" 5 15 lessEqualToGreater "False"
+    , site "strict" 6 16 greaterToLessEqual "True"
     , site "both" 7 24 (Swap "boolean-connective" "and-to-or" "&&" "||") "exception"
     , site "eitherOne" 8 29 (Swap "boolean-connective" "or-to-and" "||" "&&") "exception"
     , site "every" 9 22 (Swap "fold-monoid" "all-to-any" "all" "any") "exception"
@@ -1283,6 +1324,8 @@ operationSites =
     , foldSite "disjunction" 18 18 (Swap "fold-monoid" "or-to-and" "or" "and") [(13, "exception"), (15, "True")]
     , foldSite "total" 21 9 (Swap "fold-monoid" "sum-to-product" "sum" "product") [(16, "1"), (18, "24")]
     , foldSite "multiply" 23 12 (Swap "fold-monoid" "product-to-sum" "product" "sum") [(17, "0"), (19, "9")]
+    , foldSite "matches" 25 17 equalToNotEqual [(20, "False"), (22, "exception")]
+    , foldSite "differs" 26 17 notEqualToEqual [(21, "True"), (23, "True")]
     ]
   where
     site binding line column variant changed =
@@ -1318,7 +1361,7 @@ sweptPrograms =
     , everyModule multiWayIf multiWaySites []
     , everyModule uncovered (uncoveredModuleSites <> methodSites <> tupleSites <> reversedListSites) []
     , SweptProgram unrepresentable Nothing Nothing
-    , everyModule traced [tracedTaken, tracedBranch, tracedBoundary, untakenBranchSite, neverCalledSite, tracedRepeated, tracedSum] []
+    , everyModule traced [tracedTaken, tracedBranch, tracedBoundary, tracedOpposite, untakenBranchSite, neverCalledSite, tracedRepeated, tracedSum] []
     , everyModule laziness lazySites []
     , everyModule absorbed [absorbedSite] []
     , everyModule collision [earlySite, afterSite] displacedCandidates
@@ -1358,7 +1401,7 @@ namedOccurrences =
     , (multiWayIf, map siteOccurrence multiWaySites)
     , (uncovered, map siteOccurrence (uncoveredModuleSites <> methodSites <> tupleSites <> reversedListSites) <> map snd uncoveredPluses)
     , (unrepresentable, zeroLineNeighbours)
-    , (traced, map siteOccurrence [tracedTaken, tracedBranch, tracedRepeated, tracedSum] <> [untakenBranchPlus, neverCalledMinus])
+    , (traced, map siteOccurrence [tracedTaken, tracedBranch, tracedBoundary, tracedOpposite, tracedRepeated, tracedSum] <> [untakenBranchPlus, neverCalledMinus])
     , (laziness, map siteOccurrence lazySites)
     , (absorbed, [siteOccurrence absorbedSite])
     , (collision, map siteOccurrence [earlySite, afterSite] <> [movedPlus])
@@ -1388,9 +1431,18 @@ mutantRecord site = do
             , mutantReplacement = replacement (siteVariant site)
             , mutantDeclarationPath = siteDeclarationPath site
             , mutantOccurrences = 1
-            , mutantBoundaryOperand = case siteVariant site of
-                GreaterToGreaterEqual -> Just (if siteDeclarationPath site == ("guardSize" :| []) then "(10 :: Int)" else "(0 :: Int)")
-                _ -> Nothing
+            , mutantBoundaryOperand =
+                let at = siteOccurrence site
+                 in lookup
+                        (occurrenceFile at, occurrenceLine at, occurrenceStartColumn at)
+                        [ (("Forms.hs", 29, 13), "(10 :: Int)")
+                        , (("Forms.hs", 49, 24), "(5 :: Int)")
+                        , (("Forms.hs", 55, 22), "(0 :: Int)")
+                        , (("Traced.hs", 7, 19), "(0 :: Int)")
+                        , (("Transformed.hs", 8, 31), "(0 :: Int)")
+                        , (("Uncovered.hs", 29, 24), "(0 :: Int)")
+                        , (("Uncovered.hs", 36, 17), "(6 :: Int)")
+                        ]
             }
 
 -- | A candidate of @arithmetic-operator@ that the manifest lists as rejected at the occurrence, with this original text, replacement, reason, and detail.

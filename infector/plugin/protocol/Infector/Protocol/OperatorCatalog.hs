@@ -2,7 +2,7 @@
 {-# LANGUAGE OverloadedStrings #-}
 
 -- | The built-in replacements and closed Prelude expressions that distinguish them.
-module Infector.Protocol.OperatorCatalog (OperatorFamily (..), familyName, OperatorSwap (..), familySwaps, swapForPatch, exampleFor) where
+module Infector.Protocol.OperatorCatalog (OperatorFamily (..), familyName, usesComparisonOperand, OperatorSwap (..), familySwaps, swapForPatch, exampleFor) where
 
 import Data.Kind (Type)
 import Data.Maybe (listToMaybe)
@@ -10,17 +10,22 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 
 type OperatorFamily :: Type
-data OperatorFamily = Arithmetic | ComparisonBoundary | BooleanConnective | FoldMonoid | ListSlice | IntegralDivision
+data OperatorFamily = Arithmetic | ComparisonBoundary | ComparisonNegation | BooleanConnective | FoldMonoid | ListSlice | IntegralDivision
     deriving stock (Bounded, Enum)
 
 familyName :: OperatorFamily -> Text
 familyName family = case family of
     Arithmetic -> "arithmetic-operator"
     ComparisonBoundary -> "comparison-boundary"
+    ComparisonNegation -> "comparison-negation"
     BooleanConnective -> "boolean-connective"
     FoldMonoid -> "fold-monoid"
     ListSlice -> "list-slice"
     IntegralDivision -> "integral-division"
+
+-- | Both comparison families can demonstrate their edit at a verified source literal.
+usesComparisonOperand :: Text -> Bool
+usesComparisonOperand operator = operator == familyName ComparisonBoundary || operator == familyName ComparisonNegation
 
 type OperatorSwap :: Type
 data OperatorSwap = OperatorSwap
@@ -36,6 +41,10 @@ familySwaps family = case family of
     ComparisonBoundary ->
         swaps ("less", "<") ("less-equal", "<=") boundary
             <> swaps ("greater", ">") ("greater-equal", ">=") boundary
+    ComparisonNegation ->
+        swaps ("less", "<") ("greater-equal", ">=") boundary
+            <> swaps ("greater", ">") ("less-equal", "<=") boundary
+            <> swaps ("equal", "==") ("not-equal", "/=") boundary
     BooleanConnective -> swaps ("and", "&&") ("or", "||") (infixAt "False" "True")
     FoldMonoid ->
         swaps ("all", "all") ("any", "any") (<> " id ([] :: [Bool])")
