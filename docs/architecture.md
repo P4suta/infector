@@ -430,12 +430,12 @@ It also rejects a left section whose operator a comment follows, such as `(10 +{
 The rule looks at the one character after the span, whatever section holds the operator.
 GHC's own predicate for a prefix occurrence would keep them, and later work may use it.
 
-The written replacement must resolve to the catalog method through its original import qualifier or through unqualified scope.
+The written replacement must resolve to the catalog name through its original import qualifier or through unqualified scope.
 A candidate that fails gets `replacement-not-in-scope` with the operator as its original text and the replacement's text as its replacement.
 Its detail is empty when no entity has the spelling.
 Otherwise it names the modules that define the entities found, in ascending order and joined by a comma and a space, such as `GHC.Internal.Num, Ops`.
 An explicit import list, a re-export of another module, and another module's operator imported qualified alone leave the method as the one entity.
-The lookup uses the names available to a variable at the written qualification.
+Variable lookup uses the names available at the written qualification.
 A record field's selector thus counts where the module has it as a function, whether the module declares the field or imports it, and a field under `NoFieldSelectors` doesn't.
 For an unqualified replacement, the plugin checks local names in the term namespace of the enclosing top-level declaration.
 In `forall mod. Integral mod => mod -> mod -> mod`, the type variable permits the edit from `div @mod` to `mod @mod`.
@@ -738,8 +738,7 @@ It depends only on GHC boot packages.
 
 The internal library `ghc-api` is the only library that depends on the `ghc` library, and it also depends on `ghc-boot` for the names of the language extensions.
 It holds the traversal in `Infector.Ghc.Ast`, the synthesis in `Infector.Ghc.Switch`, the decision in `Infector.Ghc.CandidateDecision`, and the catalog in `Infector.Ghc.Catalog`.
-A catalog names one operator by its id and lists its variants, each with a name, an original class method, and a replacement class method.
-It gives each method by its module and its name.
+A catalog names each operator and identifies the original and replacement names by defining module, spelling, and namespace.
 The plugin [checks every distinct replacement](adr/validate-all-replacements-at-a-source-occurrence.md) for a written name and nests the accepted guards at the function head.
 Repeating a catalog entry counts the source occurrence once.
 The two comparison families use the `Eq` and `Ord` methods from the occurrence's dictionary.
@@ -814,6 +813,11 @@ The proposed default selection covers seventeen operators.
 `arithmetic-operator` swaps `+` and `-`, and `integral-division` swaps `div` with `mod` and `quot` with `rem`.
 `comparison-boundary` swaps `<` with `<=` and `>` with `>=`, and `comparison-negation` swaps `<` with `>=`, `>` with `<=`, and `==` with `/=`.
 `boolean-connective` swaps `&&` and `||`, and `boolean-constant` swaps `True` and `False`.
+The plugin recognizes standard `Bool` constructor expressions in record construction and record updates.
+Field puns, wildcard fields, and constructor patterns keep their original spelling.
+The replacement must be available in the [data constructor namespace](adr/resolve-boolean-constructors-in-the-data-namespace.md).
+The plugin reports `pattern-match-coverage` for Boolean inputs to guards and case expressions because GHC can use their known values to establish exhaustiveness.
+For example, the coverage check accepts `case True of True -> 1` when incomplete patterns are errors.
 `condition-negation` replaces a condition `c` with `not (c)` in `if` expressions, guards, comprehension filters, and operands of `&&` and `||`.
 
 `extremum` swaps `min` with `max`, `minimum` with `maximum`, and `minBound` with `maxBound`.
