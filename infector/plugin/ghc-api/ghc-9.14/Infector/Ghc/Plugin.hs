@@ -11,12 +11,12 @@ import Control.Monad.IO.Class (liftIO)
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
+import Data.Containers.ListUtils (nubOrdOn)
 import Data.Data (Data, cast, gmapQ)
 import Data.Kind (Type)
-import Data.List (find)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (fromMaybe, isJust, isNothing)
+import Data.Maybe (catMaybes, fromMaybe, isJust, isNothing)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text qualified as Text
@@ -54,7 +54,7 @@ import GHC.Types.GREInfo (GREInfo)
 import GHC.Types.Name (Name, getOccName, isInternalName, isVarName, nameModule_maybe)
 import GHC.Types.Name.Occurrence (mkVarOcc, occNameString)
 import GHC.Types.Name.Reader (FieldsOrSelectors (WantNormal), LookupGRE (LookupRdrName), WhichGREs (RelevantGREs, includeFieldSelectors, lookupTyConsAsWell, lookupVariablesForFields), greName, lookupGRE, mkRdrQual, mkRdrUnqual)
-import GHC.Types.SrcLoc (BufPos (bufPos), BufSpan (bufSpanEnd, bufSpanStart), GenLocated (L), RealSrcSpan, SrcSpan (RealSrcSpan, UnhelpfulSpan), getLoc, srcSpanEndCol, srcSpanEndLine, srcSpanFile, srcSpanStartCol, srcSpanStartLine, unLoc)
+import GHC.Types.SrcLoc (BufPos (bufPos), BufSpan (bufSpanEnd, bufSpanStart), GenLocated (L), RealSrcSpan, SrcSpan (RealSrcSpan), getLoc, srcSpanEndCol, srcSpanEndLine, srcSpanFile, srcSpanStartCol, srcSpanStartLine, unLoc)
 import GHC.Types.Var (Id, varName)
 import GHC.Unit.Module (ModuleName)
 import GHC.Unit.Module.Location (ml_hs_file)
@@ -88,7 +88,7 @@ import Infector.Ghc.CandidateDecision (
         candidateStartLine
     ),
     ScopedEntity (ScopedEntity),
-    Variant (Variant, replacementText),
+    Variant (Variant, replacementText, variantName),
     decideCandidate,
     instrumentation,
     rejectedSwitch,
@@ -189,7 +189,9 @@ inspect catalog target summary env = do
     files <- newTcRef Map.empty
     decisions <- newTcRef []
     guards <- newTcRef Map.empty
-    let inspection =
+    let byOriginal = foldr (\variant -> Map.insertWith (++) (resolvedOriginal variant) [variant]) Map.empty variants
+        alternativeKey variant = (resolvedOperator variant, variantName (resolvedDecision variant), resolvedReplacement variant)
+        inspection =
             Inspection
                 { inspectionModule = target
                 , inspectionOwner = tcg_mod env
@@ -199,7 +201,7 @@ inspect catalog target summary env = do
                 , inspectionFlags = ms_hspp_opts summary
                 , inspectionLexicalNegation = xopt LexicalNegation (ms_hspp_opts summary)
                 , inspectionNegativeLiterals = xopt NegativeLiterals (ms_hspp_opts summary)
-                , inspectionVariants = variants
+                , inspectionVariants = Map.map (nubOrdOn alternativeKey) byOriginal
                 , inspectionFiles = files
                 , inspectionDecisions = decisions
                 , inspectionGuards = guards
@@ -233,8 +235,8 @@ data Inspection = Inspection
     , inspectionLexedSource :: SourceBuffer
     , inspectionCompiler :: HscEnv
     , inspectionFlags :: DynFlags
-    , inspectionVariants :: [ResolvedVariant]
-    -- ^ The variants of the catalog's operator, each with its methods resolved in the module.
+    , inspectionVariants :: Map Name [ResolvedVariant]
+    -- ^ The alternatives for each original name, in catalog order.
     , inspectionFiles :: TcRef (Map FilePath Bool)
     -- ^ Whether each path that a candidate's span held names the module's own source file.
     , inspectionDecisions :: TcRef [CandidateDecision]
@@ -283,57 +285,57 @@ A use of a variant's original method with a real source span is a candidate, and
 The switch of an accepted candidate replaces its node.
 -}
 visitOccurrence :: Inspection -> Set String -> Occurrence -> TcM (LHsExpr GhcTc)
-visitOccurrence inspection spellings occurrence = case find ((== varName (unLoc (occurrenceIdentifier occurrence))) . resolvedOriginal) (inspectionVariants inspection) of
-    Nothing -> pure node
-    Just resolved -> case occurrenceNameSpan occurrence of
-        UnhelpfulSpan _ -> pure node
-        RealSrcSpan site buffered -> do
-            let file = Text.pack (unpackFS (srcSpanFile site))
-            own <- inOwnFile inspection (Text.unpack (sourceFileAt (inspectionLexedSource inspection) file (srcSpanStartLine site)))
-            let facts =
-                    CandidateFacts
-                        { candidateFactVariant = resolvedDecision resolved
-                        , candidateStartLine = srcSpanStartLine site
-                        , candidateStartColumn = srcSpanStartCol site
-                        , candidateEndLine = srcSpanEndLine site
-                        , candidateEndColumn = srcSpanEndCol site
-                        , candidateFile = file
-                        , candidateInOwnFile = own
-                        , candidateBooleanFixityConflict = occurrenceBooleanFixityConflict occurrence
-                        , candidateRightSectionOperator = occurrenceRightSectionOperator occurrence
-                        , candidateLexicalNegation = inspectionLexicalNegation inspection
-                        , candidateNegativeLiterals = inspectionNegativeLiterals inspection
-                        , candidateLexedSource = inspectionLexedSource inspection
-                        , candidateBufferSpan = case buffered of
-                            Strict.Just span' -> Just (bufPos (bufSpanStart span'), bufPos (bufSpanEnd span'))
-                            Strict.Nothing -> Nothing
-                        , candidateParserOptions = initParserOpts (inspectionFlags inspection)
-                        , candidateReplacementEntities = resolvedReplacementEntities resolved
-                        , candidateReplacementBound = Set.member (Text.unpack (replacementText (resolvedDecision resolved))) spellings
-                        , candidateBoundaryOperand = if renderOperatorId (resolvedOperator resolved) == Text.pack "comparison-boundary" then boundaryOperand occurrence else Nothing
-                        , candidateDeclarations = occurrenceDeclarations occurrence
-                        }
-            decided <- orAbsorb (first (unrepresentable facts) (decideCandidate (resolvedOperator resolved) (sourceFilePath (mutableSourceFile (inspectionModule inspection))) (inspectionText inspection) facts))
-            decision <- case decided of
-                Reject _ -> pure decided
-                Switch key _ _ -> do
-                    verified <- liftIO (tryJust synchronous (confirmsReplacement (inspectionLexedSource inspection) (inspectionCompiler inspection) (inspectionFlags inspection) (candidateFile facts) (inspectionText inspection) (keySpan key) (keyOriginal key) (keyReplacement key)))
-                    case verified of
-                        Right True -> do
-                            replacement <- tcLookupId (resolvedReplacement resolved)
-                            maybe decided (`rejectedSwitch` key) <$> validation replacement occurrence
-                        _ -> pure (Reject (RejectedCandidate (keyOperator key) (keyVariant key) (keySpan key) (keyOriginal key) (Just (keyReplacement key)) SpanTextMismatch (Text.pack "preprocessed replacement")))
-            replaced <- case decision of
-                Reject _ -> pure node
-                Switch key _ _ -> do
-                    guard <- guardOf inspection (mutantIdOf key)
-                    replacement <- tcLookupId (resolvedReplacement resolved)
-                    pure $! switchOccurrence guard replacement occurrence
-            updTcRef (inspectionDecisions inspection) (decision :)
-            pure replaced
+visitOccurrence inspection spellings occurrence
+    | Just variants <- Map.lookup (varName (unLoc (occurrenceIdentifier occurrence))) (inspectionVariants inspection)
+    , RealSrcSpan site buffered <- occurrenceNameSpan occurrence = do
+        let file = Text.pack (unpackFS (srcSpanFile site))
+        own <- inOwnFile inspection (Text.unpack (sourceFileAt (inspectionLexedSource inspection) file (srcSpanStartLine site)))
+        let facts resolved =
+                CandidateFacts
+                    { candidateFactVariant = resolvedDecision resolved
+                    , candidateStartLine = srcSpanStartLine site
+                    , candidateStartColumn = srcSpanStartCol site
+                    , candidateEndLine = srcSpanEndLine site
+                    , candidateEndColumn = srcSpanEndCol site
+                    , candidateFile = file
+                    , candidateInOwnFile = own
+                    , candidateBooleanFixityConflict = occurrenceBooleanFixityConflict occurrence
+                    , candidateRightSectionOperator = occurrenceRightSectionOperator occurrence
+                    , candidateLexicalNegation = inspectionLexicalNegation inspection
+                    , candidateNegativeLiterals = inspectionNegativeLiterals inspection
+                    , candidateLexedSource = inspectionLexedSource inspection
+                    , candidateBufferSpan = case buffered of
+                        Strict.Just span' -> Just (bufPos (bufSpanStart span'), bufPos (bufSpanEnd span'))
+                        Strict.Nothing -> Nothing
+                    , candidateParserOptions = initParserOpts (inspectionFlags inspection)
+                    , candidateReplacementEntities = resolvedReplacementEntities resolved
+                    , candidateReplacementBound = Set.member (Text.unpack (replacementText (resolvedDecision resolved))) spellings
+                    , candidateBoundaryOperand = if renderOperatorId (resolvedOperator resolved) == Text.pack "comparison-boundary" then boundaryOperand occurrence else Nothing
+                    , candidateDeclarations = occurrenceDeclarations occurrence
+                    }
+        alternatives <- traverse (\resolved -> check resolved (facts resolved)) variants
+        pure $! switchOccurrence occurrence (catMaybes alternatives)
+    | otherwise = pure (occurrenceNode occurrence)
   where
-    node :: LHsExpr GhcTc
-    node = occurrenceNode occurrence
+    check :: ResolvedVariant -> CandidateFacts -> TcM (Maybe (Id, Id))
+    check resolved facts = do
+        decided <- orAbsorb (first (unrepresentable facts) (decideCandidate (resolvedOperator resolved) (sourceFilePath (mutableSourceFile (inspectionModule inspection))) (inspectionText inspection) facts))
+        (decision, alternative) <- case decided of
+            Reject _ -> pure (decided, Nothing)
+            Switch key _ _ -> do
+                verified <- liftIO (tryJust synchronous (confirmsReplacement (inspectionLexedSource inspection) (inspectionCompiler inspection) (inspectionFlags inspection) (candidateFile facts) (inspectionText inspection) (keySpan key) (keyOriginal key) (keyReplacement key)))
+                case verified of
+                    Right True -> do
+                        replacement <- tcLookupId (resolvedReplacement resolved)
+                        rejection <- validation replacement occurrence
+                        case rejection of
+                            Just reason -> pure (rejectedSwitch reason key, Nothing)
+                            Nothing -> do
+                                guard <- guardOf inspection (mutantIdOf key)
+                                pure (decided, Just (guard, replacement))
+                    _ -> pure (Reject (RejectedCandidate (keyOperator key) (keyVariant key) (keySpan key) (keyOriginal key) (Just (keyReplacement key)) SpanTextMismatch (Text.pack "preprocessed replacement")), Nothing)
+        updTcRef (inspectionDecisions inspection) (decision :)
+        pure alternative
 
     unrepresentable :: CandidateFacts -> SpanRejection -> InspectionFailure
     unrepresentable facts = UnrepresentableSpan (candidateFile facts) (candidateStartLine facts) (candidateStartColumn facts) (candidateEndLine facts) (candidateEndColumn facts)

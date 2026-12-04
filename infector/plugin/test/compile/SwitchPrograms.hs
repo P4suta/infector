@@ -469,7 +469,7 @@ data Variant
       PlusToNegate
     | -- | A test variant that puts @/@ of @Fractional@ in place of @+@, so Core Lint rejects the dictionary.
       PlusToDivide
-    | -- | The first variant of 'timesCatalog', which puts @*@ of @Num@ in place of @+@.
+    | -- | The variant of 'timesCatalog' that puts @*@ of @Num@ in place of @+@.
       PlusToTimes
     | -- | The product's @minus-to-plus@ as 'timesCatalog' holds it, under that catalog's operator.
       RenamedMinusToPlus
@@ -1093,18 +1093,17 @@ negateCatalog = replacingPlus "plus-to-negate" (Method gHC_INTERNAL_NUM "negate"
 divideCatalog :: Catalog
 divideCatalog = replacingPlus "plus-to-divide" (Method gHC_INTERNAL_REAL "/")
 
-{- | A catalog whose operator is @renamed-operator@ and whose first variant, @plus-to-times@, puts @*@ of @Num@ in place of @+@.
-The product's @plus-to-minus@ follows with the same original, and the first variant applies, so every plus sign gets @plus-to-times@.
-The product's @minus-to-plus@ comes last.
-No name of the catalog is one that the plugin's code could hold as a constant, so the manifest's texts and operator must come from the catalog.
--}
+-- | Two valid replacements and an ill-typed replacement for the same plus sign.
 timesCatalog :: Catalog
 timesCatalog =
     Catalog
         { catalogOperator = "renamed-operator"
         , catalogVariants =
-            CatalogVariant{variantId = "plus-to-times", variantOriginal = Method gHC_INTERNAL_NUM "+", variantReplacement = Method gHC_INTERNAL_NUM "*"}
-                : catalogVariants arithmeticCatalog
+            [ CatalogVariant "plus-to-times" (Method gHC_INTERNAL_NUM "+") (Method gHC_INTERNAL_NUM "*")
+            , CatalogVariant "plus-to-negate" (Method gHC_INTERNAL_NUM "+") (Method gHC_INTERNAL_NUM "negate")
+            ]
+                <> catalogVariants arithmeticCatalog
+                <> [CatalogVariant "plus-to-times" (Method gHC_INTERNAL_NUM "+") (Method gHC_INTERNAL_NUM "*")]
         }
 
 -- | The sites of 'validation' under 'timesCatalog'.
@@ -1115,6 +1114,7 @@ timesSites =
     , Site "the plus sign at a polymorphic type under the renamed catalog" PlusToTimes (operatorAt "Validation.hs" PlusToTimes 10 15) ("atAny" :| []) [(2, "any: 12")]
     , Site "the minus sign at Int under the renamed catalog" RenamedMinusToPlus (operatorAt "Validation.hs" RenamedMinusToPlus 13 20) ("difference" :| []) [(3, "difference: 7")]
     ]
+        <> [site{siteVariant = Swap "renamed-operator" "plus-to-minus" "+" "-"} | site <- validationSites, siteVariant site == PlusToMinus]
 
 -- | The product's catalog whose variant for the plus sign has this name and this replacement, beside the product's @minus-to-plus@.
 replacingPlus :: Text -> Method -> Catalog
@@ -1330,7 +1330,7 @@ sweptPrograms =
     , everyModule validation validationSites []
     , (everyModule validation [differenceSite] (validatedCandidates PlusToNegate TypeMismatch)){sweptCatalog = Just ("plus-to-negate", negateCatalog)}
     , (everyModule validation [differenceSite] (validatedCandidates PlusToDivide CoreLint)){sweptCatalog = Just ("plus-to-divide", divideCatalog)}
-    , (everyModule validation timesSites []){sweptCatalog = Just ("renamed-operator", timesCatalog)}
+    , (everyModule validation timesSites (validatedCandidates (Swap "renamed-operator" "plus-to-negate" "+" "negate") TypeMismatch)){sweptCatalog = Just ("renamed-operator", timesCatalog)}
     ]
   where
     everyModule :: Program -> [Site] -> [(FilePath, [IO RejectedCandidate])] -> SweptProgram

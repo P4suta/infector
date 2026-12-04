@@ -40,16 +40,21 @@ import Infector.Protocol.MutantIdentity (MutantId, renderMutantId)
 import Language.Haskell.Syntax.Extension (noExtField)
 import Language.Haskell.Syntax.Module.Name (mkModuleName)
 
-{- | The switch that replaces a use at its own location: the use of the replacement when the guard holds, and the original use otherwise.
-The use of the replacement keeps the original use's wrappers of type and dictionary arguments.
-Every node below the outer parenthesis has a generated span, so the original use sits below a parenthesis of its own.
+{- | Select the active replacement at the function head and use the original when all guards are false.
+Each replacement keeps the original use's wrappers of type and dictionary arguments.
+The original has a generated parenthesis so the guards add no coverage ticks.
 -}
-switchOccurrence :: Id -> Id -> Occurrence -> LHsExpr GhcTc
-switchOccurrence guard replacement occurrence =
-    L (getLoc original) (HsPar noExtField (generated (HsIf noExtField (generated (HsVar noExtField (generated guard))) (generated (replacementUse replacement occurrence)) (generated (HsPar noExtField original)))))
+switchOccurrence :: Occurrence -> [(Id, Id)] -> LHsExpr GhcTc
+switchOccurrence occurrence [] = occurrenceNode occurrence
+switchOccurrence occurrence alternatives =
+    L (getLoc original) (HsPar noExtField (foldr branch (generated (HsPar noExtField original)) alternatives))
   where
     original :: LHsExpr GhcTc
     original = occurrenceNode occurrence
+
+    branch :: (Id, Id) -> LHsExpr GhcTc -> LHsExpr GhcTc
+    branch (guard, replacement) fallback =
+        generated (HsIf noExtField (generated (HsVar noExtField (generated guard))) (generated (replacementUse replacement occurrence)) fallback)
 
 -- | The use of the replacement in place of the original use, inside the original use's wrappers of type and dictionary arguments.
 replacementUse :: Id -> Occurrence -> HsExpr GhcTc

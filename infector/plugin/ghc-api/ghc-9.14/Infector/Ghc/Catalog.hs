@@ -19,7 +19,7 @@ import Infector.Protocol.OperatorCatalog (OperatorFamily (Arithmetic, BooleanCon
 import Language.Haskell.Syntax.Module.Name (mkModuleName)
 
 {- | One operator with the variants that the plugin embeds for it.
-When two variants share an original method, the first in the list applies, so one occurrence gets at most one variant.
+Each matching variant can switch the occurrence under its own mutant ID.
 A variant's texts in the source and in a manifest are its methods' names, and a manifest's operator is the catalog's.
 A method that resolves to nothing and an original that's no class method lie outside this unit, and no test pins what the plugin does with them.
 -}
