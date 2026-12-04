@@ -75,6 +75,7 @@ checkParsec root infector project = do
     activeOutput numeric >>= \output -> mapM_ (contains output) bug
     comparePatch project token number numeric parsecTests (ExitFailure 1) bug
     checkEquality parsecTests passingBug
+    checkLanguageCase parsecTests passingBug
     checkBoundary "infector-string-boundary" "StringBoundary.hs" "quoted" survivor
     checkBoundary "infector-character-boundary" "CharacterBoundary.hs" "character" unreached
     checkTabColumns parsecTests passingBug
@@ -114,6 +115,28 @@ checkParsec root infector project = do
                 compareBaseline project report suite [outcomes "[True,False,False,False]"]
                 activeOutput output >>= (`contains` outcomes values)
                 comparePatch project path identifier output suite (ExitFailure 1) [outcomes values]
+
+    checkLanguageCase :: Text -> String -> IO ()
+    checkLanguageCase public passing = do
+        let path :: FilePath
+            path = "src/Text/Parsec/Language.hs"
+            edits :: [(Text, Int, Int, Text, Text, String)]
+            edits =
+                [ ("08849344d88d0305", 68, 36, "False", "True", "([True,False,False],[True,False,False])")
+                , ("f5101a1b8246d83e", 92, 35, "True", "False", "([True,True,False],[True,True,False])")
+                ]
+            observations :: String -> String
+            observations values = "reserved word case: " <> values
+        forM_ edits $ \(identifier, line, column, original, replacement, _) -> do
+            (_, output, report) <- replay project infector [] path identifier line column original replacement NotReached Nothing
+            compareBaseline project report public [passing]
+            comparePatch project path identifier output "all" ExitSuccess passedPublic
+        withSuite "infector-reserved-case" "LanguageCase.hs" $ \suite ->
+            forM_ edits $ \(identifier, line, column, original, replacement, values) -> do
+                (_, output, report) <- replay project infector [] path identifier line column original replacement Killed (Just suite)
+                compareBaseline project report suite [observations "([True,False,False],[True,True,False])"]
+                activeOutput output >>= (`contains` observations values)
+                comparePatch project path identifier output suite (ExitFailure 1) [observations values]
 
     checkBoundary :: String -> FilePath -> String -> Mutant -> IO ()
     checkBoundary name file label before = withSuite name file $ \suite -> do
