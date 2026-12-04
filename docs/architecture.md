@@ -421,7 +421,10 @@ Otherwise it names the modules that define the entities found, in ascending orde
 An explicit import list, a re-export of another module, and another module's operator imported qualified alone leave the method as the one entity.
 The lookup uses the names available to a variable at the written qualification.
 A record field's selector thus counts where the module has it as a function, whether the module declares the field or imports it, and a field under `NoFieldSelectors` doesn't.
-For an unqualified replacement, the enclosing top-level declaration must bind no local name with the replacement's spelling.
+For an unqualified replacement, the plugin checks local names in the term namespace of the enclosing top-level declaration.
+In `forall mod. Integral mod => mod -> mod -> mod`, the type variable permits the edit from `div @mod` to `mod @mod`.
+For a [required type argument](https://downloads.haskell.org/ghc/9.14.1/docs/users_guide/exts/required_type_arguments.html), the plugin reads the pattern's namespace before GHC erases it.
+The parameter in `f mod x y` shadows the function `mod`, while the explicit type pattern in `f (type mod) x y` leaves the function in scope.
 The rule is conservative on purpose, so a binding counts also where its scope doesn't cover the candidate.
 A binding in a form that the traversal doesn't enter counts as well, and so does one that a record wildcard makes.
 Only local names count, since a use of an entity of the module binds nothing.
