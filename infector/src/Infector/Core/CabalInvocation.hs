@@ -9,7 +9,9 @@ module Infector.Core.CabalInvocation (
     cabalBuildTestsArguments,
 ) where
 
+import Data.Char (isSpace)
 import Data.Kind (Type)
+import Data.List (unsnoc)
 import Data.Text qualified as Text
 import Infector.Core.BuildPlan (UnitId (UnitId))
 
@@ -50,13 +52,19 @@ cabalBuildTestsArguments request = ["build", "all:tests"] <> instrumentationFlag
 instrumentationFlags :: CabalTestRequest -> [String]
 instrumentationFlags request =
     [ "--builddir=" <> requestBuildDirectory request
-    , ghcOption ("-package-db=" <> requestPluginPackageDb request)
+    , ghcOption ("-package-db=" <> databaseArgument)
     , ghcOption ("-plugin-package-id=" <> unitIdString (requestPluginUnitId request))
     , ghcOption ("-fplugin=" <> pluginModule)
     , ghcOption ("-fplugin-opt=" <> pluginModule <> ":" <> requestSessionFile request)
     , ghcOption "-fplugin-trustworthy"
     ]
   where
+    -- GHC trims trailing whitespace from an attached option value.
+    database = requestPluginPackageDb request
+    databaseArgument = case unsnoc database of
+        Just (_, final) | isSpace final -> database <> "/"
+        _ -> database
+
     ghcOption :: String -> String
     ghcOption option = "--ghc-option=" <> option
 

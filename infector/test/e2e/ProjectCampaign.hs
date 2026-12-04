@@ -112,6 +112,8 @@ projectTests =
                 check
         , testCase "loads a plugin database relative to the project root in a nested package" $
             checkPluginDirectory "plugin registration"
+        , testCase "replays a plugin database whose directory name ends in whitespace" $
+            checkPluginDirectory "driver's $db\t\n"
         , testCase "runs shared edits despite traces from a switch missing in another unit" $
             withEligibility $ \project run -> do
                 Bytes.writeFile (project </> "src/Eligibility.hs") (Bytes.unlines ["{-# LANGUAGE CPP #-}", "module Eligibility (eligible) where", "eligible :: Int -> Int -> Bool", "eligible age limit = bump age > limit", "bump :: Int -> Int", "#ifdef TEST_COPY", "bump = succ", "#else", "bump n = n + 1", "#endif"])

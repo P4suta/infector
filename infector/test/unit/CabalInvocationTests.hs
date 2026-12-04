@@ -5,7 +5,8 @@ Generated paths hold spaces and characters beyond ASCII, which must stay inside 
 -}
 module CabalInvocationTests (cabalInvocationTests) where
 
-import Data.List (isPrefixOf)
+import Data.Char (isSpace)
+import Data.List (dropWhileEnd, isPrefixOf, stripPrefix)
 import Data.Text qualified as Text
 import Hedgehog (Gen, Property, PropertyT, assert, forAll, property, (===))
 import Hedgehog.Gen qualified as Gen
@@ -66,22 +67,28 @@ pluginOptionsOnce :: Property
 pluginOptionsOnce = property $ do
     request <- genRequest
     let arguments = cabalTestArguments request
-    [length (filter (== option) arguments) | option <- pluginAndWrapperOptions request] === [1, 1, 1, 1, 1, 1]
+    length (filter (databaseFlag `isPrefixOf`) arguments) === 1
+    [length (filter (== option) arguments) | option <- pluginAndWrapperOptions request] === [1, 1, 1, 1, 1]
 
 pathsStayWhole :: Property
 pathsStayWhole = property $ do
     request <- genRequest
     let arguments = cabalTestArguments request
+        database = requestPluginPackageDb request
+        seenByGhc = [dropWhileEnd isSpace path | argument <- arguments, Just path <- [stripPrefix databaseFlag argument]]
+    assert (seenByGhc `elem` [[database], [database <> "/"]])
     length arguments === 10 + length (requestExtraArguments request)
     drop 10 arguments === requestExtraArguments request
     assert (("--builddir=" <> requestBuildDirectory request) `elem` arguments)
     assert (all (`elem` arguments) (pluginAndWrapperOptions request))
 
--- | The five options of the plugin and the option of the test wrapper, as the request makes them.
+databaseFlag :: String
+databaseFlag = "--ghc-option=-package-db="
+
+-- | The remaining plugin and test wrapper options.
 pluginAndWrapperOptions :: CabalTestRequest -> [String]
 pluginAndWrapperOptions request =
-    [ "--ghc-option=-package-db=" <> requestPluginPackageDb request
-    , "--ghc-option=-plugin-package-id=" <> unitIdText (requestPluginUnitId request)
+    [ "--ghc-option=-plugin-package-id=" <> unitIdText (requestPluginUnitId request)
     , "--ghc-option=-fplugin=Infector.Plugin"
     , "--ghc-option=-fplugin-opt=Infector.Plugin:" <> requestSessionFile request
     , "--ghc-option=-fplugin-trustworthy"
@@ -96,7 +103,7 @@ genRequest :: PropertyT IO CabalTestRequest
 genRequest =
     CabalTestRequest
         <$> forAll genPath
-        <*> forAll genPath
+        <*> forAll ((<>) <$> genPath <*> Gen.element ["", " ", "\t", "\n", "\x2003"])
         <*> (UnitId . Text.pack <$> forAll (Gen.string (Range.linear 1 30) (Gen.element (['a' .. 'z'] <> ['0' .. '9'] <> "-."))))
         <*> forAll genPath
         <*> forAll genPath
