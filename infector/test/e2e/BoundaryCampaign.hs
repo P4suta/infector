@@ -81,7 +81,7 @@ boundaryTests =
                         | mutant <- mutants
                         , (label, example, replay) <- zip3 output (drop 1 output) (drop 2 output)
                         , "GHCi" `Text.isInfixOf` label
-                        , replay == "infector run --mutant " <> mutantId mutant
+                        , ["infector", "run", "--mutant", mutantId mutant] `isPrefixOf` Text.words replay
                         ]
                 assertEqual (describeRun result) (length probes) (length examples)
                 assertBool "the character boundary is executable at Char" (any ("'\\026'" `isPrefixOf`) [drop 1 example | example <- examples])

@@ -151,8 +151,12 @@ projectTests =
                 let report file = readReport (project </> file) >>= either assertFailure pure
                 case filter (Text.isPrefixOf "infector run ") (Text.lines (runStandardError focused)) of
                     [command] -> do
-                        replayed <- runCaptured project "sh" ["-c", Text.unpack command <> " --report json=replayed.json"] =<< getEnvironment
+                        inherited <- getEnvironment
+                        let cache = project </> "replay-cache"
+                            environment = ("XDG_CACHE_HOME", cache) : filter ((/= "XDG_CACHE_HOME") . fst) inherited
+                        replayed <- runCaptured project "sh" ["-c", Text.unpack command <> " --report json=replayed.json"] environment
                         assertEqual (describeRun replayed) (runExitCode focused) (runExitCode replayed)
+                        assertEqual "replay uses the explicit plugin registration" False =<< doesDirectoryExist (cache </> "infector")
                         before <- report "focused.json"
                         after <- report "replayed.json"
                         assertEqual "replay selects the same source files" (map reportedPath (reportFiles before)) (map reportedPath (reportFiles after))

@@ -33,11 +33,13 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8Lenient, encodeUtf8)
-import ExactEnvironment (Run (runExitCode, runStandardError, runStandardOutput))
+import ExactEnvironment (Run (runExitCode, runStandardError, runStandardOutput), runExactly)
+import Infector.Core.BuildPlan (UnitId (UnitId))
 import Infector.Core.CampaignFailure (CampaignFailure (BaselineFailedIn, BuildFailedWithStatus, CabalDidNotStart, CabalKilledBy, CaptureFailed))
 import Infector.Core.CampaignProgram (Step (MakeDirectories), abortLine)
-import Infector.Core.CommandLine (UsageError (NoCommand))
+import Infector.Core.CommandLine (PluginLocation (PluginLocation), ReportRequest (JsonReport), RunOptions (RunOptions), UsageError (NoCommand), replayCommand)
 import Infector.Core.EnvironmentChange (SearchPathItem (AddedSegment, InheritedValue), VariableChange (ComposedOf, Removed, SetTo), composition)
+import Infector.Core.InertText (steersTerminal)
 import Infector.Core.Pipeline (RunOutcome (CampaignStopped, UsageFailed), outcomeExit, standardErrorBytes)
 import Infector.Core.ProcessEnding (ProcessEnding (ExitedWith))
 import Infector.Core.Report (Report (Report), ReportedMutant (ReportedMutant), SuiteRecord (SuiteRecord), encodeReportWithRuns)
@@ -53,7 +55,7 @@ import Infector.Protocol.Manifest (
     encodeManifest,
     mutantRecordId,
  )
-import Infector.Protocol.MutantIdentity (SourcePath, parseOperatorId, parseSourcePath, renderMutantId, sourceSpan)
+import Infector.Protocol.MutantIdentity (SourcePath, parseMutantId, parseOperatorId, parseSourcePath, renderMutantId, sourceSpan)
 import Infector.Protocol.Path (parseAbsolutePath)
 import Infector.Protocol.Session (encodeSession, session, sessionDigest, sessionFileName)
 import InfectorRun (deepEnough, runInfector, runInfectorWithBrokenError)
@@ -70,6 +72,10 @@ wholeRunTests infector =
     testGroup
         "whole runs of infector run"
         [ testCase "refuses a working directory less than two levels below the per-test root, as given or after its links" depthCheck
+        , testCase "passes the explicit plugin registration to the shell when replaying a mutant" $
+            checkReplayArguments "workspace/driver's $db" "infector-plugin-0-inplace"
+        , testCase "replays control characters and undecodable path bytes on one printable line" $
+            checkReplayArguments "driver\t\x1b\&-\xDCFF\n\n" "unit\x202e\&\n"
         , testCase "acts as the command-line tool for an empty INFECTOR_CAPTURE_DIR and ends an empty command line with the usage error, the usage text, and the status 64, making nothing" (emptyCommandLine infector)
         , testCase "prints requested help to stdout before looking for Cabal or a project" $
             withProject $ \project -> do
@@ -97,6 +103,26 @@ wholeRunTests infector =
         , testCase "gives cabal the canonical root, build directory, and wrapper after a start through links and beside another PWD, and the first entry of a repeated name" (processState infector)
         , testCase "removes the first run's directory in a second run and leaves an entry that's no run" (secondRun infector)
         ]
+
+checkReplayArguments :: FilePath -> Text -> Assertion
+checkReplayArguments database unit = withSystemTempDirectory "infector-replay" $ \directory -> do
+    let identifier :: Text
+        identifier = "3675ea67442a428a"
+        options = RunOptions (Just (PluginLocation database (UnitId unit))) Nothing (Just "eligibility") (Just "HEAD") [JsonReport "first.json"]
+        arguments = ["run", "--mutate-package", "eligibility", "--mutant", Text.unpack identifier, "--plugin-package-db", database, "--plugin-unit-id", Text.unpack unit]
+        environment :: [(String, String)]
+        environment = [("PATH", directory <> ":/bin")]
+        writeArguments :: String
+        writeArguments = "printf '%s\\000' \"$@\""
+    mutant <- either (assertFailure . show) pure (parseMutantId identifier)
+    let command = Text.unpack (replayCommand options mutant)
+    assertBool "the shell command fits on one printable line" (not (any steersTerminal command))
+    writeScript (directory </> "infector") [writeArguments]
+    expected <- runExactly (directory </> "infector") directory (arguments <> ["--report", "json=replayed.json"]) environment
+    replayed <- runExactly "/bin/sh" directory ["-c", command <> " --report json=replayed.json"] environment
+    runExitCode expected @?= ExitSuccess
+    runExitCode replayed @?= ExitSuccess
+    runStandardOutput replayed @?= runStandardOutput expected
 
 -- | The pure check of the working directory's depth, with the cases that it must refuse.
 depthCheck :: Assertion

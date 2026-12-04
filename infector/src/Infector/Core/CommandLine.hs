@@ -14,14 +14,19 @@ module Infector.Core.CommandLine (
     usageText,
 ) where
 
+import Data.ByteString qualified as Bytes
+import Data.Char (isAlphaNum, isAscii, ord)
 import Data.Kind (Type)
 import Data.List (isPrefixOf)
+import Data.Maybe (catMaybes, maybeToList)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Text.Encoding (encodeUtf8)
 import Infector.Core.BuildPlan (UnitId (UnitId))
 import Infector.Core.EnvironmentChange (unicodeText)
-import Infector.Core.InertText (LineFeeds (EscapeLineFeeds), inertText)
+import Infector.Core.InertText (LineFeeds (EscapeLineFeeds), inertText, steersTerminal)
 import Infector.Protocol.MutantIdentity (MutantId, parseMutantId, renderMutantId)
+import Numeric (showOct)
 
 -- | What the command line asks @infector@ to do.
 type Command :: Type
@@ -111,12 +116,44 @@ optionName option = case option of
 runOptionNames :: [(String, RunOption)]
 runOptionNames = [(optionName option, option) | option <- [minBound .. maxBound]]
 
--- | The command to run one reported mutant in the selected local package.
+-- | Replay one reported mutant with the campaign's local package and plugin.
 replayCommand :: RunOptions -> MutantId -> Text
-replayCommand options identifier =
-    Text.unwords (["infector", "run"] <> package <> [Text.pack (optionName Mutant), renderMutantId identifier])
+replayCommand options identifier = case catMaybes bindings of
+    [] -> command
+    setup ->
+        let script = Text.intercalate " && " (setup <> ["exec " <> command <> " \"$@\""])
+         in "sh -c " <> shellWord (Text.unpack script) <> " infector"
   where
-    package = foldMap (\name -> [Text.pack (optionName MutatePackage), name]) (optionMutatePackage options)
+    command = Text.unwords (["infector", "run"] <> arguments)
+    (bindings, arguments) = unzip (map flag flags)
+    flags = package <> [(Mutant, Text.unpack (renderMutantId identifier))] <> foldMap plugin (optionPlugin options)
+    package = [(MutatePackage, Text.unpack name) | name <- maybeToList (optionMutatePackage options)]
+    plugin (PluginLocation database (UnitId unit)) = [(PluginPackageDb, database), (PluginUnitId, Text.unpack unit)]
+    flag (option, value)
+        -- A final dot protects trailing line feeds from shell command substitution.
+        | any steersTerminal value =
+            ( Just (variable <> "=$(printf '" <> foldMap octalCharacter value <> ".')")
+            , name <> " \"${" <> variable <> "%.}\""
+            )
+        | otherwise = (Nothing, name <> " " <> shellWord value)
+      where
+        name = Text.pack (optionName option)
+        variable = "infector_" <> Text.replace "-" "_" (Text.drop 2 name)
+
+-- | POSIX printf escapes for UTF-8, including the original byte for a GHC surrogate escape.
+octalCharacter :: Char -> Text
+octalCharacter character = Text.pack (concatMap (\byte -> '\\' : showOct byte "") bytes)
+  where
+    bytes
+        | '\xDC80' <= character && character <= '\xDCFF' = [fromIntegral (ord character - 0xDC00)]
+        | otherwise = Bytes.unpack (encodeUtf8 (Text.singleton character))
+
+shellWord :: String -> Text
+shellWord word
+    | not (null word) && all plain word = Text.pack word
+    | otherwise = "'" <> Text.replace "'" "'\\''" (Text.pack word) <> "'"
+  where
+    plain character = isAscii character && (isAlphaNum character || character `elem` ("-._/+" :: String))
 
 {- | The options after the command, each with its nonempty value, in the order of the arguments.
 An option takes its value after @=@ in the same argument, or else as the next argument.
