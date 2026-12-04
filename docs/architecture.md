@@ -347,7 +347,8 @@ It skips every other form without descending into it.
 The traversal retains a representational cast around a compound expression and visits the expression inside it.
 An identifier retains its type and evidence wrappers during validation and switching.
 A type or evidence abstraction around a compound expression still stops the traversal, including a lambda whose expected type has rank 2.
-The traversal skips instance and class declarations.
+The traversal follows written class defaults and instance methods through GHC's type and dictionary abstractions.
+GHC-generated method bodies have no mutation sites.
 The traversal visits the expression matched by a [pattern guard](https://www.haskell.org/onlinereport/haskell2010/haskellch3.html#x8-460003.13) and retains the pattern.
 A named function in a `let` guard keeps its enclosing declaration path, as it does in a `where` clause.
 The plugin visits the guards and results of a [multi-way conditional](https://github.com/ghc/ghc/blob/ghc-9.14.1-release/docs/users_guide/exts/multiway_if.rst) in source order.
@@ -425,7 +426,6 @@ The first check that fails decides.
 The plugin switches each accepted occurrence at the occurrence itself, and the manifest lists its mutant with the declaration path and one occurrence.
 Its guards read `INFECTOR_ACTIVE` and `INFECTOR_TRACE` as the section on guards and the environment protocol describes.
 The plugin takes its operators as a catalog, so a test can embed variants that the product doesn't, such as those that validation rejects.
-Adorned replacements, the other operators, and instance methods arrive later as well.
 
 That work leaves seven limits unpinned on purpose.
 No fixture reaches `desugar-diagnostic`, so no test pins that branch of the validation.
@@ -589,6 +589,7 @@ Manifests of one campaign that disagree about it are an infrastructure error, wh
 
 Each element of `mutants` gives the mutant's id, operator, variant, span as lines and columns, original text, replacement text, declaration path, and occurrence count.
 The declaration path names the declarations from the top-level binding down to the innermost one that encloses the mutant.
+A [written method](adr/identify-method-bodies-from-renamed-declarations.md) has a class or instance head before its name, as in `["instance Eq ParseError", "=="]`.
 A [pattern binding](adr/group-pattern-binders-in-declaration-paths.md) shares one path component across its term binders, such as `most, end` in `chunksOf`.
 An unnamed local pattern binding inherits the enclosing path.
 Each element of `rejected` gives the candidate's operator, variant, span, original text, optional replacement text, reason code, and detail.
@@ -1997,7 +1998,8 @@ An unknown id and an empty `INFECTOR_ACTIVE` change nothing.
 The rejection tests expect the exact entries of `span-text-mismatch`, `replacement-reads-differently`, and `other-file` beside an accepted site of the same module, and a rejected site never switches.
 Two of those entries come from `LINE` pragmas that name the module's own file by another spelling, one beyond the file's end and one on other text.
 Unary negation, a module's own operator named `+`, and a module outside the mutable set yield no candidate.
-The fixture's instance method and pattern synonym builder have no entry in the manifest.
+The fixture's written `Show` method prints `42` in the original build and `40` when its addition changes to subtraction.
+The pattern synonym builder has no entry in the manifest.
 The constructor and tuple bindings have entries for the operators in their guards, results, and local functions.
 The addition in `[1, 40 + 2]` produces `[1, 38]` in both the active mutant and the patched build.
 The patch comparison also covers a plus sign in a pattern guard and in a `let` guard.

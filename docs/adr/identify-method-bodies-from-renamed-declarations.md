@@ -14,7 +14,7 @@ Stopping at the second abstraction hides the comparison.
 ## Decision
 
 Use GHC's [renamed declarations](https://github.com/ghc/ghc/blob/ghc-9.14.1-release/compiler/GHC/Driver/Plugins.hs#L309-L321) to associate each written method with its class or instance head.
-Match the method binder by source location and name after typechecking.
+Match the selector on the first [method equation](https://github.com/ghc/ghc/blob/ghc-9.14.1-release/compiler/Language/Haskell/Syntax/Expr.hs#L876-L904) by name and source location after typechecking.
 Traverse its equations through the enclosing abstractions and keep generated method bodies out of the report.
 
 ## Alternatives
@@ -31,4 +31,4 @@ The declaration path can identify `instance Eq ParseError` and `==` while the so
 
 Compare the class default and explicit instance methods with compiled patches at both optimization levels.
 Check Parsec errors with matching and differing positions and messages.
-Reconsider the source index if GHC stops preserving the method binder location.
+Reconsider the source index if GHC stops preserving the selector location on a method equation.
