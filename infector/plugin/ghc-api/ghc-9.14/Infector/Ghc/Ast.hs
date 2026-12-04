@@ -84,9 +84,13 @@ import GHC.Hs (
         SectionR,
         XExpr
     ),
+    HsFieldBind (hfbPun),
     HsLit (HsChar),
     HsLocalBindsLR (EmptyLocalBinds, HsIPBinds, HsValBinds),
     HsOverLit (OverLit),
+    HsRecField,
+    HsRecFields (rec_dotdot, rec_flds),
+    HsRecordBinds,
     HsThingRn (OrigExpr, OrigPat, OrigStmt),
     HsTupArg (Missing, Present),
     HsValBindsLR (ValBinds, XValBindsLR),
@@ -102,6 +106,7 @@ import GHC.Hs (
     OverLitTc (OverLitTc),
     OverLitVal (HsFractional, HsIntegral),
     ParStmtBlock (ParStmtBlock),
+    RecFieldsDotDot (unRecFieldsDotDot),
     StmtLR (BindStmt, BodyStmt, LastStmt, LetStmt, ParStmt, RecStmt, TransStmt, XStmtLR, trS_by, trS_stmts, trS_using),
     SyntaxExpr,
     SyntaxExprRn (SyntaxExprRn),
@@ -241,9 +246,12 @@ statement visit context original = case original of
 The type checker holds value bindings as 'NValBinds' alone, so the traversal skips the renamer's form 'ValBinds' like every other form that it doesn't cover.
 -}
 localBinds :: (Occurrence -> TcM (LHsExpr GhcTc)) -> [Text] -> HsLocalBindsLR GhcTc GhcTc -> TcM (HsLocalBindsLR GhcTc GhcTc)
-localBinds visit enclosing binds = case binds of
+localBinds visit enclosing = mapLocalBinds (binding mempty visit enclosing)
+
+mapLocalBinds :: (LHsBind GhcTc -> TcM (LHsBind GhcTc)) -> HsLocalBindsLR GhcTc GhcTc -> TcM (HsLocalBindsLR GhcTc GhcTc)
+mapLocalBinds rewrite binds = case binds of
     HsValBinds extension (XValBindsLR (NValBinds groups signatures)) ->
-        (\rewritten -> HsValBinds extension (XValBindsLR (NValBinds rewritten signatures))) <$!> traverse (\(flag, group) -> (flag,) <$!> traverse (binding mempty visit enclosing) group) groups
+        (\rewritten -> HsValBinds extension (XValBindsLR (NValBinds rewritten signatures))) <$!> traverse (\(flag, group) -> (flag,) <$!> traverse rewrite group) groups
     HsValBinds _ ValBinds{} -> pure binds
     HsIPBinds{} -> pure binds
     EmptyLocalBinds{} -> pure binds
@@ -286,7 +294,7 @@ expression visit context node@(L location body) = case body of
         | flavour `elem` [ListComp, MonadComp] -> rebuilt (HsDo extension flavour <$!> located (statements visit context) qualifiers)
         | otherwise -> skip
     ExplicitList extension elements -> rebuilt (ExplicitList extension <$!> traverse (expression visit context) elements)
-    RecordCon{} -> skip
+    RecordCon extension constructor fields -> rebuilt (RecordCon extension constructor <$!> recordFields fields)
     RecordUpd impossible _ _ -> dataConCantHappen impossible
     HsGetField impossible _ _ -> dataConCantHappen impossible
     HsProjection impossible _ -> dataConCantHappen impossible
@@ -309,6 +317,13 @@ expression visit context node@(L location body) = case body of
         ExpandedThingTc original expanded -> case original of
             OrigExpr written@(HsDo _ DoExpr{} _) -> fromWritten written
             OrigExpr written@ExplicitList{} -> fromWritten written
+            OrigExpr written@RecordUpd{}
+                | HsLet ext binds result <- expanded -> do
+                    let select = writtenUses written visit
+                    rewrittenBinds <- mapLocalBinds (updateBinding select) binds
+                    rewrittenResult <- expression select context result
+                    pure $! L location (XExpr (ExpandedThingTc original (HsLet ext rewrittenBinds rewrittenResult)))
+                | otherwise -> fromWritten written
             OrigExpr source -> case expansionContext context source of
                 Nothing -> skip
                 Just inner -> enterExpansion visit inner
@@ -324,6 +339,27 @@ expression visit context node@(L location body) = case body of
   where
     skip :: TcM (LHsExpr GhcTc)
     skip = pure node
+
+    -- GHC binds each record update argument in a generated function under the enclosing source declaration.
+    updateBinding :: (Occurrence -> TcM (LHsExpr GhcTc)) -> LHsBind GhcTc -> TcM (LHsBind GhcTc)
+    updateBinding select = located $ \bind -> case bind of
+        XHsBindsLR abstraction -> (\rewritten -> XHsBindsLR abstraction{abs_binds = rewritten}) <$!> traverse (updateBinding select) (abs_binds abstraction)
+        FunBind{fun_matches = matches} -> (\rewritten -> bind{fun_matches = rewritten}) <$!> matchGroup select context matches
+        PatBind{} -> pure bind
+        PatSynBind{} -> pure bind
+        VarBind{} -> pure bind
+
+    recordFields :: HsRecordBinds GhcTc -> TcM (HsRecordBinds GhcTc)
+    recordFields fields = do
+        let (written, implicit) = case rec_dotdot fields of
+                Nothing -> (rec_flds fields, [])
+                Just count -> splitAt (unRecFieldsDotDot (unLoc count)) (rec_flds fields)
+            field :: HsRecField GhcTc (LHsExpr GhcTc) -> TcM (HsRecField GhcTc (LHsExpr GhcTc))
+            field bindingField
+                | hfbPun bindingField = pure bindingField
+                | otherwise = traverse (expression visit context) bindingField
+        rewritten <- traverse (located field) written
+        pure fields{rec_flds = rewritten <> implicit}
 
     rebuilt :: TcM (HsExpr GhcTc) -> TcM (LHsExpr GhcTc)
     rebuilt rewritten = L location <$!> rewritten

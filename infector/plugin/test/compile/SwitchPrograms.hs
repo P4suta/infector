@@ -235,6 +235,16 @@ lessEqualToGreater = Swap "comparison-negation" "less-equal-to-greater" "<=" ">"
 equalToNotEqual = Swap "comparison-negation" "equal-to-not-equal" "==" "/="
 notEqualToEqual = Swap "comparison-negation" "not-equal-to-equal" "/=" "=="
 
+recordFields :: Program
+recordFields = Program "fixtures/switch/record-fields" ["Main.hs"] ["9", "[(8,10),(6,10)]"]
+
+recordFieldSites :: [Site]
+recordFieldSites =
+    [ Site "an explicit field beside a record wildcard" PlusToMinus (operatorAt "Main.hs" PlusToMinus 8 37) ("construct" :| []) [(0, "5"), (1, "[(4,10),(6,10)]")]
+    , Site "the record being updated" MinusToPlus (operatorAt "Main.hs" MinusToPlus 11 28) ("adjust" :| []) [(1, "[(10,10),(8,10)]")]
+    , Site "a field updated on either constructor" PlusToMinus (operatorAt "Main.hs" PlusToMinus 11 47) ("adjust" :| []) [(1, "[(8,4),(6,4)]")]
+    ]
+
 comprehensions :: Program
 comprehensions = Program "fixtures/switch/list-comprehensions" ["Main.hs"] ["([(1,10)],[(3,30)])", "[6]"]
 
@@ -1373,6 +1383,7 @@ sweptPrograms =
     , everyModule higherRankExpressions higherRankSites [("Main.hs", [rejectedCandidate typedDivision shadowedLambdaDivision "div" (Just "mod") ReplacementShadowed ""])]
     , everyModule enumerations enumerationSites []
     , everyModule comprehensions comprehensionSites []
+    , everyModule recordFields recordFieldSites []
     , everyModule extendedComprehensions extendedComprehensionSites []
     , everyModule forms (formSites <> formBoundaries <> [monomorphicSite, lexicalSectionSite] <> signatureSites) []
     , everyModule activation activationSites []
@@ -1415,6 +1426,7 @@ namedOccurrences =
     , (higherRankExpressions, shadowedLambdaDivision : map siteOccurrence higherRankSites)
     , (enumerations, map siteOccurrence enumerationSites)
     , (comprehensions, map siteOccurrence comprehensionSites)
+    , (recordFields, map siteOccurrence recordFieldSites)
     , (extendedComprehensions, map siteOccurrence extendedComprehensionSites)
     , (activation, map siteOccurrence activationSites)
     , (rejections, map siteOccurrence rejectionSites <> [rightSectionPlus, shiftedPlus])
