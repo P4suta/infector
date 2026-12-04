@@ -83,6 +83,10 @@ infector run --mutant 3675ea67442a428a --report json=report.json
 # Infector's equality test detects all three changes using errors with matching and differing positions and messages.
 # infector run --mutant 5aae69bc199c75b6  # No public suite reaches the tab stop calculation.
 # After one letter and a tab, sourceColumn returns 9 with mod and 10 with div.
+# infector run --mutant 08849344d88d0305  # Make javaStyle match reserved words case-sensitively.
+# infector run --mutant f5101a1b8246d83e  # Make emptyDef match reserved words case-insensitively.
+# The public suites reach neither setting.
+# Infector checks how each parser handles "class", "CLASS", and "className".
 ```
 
 ## License
