@@ -49,6 +49,8 @@ infector run --mutant 3675ea67442a428a --report json=report.json
 # infector run --mutate-package containers --mutant e5d9e7a1ce0d0fb8
 # intset-properties detects the change in isProperSubsetOf on two empty sets.
 # infector run --mutate-package containers --mutant c00e12371d7dc3e6
+# seq-properties detects a lost element when chunksOf splits a singleton sequence into chunks of size 2.
+# infector run --mutate-package containers --mutant d361c8b7cdfaabf2
 # No public suite reaches the addition in Data.Graph.indegree.
 # infector run --mutate-package containers --mutant 26ee2fcdf952ff6d
 # Infector checks incoming edge counts [0,2,1,0] for edges [(0,1),(0,1),(1,2)] on vertices 0 through 3.
