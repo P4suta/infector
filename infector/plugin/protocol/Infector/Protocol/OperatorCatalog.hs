@@ -10,7 +10,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 
 type OperatorFamily :: Type
-data OperatorFamily = Arithmetic | ComparisonBoundary | BooleanConnective | FoldMonoid | ListSlice
+data OperatorFamily = Arithmetic | ComparisonBoundary | BooleanConnective | FoldMonoid | ListSlice | IntegralDivision
     deriving stock (Bounded, Enum)
 
 familyName :: OperatorFamily -> Text
@@ -20,6 +20,7 @@ familyName family = case family of
     BooleanConnective -> "boolean-connective"
     FoldMonoid -> "fold-monoid"
     ListSlice -> "list-slice"
+    IntegralDivision -> "integral-division"
 
 type OperatorSwap :: Type
 data OperatorSwap = OperatorSwap
@@ -41,7 +42,13 @@ familySwaps family = case family of
             <> swaps ("and", "and") ("or", "or") (<> " []")
             <> swaps ("sum", "sum") ("product", "product") (<> " ([] :: [Int])")
     ListSlice -> swaps ("take", "take") ("drop", "drop") (<> " 1 [1,2,3 :: Int]")
+    IntegralDivision ->
+        swaps ("div", "div") ("mod", "mod") signedDivision
+            <> swaps ("quot", "quot") ("rem", "rem") signedDivision
   where
+    signedDivision :: Text -> Text
+    signedDivision = (<> " (-7 :: Int) 3")
+
     boundary :: Text -> Text
     boundary = infixAt "(18 :: Int)" "18"
     infixAt :: Text -> Text -> Text -> Text

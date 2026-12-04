@@ -753,6 +753,7 @@ lazySites :: [Site]
 lazySites =
     [ Site "the subtraction in the unused Num method" MinusToPlus (operatorAt "Lazy.hs" MinusToPlus 8 31) ("instance Num Lazy" :| ["-"]) []
     , ignoringSite
+    , Site "division by zero" infixDivision (operatorAt "Lazy.hs" infixDivision 18 17) ("divided" :| []) []
     , dividedSite
     ]
 
@@ -1186,6 +1187,29 @@ data SweptProgram = SweptProgram
 operations :: Program
 operations = Program "fixtures/switch/operators" ["Operations.hs", "Main.hs"] ["True", "False", "True", "False", "False", "True", "False", "True", "True", "exception", "True", "True", "False", "True", "True", "False", "0", "1", "9", "24"]
 
+integralDivision :: Program
+integralDivision =
+    Program
+        "fixtures/switch/integral-division"
+        ["Main.hs"]
+        ["[-3,-3,2,2]", "[2,-2,-1,1]", "[-2,-2,2,2]", "[-1,1,-1,1]", "Left arithmetic overflow", "Right 0", "Left arithmetic overflow", "Right 0", "(2,7)"]
+
+infixDivision :: Variant
+infixDivision = Swap "integral-division" "div-to-mod" "`div`" "`mod`"
+
+divisionSites :: [Site]
+divisionSites =
+    [ site "floored" infixDivision 8 17 [(0, "[2,-2,-1,1]"), (4, "Right 0")]
+    , site "modulo" (Swap "integral-division" "mod-to-div" "P.mod" "P.div") 9 10 [(1, "[-3,-3,2,2]"), (5, "Left arithmetic overflow")]
+    , site "truncated" (Swap "integral-division" "quot-to-rem" "`quot`" "`rem`") 10 18 [(2, "[-1,1,-1,1]"), (6, "Right 0")]
+    , site "remainderOf" (Swap "integral-division" "rem-to-quot" "`P.rem`" "`P.quot`") 11 22 [(3, "[-2,-2,2,2]"), (7, "Left arithmetic overflow")]
+    ]
+  where
+    site name variant line column = Site (Text.unpack name) variant (operatorAt "Main.hs" variant line column) (name :| [])
+
+shadowedDivision :: Occurrence
+shadowedDivision = operatorAt "Main.hs" infixDivision 14 27
+
 operationSites :: [Site]
 operationSites =
     [ site "inclusive" 3 32 (Swap "comparison-boundary" "greater-equal-to-greater" ">=" ">") "False"
@@ -1222,6 +1246,7 @@ The manifest of a module without any of these sites or rejected candidates lists
 sweptPrograms :: [SweptProgram]
 sweptPrograms =
     [ everyModule operations operationSites operationRefusals
+    , everyModule integralDivision divisionSites [("Main.hs", [rejectedCandidate infixDivision shadowedDivision "`div`" (Just "`mod`") ReplacementShadowed ""])]
     , everyModule enumerations enumerationSites []
     , everyModule comprehensions comprehensionSites []
     , everyModule extendedComprehensions extendedComprehensionSites []
@@ -1259,6 +1284,7 @@ sweptPrograms =
 namedOccurrences :: [(Program, [Occurrence])]
 namedOccurrences =
     [ (forms, map siteOccurrence (formSites <> formBoundaries <> [monomorphicSite, lexicalSectionSite] <> signatureSites))
+    , (integralDivision, shadowedDivision : map siteOccurrence divisionSites)
     , (enumerations, map siteOccurrence enumerationSites)
     , (comprehensions, map siteOccurrence comprehensionSites)
     , (extendedComprehensions, map siteOccurrence extendedComprehensionSites)
