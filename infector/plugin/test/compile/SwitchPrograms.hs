@@ -387,12 +387,13 @@ literate =
     Program
         { programDirectory = "fixtures/switch/literate"
         , programModules = ["Bird.lhs", "Latex.lhs", "LiterateCpp.lhs", "Main.hs"]
-        , programBaseline = ["4", "[False,True]", "(8,5)"]
+        , programBaseline = ["4", "[False,True]", "(8,5)", "7"]
         }
 
 literateSites :: [Site]
 literateSites =
     [ Site "addition in a bird track" PlusToMinus (operatorAt "Bird.lhs" PlusToMinus 6 14) ("step" :| []) [(0, "2")]
+    , Site "an operator immediately after the bird track" PlusToMinus (operatorAt "Bird.lhs" PlusToMinus 10 2) ("adjacent" :| []) [(3, "5")]
     , Site "the comparison boundary in a code block" GreaterToGreaterEqual (operatorAt "Latex.lhs" GreaterToGreaterEqual 7 22) ("over" :| []) [(1, "[True,True]")]
     , Site "the opposite comparison in a code block" greaterToLessEqual (operatorAt "Latex.lhs" greaterToLessEqual 7 22) ("over" :| []) [(1, "[True,False]")]
     , Site "addition beside a macro in a code block" PlusToMinus (operatorAt "LiterateCpp.lhs" PlusToMinus 11 13) ("shift" :| []) [(2, "(2,5)")]

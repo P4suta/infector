@@ -119,13 +119,13 @@ positionFailure buffer source file site offsets original = case buffer of
         | Just actual <- offsets, Just actual == spanOffsets source site -> Nothing
         | otherwise -> Just "displaced"
     Unmapped -> Just "preprocessed"
-    Preprocessed _ _ positions
-        | Just (MappedToken actual _ _ _) <- mappedToken positions source file site original, offsets == Just actual -> Nothing
+    Preprocessed phases _ positions
+        | Just (MappedToken actual _ _ _) <- mappedToken phases positions source file site original, offsets == Just actual -> Nothing
         | otherwise -> Just "preprocessed"
 
 -- | Keep the emitted text on each side of a source token with the same offsets and adjacent characters.
-mappedToken :: LinePositions -> SourceText -> Text -> SourceSpan -> Text -> Maybe MappedToken
-mappedToken positions source file site original = do
+mappedToken :: Preprocessing -> LinePositions -> SourceText -> Text -> SourceSpan -> Text -> Maybe MappedToken
+mappedToken phases positions source file site original = do
     let number = spanStartLine site
     (offset, name, emitted) <- Map.findWithDefault Nothing (file, number) positions
     (written, _) <- patchLine source site original original
@@ -136,8 +136,10 @@ mappedToken positions source file site original = do
         endIndex = b - lineStart
         (prefix, rest) = Text.splitAt startIndex emitted
         (token, suffix) = Text.splitAt (b - a) rest
+        writtenPrefix = Text.take startIndex written
+        birdTrack = phases /= CppOnly && writtenPrefix == ">" && prefix == " "
     guard (token == original)
-    guard (Text.takeEnd 1 prefix == Text.takeEnd 1 (Text.take startIndex written))
+    guard (birdTrack || Text.takeEnd 1 prefix == Text.takeEnd 1 writtenPrefix)
     guard (Text.take 1 suffix == Text.take 1 (Text.drop endIndex written))
     pure (MappedToken (offset + startIndex, offset + endIndex) name prefix suffix)
 
@@ -145,7 +147,7 @@ mappedToken positions source file site original = do
 confirmsReplacement :: SourceBuffer -> HscEnv -> DynFlags -> Text -> SourceText -> SourceSpan -> Text -> Text -> IO Bool
 confirmsReplacement (Preprocessed phases rows positions) env flags file source site original replacement
     | Right edited <- patchSpan source site original replacement
-    , Just (MappedToken _ name prefix suffix) <- mappedToken positions source file site original = do
+    , Just (MappedToken _ name prefix suffix) <- mappedToken phases positions source file site original = do
         processed <- decodeUtf8' <$> preprocessEdit phases env flags name edited
         let patched line@(Line path number _)
                 | path == name && number == spanStartLine site = Line path number (prefix <> replacement <> suffix)
