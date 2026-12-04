@@ -235,6 +235,14 @@ lessEqualToGreater = Swap "comparison-negation" "less-equal-to-greater" "<=" ">"
 equalToNotEqual = Swap "comparison-negation" "equal-to-not-equal" "==" "/="
 notEqualToEqual = Swap "comparison-negation" "not-equal-to-equal" "/=" "=="
 
+recordPuns :: Program
+recordPuns = Program "fixtures/switch/record-puns" ["Main.hs"] ["(5,5,5)"]
+
+explicitFieldSum :: Site
+explicitFieldSum = Site "the explicit sum in a record update" variant (operatorAt "Main.hs" variant 11 82) ("main" :| []) [(0, "(5,5,6)")]
+  where
+    variant = Swap "fold-monoid" "sum-to-product" "sum" "product"
+
 recordFields :: Program
 recordFields = Program "fixtures/switch/record-fields" ["Main.hs"] ["9", "[(8,10),(6,10)]"]
 
@@ -1384,6 +1392,7 @@ sweptPrograms =
     , everyModule enumerations enumerationSites []
     , everyModule comprehensions comprehensionSites []
     , everyModule recordFields recordFieldSites []
+    , everyModule recordPuns [explicitFieldSum] []
     , everyModule extendedComprehensions extendedComprehensionSites []
     , everyModule forms (formSites <> formBoundaries <> [monomorphicSite, lexicalSectionSite] <> signatureSites) []
     , everyModule activation activationSites []
@@ -1427,6 +1436,7 @@ namedOccurrences =
     , (enumerations, map siteOccurrence enumerationSites)
     , (comprehensions, map siteOccurrence comprehensionSites)
     , (recordFields, map siteOccurrence recordFieldSites)
+    , (recordPuns, [siteOccurrence explicitFieldSum])
     , (extendedComprehensions, map siteOccurrence extendedComprehensionSites)
     , (activation, map siteOccurrence activationSites)
     , (rejections, map siteOccurrence rejectionSites <> [rightSectionPlus, shiftedPlus])

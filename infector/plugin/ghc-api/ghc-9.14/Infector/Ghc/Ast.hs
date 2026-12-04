@@ -84,7 +84,7 @@ import GHC.Hs (
         SectionR,
         XExpr
     ),
-    HsFieldBind (hfbPun),
+    HsFieldBind (hfbPun, hfbRHS),
     HsLit (HsChar),
     HsLocalBindsLR (EmptyLocalBinds, HsIPBinds, HsValBinds),
     HsOverLit (OverLit),
@@ -96,6 +96,7 @@ import GHC.Hs (
     HsValBindsLR (ValBinds, XValBindsLR),
     LHsBind,
     LHsExpr,
+    LHsRecUpdFields (OverloadedRecUpdFields, RegularRecUpdFields),
     LIdOccP,
     LPat,
     Match (Match),
@@ -317,19 +318,21 @@ expression visit context node@(L location body) = case body of
         ExpandedThingTc original expanded -> case original of
             OrigExpr written@(HsDo _ DoExpr{} _) -> fromWritten written
             OrigExpr written@ExplicitList{} -> fromWritten written
-            OrigExpr written@RecordUpd{}
+            OrigExpr (RecordUpd _ record fields)
                 | HsLet ext binds result <- expanded -> do
-                    let select = writtenUses written visit
                     rewrittenBinds <- mapLocalBinds (updateBinding select) binds
                     rewrittenResult <- expression select context result
                     pure $! L location (XExpr (ExpandedThingTc original (HsLet ext rewrittenBinds rewrittenResult)))
-                | otherwise -> fromWritten written
+                | otherwise -> enterExpansion select context
+              where
+                select = writtenUses (record : updateValues fields) visit
             OrigExpr source -> case expansionContext context source of
                 Nothing -> skip
                 Just inner -> enterExpansion visit inner
             OrigStmt{} -> enterExpansion visit context
             OrigPat{} -> skip
           where
+            fromWritten :: HsExpr GhcRn -> TcM (LHsExpr GhcTc)
             fromWritten written = enterExpansion (writtenUses written visit) context
             enterExpansion action inner = rebuilt ((\(L _ rewritten) -> XExpr (ExpandedThingTc original rewritten)) <$!> expression action inner (L location expanded))
         ConLikeTc{} -> skip
@@ -395,7 +398,7 @@ expression visit context node@(L location body) = case body of
                     }
 
 -- | Visit only identifiers present at the same position in the written expression.
-writtenUses :: HsExpr GhcRn -> (Occurrence -> TcM (LHsExpr GhcTc)) -> Occurrence -> TcM (LHsExpr GhcTc)
+writtenUses :: (Data source) => source -> (Occurrence -> TcM (LHsExpr GhcTc)) -> Occurrence -> TcM (LHsExpr GhcTc)
 writtenUses source visit = select
   where
     names = Set.fromList (uses source)
@@ -408,6 +411,15 @@ writtenUses source visit = select
     uses node = case cast node :: Maybe (LHsExpr GhcRn) of
         Just expr@(L _ (HsVar _ (L _ (WithUserRdr _ name)))) | RealSrcSpan site _ <- getLocA expr -> [(site, name)]
         _ -> concat (gmapQ uses node)
+
+-- | A pun's name belongs to the field label in a source patch.
+updateValues :: LHsRecUpdFields GhcRn -> [LHsExpr GhcRn]
+updateValues fields = case fields of
+    RegularRecUpdFields _ updates -> explicit updates
+    OverloadedRecUpdFields _ updates -> explicit updates
+  where
+    explicit :: [GenLocated l (HsFieldBind lhs (LHsExpr GhcRn))] -> [LHsExpr GhcRn]
+    explicit updates = [hfbRHS field | L _ field <- updates, not (hfbPun field)]
 
 {- | The context in which the traversal enters the expansion of an infix operator or a section, and nothing for the expansion of any other form.
 The operator of a right section is the use whose span equals the span of the operator in the original section.
