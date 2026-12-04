@@ -39,7 +39,7 @@ main = do
         parsec <- checkout scratch "parsec" "6845fdd1cad92717f6a03cf3975b16c3ec7727cd"
         checkParsec root infector parsec
         containers <- checkout scratch "containers" "953428ad079d5708df696442f9bdeaccd1acfc6c"
-        checkContainers infector containers
+        checkContainers root infector containers
 
 checkout :: FilePath -> String -> String -> IO FilePath
 checkout scratch name revision = do
@@ -93,8 +93,8 @@ checkParsec root infector project = do
         activeOutput terminal >>= (`contains` message "accepted")
         comparePatch project token identifier terminal suite (ExitFailure 1) [message "accepted"]
 
-checkContainers :: FilePath -> FilePath -> IO ()
-checkContainers infector project = do
+checkContainers :: FilePath -> FilePath -> FilePath -> IO ()
+checkContainers root infector project = do
     let path :: FilePath
         path = "containers/src/Data/Set/Internal.hs"
         identifier, suite :: Text
@@ -106,7 +106,7 @@ checkContainers infector project = do
             putStrLn ("Checking the " <> stage <> " instrumented build")
             (_, output, report) <- replay project infector ["--mutate-package", "containers"] path identifier 1523 25 "+" "-" Killed (Just suite)
             unless (length (reportSuites report) == 15 && all (isPrefixOf "containers/src/" . reportedPath) (reportFiles report)) (fail "unexpected suite or package scope")
-            checkSetManifests project identifier
+            checkLibraryManifests project "Data/Set/Internal" identifier
             compareBaseline project report suite ["lookupIndex: OK", "All 124 tests passed"]
             activeOutput output >>= \actual -> mapM_ (contains actual) rank
             pure output
@@ -122,21 +122,49 @@ checkContainers infector project = do
         witnesses :: [String]
         witnesses = ["prop_isProperSubsetOf: FAIL", "fromList [] fromList []"]
     (_, output, report) <- replay project infector ["--mutate-package", "containers"] path properSubset 690 25 "&&" "||" Killed (Just intSetSuite)
-    checkSetManifests project properSubset
+    checkLibraryManifests project "Data/Set/Internal" properSubset
     compareBaseline project report intSetSuite ["prop_isProperSubsetOf: OK", "All 102 tests passed"]
     activeOutput output >>= \actual -> mapM_ (containsWords actual) witnesses
     comparePatch project path properSubset output intSetSuite (ExitFailure 1) witnesses
+    checkGraphIndegree root infector project
+
+checkGraphIndegree :: FilePath -> FilePath -> FilePath -> IO ()
+checkGraphIndegree root infector project = do
+    let path :: FilePath
+        path = "containers/src/Data/Graph.hs"
+        identifier, public, witness :: Text
+        identifier = "26ee2fcdf952ff6d"
+        options, graphTests :: [String]
+        options = ["--mutate-package", "containers"]
+        public = "containers-tests:test:graph-properties"
+        witness = "containers-tests:test:infector-graph-indegree"
+        graphTests = ["buildG: OK", "All 10 tests passed"]
+        counts :: String -> String
+        counts values = "incoming edges: " <> values
+    (_, publicOutput, report) <- replay project infector options path identifier 451 25 "(+)" "(-)" NotReached Nothing
+    checkLibraryManifests project "Data/Graph" identifier
+    compareBaseline project report public graphTests
+    comparePatch project path identifier publicOutput public ExitSuccess graphTests
+    let package = project </> "containers-tests"
+        file :: FilePath
+        file = "GraphIndegree.hs"
+    copyFile (root </> "infector/fixtures/upstream/containers" </> file) (package </> "tests" </> file)
+    appendFile (package </> "containers-tests.cabal") (unlines ["", "test-suite infector-graph-indegree", "  type: exitcode-stdio-1.0", "  main-is: " <> file, "  hs-source-dirs: tests", "  build-depends: base, array, containers-tests", "  default-language: Haskell2010"])
+    (_, output, extended) <- replay project infector options path identifier 451 25 "(+)" "(-)" Killed (Just witness)
+    compareBaseline project extended witness [counts "[0,2,1,0]"]
+    activeOutput output >>= (`contains` counts "[0,-2,-1,0]")
+    comparePatch project path identifier output witness (ExitFailure 1) [counts "[0,-2,-1,0]"]
 
 -- | Read the independently compiled public and test libraries from Cabal's build plan.
-checkSetManifests :: FilePath -> Text -> IO ()
-checkSetManifests project identifier = do
+checkLibraryManifests :: FilePath -> FilePath -> Text -> IO ()
+checkLibraryManifests project relativeModule identifier = do
     plan <- either (fail . show) pure . decodeBuildPlan =<< Bytes.readFile (planPath project)
     let libraries = [(unitPackageName unit, directory) | unit <- planUnits plan, LibraryComponent `elem` map componentName (unitComponents unit), Just directory <- [unitDistDir unit]]
     mapM_ (checkLibrary libraries) ["containers", "containers-tests"]
   where
     checkLibrary libraries package = do
         directory <- maybe (fail ("missing library " <> Text.unpack package)) pure (lookup package libraries)
-        manifest <- either (fail . show) pure . decodeManifest =<< Bytes.readFile (directory </> "build/Data/Set/Internal.hi.infector.json")
+        manifest <- either (fail . show) pure . decodeManifest =<< Bytes.readFile (directory </> "build" </> relativeModule <> ".hi.infector.json")
         let source = sourceFilePath (manifestSource manifest)
         case manifestOutcome manifest of
             Instrumented sites | identifier `elem` map (Protocol.renderMutantId . mutantRecordId source) (instrumentationMutants sites) -> pure ()
