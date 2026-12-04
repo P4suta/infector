@@ -1,4 +1,4 @@
-{-# LANGUAGE TypeApplications #-}
+{-# LANGUAGE RankNTypes, TypeApplications #-}
 
 module Main (main) where
 
@@ -35,3 +35,17 @@ main = do
     print (inclusive 37 37)
     print (P.take @Int 1 [9, 10])
     print (shadowed const 7 3)
+    print (fromTerm 5)
+    print (fromConstrainedTerm 7)
+
+keep :: Int -> forall a. a -> Int
+keep n _ = n
+
+fromTerm :: Int -> Int
+fromTerm n = keep (n + 1) @Bool (error "unused Bool")
+
+withShow :: Int -> forall a. Show a => a -> Int
+withShow n x = const n (show x)
+
+fromConstrainedTerm :: Int -> Int
+fromConstrainedTerm n = (withShow (n - 1)) @Bool (error "unused Bool")

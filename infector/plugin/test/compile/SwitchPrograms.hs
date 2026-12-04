@@ -1211,7 +1211,7 @@ shadowedDivision :: Occurrence
 shadowedDivision = operatorAt "Main.hs" infixDivision 14 27
 
 visibleApplications :: Program
-visibleApplications = Program "fixtures/switch/visible-type-applications" ["Main.hs"] ["-3", "9", "31", "True", "[9]", "2"]
+visibleApplications = Program "fixtures/switch/visible-type-applications" ["Main.hs"] ["-3", "9", "31", "True", "[9]", "2", "6", "6"]
 
 typedDivision :: Variant
 typedDivision = Swap "integral-division" "div-to-mod" "div" "mod"
@@ -1223,6 +1223,8 @@ visibleSites =
     , site "marked" foldSum 22 10 2 "43"
     , site "inclusive" (Swap "comparison-boundary" "greater-equal-to-greater" "(P.>=)" "(P.>)") 25 17 3 "False"
     , site "main" (Swap "list-slice" "take-to-drop" "P.take" "P.drop") 36 12 4 "[10]"
+    , site "fromTerm" PlusToMinus 45 22 6 "4"
+    , site "fromConstrainedTerm" MinusToPlus 51 38 7 "8"
     ]
   where
     foldSum = Swap "fold-monoid" "sum-to-product" "P.sum" "P.product"

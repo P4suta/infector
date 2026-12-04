@@ -345,7 +345,7 @@ expression visit context node@(L location body) = case body of
 
     occurrence :: TcM (LHsExpr GhcTc)
     occurrence = case usedIdentifier node of
-        Nothing -> skip
+        Nothing -> rebuilt (insideTypeApplication body)
         Just (site, wrapper, identifier) ->
             visit
                 Occurrence
@@ -358,6 +358,12 @@ expression visit context node@(L location body) = case body of
                     , occurrenceBooleanFixityConflict = site `elem` contextBooleanFixityConflicts context
                     , occurrenceRightSectionOperator = contextSectionOperator context == Just site
                     }
+
+    -- A type argument can follow a term application whose operands have mutation sites of their own.
+    insideTypeApplication :: HsExpr GhcTc -> TcM (HsExpr GhcTc)
+    insideTypeApplication (HsAppType argument applied syntax) = (\rewritten -> HsAppType argument rewritten syntax) <$!> expression visit context applied
+    insideTypeApplication (XExpr (WrapExpr wrapper inner)) = XExpr . WrapExpr wrapper <$!> insideTypeApplication inner
+    insideTypeApplication other = pure other
 
 -- | Visit only identifiers present at the same position in the written expression.
 writtenUses :: HsExpr GhcRn -> (Occurrence -> TcM (LHsExpr GhcTc)) -> Occurrence -> TcM (LHsExpr GhcTc)
