@@ -4,7 +4,7 @@
 module Main (main) where
 
 import Control.Exception (bracket_)
-import Control.Monad (unless, when)
+import Control.Monad (unless, void, when)
 import Data.ByteString qualified as Bytes
 import Data.List (elemIndex, isInfixOf, isPrefixOf)
 import Data.Map.Strict qualified as Map
@@ -62,11 +62,11 @@ checkParsec root infector project = do
         control = "9a3c62599530446c"
         character = "0af8b3a0b1adbef2"
         number = "98f8c20725cac426"
-    plain <- plainSuites project 4
+    checkPlainSuites project 4
     let passingBug = "Quality of output of Text.Parsec.Token.float (#35): OK" :: String
     (survivor, terminal, originalReport) <- replay project infector [] token control 438 70 ">" ">=" Survived (Just parsecTests)
     contains terminal "('\\026' > '\\026', '\\026' >= '\\026')"
-    compareBaseline project originalReport parsecTests plain passingBug
+    compareBaseline project originalReport parsecTests [passingBug]
     comparePatch project token control terminal parsecTests ExitSuccess [passingBug]
     (unreached, _, _) <- replay project infector [] token character 422 71 ">" ">=" NotReached Nothing
     (_, numeric, _) <- replay project infector [] token number 584 45 "+" "-" Killed (Just parsecTests)
@@ -88,9 +88,8 @@ checkParsec root infector project = do
             message verdict = verdict <> " " <> label <> " U+001A"
             site = mutantSpan before
             identifier = mutantId before
-        baseline <- cabalTest project [Text.unpack suite] ExitSuccess
         (_, terminal, report) <- replay project infector [] token identifier (spanStartLine site) (spanStartColumn site) (mutantOriginal before) (mutantReplacement before) Killed (Just suite)
-        compareBaseline project report suite baseline (message "rejected")
+        compareBaseline project report suite [message "rejected"]
         activeOutput terminal >>= (`contains` message "accepted")
         comparePatch project token identifier terminal suite (ExitFailure 1) [message "accepted"]
 
@@ -103,20 +102,19 @@ checkContainers infector project = do
         suite = "containers-tests:test:set-properties"
         rank :: [String]
         rank = ["lookupIndex:", "expected: 1", "but got: -1"]
-        checkCache plain stage = do
+        checkCache stage = do
             putStrLn ("Checking the " <> stage <> " instrumented build")
             (_, output, report) <- replay project infector ["--mutate-package", "containers"] path identifier 1523 25 "+" "-" Killed (Just suite)
             unless (length (reportSuites report) == 15 && all (isPrefixOf "containers/src/" . reportedPath) (reportFiles report)) (fail "unexpected suite or package scope")
             checkSetManifests project identifier
-            compareBaseline project report suite plain "lookupIndex: OK"
+            compareBaseline project report suite ["lookupIndex: OK", "All 124 tests passed"]
             activeOutput output >>= \actual -> mapM_ (contains actual) rank
             pure output
-    plain <- plainSuites project 15
-    contains plain "All 124 tests passed"
+    checkPlainSuites project 15
     exists <- doesDirectoryExist (project </> "dist-infector")
     when exists (fail "the first instrumented build must start in a fresh directory")
-    _ <- checkCache plain "first"
-    warm <- checkCache plain "cached"
+    _ <- checkCache "first"
+    warm <- checkCache "cached"
     comparePatch project path identifier warm suite (ExitFailure 1) rank
     let properSubset, intSetSuite :: Text
         properSubset = "c00e12371d7dc3e6"
@@ -125,7 +123,7 @@ checkContainers infector project = do
         witnesses = ["prop_isProperSubsetOf: FAIL", "fromList [] fromList []"]
     (_, output, report) <- replay project infector ["--mutate-package", "containers"] path properSubset 690 25 "&&" "||" Killed (Just intSetSuite)
     checkSetManifests project properSubset
-    compareBaseline project report intSetSuite plain "prop_isProperSubsetOf: OK"
+    compareBaseline project report intSetSuite ["prop_isProperSubsetOf: OK", "All 102 tests passed"]
     activeOutput output >>= \actual -> mapM_ (containsWords actual) witnesses
     comparePatch project path properSubset output intSetSuite (ExitFailure 1) witnesses
 
@@ -144,13 +142,13 @@ checkSetManifests project identifier = do
             Instrumented sites | identifier `elem` map (Protocol.renderMutantId . mutantRecordId source) (instrumentationMutants sites) -> pure ()
             _ -> fail ("missing " <> Text.unpack identifier <> " in " <> Text.unpack package)
 
-plainSuites :: FilePath -> Int -> IO String
-plainSuites project count = do
+checkPlainSuites :: FilePath -> Int -> IO ()
+checkPlainSuites project count = do
     _ <- run project "cabal" ["build", "all:tests"] ExitSuccess
     plan <- either (fail . show) pure . decodeBuildPlan =<< Bytes.readFile (project </> "dist-newstyle/cache/plan.json")
     let suites = localTestSuites plan
     unless (length suites == count) (fail ("unexpected plain suite count: " <> show (length suites)))
-    cabalTest project ["all"] ExitSuccess
+    void (cabalTest project ["all"] ExitSuccess)
 
 cabalTest :: FilePath -> [String] -> ExitCode -> IO String
 cabalTest project targets = run project "cabal" (["test", "--jobs=1", "--test-show-details=direct"] <> targets)
@@ -180,14 +178,15 @@ activeOutput terminal = case [path | line <- lines terminal, Just path <- [Text.
     _ -> fail ("missing detecting suite output\n" <> tailOutput terminal)
 
 -- | Compare the named suite's assertion in the plain build and the inactive switch build.
-compareBaseline :: FilePath -> Report -> Text -> String -> String -> IO ()
-compareBaseline project report suite plain witness = do
+compareBaseline :: FilePath -> Report -> Text -> [String] -> IO ()
+compareBaseline project report suite witnesses = do
+    plain <- cabalTest project [Text.unpack suite] ExitSuccess
     let directory = runsDirectory project
     runs <- listDirectory directory
     case (runs, elemIndex suite (map suiteId (reportSuites report))) of
         ([current], Just index) -> do
             inactive <- readFile (baselineOutputStandardOutput (baselineOutputPaths (directory </> current) (index + 1)))
-            mapM_ (`containsWords` witness) [plain, inactive]
+            mapM_ (\witness -> mapM_ (`containsWords` witness) [plain, inactive]) witnesses
         _ -> fail ("missing baseline for " <> Text.unpack suite)
 
 -- | Apply the reported edit and compare the same assertion with the active build.
