@@ -118,6 +118,16 @@ checkContainers infector project = do
     _ <- checkCache plain "first"
     warm <- checkCache plain "cached"
     comparePatch project path identifier warm suite (ExitFailure 1) rank
+    let properSubset, intSetSuite :: Text
+        properSubset = "c00e12371d7dc3e6"
+        intSetSuite = "containers-tests:test:intset-properties"
+        witnesses :: [String]
+        witnesses = ["prop_isProperSubsetOf: FAIL", "fromList [] fromList []"]
+    (_, output, report) <- replay project infector ["--mutate-package", "containers"] path properSubset 690 25 "&&" "||" Killed (Just intSetSuite)
+    checkSetManifests project properSubset
+    compareBaseline project report intSetSuite plain "prop_isProperSubsetOf: OK"
+    activeOutput output >>= \actual -> mapM_ (containsWords actual) witnesses
+    comparePatch project path properSubset output intSetSuite (ExitFailure 1) witnesses
 
 -- | Read the independently compiled public and test libraries from Cabal's build plan.
 checkSetManifests :: FilePath -> Text -> IO ()
@@ -177,7 +187,7 @@ compareBaseline project report suite plain witness = do
     case (runs, elemIndex suite (map suiteId (reportSuites report))) of
         ([current], Just index) -> do
             inactive <- readFile (baselineOutputStandardOutput (baselineOutputPaths (directory </> current) (index + 1)))
-            mapM_ (\output -> contains (unwords (words output)) witness) [plain, inactive]
+            mapM_ (`containsWords` witness) [plain, inactive]
         _ -> fail ("missing baseline for " <> Text.unpack suite)
 
 -- | Apply the reported edit and compare the same assertion with the active build.
@@ -199,7 +209,10 @@ comparePatch project path identifier terminal suite expected witness = do
     patched <- either (fail . show) pure (patchSpan source site before after)
     bracket_ (Bytes.writeFile target (encodeUtf8 patched)) (Bytes.writeFile target original) $ do
         output <- cabalTest project [Text.unpack suite] expected
-        mapM_ (contains output) witness
+        mapM_ (containsWords output) witness
+
+containsWords :: String -> String -> IO ()
+containsWords output = contains (unwords (words output))
 
 contains :: String -> String -> IO ()
 contains output expected = unless (expected `isInfixOf` output) (fail ("missing " <> show expected <> "\n" <> tailOutput output))
