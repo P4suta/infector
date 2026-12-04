@@ -61,6 +61,12 @@ infector run --mutant 3675ea67442a428a --report json=report.json
 # Changing the unsigned bound in splitAt splits [1,2] at index 2 into [1] and [2].
 # infector run --mutate-package containers --mutant acaa852ddd1fcc3f
 
+# Changing takeWhile to dropWhile in Data.Tree.levels makes tree-properties time out.
+# infector run --mutate-package containers --mutant e36e5d1645d2d0a1
+
+# Reading up to four levels gives [[1],[2,3],[4]] in the original and [[],[],[],[]] in the mutant.
+# ghc -ignore-dot-ghci -e 'import Data.Tree' -e 'take 4 (levels (Node (1 :: Int) [Node 2 [], Node 3 [Node 4 []]]))'
+
 # Changing the second term of the bit queue's display range removes its high word.
 # infector run --mutate-package containers --mutant 1d4ccec3b765d736
 
