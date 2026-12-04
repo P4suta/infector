@@ -143,31 +143,37 @@ boundaryTests =
                         ]
         , testCase "selects each literal boundary under rebindable syntax" $
             withEligibility $ \project run -> do
-                let probes :: [(String, String, Maybe Text.Text, Text.Text, [Text.Text])]
+                let probes :: [(String, String, [(Bool, Text.Text)])]
                     probes =
-                        [ ("character x = x > '\\026'", "character 'a'", Just "'\\026'", ">", [">=", "<="])
-                        , ("integer x = (>=) x (37 :: Int)", "integer 50", Just "(37 :: Int)", ">=", [">", "<"])
-                        , ("fraction x = x < (1.25 :: Double)", "fraction 0", Just "(1.25 :: Double)", "<", ["<=", ">="])
-                        , ("negative x = (<) (-7 :: Int) x", "negative 3", Just "(-7 :: Int)", "<", ["<=", ">="])
-                        , ("alteredInteger x = let fromInteger _ = maxBound :: Int in x > 37", "alteredInteger 0", Nothing, ">", [">=", "<="])
-                        , ("alteredFraction x = let fromRational _ = pi :: Double in (<=) x 1.25", "alteredFraction 4", Nothing, "<=", ["<", ">"])
-                        , ("alteredNegation x = let negate = id in (>=) x (-7 :: Int)", "alteredNegation 8", Nothing, ">=", [">", "<"])
-                        , ("otherOperand = let negate = id in (37 :: Int) > (-7)", "otherOperand", Just "(37 :: Int)", ">", [">=", "<="])
+                        [ ("character x = x > '\\026'", "character 'a'", comparisons (Just "'\\026'") ">" [">=", "<="])
+                        , ("integer x = (>=) x (37 :: Int)", "integer 50", comparisons (Just "(37 :: Int)") ">=" [">", "<"])
+                        , ("fraction x = x < (1.25 :: Double)", "fraction 0", comparisons (Just "(1.25 :: Double)") "<" ["<=", ">="])
+                        , ("negative x = (<) (-7 :: Int) x", "negative 3", comparisons (Just "(-7 :: Int)") "<" ["<=", ">="])
+                        ,
+                            ( "alteredInteger x = let fromInteger _ = maxBound :: Int in x > 37"
+                            , "alteredInteger 0"
+                            , (False, "(maxBound :: Ordering, minBound :: Ordering)") : comparisons Nothing ">" [">=", "<="]
+                            )
+                        , ("alteredFraction x = let fromRational _ = pi :: Double in (<=) x 1.25", "alteredFraction 4", comparisons Nothing "<=" ["<", ">"])
+                        , ("alteredNegation x = let negate = id in (>=) x (-7 :: Int)", "alteredNegation 8", comparisons Nothing ">=" [">", "<"])
+                        , ("otherOperand = let negate = id in (37 :: Int) > (-7)", "otherOperand", comparisons (Just "(37 :: Int)") ">" [">=", "<="])
                         ]
-                    expected :: Maybe Text.Text -> Text.Text -> Text.Text -> (Bool, Text.Text)
-                    expected operand original replacement =
+                    comparisons :: Maybe Text.Text -> Text.Text -> [Text.Text] -> [(Bool, Text.Text)]
+                    comparisons operand original replacements =
                         let comparison op = case operand of
                                 Nothing -> "(18 :: Int) " <> op <> " 18"
                                 Just value -> value <> " " <> op <> " " <> value
-                         in (isJust operand, "(" <> comparison original <> ", " <> comparison replacement <> ")")
-                writeFile (project </> "src/Eligibility.hs") (unlines (["{-# LANGUAGE RebindableSyntax #-}", "module Eligibility where", "import Prelude"] <> [definition | (definition, _, _, _, _) <- probes]))
-                writeFile (project </> "test/Main.hs") (unlines ["module Main where", "import Eligibility", "main = print [" <> intercalate "," [call | (_, call, _, _, _) <- probes] <> "]"])
+                         in [(isJust operand, "(" <> comparison original <> ", " <> comparison replacement <> ")") | replacement <- replacements]
+                    expected = concat [values | (_, _, values) <- probes]
+                writeFile (project </> "src/Eligibility.hs") (unlines (["{-# LANGUAGE RebindableSyntax #-}", "module Eligibility where", "import Prelude"] <> [definition | (definition, _, _) <- probes]))
+                writeFile (project </> "test/Main.hs") (unlines ["module Main where", "import Eligibility", "main = print [" <> intercalate "," [call | (_, call, _) <- probes] <> "]"])
                 (result, mutants) <- run []
-                assertEqual (describeRun result) (replicate (sum [length replacements | (_, _, _, _, replacements) <- probes]) Survived) (map mutantStatus mutants)
+                assertEqual (describeRun result) (replicate (length expected) Survived) (map mutantStatus mutants)
+                [(mutantOriginal mutant, mutantReplacement mutant) | mutant <- mutants, mutantOperator mutant == "extremum"] @?= [("maxBound", "minBound")]
                 let output = Text.lines (runStandardError result)
                     examples = [("GHCi boundary" `Text.isPrefixOf` label, expression) | (label, expression) <- zip output (drop 1 output), "GHCi" `Text.isInfixOf` label]
-                examples @?= [expected operand original replacement | (_, _, operand, original, replacements) <- probes, replacement <- replacements]
-                let command = "print (all (uncurry (/=)) [" <> intercalate "," [Text.unpack expression | (_, expression) <- examples] <> "])"
+                examples @?= expected
+                let command = "print (and [" <> intercalate "," ["uncurry (/=) " <> Text.unpack expression | (_, expression) <- examples] <> "])"
                 (code, values, errors) <- readProcessWithExitCode "ghc" ["-ignore-dot-ghci", "-e", command] ""
                 assertEqual errors (ExitSuccess, "True\n") (code, values)
         , testCase "replays a comparison at its visible type and keeps an unused typed call unreached" $
