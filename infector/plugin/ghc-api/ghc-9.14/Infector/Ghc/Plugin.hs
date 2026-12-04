@@ -64,7 +64,7 @@ import GHC.Unit.Types (Module, moduleName, unitIdString)
 import GHC.Utils.Error (pprMsgEnvelopeBagWithLocDefault)
 import GHC.Utils.Outputable (Depth (AllTheWay), defaultSDocContext, mkUserStyle, renderWithContext)
 import GHC.Utils.Panic (GhcException (ProgramError), throwGhcExceptionIO)
-import Infector.Ghc.Ast (Occurrence (occurrenceBooleanFixityConflict, occurrenceDeclarations, occurrenceName, occurrenceNameSpan, occurrenceNode, occurrenceRightSectionOperator), boundaryOperand, rewriteOccurrences)
+import Infector.Ghc.Ast (Occurrence (occurrenceBooleanFixityConflict, occurrenceDeclarations, occurrenceName, occurrenceNameSpan, occurrenceNode, occurrencePatternInput, occurrenceRightSectionOperator), boundaryOperand, rewriteOccurrences)
 import Infector.Ghc.CandidateDecision (
     CandidateDecision (Reject, Switch),
     CandidateFacts (
@@ -119,7 +119,7 @@ import Infector.Protocol.Manifest (
     ModuleOutcome (Instrumented, InternalError),
     PluginIdentity,
     RejectedCandidate (RejectedCandidate),
-    RejectionReason (CoreLint, DesugarDiagnostic, SpanTextMismatch, TypeMismatch),
+    RejectionReason (CoreLint, DesugarDiagnostic, PatternMatchCoverage, SpanTextMismatch, TypeMismatch),
     SourceFile (sourceFilePath),
     encodeManifest,
  )
@@ -353,6 +353,8 @@ A Lint that fails or throws gives @core-lint@, and two Core types that differ gi
 Validation catches the synchronous exceptions of its own steps, and an asynchronous exception passes through.
 -}
 validation :: Id -> Occurrence -> TcM (Maybe RejectionReason)
+validation _ occurrence
+    | occurrencePatternInput occurrence && isDataOcc (getOccName (occurrenceName occurrence)) = pure (Just PatternMatchCoverage)
 validation replacement occurrence = do
     original <- desugared (occurrenceNode occurrence)
     patched <- desugared (L (getLoc (occurrenceNode occurrence)) (replacementUse replacement occurrence))

@@ -14,6 +14,7 @@ import Infector.Protocol.Manifest (
         NoBindingId,
         OtherFile,
         PartialOccurrence,
+        PatternMatchCoverage,
         ReplacementNotInScope,
         ReplacementReadsDifferently,
         ReplacementShadowed,
@@ -83,6 +84,7 @@ spellingTests =
                     , (NoBindingId, "no-binding-id")
                     , (PartialOccurrence, "partial-occurrence")
                     , (ExpansionShapeUnrecognized, "expansion-shape-unrecognized")
+                    , (PatternMatchCoverage, "pattern-match-coverage")
                     ]
         , testCase "renders every skip reason as the code that manifests carry" $
             [(reason, renderSkipReason reason) | reason <- [minBound .. maxBound]]

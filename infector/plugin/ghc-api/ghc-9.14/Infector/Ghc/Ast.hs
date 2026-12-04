@@ -141,6 +141,7 @@ data Occurrence = Occurrence
     , occurrenceWrapper :: HsWrapper
     -- ^ The type and evidence arguments needed by the replacement.
     , occurrenceName :: Name
+    , occurrencePatternInput :: Bool
     , occurrenceDeclarations :: NonEmpty Text
     -- ^ The declarations that enclose the use, outermost first.
     , occurrenceBooleanFixityConflict :: Bool
@@ -153,6 +154,7 @@ data Occurrence = Occurrence
 type Context :: Type
 data Context = Context
     { contextDeclarations :: NonEmpty Text
+    , contextPatternInput :: Bool
     , contextLiteral :: Maybe (SrcSpan, Literal)
     , contextBooleanFixityConflicts :: [SrcSpan]
     , contextSectionOperator :: Maybe SrcSpan
@@ -192,7 +194,7 @@ patternPath enclosing pat
     groupName = Text.intercalate (Text.pack ", ") (map (Text.pack . occNameString) names)
 
 bindingContext :: NonEmpty Text -> Context
-bindingContext path = Context{contextDeclarations = path, contextSectionOperator = Nothing, contextLiteral = Nothing, contextBooleanFixityConflicts = []}
+bindingContext path = Context{contextDeclarations = path, contextPatternInput = False, contextSectionOperator = Nothing, contextLiteral = Nothing, contextBooleanFixityConflicts = []}
 
 -- | The matches of a function binding with this identifier, entered below its name when a user wrote that name.
 function :: (Occurrence -> TcM (LHsExpr GhcTc)) -> [Text] -> Id -> MatchGroup GhcTc (LHsExpr GhcTc) -> TcM (MatchGroup GhcTc (LHsExpr GhcTc))
@@ -217,7 +219,7 @@ guardedRightHandSides visit context (GRHSs extension alternatives binds) = do
 
 guardedRightHandSide :: (Occurrence -> TcM (LHsExpr GhcTc)) -> Context -> GRHS GhcTc (LHsExpr GhcTc) -> TcM (GRHS GhcTc (LHsExpr GhcTc))
 guardedRightHandSide visit context (GRHS extension guards body) = do
-    rewrittenGuards <- statements visit context guards
+    rewrittenGuards <- statements visit context{contextPatternInput = True} guards
     rewrittenBody <- expression visit context body
     pure $! GRHS extension rewrittenGuards rewrittenBody
 
@@ -278,7 +280,7 @@ expression visit context node@(L location body) = case body of
     ExplicitTuple extension arguments boxity -> rebuilt ((\parts -> ExplicitTuple extension parts boxity) <$!> traverse tupleArgument arguments)
     ExplicitSum{} -> skip
     HsCase extension scrutinee group -> rebuilt $ do
-        rewrittenScrutinee <- expression visit context scrutinee
+        rewrittenScrutinee <- expression visit context{contextPatternInput = True} scrutinee
         rewrittenGroup <- matchGroup visit context group
         pure $! HsCase extension rewrittenScrutinee rewrittenGroup
     HsIf extension condition consequent alternative -> rebuilt $ do
@@ -391,6 +393,7 @@ expression visit context node@(L location body) = case body of
                     , occurrenceNameSpan = site
                     , occurrenceWrapper = wrapper
                     , occurrenceName = identifier
+                    , occurrencePatternInput = contextPatternInput context
                     , occurrenceDeclarations = contextDeclarations context
                     , occurrenceLiteral = lookup site (toList (contextLiteral context))
                     , occurrenceBooleanFixityConflict = site `elem` contextBooleanFixityConflicts context

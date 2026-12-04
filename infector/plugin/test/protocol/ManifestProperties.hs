@@ -54,6 +54,7 @@ import Infector.Protocol.Manifest (
         NoBindingId,
         OtherFile,
         PartialOccurrence,
+        PatternMatchCoverage,
         ReplacementNotInScope,
         ReplacementReadsDifferently,
         ReplacementShadowed,
@@ -244,6 +245,7 @@ reasonCode reason = case reason of
     ReplacementReadsDifferently -> "replacement-reads-differently"
     NoBindingId -> "no-binding-id"
     PartialOccurrence -> "partial-occurrence"
+    PatternMatchCoverage -> "pattern-match-coverage"
     ExpansionShapeUnrecognized -> "expansion-shape-unrecognized"
 
 skipCode :: SkipReason -> Text

@@ -105,7 +105,7 @@ import Infector.Ghc.Catalog (Catalog (Catalog, catalogOperator, catalogVariants)
 import Infector.Protocol.Manifest (
     MutantRecord (MutantRecord, mutantBoundaryOperand, mutantDeclarationPath, mutantOccurrences, mutantOperator, mutantOriginal, mutantReplacement, mutantSpan, mutantVariant),
     RejectedCandidate (RejectedCandidate, candidateDetail, candidateOperator, candidateOriginal, candidateReason, candidateReplacement, candidateSpan, candidateVariant),
-    RejectionReason (CoreLint, OtherFile, ReplacementNotInScope, ReplacementReadsDifferently, ReplacementShadowed, SpanTextMismatch, TypeMismatch),
+    RejectionReason (CoreLint, OtherFile, PatternMatchCoverage, ReplacementNotInScope, ReplacementReadsDifferently, ReplacementShadowed, SpanTextMismatch, TypeMismatch),
  )
 import Infector.Protocol.MutantIdentity (
     MutantKey (MutantKey, keyOperator, keyOriginal, keyPath, keyReplacement, keySpan, keyVariant),
@@ -256,6 +256,20 @@ booleanSite file path line column variant = Site ("Boolean at " <> file <> ":" <
 
 mainBoolean :: Int -> Int -> Variant -> [(Int, String)] -> Site
 mainBoolean = booleanSite "Main.hs" ("main" :| [])
+
+booleanPatternCoverage :: Program
+booleanPatternCoverage = Program "fixtures/switch/boolean-pattern-coverage" ["Main.hs"] ["\"gcpb\""]
+
+conditionalFlag :: Site
+conditionalFlag = mainBoolean 16 47 falseToTrue [(0, "\"gcpa\"")]
+
+patternCoverageRejection :: FilePath -> Int -> Int -> Variant -> IO RejectedCandidate
+patternCoverageRejection file line column variant = rejectedCandidate variant (operatorAt file variant line column) (original variant) (Just (replacement variant)) PatternMatchCoverage ""
+
+booleanCoverageRefusals :: [(FilePath, [IO RejectedCandidate])]
+booleanCoverageRefusals = [("Main.hs", [at 6 12 trueToFalse, at 9 23 falseToTrue, at 13 29 trueToFalse])]
+  where
+    at = patternCoverageRejection "Main.hs"
 
 recordPuns :: Program
 recordPuns = Program "fixtures/switch/record-puns" ["Main.hs"] ["(5,5,5)"]
@@ -1064,12 +1078,11 @@ shadowingSites =
     , mainBoolean 28 38 trueToFalse [(15, "branch: 4")]
     , mainBoolean 32 48 trueToFalse []
     , booleanSite "Mutual.hs" ("second" :| []) 5 43 trueToFalse []
-    , booleanSite "Shadowing.hs" ("letGuard" :| ["helper"]) 65 47 trueToFalse []
     ]
 
 shadowedCandidates :: [(FilePath, [IO RejectedCandidate])]
 shadowedCandidates =
-    [ ("Shadowing.hs", [rejectedCandidate PlusToMinus occurrence "+" (Just "-") ReplacementShadowed "" | occurrence <- shadowedPluses])
+    [ ("Shadowing.hs", patternCoverageRejection "Shadowing.hs" 65 47 trueToFalse : [rejectedCandidate PlusToMinus occurrence "+" (Just "-") ReplacementShadowed "" | occurrence <- shadowedPluses])
     , ("Nested.hs", [rejectedCandidate PlusToMinus nestedPlus "+" (Just "-") ReplacementShadowed "", rejectedCandidate MinusToPlus plusArgumentMinus "-" (Just "+") ReplacementShadowed ""])
     , ("Mutual.hs", [rejectedCandidate PlusToMinus mutualPlus "+" (Just "-") ReplacementShadowed ""])
     ]
@@ -1464,6 +1477,7 @@ sweptPrograms =
     , everyModule recordFields recordFieldSites []
     , everyModule recordPuns [explicitFieldSum] []
     , everyModule booleanConstants booleanConstantSites []
+    , everyModule booleanPatternCoverage [conditionalFlag] booleanCoverageRefusals
     , everyModule extendedComprehensions extendedComprehensionSites []
     , everyModule forms (formSites <> formBoundaries <> [monomorphicSite, lexicalSectionSite] <> signatureSites) []
     , everyModule activation activationSites []
@@ -1509,6 +1523,7 @@ namedOccurrences =
     , (recordFields, map siteOccurrence recordFieldSites)
     , (recordPuns, [siteOccurrence explicitFieldSum])
     , (booleanConstants, map siteOccurrence booleanConstantSites)
+    , (booleanPatternCoverage, [siteOccurrence conditionalFlag])
     , (extendedComprehensions, map siteOccurrence extendedComprehensionSites)
     , (activation, map siteOccurrence activationSites)
     , (rejections, map siteOccurrence rejectionSites <> [rightSectionPlus, shiftedPlus])
