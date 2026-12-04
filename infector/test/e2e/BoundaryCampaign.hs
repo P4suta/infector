@@ -103,6 +103,22 @@ boundaryTests =
                 let linesPrinted = Text.lines (runStandardError result)
                     examples = [example | (label, example) <- zip linesPrinted (drop 1 linesPrinted), "GHCi" `Text.isInfixOf` label]
                 examples @?= ["('\\026' > '\\026', '\\026' >= '\\026')", "((-42 :: Integer) <= (-42 :: Integer), (-42 :: Integer) < (-42 :: Integer))", "('y' >= 'y', 'y' > 'y')", "((18 :: Int) >= 18, (18 :: Int) > 18)"]
+        , testCase "replays a comparison at its visible type and keeps an unused typed call unreached" $
+            withEligibility $ \project run -> do
+                writeFile (project </> "src/Eligibility.hs") (unlines ["{-# LANGUAGE TypeApplications #-}", "module Eligibility where", "eligible x = (Prelude.>=) @Word x 37", "unused = div @Int 7 3"])
+                writeFile (project </> "test/Main.hs") (unlines ["module Main where", "import Eligibility", "main = print (eligible 38)"])
+                (before, mutants) <- run []
+                case mutants of
+                    [comparison, division] -> do
+                        map mutantStatus mutants @?= [Survived, NotReached]
+                        (mutantOriginal comparison, mutantReplacement comparison) @?= ("(Prelude.>=)", "(Prelude.>)")
+                        mutantRuns division @?= Map.empty
+                        let output = runStandardError before
+                        mapM_ (\line -> assertBool (describeRun before) (line `Text.isInfixOf` output)) ["+ eligible x = (Prelude.>) @Word x 37", "((37 :: Word) >= (37 :: Word), (37 :: Word) > (37 :: Word))"]
+                        writeFile (project </> "test/Main.hs") (unlines ["module Main where", "import Eligibility", "import Control.Monad (unless)", "import System.Exit (exitFailure)", "main = unless (eligible 37) exitFailure"])
+                        (after, replayed) <- run ["--mutant", Text.unpack (mutantId comparison)]
+                        assertEqual (describeRun after) [(mutantId comparison, Killed)] [(mutantId mutant, mutantStatus mutant) | mutant <- replayed]
+                    _ -> assertFailure (describeRun before)
         , testCase "takes the union of reach from two passing baselines" $
             withEligibility $ \project run -> do
                 Bytes.writeFile (project </> "test/Main.hs") (Bytes.unlines ["module Main where", "import Eligibility (eligible)", "import System.IO.Error (tryIOError)", "main :: IO ()", "main = do", "  previous <- tryIOError (readFile \"first-run\")", "  case previous of", "    Left _ -> writeFile \"first-run\" \"seen\"", "    Right _ -> print (eligible 19 18)"])
