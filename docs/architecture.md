@@ -344,13 +344,19 @@ The traversal visits the supplied arguments of boxed and unboxed [tuple sections
 It visits the first term, the optional second term, and the optional end of an [arithmetic sequence](https://www.haskell.org/onlinereport/haskell2010/haskellch3.html#x8-400003.10).
 The selected `Enum` method determines which terms the program evaluates.
 With `OverloadedLists`, the sequence retains the result type's `fromList` conversion.
+The plugin visits the result expression, generator sources, local declarations, and guards of a [list comprehension](https://www.haskell.org/onlinereport/haskell2010/haskellch3.html#x8-420003.11).
+It visits every branch of a [parallel comprehension](https://github.com/ghc/ghc/blob/ghc-9.14.1-release/docs/users_guide/exts/parallel_list_comprehensions.rst).
+In a [transform qualifier](https://github.com/ghc/ghc/blob/ghc-9.14.1-release/docs/users_guide/exts/generalised_list_comprehensions.rst), it visits the preceding qualifiers, the optional key, and the function supplied to `then` or `using`.
+The plugin keeps the operations GHC selects for sequencing, guards, and parallel branches under [`MonadComprehensions`](https://github.com/ghc/ghc/blob/ghc-9.14.1-release/docs/users_guide/exts/monad_comprehensions.rst).
 GHC 9.14 keeps `\case` in the constructor of a plain lambda, so the traversal treats its alternatives like those of other lambdas.
 Under `LexicalNegation`, `(- 1)` is a right section of `-`, and the plugin switches its operator, because the patched `(+ 1)` is a section too.
 It skips every other form without descending into it.
 The traversal retains a representational cast around a compound expression and visits the expression inside it.
 It also visits the term inside an [expression type signature](https://www.haskell.org/onlinereport/haskell2010/haskellch3.html#x8-560003.16) and keeps the annotated type.
 An identifier retains its type and evidence wrappers during validation and switching.
-A type or evidence abstraction around a compound expression still stops the traversal, including a lambda whose expected type has rank 2.
+GHC wraps a comprehension's transform function in a type abstraction and applies it to the bound variables' tuple type.
+The plugin visits the function inside the wrappers.
+Elsewhere, a type or evidence abstraction around a compound expression stops the traversal, including a lambda whose expected type has rank 2.
 The traversal follows written class defaults and instance methods through GHC's type and dictionary abstractions.
 GHC-generated method bodies have no mutation sites.
 The traversal visits the expression matched by a [pattern guard](https://www.haskell.org/onlinereport/haskell2010/haskellch3.html#x8-460003.13) and retains the pattern.
