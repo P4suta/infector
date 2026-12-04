@@ -351,16 +351,17 @@ The plugin keeps the operations GHC selects for sequencing, guards, and parallel
 GHC 9.14 keeps `\case` in the constructor of a plain lambda, so the traversal treats its alternatives like those of other lambdas.
 Under `LexicalNegation`, `(- 1)` is a right section of `-`, and the plugin switches its operator, because the patched `(+ 1)` is a section too.
 It skips every other form without descending into it.
-The traversal retains a representational cast around a compound expression and visits the expression inside it.
+The traversal visits a compound expression inside any of GHC's [type and evidence wrappers](https://github.com/ghc/ghc/blob/ghc-9.14.1-release/compiler/GHC/Tc/Types/Evidence.hs#L139-L186).
+It rebuilds the wrapper around the same expression, keeping casts, type variables, and class dictionaries in scope.
 It also visits the term inside an [expression type signature](https://www.haskell.org/onlinereport/haskell2010/haskellch3.html#x8-560003.16) and keeps the annotated type.
 An identifier retains its type and evidence wrappers during validation and switching.
 In `(P.sum @[]) @Integer`, the plugin validates the fold at `[Integer] -> Integer` and edits only `P.sum`.
 The patch and mutant ID use the span of the [written name](adr/switch-instantiated-functions-at-the-written-name.md).
 A [visible type argument](https://downloads.haskell.org/ghc/9.14.1/docs/users_guide/exts/type_applications.html) can follow a term argument, as in `keep (n + 1) @Bool`.
 The traversal visits `n + 1` and retains the written `@Bool`.
-GHC wraps a comprehension's transform function in a type abstraction and applies it to the bound variables' tuple type.
-The plugin visits the function inside the wrappers.
-Elsewhere, a type or evidence abstraction around a compound expression stops the traversal, including a lambda whose expected type has rank 2.
+For example, [`runST`](https://github.com/ghc/ghc/blob/ghc-9.14.1-release/libraries/ghc-internal/src/GHC/Internal/ST.hs#L128-L133) accepts a computation polymorphic in its state thread.
+An update such as `modifySTRef' ref (\n -> n + 1)` has a mutation site at `+`.
+A comparison inside a [higher-rank callback](https://downloads.haskell.org/ghc/9.14.1/docs/users_guide/exts/rank_polymorphism.html) uses the caller's `Ord` dictionary on each invocation.
 The traversal follows written class defaults and instance methods through GHC's type and dictionary abstractions.
 GHC-generated method bodies have no mutation sites.
 The traversal visits the expression matched by a [pattern guard](https://www.haskell.org/onlinereport/haskell2010/haskellch3.html#x8-460003.13) and retains the pattern.
