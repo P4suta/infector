@@ -74,18 +74,41 @@ checkParsec root infector project = do
         bug = ["Quality of output of Text.Parsec.Token.float (#35):", "expected: Right 1.5339794352098402e-118", "unexpected end of input"]
     activeOutput numeric >>= \output -> mapM_ (contains output) bug
     comparePatch project token number numeric parsecTests (ExitFailure 1) bug
+    checkEquality parsecTests passingBug
     checkBoundary "infector-string-boundary" "StringBoundary.hs" "quoted" survivor
     checkBoundary "infector-character-boundary" "CharacterBoundary.hs" "character" unreached
   where
     token :: FilePath
     token = "src/Text/Parsec/Token.hs"
 
-    checkBoundary :: String -> FilePath -> String -> Mutant -> IO ()
-    checkBoundary name file label before = do
+    addSuite :: String -> FilePath -> IO Text
+    addSuite name file = do
         copyFile (root </> "infector/fixtures/upstream/parsec" </> file) (project </> "test" </> file)
         appendFile (project </> "parsec.cabal") (unlines ["", "test-suite " <> name, "  type: exitcode-stdio-1.0", "  main-is: " <> file, "  hs-source-dirs: test", "  build-depends: base, parsec", "  default-language: Haskell2010"])
-        let suite = Text.pack ("parsec:test:" <> name)
-            message verdict = verdict <> " " <> label <> " U+001A"
+        pure (Text.pack ("parsec:test:" <> name))
+
+    checkEquality :: Text -> String -> IO ()
+    checkEquality public passing = do
+        let path :: FilePath
+            path = "src/Text/Parsec/Error.hs"
+            identifier :: Text
+            identifier = "1c1c3c6d89fc01e7"
+            outcomes :: String -> String
+            outcomes values = "error equality: " <> values
+            equality = replay project infector [] path identifier 170 36 "&&" "||"
+        (_, publicOutput, publicReport) <- equality NotReached Nothing
+        compareBaseline project publicReport public [passing]
+        comparePatch project path identifier publicOutput "all" ExitSuccess ["Test suite " <> name <> ": PASS" | name <- ["parsec-tests", "parsec-issue127", "parsec-issue171", "parsec-issue175"]]
+        suite <- addSuite "infector-error-equality" "ErrorEquality.hs"
+        (_, output, report) <- equality Killed (Just suite)
+        compareBaseline project report suite [outcomes "[True,False,False,False]"]
+        activeOutput output >>= (`contains` outcomes "[True,True,True,False]")
+        comparePatch project path identifier output suite (ExitFailure 1) [outcomes "[True,True,True,False]"]
+
+    checkBoundary :: String -> FilePath -> String -> Mutant -> IO ()
+    checkBoundary name file label before = do
+        suite <- addSuite name file
+        let message verdict = verdict <> " " <> label <> " U+001A"
             site = mutantSpan before
             identifier = mutantId before
         (_, terminal, report) <- replay project infector [] token identifier (spanStartLine site) (spanStartColumn site) (mutantOriginal before) (mutantReplacement before) Killed (Just suite)
