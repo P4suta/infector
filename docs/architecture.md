@@ -1388,6 +1388,8 @@ The supported command is `infector run [--mutate-package PACKAGE] [--mutant ID] 
 `--mutate-package PACKAGE` limits mutable files to the chosen local Cabal package while running all local test suites.
 A second component compiling a selected file uses its canonical project-relative path and the same mutant ID.
 `--mutant` selects an ID in the current sources and runs the current test suites.
+The printed replay command keeps the selected Cabal package and any explicit plugin registration.
+It runs the ID independently of the earlier Git comparison and accepts a fresh report destination.
 Replaying a rejected ID writes the selected rejection to each JSON report and returns exit code 64 with the compiler's reason.
 `--since` compares the working tree with a Git commit and selects source spans that overlap added or modified lines.
 The command resolves the revision before starting Cabal or removing a previous run.
