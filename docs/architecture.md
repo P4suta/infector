@@ -723,7 +723,8 @@ The internal library `ghc-api` is the only library that depends on the `ghc` lib
 It holds the traversal in `Infector.Ghc.Ast`, the synthesis in `Infector.Ghc.Switch`, the decision in `Infector.Ghc.CandidateDecision`, and the catalog in `Infector.Ghc.Catalog`.
 A catalog names one operator by its id and lists its variants, each with a name, an original class method, and a replacement class method.
 It gives each method by its module and its name.
-When two variants share an original, the first in the list applies, so one occurrence gets at most one variant.
+The plugin [checks every distinct replacement](adr/validate-all-replacements-at-a-source-occurrence.md) for a written name and nests the accepted guards at the function head.
+Repeating a catalog entry counts the source occurrence once.
 A method's name is also its text in the source and in a manifest.
 It also exports `mkPlugin`, which builds the plugin record from a catalog and an identity, and it re-exports the `Plugin` type.
 The public library uses the built-in catalog, and compiler tests can pass their own catalog to `mkPlugin`.
@@ -2206,7 +2207,7 @@ A hosted run, a run without emulation, a locale that isn't UTF-8, a checkout wit
 The suites that load the plugin passed there, but no check looked at how GHC loaded the shared libraries of the plugin's internal libraries.
 
 Only the swaps between `+` and `-` ran as head switches, the swap of `+` to `-` in experiment 2 and both swaps in the plugin's switch tests.
-The condition switch, `const id` at the head of a statement deletion or an operand selection, the rule for `NegApp`, literal leaves, and two or more mutants at one site remain unbuilt.
+The condition switch, `const id` at the head of a statement deletion or an operand selection, the rule for `NegApp`, and literal leaves remain unbuilt.
 Experiment 1 measured the shapes that they rewrite, but no experiment ran them.
 The plugin tests check each of these forms with Core Lint at `-O0` and `-O1`, the neutrality and fidelity tests, and the coverage comparison.
 An operator whose form fails those tests produces no candidate until a form passes.
