@@ -70,7 +70,8 @@ The build stage runs one `cabal test` invocation with compiler flags that load t
 GHC compiles every local module with the plugin, and the plugin writes one manifest per instrumented module next to its interface file.
 Cabal then invokes the wrapper once per suite, and the wrapper records the suite's working directory and arguments without running it.
 Of the environment, the wrapper records only what cabal changed: set values, search paths composed from inherited segments, and removed variables.
-The CLI reads Cabal's `plan.json`, collects the manifests from the build directory of each local unit, and checks that every mutable file of a built component has one.
+The CLI reads Cabal's `plan.json` and collects manifests from the active build outputs of local test suites and their dependencies.
+Every mutable file of a built component needs a manifest.
 The record [embed every mutant in one build](adr/embed-every-mutant-in-one-build.md) explains why one build carries every mutant.
 
 Selection can narrow the manifest mutants by ID, by changed lines since a Git revision, or by both.
@@ -602,7 +603,9 @@ After an internal error, the manifest carries the rendered exception as its `det
 Experiment 6 showed that `ml_hi_file` is relative to the package directory when the build directory lies inside the package directory, and absolute when it lies outside.
 A relative interface path starts at GHC's working directory, the package directory, so the manifest lands beside the interface file in both cases.
 The CLI never relies on a manifest path that the plugin reported.
-It finds the manifests by walking the `dist-dir` of each local unit that `plan.json` names.
+It searches the `build` directory inside each local test dependency's `dist-dir`, including the test units themselves.
+When a cached library registration points elsewhere, Cabal registers the selected library again before linking the suites.
+The [build output decision](adr/read-manifests-from-active-cabal-build-outputs.md) describes the profile switch that requires both checks.
 
 During its own compilation, the plugin computes its build fingerprint from its sources, and that fingerprint together with the plugin's version is the plugin's identity.
 The campaign key takes the plugin identity from the manifests.
@@ -893,7 +896,7 @@ A marker's line comes from its bytes as UTF-8 with the replacement character for
 It reads the plan and the captures, and `decodedCaptures` decodes the captures in ascending order of their paths.
 It then asks for the canonical path of each suite's `bin-file` in the plan's order and of each decoded capture's executable.
 `canonicalSuiteSetups` matches those canonical paths and gives the suites' setups.
-The walk below the build directory for the manifests doesn't follow symbolic links.
+The manifest search skips symbolic links below the build root, including links on the way to an output directory.
 A mutable source, a capture, or the plan that the interpreter can't read fails the campaign with its path, and a missing hash never turns into missing manifests.
 A manifest that the interpreter can't read counts like one that doesn't decode, and the campaign takes either as a manifest file without a manifest.
 Such a file is a hint when a mutable file lacks a current manifest.
@@ -902,7 +905,7 @@ A target that the interpreter couldn't write then ends a completed campaign with
 The failure names the first such target in the order of the command line.
 A report's relative path names a file below the project root, which is the working directory.
 Two targets that are one path after that join give one write, and the rule compares paths and not files, so `./a.json` and `a.json` stay two writes.
-The files below `dist-infector/build` whose names end in `.infector.json` are the manifests.
+Files ending in `.infector.json` under the selected outputs are the campaign's manifest files.
 A manifest is current when it decodes and its session digest, source path, and source hash fit the campaign, and the campaign ignores every other manifest.
 Every mutable file needs a current manifest, and current manifests must agree on the plugin's build and, for one file, on their outcome.
 Completeness applies to modules in the configured branches of components built for the test targets.
@@ -2231,7 +2234,7 @@ In both cases GHC's working directory may differ from the package directory, so 
 A campaign uses only plugins that cabal built, where experiment 7 measured the working directory, so the open case concerns only work on the plugin's own sources.
 
 No experiment checked the interface path under cabal's default build directory `dist-newstyle`.
-The design doesn't depend on its spelling, because the manifest lands beside the interface file either way and the CLI walks each unit's `dist-dir`.
+The manifest lands beside the interface file, and the CLI finds the output directory through the build plan.
 
 A change to the session file's content alone would never reach GHC while the flags stay identical.
 That statement comes from cabal's measured behavior, and no experiment tested it directly.
