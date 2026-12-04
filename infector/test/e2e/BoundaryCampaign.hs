@@ -189,6 +189,17 @@ boundaryTests =
                 , "  | let used = age >= minimumAge, let unused = age > minimumAge = const used unused"
                 ]
                 [(">=", Survived), (">", NotReached)]
+        , testCase "preserves demand in lazy and strict pattern bindings" $
+            assertOperatorStatuses
+                [ "{-# LANGUAGE BangPatterns #-}"
+                , "module Eligibility (eligible) where"
+                , "eligible :: Int -> Int -> Bool"
+                , "eligible age threshold ="
+                , "  let ~(used, _spare) = (age + 1, age - 1)"
+                , "      !((), ()) = if age == 17 && age + 2 /= 19 then error \"strict binding\" else ((), ())"
+                , "  in used > threshold"
+                ]
+                [("+", Killed), ("-", NotReached), ("&&", Killed), ("+", Killed), (">", Killed)]
         , testCase "records the evaluated branches of a multi-way conditional" $
             assertOperatorStatuses
                 [ "{-# LANGUAGE MultiWayIf #-}"
