@@ -334,7 +334,8 @@ The traversal has no wildcard case, and it skips any constructor it doesn't reco
 The plugin's first rewriting work embeds one operator, `arithmetic-operator`, with the variants `plus-to-minus` and `minus-to-plus`.
 A candidate is an occurrence of `+` or `-` whose resolved name is the class method of `Num` from `GHC.Internal.Num`, so an operator that a module defines with the same spelling is never one.
 Unary negation `-x` holds no occurrence of `-`, as the section on typechecked shapes shows.
-The traversal reaches the right-hand sides and boolean guards of top-level function and variable bindings with a user-written name, and the `where` and `let` bindings inside them.
+The traversal visits guards, right-hand sides, and local declarations in function and pattern bindings.
+It retains the pattern on the left of each binding.
 A local function binding that GHC doesn't generalise arrives without an abstraction, and the traversal enters it too.
 Under `MonoLocalBinds`, a local function that uses a variable of its enclosing function is such a binding.
 It enters function applications, infix applications, list and tuple elements, parentheses, and both kinds of operator section.
@@ -346,7 +347,7 @@ It skips every other form without descending into it.
 The traversal retains a representational cast around a compound expression and visits the expression inside it.
 An identifier retains its type and evidence wrappers during validation and switching.
 A type or evidence abstraction around a compound expression still stops the traversal, including a lambda whose expected type has rank 2.
-Instance and class declarations, pattern bindings, and the other expression forms thus stay uninstrumented until later work widens the traversal.
+The traversal skips instance and class declarations.
 The traversal visits the expression matched by a [pattern guard](https://www.haskell.org/onlinereport/haskell2010/haskellch3.html#x8-460003.13) and retains the pattern.
 A named function in a `let` guard keeps its enclosing declaration path, as it does in a `where` clause.
 The plugin visits the guards and results of a [multi-way conditional](https://github.com/ghc/ghc/blob/ghc-9.14.1-release/docs/users_guide/exts/multiway_if.rst) in source order.
@@ -588,6 +589,8 @@ Manifests of one campaign that disagree about it are an infrastructure error, wh
 
 Each element of `mutants` gives the mutant's id, operator, variant, span as lines and columns, original text, replacement text, declaration path, and occurrence count.
 The declaration path names the declarations from the top-level binding down to the innermost one that encloses the mutant.
+A [pattern binding](adr/group-pattern-binders-in-declaration-paths.md) shares one path component across its term binders, such as `most, end` in `chunksOf`.
+An unnamed local pattern binding inherits the enclosing path.
 Each element of `rejected` gives the candidate's operator, variant, span, original text, optional replacement text, reason code, and detail.
 The reason codes are `replacement-not-in-scope`, `replacement-shadowed`, `type-mismatch`, `core-lint`, `desugar-diagnostic`, `inside-splice`, and `other-file`.
 They continue with `span-text-mismatch`, `literal-witness-unrecognized`, `replacement-reads-differently`, `no-binding-id`, `partial-occurrence`, and `expansion-shape-unrecognized`.
@@ -1994,9 +1997,10 @@ An unknown id and an empty `INFECTOR_ACTIVE` change nothing.
 The rejection tests expect the exact entries of `span-text-mismatch`, `replacement-reads-differently`, and `other-file` beside an accepted site of the same module, and a rejected site never switches.
 Two of those entries come from `LINE` pragmas that name the module's own file by another spelling, one beyond the file's end and one on other text.
 Unary negation, a module's own operator named `+`, and a module outside the mutable set yield no candidate.
-A plus sign in an instance method or a pattern binding appears nowhere in the manifest and never switches.
+The fixture's instance method and pattern synonym builder have no entry in the manifest.
+The constructor and tuple bindings have entries for the operators in their guards, results, and local functions.
 The addition in `[1, 40 + 2]` produces `[1, 38]` in both the active mutant and the patched build.
-The same holds for a plus sign in a pattern guard, in a `let` guard, and in the `where` clause of a pattern synonym's builder.
+The patch comparison also covers a plus sign in a pattern guard and in a `let` guard.
 A helper plugin removes or changes a copy of a fixture's source file after GHC hashed it, and the module then compiles unchanged with an `internal-error` manifest.
 A copy with a comment that isn't UTF-8 gives the same result without the helper.
 A module in which a `LINE` pragma puts a plus sign at line 0 after the plugin switched another one gives it as well.
