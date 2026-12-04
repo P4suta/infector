@@ -19,7 +19,7 @@ import Infector.Protocol.MutantIdentity qualified as Protocol
 import Infector.Protocol.SourceText (patchLine, patchSpan, sourceText)
 import NativeReport (Mutant (mutantId, mutantOriginal, mutantReplacement, mutantRuns, mutantSpan, mutantStatus), MutantStatus (Killed, NotReached, Survived), Report (reportFiles, reportSuites), ReportedFile (reportedMutants, reportedPath), SourceSpan (SourceSpan, spanEndColumn, spanEndLine, spanStartColumn, spanStartLine), SuiteRecord (suiteId), readReport)
 import System.Directory (canonicalizePath, copyFile, createDirectory, doesDirectoryExist, getCurrentDirectory, listDirectory)
-import System.Environment (getArgs)
+import System.Environment (getArgs, lookupEnv, setEnv, unsetEnv)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath ((</>))
 import System.IO (BufferMode (LineBuffering), IOMode (WriteMode), hSetBuffering, stdout, withBinaryFile)
@@ -126,7 +126,27 @@ checkContainers root infector project = do
     compareBaseline project report intSetSuite ["prop_isProperSubsetOf: OK", "All 102 tests passed"]
     activeOutput output >>= \actual -> mapM_ (containsWords actual) witnesses
     comparePatch project path properSubset output intSetSuite (ExitFailure 1) witnesses
+    checkChunksOf infector project
     checkGraphIndegree root infector project
+
+checkChunksOf :: FilePath -> FilePath -> IO ()
+checkChunksOf infector project = do
+    let path :: FilePath
+        path = "containers/src/Data/Sequence/Internal.hs"
+        identifier, suite :: Text
+        identifier = "d361c8b7cdfaabf2"
+        suite = "containers-tests:test:seq-properties"
+        replaySeed :: String
+        replaySeed = "TASTY_QUICKCHECK_REPLAY"
+        failure :: [String]
+        failure = ["chunksOf: FAIL", "Single (Elem {getElem = 2}) 2 EmptyT /= Single (Elem {getElem = 2})"]
+    previous <- lookupEnv replaySeed
+    bracket_ (setEnv replaySeed "42") (maybe (unsetEnv replaySeed) (setEnv replaySeed) previous) $ do
+        (_, output, report) <- replay project infector ["--mutate-package", "containers"] path identifier 4032 37 "-" "+" Killed (Just suite)
+        checkLibraryManifests project "Data/Sequence/Internal" identifier
+        compareBaseline project report suite ["chunksOf: OK", "All 174 tests passed"]
+        activeOutput output >>= \actual -> mapM_ (containsWords actual) failure
+        comparePatch project path identifier output suite (ExitFailure 1) failure
 
 checkGraphIndegree :: FilePath -> FilePath -> FilePath -> IO ()
 checkGraphIndegree root infector project = do
