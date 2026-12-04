@@ -87,6 +87,8 @@ boundaryTests =
                         , ("product ([] :: [Int])", ["(1,0)"])
                         , ("take 1 [1,2,3 :: Int]", ["([1],[2,3])"])
                         , ("drop 1 [1,2,3 :: Int]", ["([2,3],[1])"])
+                        , ("takeWhile even [2,4,3,6 :: Int]", ["([2,4],[3,6])"])
+                        , ("Prelude.dropWhile even [2,4,3,6 :: Int]", ["([3,6],[2,4])"])
                         , ("( {- + -} + ) (2 :: Int) 1", ["(3,1)"])
                         , ("1 `Prelude.take` [1,2,3 :: Int]", ["([1],[2,3])"])
                         , ("'a' Prelude.>= '\\026'", ["(True,False)", "(True,False)"])
