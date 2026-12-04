@@ -65,6 +65,8 @@ infector run --mutant 3675ea67442a428a --report json=report.json
 # infector run --mutant 98f8c20725cac426  # Bug35 detects the subtraction in the numeric parser.
 # infector run --mutant 1c1c3c6d89fc01e7  # No public suite reaches the equality method for ParseError.
 # Infector compares errors with matching and differing positions and messages.
+# infector run --mutant 5aae69bc199c75b6  # No public suite reaches the tab stop calculation.
+# After one letter and a tab, sourceColumn returns 9 with mod and 10 with div.
 ```
 
 ## License

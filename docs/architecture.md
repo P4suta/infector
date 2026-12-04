@@ -715,9 +715,11 @@ It gives each method by its module and its name.
 When two variants share an original, the first in the list applies, so one occurrence gets at most one variant.
 A method's name is also its text in the source and in a manifest.
 It also exports `mkPlugin`, which builds the plugin record from a catalog and an identity, and it re-exports the `Plugin` type.
-The public library applies `mkPlugin` to the product's catalog, `arithmetic-operator` with `plus-to-minus` and `minus-to-plus`, and a test applies it to a catalog of its own.
-It keeps one source directory per supported GHC series.
-The catalog resolves names with `lookupOrig` and `tcLookupId`, and their definitions live in `GHC.Internal.Classes`, `GHC.Internal.Num`, `GHC.Internal.Real`, and `GHC.Internal.Base`.
+The public library uses the built-in catalog, and compiler tests can pass their own catalog to `mkPlugin`.
+The `ghc-api` library keeps one source directory per supported GHC series and resolves names with `lookupOrig` and `tcLookupId`.
+The `integral-division` family resolves the `Integral` methods in `GHC.Internal.Real` and swaps `div` with `mod` and `quot` with `rem`.
+The GHCi examples use a negative dividend to show how each pair rounds the quotient.
+For a dividend of −7 and a divisor of 3, `divMod` returns `(-3,2)` and `quotRem` returns `(-2,-1)` under the [Haskell 2010 Report](https://www.haskell.org/onlinereport/haskell2010/haskellch6.html).
 The prototype of experiment 2 resolved `+`, `-`, `negate`, `/`, `==`, and `<` this way.
 Adding GHC 9.12 or 9.10 means adding another `ghc-api` source directory that passes the same conformance tests.
 
