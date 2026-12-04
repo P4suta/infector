@@ -1,6 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 
-{- | The traversal skips an instance method and the builder of a pattern synonym with a derived name.
+{- | The traversal skips the builder of a pattern synonym with a derived name.
 A plus sign in such a form appears nowhere in the manifest, neither as a mutant nor as a rejected candidate nor in a skipped region.
 -}
 module UncoveredTests (uncoveredTests) where
@@ -15,6 +15,7 @@ import SwitchPrograms (
     Site (siteOccurrence, siteVariant),
     Variant (PlusToMinus),
     activeLines,
+    methodSites,
     mutantIdFor,
     mutantRecord,
     uncovered,
@@ -30,7 +31,7 @@ uncoveredTests harness = testGroup "uncovered forms" (manifestTest harness : [be
 
 -- | The files of the program that every session of these tests makes mutable.
 mutableFiles :: [FilePath]
-mutableFiles = ["Synonym.hs", "Uncovered.hs"]
+mutableFiles = ["MethodDispatch.hs", "Synonym.hs", "Uncovered.hs"]
 
 {- | A run without a variable prints the baseline, and so does a run with each id that a plus sign outside the traversal would have as a mutant.
 A run with the accepted site's id then changes that site's line alone.
@@ -49,14 +50,16 @@ behaviourTest harness optimisation =
         active <- runProgram workspace (activeEnvironment mutant)
         active @?= printing (activeLines uncovered uncoveredSite)
 
-{- | The manifest of @Uncovered@ lists its accepted sites, and the manifest of @Synonym@ lists no mutant.
+{- | The method and expression fixtures list their accepted sites, and the manifest of @Synonym@ lists no mutant.
 Neither lists a rejected candidate or a skipped region.
 -}
 manifestTest :: Harness -> TestTree
 manifestTest harness =
-    testCase "lists mutations in pattern binding guards, results and local functions" . withWorkspace $ \workspace -> do
+    testCase "attributes written method bodies to their class or instance" . withWorkspace $ \workspace -> do
         (result, session) <- buildInstrumented harness workspace O0 uncovered mutableFiles
         mutants <- traverse mutantRecord uncoveredModuleSites
+        methods <- traverse mutantRecord methodSites
+        dispatch <- moduleManifest workspace session uncovered "MethodDispatch" "MethodDispatch.hs" methods []
         synonym <- moduleManifest workspace session uncovered "Synonym" "Synonym.hs" [] []
         accepted <- moduleManifest workspace session uncovered "Uncovered" "Uncovered.hs" mutants []
-        assertOnlyManifests workspace result [("Synonym", synonym), ("Uncovered", accepted)]
+        assertOnlyManifests workspace result [("MethodDispatch", dispatch), ("Synonym", synonym), ("Uncovered", accepted)]

@@ -54,6 +54,7 @@ module SwitchPrograms (
     formBoundaries,
     tracedBoundary,
     uncoveredModuleSites,
+    methodSites,
     monomorphicSite,
     lexicalSectionSite,
     inlinedSite,
@@ -244,7 +245,7 @@ uncovered :: Program
 uncovered =
     Program
         { programDirectory = "fixtures/switch/uncovered"
-        , programModules = ["Main.hs", "ReversedList.hs", "Synonym.hs", "Uncovered.hs"]
+        , programModules = ["Main.hs", "MethodDispatch.hs", "ReversedList.hs", "Synonym.hs", "Uncovered.hs"]
         , programBaseline =
             [ "accepted: 42"
             , "instance method: 42"
@@ -258,6 +259,7 @@ uncovered =
             , "section: (True,14,'x')"
             , "unboxed: 15"
             , "reversed: [7,12]"
+            , "method dispatch: (5,7,0)"
             ]
         }
 
@@ -575,6 +577,7 @@ listElementSite = Site "the addition in a list literal" PlusToMinus (operatorAt 
 uncoveredModuleSites :: [Site]
 uncoveredModuleSites =
     [ uncoveredSite
+    , Site "the written Show method" PlusToMinus (operatorAt "Uncovered.hs" PlusToMinus 6 31) ("instance Show Meters" :| ["show"]) [(1, "instance method: 40")]
     , uncoveredBoundary
     , doSite
     , listElementSite
@@ -586,13 +589,24 @@ uncoveredModuleSites =
     , Site "the local binding of a let guard" PlusToMinus (operatorAt "Uncovered.hs" PlusToMinus 29 17) ("letGuarded" :| ["y"]) [(6, "let guard: 40")]
     ]
 
+methodSites :: [Site]
+methodSites =
+    [ site "the class default" PlusToMinus 10 25 ("class Weight" :| ["adjust"]) "(-1,7,0)"
+    , site "the instance method used by the default" MinusToPlus 15 24 ("instance Weight Rod" :| ["factor"]) "(7,7,0)"
+    , site "the overriding method guard" (Swap "comparison-boundary" "greater-equal-to-greater" ">=" ">") 23 15 ("instance Weight Disk" :| ["adjust"]) "(5,0,0)"
+    , site "the local function of an overriding method" PlusToMinus 26 21 ("instance Weight Disk" :| ["adjust", "local"]) "(5,-1,0)"
+    ]
+  where
+    site :: String -> Variant -> Int -> Int -> NonEmpty Text -> String -> Site
+    site name variant line column path result = Site name variant (operatorAt "MethodDispatch.hs" variant line column) path [(12, "method dispatch: " <> result)]
+
 tupleSites :: [Site]
 tupleSites =
-    [ Site "the first tuple element" PlusToMinus (operatorAt "Main.hs" PlusToMinus 30 15) ("paired" :| []) [(8, "pair: (8,7)")]
-    , Site "the second tuple element" MinusToPlus (operatorAt "Main.hs" MinusToPlus 30 22) ("paired" :| []) [(8, "pair: (12,13)")]
-    , Site "the present tuple section argument" PlusToMinus (operatorAt "Main.hs" PlusToMinus 33 20) ("withMiddle" :| []) [(9, "section: (True,6,'x')")]
-    , Site "the demanded unboxed tuple element" PlusToMinus (operatorAt "Main.hs" PlusToMinus 36 23) ("unboxed" :| []) [(10, "unboxed: 5")]
-    , Site "the unused unboxed tuple element" MinusToPlus (operatorAt "Main.hs" MinusToPlus 36 30) ("unboxed" :| []) []
+    [ Site "the first tuple element" PlusToMinus (operatorAt "Main.hs" PlusToMinus 32 15) ("paired" :| []) [(8, "pair: (8,7)")]
+    , Site "the second tuple element" MinusToPlus (operatorAt "Main.hs" MinusToPlus 32 22) ("paired" :| []) [(8, "pair: (12,13)")]
+    , Site "the present tuple section argument" PlusToMinus (operatorAt "Main.hs" PlusToMinus 35 20) ("withMiddle" :| []) [(9, "section: (True,6,'x')")]
+    , Site "the demanded unboxed tuple element" PlusToMinus (operatorAt "Main.hs" PlusToMinus 38 23) ("unboxed" :| []) [(10, "unboxed: 5")]
+    , Site "the unused unboxed tuple element" MinusToPlus (operatorAt "Main.hs" MinusToPlus 38 30) ("unboxed" :| []) []
     ]
 
 reversedListSites :: [Site]
@@ -607,9 +621,7 @@ doSite = Site "the written operator in a do statement" PlusToMinus (operatorAt "
 -- | The plus signs of 'uncovered' in forms that the traversal skips, each with the name of its form.
 uncoveredPluses :: [(String, Occurrence)]
 uncoveredPluses =
-    [ ("an instance method", operatorAt "Uncovered.hs" PlusToMinus 6 31)
-    , ("the builder of a pattern synonym", operatorAt "Synonym.hs" PlusToMinus 8 19)
-    ]
+    [("the builder of a pattern synonym", operatorAt "Synonym.hs" PlusToMinus 8 19)]
 
 -- | The plus signs of 'unrepresentable' before and after the one at line 0, which the plugin would accept on their own.
 zeroLineNeighbours :: [Occurrence]
@@ -1141,7 +1153,7 @@ sweptPrograms =
     , everyModule notCandidates (nonCandidateSites <> [outsideSite]) []
     , everyModule booleanFixity fixitySites fixityRefusals
     , everyModule multiWayIf multiWaySites []
-    , everyModule uncovered (uncoveredModuleSites <> tupleSites <> reversedListSites) []
+    , everyModule uncovered (uncoveredModuleSites <> methodSites <> tupleSites <> reversedListSites) []
     , SweptProgram unrepresentable Nothing Nothing
     , everyModule traced [tracedTaken, tracedBranch, tracedBoundary, untakenBranchSite, neverCalledSite, tracedRepeated, tracedSum] []
     , everyModule laziness [ignoringSite, dividedSite] []
@@ -1174,7 +1186,7 @@ namedOccurrences =
     , (notCandidates, map siteOccurrence nonCandidateSites <> [ownPlus, outsidePlus])
     , (booleanFixity, map siteOccurrence fixitySites)
     , (multiWayIf, map siteOccurrence multiWaySites)
-    , (uncovered, map siteOccurrence (uncoveredModuleSites <> tupleSites <> reversedListSites) <> map snd uncoveredPluses)
+    , (uncovered, map siteOccurrence (uncoveredModuleSites <> methodSites <> tupleSites <> reversedListSites) <> map snd uncoveredPluses)
     , (unrepresentable, zeroLineNeighbours)
     , (traced, map siteOccurrence [tracedTaken, tracedBranch, tracedRepeated, tracedSum] <> [untakenBranchPlus, neverCalledMinus])
     , (laziness, map siteOccurrence [ignoringSite, dividedSite])

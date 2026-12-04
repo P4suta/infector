@@ -1,5 +1,5 @@
 {- | The traversal of a typechecked module that reaches each use of an identifier in the forms that the plugin covers.
-It visits the guards and right-hand sides of source function and pattern bindings, including local declarations in @where@ clauses, @let@ expressions, and @let@ guards.
+It visits source function and pattern bindings, including written class defaults, instance methods, and local declarations in @where@ clauses, @let@ expressions, and @let@ guards.
 Inside an expression it descends into function applications, infix applications, list and tuple elements, parentheses, and @if@ expressions.
 It also descends into the scrutinee and the alternatives of @case@ expressions, @let@ expressions, the bodies of all three lambda variants, and both sections.
 It follows ordinary do blocks and overloaded list expansions and matches each use to a written identifier by name and span.
@@ -91,6 +91,7 @@ import GHC.Hs (
     LPat,
     Match (Match),
     MatchGroup (MG),
+    MatchGroupTc (mg_origin),
     NHsValBindsLR (NValBinds),
     OverLitVal (HsFractional, HsIntegral),
     StmtLR (BindStmt, BodyStmt, LastStmt, LetStmt, ParStmt, RecStmt, TransStmt, XStmtLR),
@@ -102,6 +103,7 @@ import GHC.Hs.Utils (CollectFlag (CollNoDictBinders), collectPatBinders)
 import GHC.Parser.Annotation (getLocA)
 import GHC.Tc.Types (TcM)
 import GHC.Tc.Types.Evidence (HsWrapper (WpCast))
+import GHC.Types.Basic (isGenerated)
 import GHC.Types.Fixity (Fixity (Fixity), FixityDirection (InfixR), compareFixity)
 import GHC.Types.Name (Name, getOccName)
 import GHC.Types.Name.Occurrence (OccName, isDerivedOccName, occNameString)
@@ -109,6 +111,7 @@ import GHC.Types.Name.Reader (WithUserRdr (WithUserRdr))
 import GHC.Types.SourceText (FractionalLit (fl_text), IntegralLit (il_value), SourceText (SourceText))
 import GHC.Types.SrcLoc (GenLocated (L), RealSrcSpan, SrcSpan (RealSrcSpan), unLoc)
 import GHC.Types.Var (Id, varName)
+import Infector.Ghc.MethodDeclarations (MethodDeclarations, methodParent)
 import Language.Haskell.Syntax.Extension (dataConCantHappen)
 
 -- | A use of an identifier that the traversal reaches.
@@ -137,30 +140,26 @@ data Context = Context
     -- ^ The span of the operator of the right section that the traversal last entered, if it entered one since the last expansion of an infix operator or a left section.
     }
 
-{- | The bindings with each use of an identifier that the traversal reaches replaced by what the action gives for it.
+{- | The binding with each use of an identifier that the traversal reaches replaced by what the action gives for it.
 The traversal evaluates every node that it rebuilds before the node's parent, so the result holds no unevaluated rebuild.
 -}
-rewriteOccurrences :: (Occurrence -> TcM (LHsExpr GhcTc)) -> [LHsBind GhcTc] -> TcM [LHsBind GhcTc]
-rewriteOccurrences visit = traverse (binding visit [])
+rewriteOccurrences :: MethodDeclarations -> (Occurrence -> TcM (LHsExpr GhcTc)) -> LHsBind GhcTc -> TcM (LHsBind GhcTc)
+rewriteOccurrences methods visit = binding methods visit []
 
 -- | A binding of a group below the declarations with these names, outermost first.
-binding :: (Occurrence -> TcM (LHsExpr GhcTc)) -> [Text] -> LHsBind GhcTc -> TcM (LHsBind GhcTc)
-binding visit enclosing (L location (XHsBindsLR abstraction)) = do
-    rewritten <- traverse (sourceBinding visit enclosing) (abs_binds abstraction)
-    pure $! L location $! XHsBindsLR abstraction{abs_binds = rewritten}
-binding visit enclosing bind = sourceBinding visit enclosing bind
-
--- | Visit a source declaration inside or outside a typechecker abstraction.
-sourceBinding :: (Occurrence -> TcM (LHsExpr GhcTc)) -> [Text] -> LHsBind GhcTc -> TcM (LHsBind GhcTc)
-sourceBinding visit enclosing (L location bind) =
+binding :: MethodDeclarations -> (Occurrence -> TcM (LHsExpr GhcTc)) -> [Text] -> LHsBind GhcTc -> TcM (LHsBind GhcTc)
+binding methods visit enclosing (L location bind) =
     L location <$!> case bind of
-        FunBind{fun_id = L _ identifier, fun_matches = matches} -> (\rewritten -> bind{fun_matches = rewritten}) <$!> function visit enclosing identifier matches
+        FunBind{fun_id = name, fun_matches = matches} ->
+            let identifier = unLoc name
+                parent = methodParent methods matches
+             in (\rewritten -> bind{fun_matches = rewritten}) <$!> function visit (enclosing <> toList parent) identifier matches
         PatBind{pat_lhs = pat, pat_rhs = rhs}
             | Just path <- patternPath enclosing pat -> (\rewritten -> bind{pat_rhs = rewritten}) <$!> guardedRightHandSides visit (bindingContext path) rhs
             | otherwise -> pure bind
         VarBind{} -> pure bind
         PatSynBind{} -> pure bind
-        XHsBindsLR{} -> pure bind
+        XHsBindsLR abstraction -> (\rewritten -> XHsBindsLR abstraction{abs_binds = rewritten}) <$!> traverse (binding methods visit enclosing) (abs_binds abstraction)
 
 patternPath :: [Text] -> LPat GhcTc -> Maybe (NonEmpty Text)
 patternPath enclosing pat
@@ -178,8 +177,8 @@ bindingContext path = Context{contextDeclarations = path, contextSectionOperator
 
 -- | The matches of a function binding with this identifier, entered below its name when a user wrote that name.
 function :: (Occurrence -> TcM (LHsExpr GhcTc)) -> [Text] -> Id -> MatchGroup GhcTc (LHsExpr GhcTc) -> TcM (MatchGroup GhcTc (LHsExpr GhcTc))
-function visit enclosing identifier matches
-    | isDerivedOccName name = pure matches
+function visit enclosing identifier matches@(MG extension _)
+    | isGenerated (mg_origin extension) || isDerivedOccName name = pure matches
     | otherwise = matchGroup visit (bindingContext (NonEmpty.prependList enclosing (Text.pack (occNameString name) :| []))) matches
   where
     name :: OccName
@@ -221,7 +220,7 @@ The type checker holds value bindings as 'NValBinds' alone, so the traversal ski
 localBinds :: (Occurrence -> TcM (LHsExpr GhcTc)) -> [Text] -> HsLocalBindsLR GhcTc GhcTc -> TcM (HsLocalBindsLR GhcTc GhcTc)
 localBinds visit enclosing binds = case binds of
     HsValBinds extension (XValBindsLR (NValBinds groups signatures)) ->
-        (\rewritten -> HsValBinds extension (XValBindsLR (NValBinds rewritten signatures))) <$!> traverse (\(flag, group) -> (flag,) <$!> traverse (binding visit enclosing) group) groups
+        (\rewritten -> HsValBinds extension (XValBindsLR (NValBinds rewritten signatures))) <$!> traverse (\(flag, group) -> (flag,) <$!> traverse (binding mempty visit enclosing) group) groups
     HsValBinds _ ValBinds{} -> pure binds
     HsIPBinds{} -> pure binds
     EmptyLocalBinds{} -> pure binds

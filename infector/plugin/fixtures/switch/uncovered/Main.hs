@@ -4,6 +4,7 @@
 
 module Main (main) where
 
+import MethodDispatch (observations)
 import ReversedList (reversedElements)
 import Synonym (pattern Doubled)
 import Uncovered (Meters (Meters), accepted, grouped, letGuarded, listed, patternBound, patternGuarded, stepped)
@@ -24,6 +25,7 @@ main =
         , "section: " <> show (withMiddle 10 True 'x')
         , "unboxed: " <> show (unboxed 10)
         , "reversed: " <> show (reversedElements 10)
+        , "method dispatch: " <> show observations
         ]
 
 paired :: Int -> (Int, Int)

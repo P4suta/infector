@@ -33,9 +33,9 @@ import GHC.Data.Strict qualified as Strict
 import GHC.Data.StringBuffer (StringBuffer (cur, len), lexemeToString)
 import GHC.Driver.Config.Core.Lint (initLintConfig)
 import GHC.Driver.Config.Parser (initParserOpts)
-import GHC.Driver.DynFlags (DynFlags, getDynFlags)
+import GHC.Driver.DynFlags (DynFlags, getDynFlags, initSDocContext)
 import GHC.Driver.Env (HscEnv)
-import GHC.Driver.Plugins (CommandLineOption, Plugin (pluginRecompile, typeCheckResultAction), PluginRecompile (MaybeRecompile), defaultPlugin)
+import GHC.Driver.Plugins (CommandLineOption, Plugin (pluginRecompile, renamedResultAction, typeCheckResultAction), PluginRecompile (MaybeRecompile), defaultPlugin, keepRenamedSource)
 import GHC.Driver.Session (GeneralFlag (Opt_Pp), gopt, xopt)
 import GHC.Hs (GhcTc, LHsBind, LHsExpr)
 import GHC.HsToCore.Expr (dsLExpr)
@@ -44,10 +44,10 @@ import GHC.Iface.Env (lookupOrig)
 import GHC.LanguageExtensions (Extension (Cpp, LexicalNegation, NegativeLiterals, RebindableSyntax))
 import GHC.Parser.Annotation (getLocA)
 import GHC.Tc.Errors.Types (TcRnMessage)
-import GHC.Tc.Types (TcGblEnv (tcg_binds, tcg_mod, tcg_rdr_env), TcM)
+import GHC.Tc.Types (TcGblEnv (tcg_binds, tcg_mod, tcg_rdr_env, tcg_rn_decls), TcM)
 import GHC.Tc.Types.TcRef (TcRef)
 import GHC.Tc.Utils.Env (tcLookupId)
-import GHC.Tc.Utils.Monad (getTopEnv, newTcRef, readTcRef, tryTc, updTcRef)
+import GHC.Tc.Utils.Monad (getNamePprCtx, getTopEnv, newTcRef, readTcRef, tryTc, updTcRef)
 import GHC.Types.Error (Messages, getErrorMessages)
 import GHC.Types.GREInfo (GREInfo)
 import GHC.Types.Name (Name, getOccName, isInternalName, nameModule_maybe)
@@ -60,7 +60,7 @@ import GHC.Unit.Module.Location (ml_hs_file)
 import GHC.Unit.Module.ModSummary (ModSummary (ms_hs_hash, ms_hspp_buf, ms_hspp_opts, ms_location), msHiFilePath, ms_mod_name, ms_unitid)
 import GHC.Unit.Types (Module, moduleName, unitIdString)
 import GHC.Utils.Error (pprMsgEnvelopeBagWithLocDefault)
-import GHC.Utils.Outputable (defaultSDocContext, renderWithContext)
+import GHC.Utils.Outputable (Depth (AllTheWay), defaultSDocContext, mkUserStyle, renderWithContext)
 import GHC.Utils.Panic (GhcException (ProgramError), throwGhcExceptionIO)
 import Infector.Ghc.Ast (Occurrence (occurrenceBooleanFixityConflict, occurrenceDeclarations, occurrenceIdentifier, occurrenceNode, occurrenceRightSectionOperator), boundaryOperand, rewriteOccurrences)
 import Infector.Ghc.CandidateDecision (
@@ -93,6 +93,7 @@ import Infector.Ghc.CandidateDecision (
     rejectedSwitch,
  )
 import Infector.Ghc.Catalog (Catalog (catalogOperator, catalogVariants), CatalogVariant (variantId, variantOriginal, variantReplacement), Method (methodModule, methodName))
+import Infector.Ghc.MethodDeclarations (methodDeclarations)
 import Infector.Ghc.ModuleAction (
     InspectionFailure (InvalidOperator, TypecheckerErrors, UnexpectedException, UnreadableSource, UnrepresentableSpan),
     Instructions,
@@ -154,7 +155,8 @@ mkPlugin catalog = mkCatalogPlugin [catalog]
 mkCatalogPlugin :: [Catalog] -> PluginIdentity -> Plugin
 mkCatalogPlugin catalog identity =
     defaultPlugin
-        { typeCheckResultAction = recordModule catalog identity
+        { renamedResultAction = keepRenamedSource
+        , typeCheckResultAction = recordModule catalog identity
         , pluginRecompile = pure . MaybeRecompile . recompilationFingerprint identity
         }
 
@@ -202,11 +204,10 @@ inspect catalog target summary env = do
                 , inspectionDecisions = decisions
                 , inspectionGuards = guards
                 }
-    rewritten <-
-        concat
-            <$> traverse
-                (\declaration -> rewriteOccurrences (visitOccurrence inspection (declarationSpellings declaration)) [declaration])
-                (tcg_binds env)
+    names <- getNamePprCtx
+    let context = initSDocContext (ms_hspp_opts summary) (mkUserStyle names AllTheWay)
+        methods = foldMap (methodDeclarations context) (tcg_rn_decls env)
+    rewritten <- traverse (\declaration -> rewriteOccurrences methods (visitOccurrence inspection (declarationSpellings declaration)) declaration) (tcg_binds env)
     switched <- Map.toList <$> readTcRef guards
     result <-
         if null switched

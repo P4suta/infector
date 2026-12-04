@@ -38,6 +38,7 @@ library ghc-api
   other-modules:
     Infector.Ghc.Ast
     Infector.Ghc.CandidateDecision
+    Infector.Ghc.MethodDeclarations
     Infector.Ghc.ModuleAction
     Infector.Ghc.Preprocessed
     Infector.Ghc.Switch
