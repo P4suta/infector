@@ -379,12 +379,11 @@ validation replacement occurrence = do
         let base = initLintConfig flags (exprFreeVarsList core)
          in base{l_flags = (l_flags base){lf_check_fixed_rep = False}}
 
-{- | Whether the buffer, from its current position on, holds the text of the source file's bytes without a leading byte order mark.
-The buffer never holds a byte order mark, since GHC leaves its bytes out of the buffer and keeps the current position at the buffer's start.
-With the C preprocessor on, the buffer holds the preprocessor's output.
+{- | Match the input that GHC parsed with the written source or the output of its preprocessing phases.
+GHC leaves the leading byte order mark out of the buffer when it reads the source.
 -}
 lexedSource :: ByteString -> ModSummary -> SourceBuffer
-lexedSource bytes summary = sourceBuffer (xopt Cpp flags) unmarked (if gopt Opt_Pp flags then Nothing else contents <$> ms_hspp_buf summary)
+lexedSource bytes summary = sourceBuffer (ml_hs_file (ms_location summary)) (xopt Cpp flags) unmarked (if gopt Opt_Pp flags then Nothing else contents <$> ms_hspp_buf summary)
   where
     flags = ms_hspp_opts summary
     contents buffer = Text.pack (lexemeToString buffer (len buffer - cur buffer))

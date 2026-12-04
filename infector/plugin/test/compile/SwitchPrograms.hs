@@ -382,6 +382,25 @@ laziness =
         , programBaseline = ["ignoring: Lazy 7", "divided: threw ArithException"]
         }
 
+literate :: Program
+literate =
+    Program
+        { programDirectory = "fixtures/switch/literate"
+        , programModules = ["Bird.lhs", "Latex.lhs", "LiterateCpp.lhs", "Main.hs"]
+        , programBaseline = ["4", "[False,True]", "(8,5)"]
+        }
+
+literateSites :: [Site]
+literateSites =
+    [ Site "addition in a bird track" PlusToMinus (operatorAt "Bird.lhs" PlusToMinus 6 14) ("step" :| []) [(0, "2")]
+    , Site "the comparison boundary in a code block" GreaterToGreaterEqual (operatorAt "Latex.lhs" GreaterToGreaterEqual 7 22) ("over" :| []) [(1, "[True,True]")]
+    , Site "the opposite comparison in a code block" greaterToLessEqual (operatorAt "Latex.lhs" greaterToLessEqual 7 22) ("over" :| []) [(1, "[True,False]")]
+    , Site "addition beside a macro in a code block" PlusToMinus (operatorAt "LiterateCpp.lhs" PlusToMinus 11 13) ("shift" :| []) [(2, "(2,5)")]
+    ]
+
+literateFold :: Occurrence
+literateFold = operatorAt "LiterateCpp.lhs" foldVariant 14 16
+
 absorbed :: Program
 absorbed =
     Program
@@ -1185,8 +1204,9 @@ preprocessedCandidates =
     [ ("Macro.hs", [rejectedCandidate foldVariant (operatorAt "Macro.hs" foldVariant 12 16) "sum" (Just "product") SpanTextMismatch "preprocessed replacement", rejectedCandidate foldVariant (operatorAt "Macro.hs" foldVariant 18 16) "sum" (Just "product") SpanTextMismatch "preprocessed replacement", rejectedCandidate PlusToMinus (operatorAt "Macro.hs" PlusToMinus 26 13) "+" Nothing SpanTextMismatch "preprocessed"])
     , ("NoMacro.hs", [rejectedCandidate PlusToMinus (operatorAt "NoMacro.hs" PlusToMinus 8 12) "+" (Just "-") ReplacementReadsDifferently "section"])
     ]
-  where
-    foldVariant = Swap "fold-monoid" "sum-to-product" "sum" "product"
+
+foldVariant :: Variant
+foldVariant = Swap "fold-monoid" "sum-to-product" "sum" "product"
 
 {- | The candidates that the manifest of each module of the programs with moved occurrences lists as rejected, with the module's file.
 A moved plus sign has the span of the occurrence in whose place GHC reports it, the text @+@ there as its original, and no replacement.
@@ -1365,6 +1385,7 @@ sweptPrograms =
     , everyModule laziness lazySites []
     , everyModule absorbed [absorbedSite] []
     , everyModule collision [earlySite, afterSite] displacedCandidates
+    , everyModule literate literateSites [("LiterateCpp.lhs", [rejectedCandidate foldVariant literateFold "sum" (Just "product") SpanTextMismatch "preprocessed replacement"])]
     , everyModule preprocessed ([keptSite, cppSite] <> cppOperandSites) preprocessedCandidates
     , everyModule positions positionSites []
     , everyModule scope [listedSite, reexportedSite, qualifiedSite, dashFieldSite, quietFieldSite] (outOfScopeCandidates <> orderCandidates <> [(occurrenceFile hiddenPlusMinus, [rejectedCandidate MinusToPlus hiddenPlusMinus "-" (Just "+") ReplacementNotInScope ""])])
@@ -1403,6 +1424,7 @@ namedOccurrences =
     , (unrepresentable, zeroLineNeighbours)
     , (traced, map siteOccurrence [tracedTaken, tracedBranch, tracedBoundary, tracedOpposite, tracedRepeated, tracedSum] <> [untakenBranchPlus, neverCalledMinus])
     , (laziness, map siteOccurrence lazySites)
+    , (literate, literateFold : map siteOccurrence literateSites)
     , (absorbed, [siteOccurrence absorbedSite])
     , (collision, map siteOccurrence [earlySite, afterSite] <> [movedPlus])
     , (preprocessed, map siteOccurrence ([keptSite, cppSite] <> cppOperandSites) <> preprocessedPluses)

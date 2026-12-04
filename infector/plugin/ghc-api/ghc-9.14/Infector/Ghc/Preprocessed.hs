@@ -18,18 +18,23 @@ import Data.Text.Encoding (decodeUtf8', encodeUtf8)
 import GHC.Driver.Env (HscEnv (hsc_logger, hsc_tmpfs, hsc_unit_env))
 import GHC.Driver.Session (DynFlags (includePaths, tmpDir), IncludeSpecs (includePathsQuote))
 import GHC.SysTools.Cpp (CppOpts (CppOpts), doCpp)
-import GHC.SysTools.Tasks (SourceCodePreprocessor (SCPHsCpp))
+import GHC.SysTools.Tasks (SourceCodePreprocessor (SCPHsCpp), runUnlit)
+import GHC.Utils.CliOption (Option (FileOption, Option))
 import GHC.Utils.Logger (pushLogHook)
 import GHC.Utils.TmpFs (TempFileLifetime (TFL_CurrentModule), newTempName)
 import Infector.Protocol.MutantIdentity (SourceSpan, sourceSpan, spanStartLine)
 import Infector.Protocol.SourceText (SourceText, patchLine, patchSpan, spanOffsets)
-import System.FilePath (takeDirectory)
+import System.FilePath (takeDirectory, takeExtension)
 import Text.ParserCombinators.ReadP (ReadP, between, char, gather, many, munch1, readP_to_S, satisfy, (<++))
 import Text.Read (readMaybe)
 
 type SourceBuffer :: Type
-data SourceBuffer = Original | Unmapped | Preprocessed [Line] LinePositions
+data SourceBuffer = Original | Unmapped | Preprocessed Preprocessing [Line] LinePositions
     deriving stock (Show)
+
+type Preprocessing :: Type
+data Preprocessing = CppOnly | UnlitOnly | UnlitThenCpp
+    deriving stock (Eq, Show)
 
 -- | A repeated logical line has no unique physical position.
 type LinePositions :: Type
@@ -48,15 +53,21 @@ data MarkerFile = MarkerFile {spanName :: Text, sourceName :: Text, quotedName :
 noFile :: MarkerFile
 noFile = MarkerFile "" "" "\"\""
 
-sourceBuffer :: Bool -> Text -> Maybe Text -> SourceBuffer
-sourceBuffer cpp original buffer = case buffer of
-    Just contents | not cpp && contents == original -> Original
+sourceBuffer :: Maybe FilePath -> Bool -> Text -> Maybe Text -> SourceBuffer
+sourceBuffer sourcePath cpp original buffer = case buffer of
     Just contents
-        | cpp ->
+        | Just phases <- preprocessing ->
             let rows = locatedLines contents
                 positions = Map.fromListWith (\_ _ -> Nothing) [((spanName file, number), Just (offset, file, row)) | (offset, Line file number row) <- rows]
-             in Preprocessed (map snd rows) positions
+             in Preprocessed phases (map snd rows) positions
+        | contents == original -> Original
     _ -> Unmapped
+  where
+    preprocessing = case (takeExtension <$> sourcePath, cpp) of
+        (Just ".lhs", True) -> Just UnlitThenCpp
+        (Just ".lhs", False) -> Just UnlitOnly
+        (_, True) -> Just CppOnly
+        (_, False) -> Nothing
 
 -- | Keep the actual lines in emission order, including their coordinates across includes.
 locatedLines :: Text -> [(Int, Line)]
@@ -71,7 +82,8 @@ locatedLines = catMaybes . snd . mapAccumL step (0, noFile, 1) . Text.splitOn "\
 marker :: Text -> Maybe (Int, MarkerFile)
 marker row = do
     directive <- Text.stripPrefix "#" row
-    let (digits, rest) = Text.break isSpace (Text.stripStart directive)
+    let (command, arguments) = Text.break isSpace (Text.stripStart directive)
+        (digits, rest) = if command == "line" then Text.break isSpace (Text.stripStart arguments) else (command, arguments)
     number <- readMaybe (Text.unpack digits)
     case readP_to_S (gather (between (char '"') (char '"') (many filenamePart))) (Text.unpack (Text.stripStart rest)) of
         [((quoted, parts), _)] -> do
@@ -96,7 +108,7 @@ filenamePart = literal <++ (char '\\' *> (octal <++ escaped))
 
 -- | Resolve the compiler spelling only when one line marker identifies its source.
 sourceFileAt :: SourceBuffer -> Text -> Int -> Text
-sourceFileAt (Preprocessed _ positions) file number
+sourceFileAt (Preprocessed _ _ positions) file number
     | Just (Just (_, name, _)) <- Map.lookup (file, number) positions = sourceName name
 sourceFileAt _ file _ = file
 
@@ -106,7 +118,7 @@ positionFailure buffer source file site offsets original = case buffer of
         | Just actual <- offsets, Just actual == spanOffsets source site -> Nothing
         | otherwise -> Just "displaced"
     Unmapped -> Just "preprocessed"
-    Preprocessed _ positions
+    Preprocessed _ _ positions
         | Just (MappedToken actual _ _ _) <- mappedToken positions source file site original, offsets == Just actual -> Nothing
         | otherwise -> Just "preprocessed"
 
@@ -128,21 +140,12 @@ mappedToken positions source file site original = do
     guard (Text.take 1 suffix == Text.take 1 (Text.drop endIndex written))
     pure (MappedToken (offset + startIndex, offset + endIndex) name prefix suffix)
 
--- | Reproduce the edit with the compiler's CPP configuration before embedding it.
+-- | Replay the source edit through the module's preprocessors before installing the switch.
 confirmsReplacement :: SourceBuffer -> HscEnv -> DynFlags -> Text -> SourceText -> SourceSpan -> Text -> Text -> IO Bool
-confirmsReplacement (Preprocessed rows positions) env flags file source site original replacement
+confirmsReplacement (Preprocessed phases rows positions) env flags file source site original replacement
     | Right edited <- patchSpan source site original replacement
     , Just (MappedToken _ name prefix suffix) <- mappedToken positions source file site original = do
-        let logger = pushLogHook (\_ _ _ _ _ -> pure ()) (hsc_logger env)
-            temps = hsc_tmpfs env
-            temporary = newTempName logger temps (tmpDir flags) TFL_CurrentModule
-            includes = includePaths flags
-            options = flags{includePaths = includes{includePathsQuote = takeDirectory (Text.unpack (sourceName name)) : includePathsQuote includes}}
-        input <- temporary "hs"
-        output <- temporary "hspp"
-        Bytes.writeFile input (encodeUtf8 ("#line 1 " <> quotedName name <> "\n" <> edited))
-        doCpp logger temps options (hsc_unit_env env) (CppOpts SCPHsCpp True) input output
-        processed <- decodeUtf8' <$> Bytes.readFile output
+        processed <- decodeUtf8' <$> preprocessEdit phases env flags name edited
         let patched line@(Line path number _)
                 | path == name && number == spanStartLine site = Line path number (prefix <> replacement <> suffix)
                 | otherwise = line
@@ -154,3 +157,32 @@ confirmsReplacement (Preprocessed rows positions) env flags file source site ori
     | otherwise = pure False
 confirmsReplacement Original _ _ _ _ _ _ _ = pure True
 confirmsReplacement Unmapped _ _ _ _ _ _ _ = pure False
+
+preprocessEdit :: Preprocessing -> HscEnv -> DynFlags -> MarkerFile -> Text -> IO Bytes.ByteString
+preprocessEdit phases env flags name edited = do
+    let logger = pushLogHook (\_ _ _ _ _ -> pure ()) (hsc_logger env)
+        temps = hsc_tmpfs env
+        temporary = newTempName logger temps (tmpDir flags) TFL_CurrentModule
+    prepared <- case phases of
+        CppOnly -> do
+            input <- temporary "hs"
+            Bytes.writeFile input (encodeUtf8 ("#line 1 " <> quotedName name <> "\n" <> edited))
+            pure input
+        _ -> do
+            input <- temporary "lhs"
+            output <- temporary "lpp"
+            Bytes.writeFile input (encodeUtf8 edited)
+            -- GHC passes the escaped source name to unlit without its enclosing quotes.
+            let header = Text.unpack (Text.dropEnd 1 (Text.drop 1 (quotedName name)))
+            runUnlit logger flags [Option "-h", Option header, FileOption "" input, FileOption "" output]
+            pure output
+    case phases of
+        UnlitOnly -> Bytes.readFile prepared
+        _ -> do
+            output <- temporary "hspp"
+            let includes = includePaths flags
+                options
+                    | phases == CppOnly = flags{includePaths = includes{includePathsQuote = takeDirectory (Text.unpack (sourceName name)) : includePathsQuote includes}}
+                    | otherwise = flags
+            doCpp logger temps options (hsc_unit_env env) (CppOpts SCPHsCpp True) prepared output
+            Bytes.readFile output
