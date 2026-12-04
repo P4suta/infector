@@ -32,6 +32,7 @@ import GHC.Data.FastString (unpackFS)
 import GHC.Hs (
     AbsBinds (abs_binds),
     ArithSeqInfo (From, FromThen, FromThenTo, FromTo),
+    ExprLStmt,
     GRHS (GRHS),
     GRHSs (GRHSs),
     GhcPass,
@@ -96,6 +97,7 @@ import GHC.Hs (
     MatchGroupTc (mg_origin),
     NHsValBindsLR (NValBinds),
     OverLitVal (HsFractional, HsIntegral),
+    ParStmtBlock (ParStmtBlock),
     StmtLR (BindStmt, BodyStmt, LastStmt, LetStmt, ParStmt, RecStmt, TransStmt, XStmtLR),
     XXExprGhcRn (ExpandedThingRn, HsRecSelRn, PopErrCtxt),
     XXExprGhcTc (ConLikeTc, ExpandedThingTc, HsBinTick, HsRecSelTc, HsTick, WrapExpr),
@@ -200,9 +202,12 @@ guardedRightHandSides visit context (GRHSs extension alternatives binds) = do
 
 guardedRightHandSide :: (Occurrence -> TcM (LHsExpr GhcTc)) -> Context -> GRHS GhcTc (LHsExpr GhcTc) -> TcM (GRHS GhcTc (LHsExpr GhcTc))
 guardedRightHandSide visit context (GRHS extension guards body) = do
-    rewrittenGuards <- traverse (located (statement visit context)) guards
+    rewrittenGuards <- statements visit context guards
     rewrittenBody <- expression visit context body
     pure $! GRHS extension rewrittenGuards rewrittenBody
+
+statements :: (Occurrence -> TcM (LHsExpr GhcTc)) -> Context -> [ExprLStmt GhcTc] -> TcM [ExprLStmt GhcTc]
+statements visit context = traverse (located (statement visit context))
 
 -- | Visit the written expressions in a guard or comprehension statement.
 statement :: (Occurrence -> TcM (LHsExpr GhcTc)) -> Context -> StmtLR GhcTc GhcTc (LHsExpr GhcTc) -> TcM (StmtLR GhcTc GhcTc (LHsExpr GhcTc))
@@ -211,10 +216,13 @@ statement visit context original = case original of
     LastStmt extension result stripped ret -> (\rewritten -> LastStmt extension rewritten stripped ret) <$!> expression visit context result
     BindStmt extension pattern_ value -> BindStmt extension pattern_ <$!> expression visit context value
     LetStmt extension binds -> LetStmt extension <$!> localBinds visit (toList (contextDeclarations context)) binds
-    ParStmt{} -> pure original
+    ParStmt extension blocks mzip bind -> (\rewritten -> ParStmt extension rewritten mzip bind) <$!> traverse parallelBlock blocks
     TransStmt{} -> pure original
     RecStmt{} -> pure original
     XStmtLR{} -> pure original
+  where
+    parallelBlock :: ParStmtBlock GhcTc GhcTc -> TcM (ParStmtBlock GhcTc GhcTc)
+    parallelBlock (ParStmtBlock extension qualifiers binders ret) = (\rewritten -> ParStmtBlock extension rewritten binders ret) <$!> statements visit context qualifiers
 
 {- | The bindings of a @where@ or @let@ clause below the declarations with these names, outermost first.
 The type checker holds value bindings as 'NValBinds' alone, so the traversal skips the renamer's form 'ValBinds' like every other form that it doesn't cover.
@@ -261,8 +269,8 @@ expression visit context node@(L location body) = case body of
         rewrittenBinds <- localBinds visit (toList (contextDeclarations context)) binds
         rewrittenInner <- expression visit context inner
         pure $! HsLet extension rewrittenBinds rewrittenInner
-    HsDo extension flavour statements
-        | flavour `elem` [ListComp, MonadComp] -> rebuilt (HsDo extension flavour <$!> located (traverse (located (statement visit context))) statements)
+    HsDo extension flavour qualifiers
+        | flavour `elem` [ListComp, MonadComp] -> rebuilt (HsDo extension flavour <$!> located (statements visit context) qualifiers)
         | otherwise -> skip
     ExplicitList extension elements -> rebuilt (ExplicitList extension <$!> traverse (expression visit context) elements)
     RecordCon{} -> skip

@@ -243,15 +243,24 @@ comprehensionSites =
     site name variant line column path index changed = Site name variant (operatorAt "Main.hs" variant line column) path [(index, changed)]
 
 extendedComprehensions :: Program
-extendedComprehensions = Program "fixtures/switch/list-comprehensions/extended" ["Main.hs", "Monadic.hs"] ["[Nothing,Nothing,Just 7,Nothing]"]
+extendedComprehensions =
+    Program
+        "fixtures/switch/list-comprehensions/extended"
+        ["Main.hs", "Monadic.hs", "Parallel.hs"]
+        ["[Nothing,Nothing,Just 7,Nothing]", "[(2,4)]", "[Nothing,Just (1,2)]"]
 
 extendedComprehensionSites :: [Site]
 extendedComprehensionSites =
-    [ monadic "result" PlusToMinus 22 "[Nothing,Nothing,Just (-1),Nothing]"
-    , monadic "guard" (Swap "comparison-boundary" "less-to-less-equal" "<" "<=") 48 "[Nothing,Nothing,Just 7,Just 8]"
+    [ site "Monadic.hs" "select" PlusToMinus 6 22 0 "[Nothing,Nothing,Just (-1),Nothing]"
+    , site "Monadic.hs" "select" less 6 48 0 "[Nothing,Nothing,Just 7,Just 8]"
+    , site "Parallel.hs" "pairs" MinusToPlus 6 29 1 "[]"
+    , site "Parallel.hs" "pairs" less 6 40 1 "[(2,4),(3,3)]"
+    , site "Parallel.hs" "pairs" PlusToMinus 6 54 1 "[(2,2)]"
+    , site "Monadic.hs" "paired" MinusToPlus 9 54 2 "[Nothing,Just (1,4)]"
     ]
   where
-    monadic name variant column changed = Site name variant (operatorAt "Monadic.hs" variant 6 column) ("select" :| []) [(0, changed)]
+    less = Swap "comparison-boundary" "less-to-less-equal" "<" "<="
+    site file name variant line column index changed = Site (Text.unpack name) variant (operatorAt file variant line column) (name :| []) [(index, changed)]
 
 fixitySites :: [Site]
 fixitySites =
