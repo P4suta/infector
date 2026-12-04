@@ -291,6 +291,37 @@ booleanScopeRefusals =
   where
     refusal file line column variant = rejectedCandidate variant (operatorAt file variant line column) (original variant) (Just (replacement variant)) ReplacementNotInScope
 
+predicateSlices :: Program
+predicateSlices =
+    Program
+        "fixtures/switch/predicate-slices"
+        ["Main.hs"]
+        ["([2,4],[3,6])", "([],[])", "(Nothing,Just 3)", "(Just 2,Just 3)", "([2],[2])"]
+
+predicateSliceSites :: [Site]
+predicateSliceSites =
+    [ site "prefix" 9 takeWhileToDropWhile [(0, "([3,6],[3,6])"), (2, "(Just 3,Just 3)"), (3, "(Just 3,Just 3)")]
+    , site "suffix" 10 (Swap "list-slice" "drop-while-to-take-while" "P.dropWhile" "P.takeWhile") [(0, "([2,4],[2,4])"), (2, "(Nothing,Nothing)"), (3, "(Just 2,Just 2)")]
+    ]
+  where
+    site binding line variant = Site (Text.unpack binding) variant (operatorAt "Main.hs" variant line 10) (binding :| [])
+
+takeWhileToDropWhile :: Variant
+takeWhileToDropWhile = Swap "list-slice" "take-while-to-drop-while" "takeWhile" "dropWhile"
+
+predicateSliceRefusals :: [(FilePath, [IO RejectedCandidate])]
+predicateSliceRefusals =
+    [
+        ( "Main.hs"
+        ,
+            [ refusal 11 10 (Swap "list-slice" "take-while-to-drop-while" "Slice.takeWhile" "Slice.dropWhile") ReplacementNotInScope
+            , refusal 14 36 takeWhileToDropWhile ReplacementShadowed
+            ]
+        )
+    ]
+  where
+    refusal line column variant reason = rejectedCandidate variant (operatorAt "Main.hs" variant line column) (original variant) (Just (replacement variant)) reason ""
+
 recordPuns :: Program
 recordPuns = Program "fixtures/switch/record-puns" ["Main.hs"] ["(5,5,5)"]
 
@@ -1499,6 +1530,7 @@ sweptPrograms =
     , everyModule booleanConstants booleanConstantSites []
     , everyModule booleanPatternCoverage [conditionalFlag] booleanCoverageRefusals
     , everyModule booleanScope booleanScopeSites booleanScopeRefusals
+    , everyModule predicateSlices predicateSliceSites predicateSliceRefusals
     , everyModule extendedComprehensions extendedComprehensionSites []
     , everyModule forms (formSites <> formBoundaries <> [monomorphicSite, lexicalSectionSite] <> signatureSites) []
     , everyModule activation activationSites []
@@ -1546,6 +1578,7 @@ namedOccurrences =
     , (booleanConstants, map siteOccurrence booleanConstantSites)
     , (booleanPatternCoverage, [siteOccurrence conditionalFlag])
     , (booleanScope, map siteOccurrence booleanScopeSites)
+    , (predicateSlices, map siteOccurrence predicateSliceSites)
     , (extendedComprehensions, map siteOccurrence extendedComprehensionSites)
     , (activation, map siteOccurrence activationSites)
     , (rejections, map siteOccurrence rejectionSites <> [rightSectionPlus, shiftedPlus])

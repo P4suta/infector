@@ -51,7 +51,9 @@ familySwaps family = case family of
         swaps ("all", "all") ("any", "any") (<> " id ([] :: [Bool])")
             <> swaps ("and", "and") ("or", "or") (<> " []")
             <> swaps ("sum", "sum") ("product", "product") (<> " ([] :: [Int])")
-    ListSlice -> swaps ("take", "take") ("drop", "drop") (<> " 1 [1,2,3 :: Int]")
+    ListSlice ->
+        swaps ("take", "take") ("drop", "drop") (<> " 1 [1,2,3 :: Int]")
+            <> swaps ("take-while", "takeWhile") ("drop-while", "dropWhile") (<> " even [2,4,3,6 :: Int]")
     IntegralDivision ->
         swaps ("div", "div") ("mod", "mod") signedDivision
             <> swaps ("quot", "quot") ("rem", "rem") signedDivision
