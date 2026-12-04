@@ -8,10 +8,11 @@ import Data.ByteString.Char8 qualified as Bytes
 import Data.List (isPrefixOf, nub)
 import Data.Text qualified as Text
 import NativeReport (Mutant (mutantId, mutantOriginal, mutantStatus), MutantStatus (Killed, Survived, Timeout), Report (reportFiles, reportSuites), ReportedFile (reportedPath), SuiteRecord (suiteId), readReport)
-import System.Directory (copyFile, createDirectory, doesDirectoryExist, doesFileExist, removeFile, renameDirectory, renameFile)
+import PluginBuild (PluginBuild (pluginPackageDb, pluginUnitId), locatePluginBuild)
+import System.Directory (copyFile, createDirectory, createDirectoryLink, doesDirectoryExist, doesFileExist, removeFile, renameDirectory, renameFile)
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
-import System.FilePath ((</>))
+import System.FilePath (takeDirectory, (</>))
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 import Text.Read (readMaybe)
@@ -109,6 +110,8 @@ projectTests =
                 check
                 removeFile (project </> "cabal.project")
                 check
+        , testCase "loads a plugin database relative to the project root in a nested package" $
+            checkPluginDirectory "plugin registration"
         , testCase "runs shared edits despite traces from a switch missing in another unit" $
             withEligibility $ \project run -> do
                 Bytes.writeFile (project </> "src/Eligibility.hs") (Bytes.unlines ["{-# LANGUAGE CPP #-}", "module Eligibility (eligible) where", "eligible :: Int -> Int -> Bool", "eligible age limit = bump age > limit", "bump :: Int -> Int", "#ifdef TEST_COPY", "bump = succ", "#else", "bump n = n + 1", "#endif"])
@@ -166,6 +169,27 @@ projectTests =
                 (missing, _) <- run ["--mutate-package=absent"]
                 assertBool (describeRun missing) ("unknown local package: absent" `Text.isInfixOf` runStandardError missing)
         ]
+
+checkPluginDirectory :: FilePath -> IO ()
+checkPluginDirectory database = withEligibility $ \project _ -> do
+    let root = takeDirectory project
+        report name = readReport (root </> name) >>= either assertFailure pure
+    Bytes.writeFile (root </> "cabal.project") "packages: project\nactive-repositories: :none\n"
+    plugin <- locatePluginBuild
+    createDirectoryLink (pluginPackageDb plugin) (root </> database)
+    environment <- getEnvironment
+    original <- runCaptured root "infector" ["run", "--plugin-package-db", database, "--plugin-unit-id", pluginUnitId plugin, "--report", "json=original.json"] environment
+    assertEqual (describeRun original) (ExitFailure 1) (runExitCode original)
+    let commands = filter (\line -> any (`Text.isPrefixOf` line) ["infector run ", "sh -c "]) (Text.lines (runStandardError original))
+    case commands of
+        [command] -> do
+            replayed <- runCaptured root "sh" ["-c", Text.unpack command <> " --report json=replayed.json"] environment
+            assertEqual (describeRun replayed) (runExitCode original) (runExitCode replayed)
+            before <- report "original.json"
+            after <- report "replayed.json"
+            assertEqual "nested library source" ["project/src/Eligibility.hs"] (map reportedPath (reportFiles before))
+            assertEqual "replayed mutations" (reportFiles before) (reportFiles after)
+        _ -> assertFailure (describeRun original)
 
 makeSuite :: FilePath -> String -> IO ()
 makeSuite project name = do

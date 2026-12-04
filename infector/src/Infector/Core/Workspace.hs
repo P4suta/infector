@@ -13,6 +13,7 @@ module Infector.Core.Workspace (
     manifestDirectory,
     isManifestFile,
     pathIn,
+    projectPath,
     reportPath,
     sessionFilePath,
     sessionsDirectory,
@@ -73,13 +74,15 @@ infixr 5 </>
 pathIn :: FilePath -> FilePath -> FilePath
 pathIn = (</>)
 
-{- | The file of a report target from the command line, given the project root, which is the working directory.
-An absolute target stays as given, and a relative one names a file below the root.
--}
-reportPath :: FilePath -> FilePath -> FilePath
-reportPath root target
+-- | Resolve a command-line path from the directory where the campaign started.
+projectPath :: FilePath -> FilePath -> FilePath
+projectPath root target
     | "/" `isPrefixOf` target = target
     | otherwise = root </> target
+
+-- | The report destination in the project.
+reportPath :: FilePath -> FilePath -> FilePath
+reportPath = projectPath
 
 -- | Whether a file below the manifest directory is a manifest: its name ends in @.infector.json@.
 isManifestFile :: FilePath -> Bool

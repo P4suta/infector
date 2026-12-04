@@ -81,7 +81,7 @@ import Infector.Core.ExitStatus (ExitStatus (GatePassed, InfrastructureError, Us
 import Infector.Core.InertText (LineFeeds (EscapeLineFeeds), inertText)
 import Infector.Core.ManifestFile (decodeManifest)
 import Infector.Core.Result (MutantStatus, Summary)
-import Infector.Core.Workspace (buildDirectory, reportPath, sessionFilePath)
+import Infector.Core.Workspace (buildDirectory, projectPath, reportPath, sessionFilePath)
 import Infector.Protocol.Digest (Digest, parseDigest)
 import Infector.Protocol.Manifest (Manifest, MutantRecord)
 import Infector.Protocol.MutantIdentity (MutantId, SourcePath)
@@ -125,7 +125,7 @@ cabalRequest :: PluginLocation -> FilePath -> SessionDigest -> FilePath -> Cabal
 cabalRequest (PluginLocation database unit) root digest executable =
     CabalTestRequest
         { requestBuildDirectory = buildDirectory root
-        , requestPluginPackageDb = database
+        , requestPluginPackageDb = projectPath root database
         , requestPluginUnitId = unit
         , requestSessionFile = sessionFilePath root digest
         , requestTestWrapper = executable
