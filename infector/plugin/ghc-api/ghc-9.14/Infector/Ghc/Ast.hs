@@ -1,6 +1,7 @@
 {- | The traversal of a typechecked module that reaches each use of an identifier in the forms that the plugin covers.
 It visits source function and pattern bindings, including written class defaults, instance methods, and local declarations in @where@ clauses, @let@ expressions, and @let@ guards.
-Inside an expression it descends into function applications, infix applications, list and tuple elements, parentheses, and @if@ expressions.
+It visits arguments, infix operands, list and tuple elements, arithmetic sequence terms, and expressions inside parentheses or type signatures.
+It also visits the condition and branches of an @if@ expression.
 It also descends into the scrutinee and the alternatives of @case@ expressions, @let@ expressions, the bodies of all three lambda variants, and both sections.
 It follows ordinary do blocks and overloaded list expansions and matches each use to a written identifier by name and span.
 It skips every other form without descending into it.
@@ -30,6 +31,7 @@ import GHC.Core.Type (splitFunTy_maybe)
 import GHC.Data.FastString (unpackFS)
 import GHC.Hs (
     AbsBinds (abs_binds),
+    ArithSeqInfo (From, FromThen, FromThenTo, FromTo),
     GRHS (GRHS),
     GRHSs (GRHSs),
     GhcPass,
@@ -266,7 +268,7 @@ expression visit context node@(L location body) = case body of
     HsGetField impossible _ _ -> dataConCantHappen impossible
     HsProjection impossible _ -> dataConCantHappen impossible
     ExprWithTySig extension inner signature -> rebuilt ((\rewritten -> ExprWithTySig extension rewritten signature) <$!> expression visit context inner)
-    ArithSeq{} -> skip
+    ArithSeq extension conversion terms -> rebuilt (ArithSeq extension conversion <$!> sequenceTerms terms)
     HsTypedBracket{} -> skip
     HsUntypedBracket{} -> skip
     HsTypedSplice{} -> skip
@@ -309,6 +311,15 @@ expression visit context node@(L location body) = case body of
     tupleArgument argument = case argument of
         Present extension element -> Present extension <$!> expression visit context element
         Missing{} -> pure argument
+
+    sequenceTerms :: ArithSeqInfo GhcTc -> TcM (ArithSeqInfo GhcTc)
+    sequenceTerms terms = case terms of
+        From start -> From <$!> term start
+        FromThen start next -> FromThen <$!> term start <*> term next
+        FromTo start end -> FromTo <$!> term start <*> term end
+        FromThenTo start next end -> FromThenTo <$!> term start <*> term next <*> term end
+      where
+        term = expression visit context
 
     occurrence :: TcM (LHsExpr GhcTc)
     occurrence = case usedIdentifier body of

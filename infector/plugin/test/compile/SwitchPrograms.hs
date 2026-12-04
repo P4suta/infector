@@ -204,6 +204,24 @@ notCandidates =
 booleanFixity :: Program
 booleanFixity = Program "fixtures/switch/boolean-fixity" ["Main.hs"] ["[False,False,True]", "False", "True", "False", "False", "[False,True]", "False"]
 
+enumerations :: Program
+enumerations = Program "fixtures/switch/enumerations" ["Backwards.hs", "Main.hs"] ["[5,6]", "[3,5]", "[3,4,5]", "[7,5,3]", "Backwards [4,3]"]
+
+enumerationSites :: [Site]
+enumerationSites =
+    [ term "starts" PlusToMinus 6 15 0 "[3,4]"
+    , term "stepped" MinusToPlus 7 16 1 "[5,5]"
+    , term "stepped" PlusToMinus 7 23 1 "[3,3]"
+    , term "bounded" MinusToPlus 8 16 2 "[5]"
+    , term "bounded" PlusToMinus 8 25 2 "[3]"
+    , term "descending" PlusToMinus 9 19 3 "[1]"
+    , term "descending" PlusToMinus 9 26 3 "[7,3]"
+    , term "descending" MinusToPlus 9 35 3 "[7]"
+    , Site "the start of an overloaded list" MinusToPlus (operatorAt "Backwards.hs" MinusToPlus 16 18) ("backwards" :| []) [(4, "Backwards []")]
+    ]
+  where
+    term name variant line column index changed = Site (Text.unpack name) variant (operatorAt "Main.hs" variant line column) (name :| []) [(index, changed)]
+
 andToOr, orToAnd :: Variant
 andToOr = Swap "boolean-connective" "and-to-or" "&&" "||"
 orToAnd = Swap "boolean-connective" "or-to-and" "||" "&&"
@@ -1163,6 +1181,7 @@ The manifest of a module without any of these sites or rejected candidates lists
 sweptPrograms :: [SweptProgram]
 sweptPrograms =
     [ everyModule operations operationSites operationRefusals
+    , everyModule enumerations enumerationSites []
     , everyModule forms (formSites <> formBoundaries <> [monomorphicSite, lexicalSectionSite] <> signatureSites) []
     , everyModule activation activationSites []
     , everyModule rejections rejectionSites rejectedCandidates
@@ -1197,6 +1216,7 @@ sweptPrograms =
 namedOccurrences :: [(Program, [Occurrence])]
 namedOccurrences =
     [ (forms, map siteOccurrence (formSites <> formBoundaries <> [monomorphicSite, lexicalSectionSite] <> signatureSites))
+    , (enumerations, map siteOccurrence enumerationSites)
     , (activation, map siteOccurrence activationSites)
     , (rejections, map siteOccurrence rejectionSites <> [rightSectionPlus, shiftedPlus])
     , (notCandidates, map siteOccurrence nonCandidateSites <> [ownPlus, outsidePlus])
