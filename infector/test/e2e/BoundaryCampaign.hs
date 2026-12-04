@@ -200,6 +200,23 @@ boundaryTests =
                 , "  in used > threshold"
                 ]
                 [("+", Killed), ("-", NotReached), ("&&", Killed), ("+", Killed), (">", Killed)]
+        , testCase "reaches the default method only through the selected instance" $
+            assertOperatorStatuses
+                [ "module Eligibility (eligible) where"
+                , "class Rule a where"
+                , "  age :: a -> Int"
+                , "  allows :: a -> Int -> Bool"
+                , "  allows x limit = age x >= limit"
+                , "newtype Adult = Adult Int"
+                , "instance Rule Adult where age (Adult n) = n"
+                , "newtype Child = Child Int"
+                , "instance Rule Child where"
+                , "  age (Child n) = n"
+                , "  allows (Child n) limit = n > limit"
+                , "eligible :: Int -> Int -> Bool"
+                , "eligible n = if odd n then allows (Adult n) else allows (Child n)"
+                ]
+                [(">=", Survived), (">", NotReached)]
         , testCase "records the evaluated branches of a multi-way conditional" $
             assertOperatorStatuses
                 [ "{-# LANGUAGE MultiWayIf #-}"
