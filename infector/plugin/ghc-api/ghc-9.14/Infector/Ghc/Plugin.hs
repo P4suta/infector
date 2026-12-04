@@ -42,7 +42,7 @@ import GHC.Hs.Utils (CollectFlag (CollNoDictBinders), collectPatsBinders)
 import GHC.HsToCore.Expr (dsLExpr)
 import GHC.HsToCore.Monad (initDsTc)
 import GHC.Iface.Env (lookupOrig)
-import GHC.LanguageExtensions (Extension (Cpp, LexicalNegation, NegativeLiterals, RebindableSyntax))
+import GHC.LanguageExtensions (Extension (Cpp, LexicalNegation, NegativeLiterals))
 import GHC.Parser.Annotation (getLocA)
 import GHC.Tc.Errors.Types (TcRnMessage)
 import GHC.Tc.Types (TcGblEnv (tcg_binds, tcg_mod, tcg_rdr_env, tcg_rn_decls), TcM)
@@ -197,7 +197,6 @@ inspect catalog target summary env = do
                 , inspectionLexedSource = lexedSource bytes summary
                 , inspectionCompiler = compiler
                 , inspectionFlags = ms_hspp_opts summary
-                , inspectionRebindableSyntax = xopt RebindableSyntax (ms_hspp_opts summary)
                 , inspectionLexicalNegation = xopt LexicalNegation (ms_hspp_opts summary)
                 , inspectionNegativeLiterals = xopt NegativeLiterals (ms_hspp_opts summary)
                 , inspectionVariants = variants
@@ -227,7 +226,6 @@ data Inspection = Inspection
     -- ^ The module that GHC compiles, which owns every binding that the plugin adds.
     , inspectionText :: SourceText
     -- ^ The text of the module's source file.
-    , inspectionRebindableSyntax :: Bool
     , inspectionLexicalNegation :: Bool
     -- ^ Whether the module enables @LexicalNegation@.
     , inspectionNegativeLiterals :: Bool
@@ -312,7 +310,7 @@ visitOccurrence inspection spellings occurrence = case find ((== varName (unLoc 
                         , candidateParserOptions = initParserOpts (inspectionFlags inspection)
                         , candidateReplacementEntities = resolvedReplacementEntities resolved
                         , candidateReplacementBound = Set.member (Text.unpack (replacementText (resolvedDecision resolved))) spellings
-                        , candidateBoundaryOperand = if renderOperatorId (resolvedOperator resolved) == Text.pack "comparison-boundary" && not (inspectionRebindableSyntax inspection) then boundaryOperand occurrence else Nothing
+                        , candidateBoundaryOperand = if renderOperatorId (resolvedOperator resolved) == Text.pack "comparison-boundary" then boundaryOperand occurrence else Nothing
                         , candidateDeclarations = occurrenceDeclarations occurrence
                         }
             decided <- orAbsorb (first (unrepresentable facts) (decideCandidate (resolvedOperator resolved) (sourceFilePath (mutableSourceFile (inspectionModule inspection))) (inspectionText inspection) facts))

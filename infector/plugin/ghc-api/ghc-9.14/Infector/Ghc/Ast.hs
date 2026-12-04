@@ -26,6 +26,7 @@ import Data.List.NonEmpty qualified as NonEmpty
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
+import GHC.Builtin.Names (negateName)
 import GHC.Builtin.Types (charTy, doubleTy, floatTy, intTy, integerTy, wordTy)
 import GHC.Core.TyCo.Compare (eqType)
 import GHC.Core.Type (splitFunTy_maybe)
@@ -85,7 +86,7 @@ import GHC.Hs (
     ),
     HsLit (HsChar),
     HsLocalBindsLR (EmptyLocalBinds, HsIPBinds, HsValBinds),
-    HsOverLit (OverLit, ol_val),
+    HsOverLit (OverLit),
     HsThingRn (OrigExpr, OrigPat, OrigStmt),
     HsTupArg (Missing, Present),
     HsValBindsLR (ValBinds, XValBindsLR),
@@ -97,15 +98,20 @@ import GHC.Hs (
     MatchGroup (MG),
     MatchGroupTc (mg_origin),
     NHsValBindsLR (NValBinds),
+    OverLitRn (OverLitRn),
+    OverLitTc (OverLitTc),
     OverLitVal (HsFractional, HsIntegral),
     ParStmtBlock (ParStmtBlock),
     StmtLR (BindStmt, BodyStmt, LastStmt, LetStmt, ParStmt, RecStmt, TransStmt, XStmtLR, trS_by, trS_stmts, trS_using),
+    SyntaxExpr,
+    SyntaxExprRn (SyntaxExprRn),
+    SyntaxExprTc (SyntaxExprTc, syn_expr),
     XXExprGhcRn (ExpandedThingRn, HsRecSelRn, PopErrCtxt),
     XXExprGhcTc (ConLikeTc, ExpandedThingTc, HsBinTick, HsRecSelTc, HsTick, WrapExpr),
  )
 import GHC.Hs.Syn.Type (hsExprType)
 import GHC.Hs.Utils (CollectFlag (CollNoDictBinders), collectPatBinders)
-import GHC.Parser.Annotation (getLocA)
+import GHC.Parser.Annotation (getLocA, noLocA)
 import GHC.Tc.Types (TcM)
 import GHC.Tc.Types.Evidence (HsWrapper (WpTyApp), idHsWrapper, (<.>))
 import GHC.Types.Basic (isGenerated)
@@ -117,7 +123,7 @@ import GHC.Types.SourceText (FractionalLit (fl_text), IntegralLit (il_value), So
 import GHC.Types.SrcLoc (GenLocated (L), RealSrcSpan, SrcSpan (RealSrcSpan), unLoc)
 import GHC.Types.Var (Id, varName)
 import Infector.Ghc.MethodDeclarations (MethodDeclarations, methodParent)
-import Language.Haskell.Syntax.Extension (dataConCantHappen)
+import Language.Haskell.Syntax.Extension (XOverLit, dataConCantHappen)
 
 -- | A use of an identifier that the traversal reaches.
 type Occurrence :: Type
@@ -422,7 +428,7 @@ expansionContext context source = case source of
             context
                 { contextSectionOperator = section
                 , contextBooleanFixityConflicts = concatMap (booleanFixityConflicts fixity (getLocA operator)) operands <> contextBooleanFixityConflicts context
-                , contextLiteral = (getLocA operator,) <$> foldr ((<|>) . literal . snd) Nothing (reverse operands)
+                , contextLiteral = (getLocA operator,) <$> foldr ((<|>) . renamedLiteral . snd) Nothing (reverse operands)
                 }
 
 type OperandSide :: Type
@@ -450,7 +456,7 @@ The outer application supplies the right operand before the inner application vi
 -}
 applicationContext :: Context -> LHsExpr GhcTc -> LHsExpr GhcTc -> Context
 applicationContext context functionNode argument
-    | Just value <- literal argument
+    | Just value <- typedLiteral argument
     , Just (site, _, _) <- usedIdentifier operator
     , fmap fst (contextLiteral context) /= Just site =
         context{contextLiteral = Just (site, value)}
@@ -463,18 +469,39 @@ applicationContext context functionNode argument
     unparenthesized (L _ (HsPar _ inner)) = unparenthesized inner
     unparenthesized node = node
 
-literal :: LHsExpr (GhcPass pass) -> Maybe Literal
-literal (L _ expr) = case expr of
-    HsLit _ (HsChar _ value) -> Just (Character value)
-    HsOverLit _ OverLit{ol_val = HsIntegral value} -> Just (Numeric (show (il_value value)))
-    HsOverLit _ OverLit{ol_val = HsFractional value} | SourceText spelling <- fl_text value, let digits = unpackFS spelling, all (`elem` ("0123456789.eE+-" :: String)) digits -> Just (Numeric digits)
-    HsPar _ inner -> literal inner
-    ExprWithTySig _ inner _ -> literal inner
-    NegApp _ inner _ -> case literal inner of
-        Just (Numeric ('-' : digits)) -> Just (Numeric digits)
-        Just (Numeric digits) -> Just (Numeric ('-' : digits))
+renamedLiteral :: LHsExpr GhcRn -> Maybe Literal
+renamedLiteral = literal (\(OverLitRn rebound _) -> not rebound) standardNegation
+  where
+    standardNegation :: SyntaxExprRn -> Bool
+    standardNegation (SyntaxExprRn (HsVar _ (L _ (WithUserRdr _ name)))) = name == negateName
+    standardNegation _ = False
+
+typedLiteral :: LHsExpr GhcTc -> Maybe Literal
+typedLiteral = literal (\(OverLitTc rebound _ _) -> not rebound) standardNegation
+  where
+    standardNegation :: SyntaxExprTc -> Bool
+    standardNegation SyntaxExprTc{syn_expr = negation}
+        | Just (_, _, identifier) <- usedIdentifier (noLocA negation) = varName (unLoc identifier) == negateName
+    standardNegation _ = False
+
+-- | Read a literal whose conversion and any unary negation have their Prelude meanings.
+literal :: forall pass. (XOverLit (GhcPass pass) -> Bool) -> (SyntaxExpr (GhcPass pass) -> Bool) -> LHsExpr (GhcPass pass) -> Maybe Literal
+literal standardConversion standardNegation = operand
+  where
+    operand :: LHsExpr (GhcPass pass) -> Maybe Literal
+    operand (L _ expr) = case expr of
+        HsLit _ (HsChar _ value) -> Just (Character value)
+        HsOverLit _ (OverLit conversion value) | standardConversion conversion -> case value of
+            HsIntegral n -> Just (Numeric (show (il_value n)))
+            HsFractional n | SourceText spelling <- fl_text n, let digits = unpackFS spelling, all (`elem` ("0123456789.eE+-" :: String)) digits -> Just (Numeric digits)
+            _ -> Nothing
+        HsPar _ inner -> operand inner
+        ExprWithTySig _ inner _ -> operand inner
+        NegApp _ inner negation | standardNegation negation -> case operand inner of
+            Just (Numeric ('-' : digits)) -> Just (Numeric digits)
+            Just (Numeric digits) -> Just (Numeric ('-' : digits))
+            _ -> Nothing
         _ -> Nothing
-    _ -> Nothing
 
 -- | A closed operand for a comparison at equality, using the compiler's operand type.
 boundaryOperand :: Occurrence -> Maybe Text
