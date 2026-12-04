@@ -37,11 +37,13 @@ import GHC.Driver.DynFlags (DynFlags, getDynFlags, initSDocContext)
 import GHC.Driver.Env (HscEnv)
 import GHC.Driver.Plugins (CommandLineOption, Plugin (pluginRecompile, renamedResultAction, typeCheckResultAction), PluginRecompile (MaybeRecompile), defaultPlugin, keepRenamedSource)
 import GHC.Driver.Session (GeneralFlag (Opt_Pp), gopt, xopt)
-import GHC.Hs (GhcTc, LHsBind, LHsExpr)
+import GHC.Hs (GhcRn, GhcTc, HsGroup, LHsBind, LHsExpr, Match (Match))
+import GHC.Hs.Utils (CollectFlag (CollNoDictBinders), collectPatsBinders)
 import GHC.HsToCore.Expr (dsLExpr)
 import GHC.HsToCore.Monad (initDsTc)
 import GHC.Iface.Env (lookupOrig)
 import GHC.LanguageExtensions (Extension (Cpp, LexicalNegation, NegativeLiterals, RebindableSyntax))
+import GHC.Parser.Annotation (getLocA)
 import GHC.Tc.Errors.Types (TcRnMessage)
 import GHC.Tc.Types (TcGblEnv (tcg_binds, tcg_mod, tcg_rdr_env, tcg_rn_decls), TcM)
 import GHC.Tc.Types.TcRef (TcRef)
@@ -49,10 +51,10 @@ import GHC.Tc.Utils.Env (tcLookupId)
 import GHC.Tc.Utils.Monad (getNamePprCtx, getTopEnv, newTcRef, readTcRef, tryTc, updTcRef)
 import GHC.Types.Error (Messages, getErrorMessages)
 import GHC.Types.GREInfo (GREInfo)
-import GHC.Types.Name (Name, getOccName, isInternalName, nameModule_maybe)
+import GHC.Types.Name (Name, getOccName, isInternalName, isVarName, nameModule_maybe)
 import GHC.Types.Name.Occurrence (mkVarOcc, occNameString)
 import GHC.Types.Name.Reader (FieldsOrSelectors (WantNormal), LookupGRE (LookupRdrName), WhichGREs (RelevantGREs, includeFieldSelectors, lookupTyConsAsWell, lookupVariablesForFields), greName, lookupGRE, mkRdrQual, mkRdrUnqual)
-import GHC.Types.SrcLoc (BufPos (bufPos), BufSpan (bufSpanEnd, bufSpanStart), GenLocated (L), SrcSpan (RealSrcSpan, UnhelpfulSpan), getLoc, srcSpanEndCol, srcSpanEndLine, srcSpanFile, srcSpanStartCol, srcSpanStartLine, unLoc)
+import GHC.Types.SrcLoc (BufPos (bufPos), BufSpan (bufSpanEnd, bufSpanStart), GenLocated (L), RealSrcSpan, SrcSpan (RealSrcSpan, UnhelpfulSpan), getLoc, srcSpanEndCol, srcSpanEndLine, srcSpanFile, srcSpanStartCol, srcSpanStartLine, unLoc)
 import GHC.Types.Var (Id, varName)
 import GHC.Unit.Module (ModuleName)
 import GHC.Unit.Module.Location (ml_hs_file)
@@ -206,7 +208,8 @@ inspect catalog target summary env = do
     names <- getNamePprCtx
     let context = initSDocContext (ms_hspp_opts summary) (mkUserStyle names AllTheWay)
         methods = foldMap (methodDeclarations context) (tcg_rn_decls env)
-    rewritten <- traverse (\declaration -> rewriteOccurrences methods (visitOccurrence inspection (declarationSpellings declaration)) declaration) (tcg_binds env)
+        patterns = foldMap renamedPatternBindings (tcg_rn_decls env)
+    rewritten <- traverse (\declaration -> rewriteOccurrences methods (visitOccurrence inspection (declarationSpellings patterns declaration)) declaration) (tcg_binds env)
     switched <- Map.toList <$> readTcRef guards
     result <-
         if null switched
@@ -387,19 +390,42 @@ lexedSource bytes summary = sourceBuffer (xopt Cpp flags) unmarked (if gopt Opt_
     unmarked :: Text.Text
     unmarked = let decoded = decodeUtf8Lenient bytes in fromMaybe decoded (Text.stripPrefix (Text.singleton '\xFEFF') decoded)
 
-{- | The spellings of the local variables in a top-level declaration.
+type PatternBindings :: Type
+type PatternBindings = Map (RealSrcSpan, Strict.Maybe BufSpan) [String]
+
+-- | GHC erases required type patterns but retains the location of the equation's pattern list.
+renamedPatternBindings :: HsGroup GhcRn -> PatternBindings
+renamedPatternBindings = Map.fromListWith (<>) . collect
+  where
+    collect :: (Data node) => node -> [((RealSrcSpan, Strict.Maybe BufSpan), [String])]
+    collect node = bindings <> concat (gmapQ collect node)
+      where
+        bindings = case cast node :: Maybe (Match GhcRn (LHsExpr GhcRn)) of
+            Just (Match _ _ patterns _)
+                | RealSrcSpan site buffer <- getLocA patterns ->
+                    [((site, buffer), concatMap localTermName (collectPatsBinders CollNoDictBinders (unLoc patterns)))]
+            _ -> []
+
+localTermName :: Name -> [String]
+localTermName name = [occNameString (getOccName name) | isInternalName name, isVarName name]
+
+{- | The spellings of the local term variables in a top-level declaration.
 The declaration itself binds every local variable that it uses, so the set holds the spelling of every variable that the declaration binds.
 A use of an entity that a module defines, such as a record field named in a pattern, binds nothing, so it adds no spelling.
 The query walks every node of the declaration, also the forms that the rewrite doesn't enter, such as a pattern guard.
 It also finds the variable that a record wildcard binds, which has no text in the declaration.
 -}
-declarationSpellings :: LHsBind GhcTc -> Set String
-declarationSpellings = Set.fromList . spellingsIn
+declarationSpellings :: PatternBindings -> LHsBind GhcTc -> Set String
+declarationSpellings renamed = Set.fromList . spellingsIn
   where
     spellingsIn :: (Data node) => node -> [String]
     spellingsIn node = case cast node of
-        Just variable -> [occNameString (getOccName variable) | isInternalName (varName variable)]
-        Nothing -> concat (gmapQ spellingsIn node)
+        Just variable -> localTermName (varName variable)
+        Nothing -> patternNames <> concat (gmapQ spellingsIn node)
+      where
+        patternNames = case cast node :: Maybe (Match GhcTc (LHsExpr GhcTc)) of
+            Just (Match _ _ patterns _) | RealSrcSpan site buffer <- getLocA patterns -> Map.findWithDefault [] (site, buffer) renamed
+            _ -> []
 
 {- | The entities that the spelling can name as an unqualified variable in an expression of the module, each marked when it's the method with this name.
 The lookup is the one of a variable occurrence, so a record field counts where the module has its selector as a function, and a field under @NoFieldSelectors@ doesn't.

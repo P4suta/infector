@@ -1233,6 +1233,22 @@ visibleSites =
 shadowedTypedDivision :: Occurrence
 shadowedTypedDivision = operatorAt "Main.hs" typedDivision 28 25
 
+typeAndTermBinders :: Program
+typeAndTermBinders = Program "fixtures/switch/type-and-term-binders" ["Main.hs", "PlainTypes.hs"] ["2", "[7]", "2", "2", "2", "2"]
+
+typeBinderSites :: [Site]
+typeBinderSites =
+    [ site "quotient" "PlainTypes.hs" typedDivision 6 12 0 "1"
+    , site "prefix" "PlainTypes.hs" (Swap "list-slice" "take-to-drop" "take" "drop") 9 10 1 "[3]"
+    , site "explicit" "Main.hs" typedDivision 11 27 4 "1"
+    , site "invisible" "Main.hs" typedDivision 14 22 5 "1"
+    ]
+  where
+    site name file variant line column index changed = Site (Text.unpack name) variant (operatorAt file variant line column) (name :| []) [(index, changed)]
+
+termBinderOccurrences :: [Occurrence]
+termBinderOccurrences = [operatorAt "Main.hs" typedDivision 8 20, operatorAt "PlainTypes.hs" typedDivision 12 21]
+
 operationSites :: [Site]
 operationSites =
     [ site "inclusive" 3 32 (Swap "comparison-boundary" "greater-equal-to-greater" ">=" ">") "False"
@@ -1271,6 +1287,7 @@ sweptPrograms =
     [ everyModule operations operationSites operationRefusals
     , everyModule integralDivision divisionSites [("Main.hs", [rejectedCandidate infixDivision shadowedDivision "`div`" (Just "`mod`") ReplacementShadowed ""])]
     , everyModule visibleApplications visibleSites [("Main.hs", [rejectedCandidate typedDivision shadowedTypedDivision "div" (Just "mod") ReplacementShadowed ""])]
+    , everyModule typeAndTermBinders typeBinderSites [(occurrenceFile at, [rejectedCandidate typedDivision at "div" (Just "mod") ReplacementShadowed ""]) | at <- termBinderOccurrences]
     , everyModule enumerations enumerationSites []
     , everyModule comprehensions comprehensionSites []
     , everyModule extendedComprehensions extendedComprehensionSites []
@@ -1310,6 +1327,7 @@ namedOccurrences =
     [ (forms, map siteOccurrence (formSites <> formBoundaries <> [monomorphicSite, lexicalSectionSite] <> signatureSites))
     , (integralDivision, shadowedDivision : map siteOccurrence divisionSites)
     , (visibleApplications, shadowedTypedDivision : map siteOccurrence visibleSites)
+    , (typeAndTermBinders, termBinderOccurrences <> map siteOccurrence typeBinderSites)
     , (enumerations, map siteOccurrence enumerationSites)
     , (comprehensions, map siteOccurrence comprehensionSites)
     , (extendedComprehensions, map siteOccurrence extendedComprehensionSites)
