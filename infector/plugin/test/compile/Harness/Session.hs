@@ -11,6 +11,7 @@ module Harness.Session (
     PluginUse (..),
     CompileRequest (..),
     compile,
+    compileWithCoverage,
     compileAgain,
     simplifiedCore,
     CompileResult (..),
@@ -164,13 +165,20 @@ data Location = Location
 Throws a 'HarnessRefusal' when GHC doesn't accept every flag cleanly.
 -}
 compile :: Harness -> CompileRequest -> IO CompileResult
-compile harness request = withMVar (harnessLock harness) $ \() -> do
+compile = compileWithFlags []
+
+-- | Compile with source coverage and write each module's mix file below the given directory.
+compileWithCoverage :: Harness -> FilePath -> CompileRequest -> IO CompileResult
+compileWithCoverage harness directory = compileWithFlags ["-fhpc", "-hpcdir", directory] harness
+
+compileWithFlags :: [String] -> Harness -> CompileRequest -> IO CompileResult
+compileWithFlags extraFlags harness request = withMVar (harnessLock harness) $ \() -> do
     captured <- newIORef []
     (loaded, modules) <- runGhc (Just (harnessLibDir harness)) $ do
         pushLogHookM (const (captureInto captured))
         logger <- getLogger
         initial <- getSessionDynFlags
-        (flags, leftovers, warnings) <- parseDynamicFlagsCmdLine logger initial (map noLoc (sessionFlags request))
+        (flags, leftovers, warnings) <- parseDynamicFlagsCmdLine logger initial (map noLoc (sessionFlags request <> extraFlags))
         unless (null leftovers && isEmptyMessages warnings) $
             liftIO (throwIO (UnusableFlags (map unLoc leftovers) (renderWithContext defaultSDocContext (ppr warnings))))
         void (setSessionDynFlags flags)

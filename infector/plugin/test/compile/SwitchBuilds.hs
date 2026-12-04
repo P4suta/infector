@@ -3,6 +3,7 @@ Each build links the program's executable at the same path in its workspace, so 
 -}
 module SwitchBuilds (
     buildPlain,
+    plainRequest,
     buildInstrumented,
     buildWith,
     catalogPlugin,
@@ -59,20 +60,19 @@ import Test.Tasty.HUnit (Assertion, assertFailure)
 
 -- | Compiles the program and links its executable without the plugin, and expects the compilation to succeed.
 buildPlain :: Harness -> Workspace -> Optimisation -> Program -> Assertion
-buildPlain harness workspace optimisation program = do
-    result <-
-        compile
-            harness
-            CompileRequest
-                { requestOptimisation = optimisation
-                , requestPlugin = WithoutPlugin
-                , requestOutput = Executable (executableIn workspace)
-                , requestOutputDirectory = workspaceOutput workspace
-                , requestUnitId = workspaceUnitId workspace
-                , requestTargets = targetsOf program
-                , requestCoreDump = False
-                }
-    assertCompiled result
+buildPlain harness workspace optimisation program = compile harness (plainRequest workspace optimisation program) >>= assertCompiled
+
+plainRequest :: Workspace -> Optimisation -> Program -> CompileRequest
+plainRequest workspace optimisation program =
+    CompileRequest
+        { requestOptimisation = optimisation
+        , requestPlugin = WithoutPlugin
+        , requestOutput = Executable (executableIn workspace)
+        , requestOutputDirectory = workspaceOutput workspace
+        , requestUnitId = workspaceUnitId workspace
+        , requestTargets = targetsOf program
+        , requestCoreDump = False
+        }
 
 {- | The plugin use that registers the product's plugin alone, or the plugin with this catalog in place of the product's.
 The plugin with another catalog carries the product's identity.
@@ -103,15 +103,7 @@ programSession workspace program mutable = writeSessionFile workspace (programDi
 -- | The request that compiles the program and links its executable with the plugin, registered the given way with this session as its option.
 instrumentedRequest :: (Plugin -> [String] -> PluginUse) -> Workspace -> Optimisation -> Program -> SessionFile -> CompileRequest
 instrumentedRequest use workspace optimisation program session =
-    CompileRequest
-        { requestOptimisation = optimisation
-        , requestPlugin = use plugin [sessionPath session]
-        , requestOutput = Executable (executableIn workspace)
-        , requestOutputDirectory = workspaceOutput workspace
-        , requestUnitId = workspaceUnitId workspace
-        , requestTargets = targetsOf program
-        , requestCoreDump = False
-        }
+    (plainRequest workspace optimisation program){requestPlugin = use plugin [sessionPath session]}
 
 -- | Runs the executable that the workspace's build linked, with exactly this environment.
 runProgram :: Workspace -> [(String, String)] -> IO (ExitCode, String, String)

@@ -6,6 +6,7 @@ module Main (main) where
 import AbsorbedFailureTests (absorbedFailureTests)
 import ActivationTests (activationTests)
 import BaselineTests (baselineTests)
+import CoverageTests (coverageTests)
 import FatalFailureTests (fatalFailureTests)
 import FixedSeed (fixedSeed)
 import Harness.Session (newHarness)
@@ -36,6 +37,7 @@ main = do
             [ harnessTests harness
             , observationTests harness
             , baselineTests harness
+            , coverageTests harness
             , manifestTests harness
             , moduleIdentityTests harness
             , fatalFailureTests harness

@@ -123,6 +123,7 @@ test-suite infector-plugin-compile-test
     AbsorbedFailureTests
     ActivationTests
     BaselineTests
+    CoverageTests
     FatalFailureTests
     FixedSeed
     Harness.FindLibDir
@@ -164,6 +165,7 @@ test-suite infector-plugin-compile-test
     filepath ^>=1.5.4,
     ghc ^>=9.14,
     hedgehog ^>=1.7,
+    hpc ^>=0.7.0.2,
     infector-plugin,
     infector-plugin:ghc-api,
     infector-plugin:protocol,
