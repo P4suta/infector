@@ -341,6 +341,9 @@ Under `MonoLocalBinds`, a local function that uses a variable of its enclosing f
 It enters function applications, infix applications, list and tuple elements, parentheses, and both kinds of operator section.
 It also visits `if` and `let` expressions, lambda bodies, and the scrutinee and alternatives of `case` expressions.
 The traversal visits the supplied arguments of boxed and unboxed [tuple sections](https://downloads.haskell.org/ghc/9.14.1/docs/users_guide/exts/tuple_sections.html).
+It visits the first term, the optional second term, and the optional end of an [arithmetic sequence](https://www.haskell.org/onlinereport/haskell2010/haskellch3.html#x8-400003.10).
+The selected `Enum` method determines which terms the program evaluates.
+With `OverloadedLists`, the sequence retains the result type's `fromList` conversion.
 GHC 9.14 keeps `\case` in the constructor of a plain lambda, so the traversal treats its alternatives like those of other lambdas.
 Under `LexicalNegation`, `(- 1)` is a right section of `-`, and the plugin switches its operator, because the patched `(+ 1)` is a section too.
 It skips every other form without descending into it.
