@@ -7,28 +7,29 @@ date: 2026-12-04
 
 ## Context
 
-Cabal keeps the default and unoptimized builds in different directories below the same package directory.
-Both builds can use the same source bytes and unit ID with different conditional imports.
+Cabal 3.16.1.0 caches builds by optimization setting.
+Local builds share a unit ID and package database.
+Restoring a cached setting can link tests with another build's library.
 
 ## Decision
 
-Read the build plan after Cabal finishes.
-Search the `build` directory of each local test suite and every local unit it needs.
-The dependency closure includes build tools.
-Start at the campaign build tree and follow only the paths to those output directories.
-Keep the session digest, source hash, and agreement checks for manifests within the selected outputs.
+Use the test dependency closure from Cabal's plan, including local build tools.
+Before linking, check the libraries' registered import directories.
+A mismatch invalidates the selected unit's [cached registration](https://github.com/haskell/cabal/blob/cabal-install-v3.16.1.0/cabal-install/src/Distribution/Client/ProjectBuilding/PackageFileMonitor.hs#L75-L77) so Cabal registers its library again.
+After building, read manifests under each unit's `build` directory.
+Skip symbolic links below the build root and check manifest agreement across current outputs.
 
 ## Alternatives
 
-Walking a whole unit directory includes cached configurations nested below it.
-Choosing the newest manifest by timestamp can discard a current copy of a module in another unit.
+Walking a whole unit includes nested, inactive configurations.
+Timestamps can't identify the linked library.
 
 ## Consequences
 
-Changing optimization or selecting a different component can reuse the existing build tree.
-The adapter skips symbolic links below the tree root.
+Profiles reuse compiled objects.
+Registration recovery depends on Cabal's in-place database layout.
 
 ## Confirmation
 
-Switch a conditional import and the optimization setting together, then restore the initial configuration.
-Each campaign must measure the comparison that its own build can execute.
+Switch a conditional import and optimization setting, then restore both.
+Each run must measure the comparison compiled for its setting.
