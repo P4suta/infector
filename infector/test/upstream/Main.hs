@@ -206,6 +206,7 @@ checkContainers root infector project = do
     checkSequenceSplits infector project
     checkTreeLevels root infector project
     checkBitQueueDisplay root infector project
+    checkBiconnectedComponents root infector project
     checkGraphIndegree root infector project
     checkGraphKeyComparisons root infector project
 
@@ -271,6 +272,30 @@ checkBitQueueDisplay root infector project = do
         compareBaseline project report suite ["bit queue display: ((2,0),[0])"]
         activeOutput output >>= (`contains` missingWord)
         comparePatch project path identifier output suite (ExitFailure 1) [missingWord]
+
+checkBiconnectedComponents :: FilePath -> FilePath -> FilePath -> IO ()
+checkBiconnectedComponents root infector project = do
+    let path :: FilePath
+        path = "containers/src/Data/Graph.hs"
+        identifier, public :: Text
+        identifier = "702af28e0fcdce24"
+        public = "containers-tests:test:graph-properties"
+        components = replay project infector ["--mutate-package", "containers"] path identifier 818 27 "min" "max" Killed
+        counterexample :: [String]
+        counterexample = ["prop_bcc: FAIL", "UndirectedG (array (-1,2) [(-1,[2,1,0,0,0]),(0,[2,-1,-1,-1]),(1,[-1]),(2,[-1,0])])"]
+        splitTriangle :: String
+        splitTriangle = "biconnected components: [[1,3],[2,3]]"
+    withTestSetting "TASTY_QUICKCHECK_REPLAY" "42" $ do
+        (_, output, report) <- components (Just public)
+        checkLibraryManifests project "Data/Graph" identifier
+        compareBaseline project report public ["prop_bcc: OK", "All 10 tests passed"]
+        activeOutput output >>= \actual -> mapM_ (containsWords actual) counterexample
+        comparePatch project path identifier output public (ExitFailure 1) counterexample
+    withContainersSuite root project "biconnected-triangle" "BiconnectedTriangle.hs" [] $ \suite -> do
+        (_, output, report) <- components (Just suite)
+        compareBaseline project report suite ["biconnected components: [[1,2,3]]"]
+        activeOutput output >>= (`contains` splitTriangle)
+        comparePatch project path identifier output suite (ExitFailure 1) [splitTriangle]
 
 checkGraphIndegree :: FilePath -> FilePath -> FilePath -> IO ()
 checkGraphIndegree root infector project = do
