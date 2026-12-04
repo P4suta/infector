@@ -58,6 +58,9 @@ infector run --mutant 3675ea67442a428a --report json=report.json
 # No public suite reaches the addition in Data.Graph.indegree.
 # infector run --mutate-package containers --mutant 26ee2fcdf952ff6d
 # Infector checks incoming edge counts [0,2,1,0] for edges [(0,1),(0,1),(1,2)] on vertices 0 through 3.
+# graph-properties still finds the right vertex after changing the binary search midpoint.
+# infector run --mutate-package containers --mutant 42e88709453bf3ac
+# Looking up the last of 1,023 keys takes 10 comparisons with div and 512 with mod.
 
 # At the root of haskell/parsec at 6845fdd1, replay each change separately.
 # infector run --mutant 0af8b3a0b1adbef2  # No public suite reaches the character literal boundary.
