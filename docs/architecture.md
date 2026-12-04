@@ -395,6 +395,13 @@ A mismatch gives `span-text-mismatch` and records the failed position or replace
 Only the original preprocessing pass writes warnings and errors to the compiler log.
 The [preprocessing decision](adr/verify-patches-through-the-c-preprocessor.md) describes the cost.
 
+For a literate Haskell module, GHC's `unlit` extracts the code before the optional C preprocessing pass.
+The plugin reads the source filename and line number from the resulting markers.
+It replays the edited file through the same phases and compares the output at the original source location.
+In bird notation, `unlit` replaces the leading `>` with a space, so an operator in column two still has a unique source position.
+The terminal diff retains the bird track from the written file.
+The [literate Haskell decision](adr/verify-edits-in-literate-haskell.md) describes the acceptance rule.
+
 The plugin resolves the file that a span names from GHC's working directory and takes its real path.
 A span belongs to the module's own file when that path equals the module's canonical source path, whatever spelling the span holds.
 Every other span names another file.
@@ -455,7 +462,7 @@ No fixture reaches `desugar-diagnostic`, so no test pins that branch of the vali
 A module summary without the buffer that GHC lexed counts as preprocessed, and no fixture yields such a summary.
 By the position rule, accepted occurrences that share one key come from one written occurrence that the tree holds twice.
 They share one guard and one manifest entry that counts them, and no fixture yields such a key yet.
-A literate module with unmapped source loses its mutants, and no test pins that before the next unit adds literate sources.
+The literate fixtures check bird tracks, LaTeX code blocks, and a replacement that a macro rewrites.
 No fixture yields an occurrence without a span in the lexed buffer, so no test pins its rejection as `displaced`.
 No test evaluates one guard for the first time from two threads at once, and that case rests on experiment 2 with the prototype plugin.
 One source file compiled in two units gives two guards with one id in one process.
