@@ -2,11 +2,12 @@
 {-# LANGUAGE OverloadedStrings #-}
 
 -- | The built-in replacements and closed Prelude expressions that distinguish them.
-module Infector.Protocol.OperatorCatalog (OperatorFamily (..), familyName, OperatorSwap (..), familySwaps, exampleFor) where
+module Infector.Protocol.OperatorCatalog (OperatorFamily (..), familyName, OperatorSwap (..), familySwaps, swapForPatch, exampleFor) where
 
 import Data.Kind (Type)
 import Data.Maybe (listToMaybe)
 import Data.Text (Text)
+import Data.Text qualified as Text
 
 type OperatorFamily :: Type
 data OperatorFamily = Arithmetic | ComparisonBoundary | BooleanConnective | FoldMonoid | ListSlice
@@ -51,12 +52,18 @@ familySwaps family = case family of
         direction (originalName, original) (replacementName, replacement) =
             OperatorSwap (originalName <> "-to-" <> replacementName) original replacement ("(" <> apply original <> ", " <> apply replacement <> ")")
 
-exampleFor :: Text -> Text -> Text -> Text -> Maybe Text
-exampleFor operator variant original replacement =
+-- | Match a verified source edit while preserving the qualification and delimiters on both sides.
+swapForPatch :: Text -> Text -> Text -> Text -> Maybe OperatorSwap
+swapForPatch operator variant original replacement =
     listToMaybe
-        [ swapExample entry
+        [ entry
         | family <- [minBound .. maxBound]
         , familyName family == operator
         , entry <- familySwaps family
-        , (swapVariant entry, swapOriginal entry, swapReplacement entry) == (variant, original, replacement)
+        , swapVariant entry == variant
+        , (prefix, rest) <- Text.breakOnAll (swapOriginal entry) original
+        , prefix <> swapReplacement entry <> Text.drop (Text.length (swapOriginal entry)) rest == replacement
         ]
+
+exampleFor :: Text -> Text -> Text -> Text -> Maybe Text
+exampleFor operator variant original replacement = swapExample <$> swapForPatch operator variant original replacement

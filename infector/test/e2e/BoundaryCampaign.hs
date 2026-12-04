@@ -65,6 +65,9 @@ boundaryTests =
                         , ("product ([] :: [Int])", "(1,0)")
                         , ("take 1 [1,2,3 :: Int]", "([1],[2,3])")
                         , ("drop 1 [1,2,3 :: Int]", "([2,3],[1])")
+                        , ("( {- + -} + ) (2 :: Int) 1", "(3,1)")
+                        , ("1 `Prelude.take` [1,2,3 :: Int]", "([1],[2,3])")
+                        , ("'a' Prelude.>= '\\026'", "(True,False)")
                         ]
                     names = ["probe" <> show n | n <- [1 .. length probes]]
                     bindings = [name <> " = show (" <> expression <> ")" | (name, (expression, _)) <- zip names probes]
