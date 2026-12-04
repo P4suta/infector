@@ -4,7 +4,7 @@
 module Main (main) where
 
 import Control.Exception (bracket, bracket_)
-import Control.Monad (unless, void, when)
+import Control.Monad (forM_, unless, void, when)
 import Data.ByteString qualified as Bytes
 import Data.List (elemIndex, intercalate, isInfixOf, isPrefixOf, sort)
 import Data.Map.Strict qualified as Map
@@ -95,19 +95,25 @@ checkParsec root infector project = do
     checkEquality public passing = do
         let path :: FilePath
             path = "src/Text/Parsec/Error.hs"
-            identifier :: Text
-            identifier = "1c1c3c6d89fc01e7"
+            edits :: [(Text, Int, Text, Text, String)]
+            edits =
+                [ ("9c4242eb3f987805", 22, "==", "/=", "[False,False,True,False]")
+                , ("1c1c3c6d89fc01e7", 36, "&&", "||", "[True,True,True,False]")
+                , ("8cb7ef2505a2c3aa", 53, "==", "/=", "[False,True,False,False]")
+                ]
             outcomes :: String -> String
             outcomes values = "error equality: " <> values
-            equality = replay project infector [] path identifier 170 36 "&&" "||"
-        (_, publicOutput, publicReport) <- equality NotReached Nothing
-        compareBaseline project publicReport public [passing]
-        comparePatch project path identifier publicOutput "all" ExitSuccess passedPublic
-        withSuite "infector-error-equality" "ErrorEquality.hs" $ \suite -> do
-            (_, output, report) <- equality Killed (Just suite)
-            compareBaseline project report suite [outcomes "[True,False,False,False]"]
-            activeOutput output >>= (`contains` outcomes "[True,True,True,False]")
-            comparePatch project path identifier output suite (ExitFailure 1) [outcomes "[True,True,True,False]"]
+            equality identifier = replay project infector [] path identifier 170
+        forM_ edits $ \(identifier, column, original, replacement, _) -> do
+            (_, output, report) <- equality identifier column original replacement NotReached Nothing
+            compareBaseline project report public [passing]
+            comparePatch project path identifier output "all" ExitSuccess passedPublic
+        withSuite "infector-error-equality" "ErrorEquality.hs" $ \suite ->
+            forM_ edits $ \(identifier, column, original, replacement, values) -> do
+                (_, output, report) <- equality identifier column original replacement Killed (Just suite)
+                compareBaseline project report suite [outcomes "[True,False,False,False]"]
+                activeOutput output >>= (`contains` outcomes values)
+                comparePatch project path identifier output suite (ExitFailure 1) [outcomes values]
 
     checkBoundary :: String -> FilePath -> String -> Mutant -> IO ()
     checkBoundary name file label before = withSuite name file $ \suite -> do
