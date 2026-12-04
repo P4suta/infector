@@ -17,7 +17,7 @@ import Infector.Core.Workspace (BaselineOutputPaths (baselineOutputStandardOutpu
 import Infector.Protocol.Manifest (Instrumentation (instrumentationMutants), Manifest (manifestOutcome, manifestSource), ModuleOutcome (Instrumented), SourceFile (sourceFilePath), mutantRecordId)
 import Infector.Protocol.MutantIdentity qualified as Protocol
 import Infector.Protocol.SourceText (patchLine, patchSpan, sourceText)
-import NativeReport (Mutant (mutantId, mutantOriginal, mutantReplacement, mutantRuns, mutantSpan, mutantStatus), MutantStatus (Killed, NotReached, Survived), Report (reportFiles, reportSuites), ReportedFile (reportedMutants, reportedPath), SourceSpan (SourceSpan, spanEndColumn, spanEndLine, spanStartColumn, spanStartLine), SuiteRecord (suiteId), readReport)
+import NativeReport (Mutant (mutantId, mutantOriginal, mutantReplacement, mutantRuns, mutantSpan, mutantStatus), MutantStatus (Ignored, Killed, NotActivated, NotReached, OutputLimit, Survived, Timeout), Report (reportFiles, reportSuites), ReportedFile (reportedMutants, reportedPath), SourceSpan (SourceSpan, spanEndColumn, spanEndLine, spanStartColumn, spanStartLine), SuiteRecord (suiteId), readReport)
 import System.Directory (canonicalizePath, copyFile, createDirectory, doesDirectoryExist, getCurrentDirectory, listDirectory, removeFile)
 import System.Environment (getArgs, lookupEnv, setEnv, unsetEnv)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
@@ -204,6 +204,7 @@ checkContainers root infector project = do
     partial <- run project infector ["run", "--mutate-package", "containers", "--mutant", "12c421c830a635d6"] (ExitFailure 64)
     contains partial "mutant 12c421c830a635d6 was rejected: partial-occurrence (not instrumented in containers-tests-0-inplace)"
     checkSequenceSplits infector project
+    checkTreeLevels root infector project
     checkBitQueueDisplay root infector project
     checkGraphIndegree root infector project
     checkGraphKeyComparisons root infector project
@@ -214,8 +215,6 @@ checkSequenceSplits infector project = do
         path = "containers/src/Data/Sequence/Internal.hs"
         suite :: Text
         suite = "containers-tests:test:seq-properties"
-        replaySeed :: String
-        replaySeed = "TASTY_QUICKCHECK_REPLAY"
         check :: Text -> Int -> Int -> String -> [String] -> IO ()
         check identifier line column name witness = do
             (_, output, report) <- replay project infector ["--mutate-package", "containers"] path identifier line column "-" "+" Killed (Just suite)
@@ -224,10 +223,32 @@ checkSequenceSplits infector project = do
             let failure = (name <> ": FAIL") : witness
             activeOutput output >>= \actual -> mapM_ (containsWords actual) failure
             comparePatch project path identifier output suite (ExitFailure 1) failure
-    previous <- lookupEnv replaySeed
-    bracket_ (setEnv replaySeed "42") (maybe (unsetEnv replaySeed) (setEnv replaySeed) previous) $ do
+    withTestSetting "TASTY_QUICKCHECK_REPLAY" "42" $ do
         check "d361c8b7cdfaabf2" 4032 37 "chunksOf" ["Single (Elem {getElem = 2}) 2 EmptyT /= Single (Elem {getElem = 2})"]
         check "acaa852ddd1fcc3f" 3827 52 "splitAt" ["([3],[5]) /= ([3,5],[])"]
+
+checkTreeLevels :: FilePath -> FilePath -> FilePath -> IO ()
+checkTreeLevels root infector project = do
+    let path :: FilePath
+        path = "containers/src/Data/Tree.hs"
+        identifier, public :: Text
+        identifier = "e36e5d1645d2d0a1"
+        public = "containers-tests:test:tree-properties"
+        levels = replay project infector ["--mutate-package", "containers"] path identifier 417 9 "takeWhile" "dropWhile"
+        emptyLevels :: String
+        emptyLevels = "tree levels: [[],[],[],[]]"
+    (_, timedOut, report) <- levels Timeout (Just public)
+    contains timedOut ("Timed out in: " <> Text.unpack public)
+    checkLibraryManifests project "Data/Tree" identifier
+    compareBaseline project report public ["unfoldTreeM_BF: OK", "unfoldForestM_BF: OK"]
+    withTestSetting "TASTY_PATTERN" "unfoldTreeM_BF"
+        $ withTestSetting "TASTY_TIMEOUT" "2s"
+        $ comparePatch project path identifier timedOut public (ExitFailure 1) ["unfoldTreeM_BF: TIMEOUT", "Timed out after 2s"]
+    withContainersSuite root project "infector-tree-levels" "TreeLevels.hs" [] $ \suite -> do
+        (_, output, extended) <- levels Killed (Just suite)
+        compareBaseline project extended suite ["tree levels: [[1],[2,3],[4]]"]
+        activeOutput output >>= (`contains` emptyLevels)
+        comparePatch project path identifier output suite (ExitFailure 1) [emptyLevels]
 
 checkBitQueueDisplay :: FilePath -> FilePath -> FilePath -> IO ()
 checkBitQueueDisplay root infector project = do
@@ -298,6 +319,11 @@ withContainersSuite :: FilePath -> FilePath -> String -> FilePath -> [String] ->
 withContainersSuite root project name file =
     withFixtureSuite (project </> "containers-tests/containers-tests.cabal") "tests" (root </> "infector/fixtures/upstream/containers" </> file) name
 
+withTestSetting :: String -> String -> IO a -> IO a
+withTestSetting key value action = do
+    previous <- lookupEnv key
+    bracket_ (setEnv key value) (maybe (unsetEnv key) (setEnv key) previous) action
+
 withFixtureSuite :: FilePath -> FilePath -> FilePath -> String -> [String] -> (Text -> IO ()) -> IO ()
 withFixtureSuite description sources fixture name dependencies check = do
     let package = takeBaseName description
@@ -341,7 +367,15 @@ replay :: FilePath -> FilePath -> [String] -> FilePath -> Text -> Int -> Int -> 
 replay project infector options path identifier line column original replacement status suite = do
     let reportFile = project </> "upstream-report.json"
         command = unwords (["infector", "run"] <> options <> ["--mutant", Text.unpack identifier])
-    output <- run project infector (["run", "--mutant", Text.unpack identifier, "--report", "json=" <> reportFile] <> options) (if status == Killed then ExitSuccess else ExitFailure 1)
+        expectedExit = case status of
+            Killed -> ExitSuccess
+            Ignored -> ExitSuccess
+            Survived -> ExitFailure 1
+            NotReached -> ExitFailure 1
+            NotActivated -> ExitFailure 2
+            Timeout -> ExitFailure 2
+            OutputLimit -> ExitFailure 2
+    output <- run project infector (["run", "--mutant", Text.unpack identifier, "--report", "json=" <> reportFile] <> options) expectedExit
     unless (command `elem` lines output) (fail ("missing replay command: " <> command <> "\n" <> tailOutput output))
     report <- readReport reportFile >>= either fail pure
     case [(reportedPath file, mutant) | file <- reportFiles report, mutant <- reportedMutants file] of
