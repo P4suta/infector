@@ -202,6 +202,19 @@ boundaryTests =
                 , "  | otherwise = False"
                 ]
                 [(">=", Survived), (">", NotReached)]
+        , testCase "measures a demanded state update inside runST" $
+            assertOperatorStatuses
+                [ "module Eligibility (eligible) where"
+                , "import Control.Monad.ST (runST)"
+                , "import Data.STRef (modifySTRef', newSTRef, readSTRef)"
+                , "eligible :: Int -> Int -> Bool"
+                , "eligible age minimumAge = runST $ do"
+                , "    ref <- newSTRef age"
+                , "    modifySTRef' ref (\\n -> n + 1)"
+                , "    value <- readSTRef ref"
+                , "    pure (fst (value > minimumAge, age - 1 == minimumAge))"
+                ]
+                [("+", Killed), (">", Killed), ("-", NotReached)]
         , testCase "preserves laziness of local guard bindings" $
             assertOperatorStatuses
                 [ "module Eligibility (eligible) where"
