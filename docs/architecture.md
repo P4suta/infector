@@ -213,13 +213,15 @@ The record [switch at the function head](adr/switch-at-the-function-head.md) exp
 
 Each mutant has one guard, a top-level binding of type `Bool` in the same module.
 GHC never inlines a guard, and a guard takes no arguments, so a process evaluates it at most once.
-Each module gets one probe function, and every guard calls it with the guard's own id.
+Each instrumented module with accepted mutants gets one probe function that GHC never inlines.
+Every guard passes the address of its hexadecimal id to the probe.
 
 ```haskell
-$infector_g_<id> = unsafePerformIO ($infector_probe "<id>")
+$infector_g_<id> = $infector_probe "<id>"#
 ```
 
-At `-O1` in experiment 2, each guard compiled to a top-level thunk without arguments that uses `runRW#` and `noDuplicate#` and carries the pragma `[InlPrag=[~]]`.
+The probe decodes the id and calls `unsafePerformIO` around the environment and trace operations.
+The optimized module contains one copy of the id decoder and the IO runner, including `noDuplicate#`.
 Importing modules referred to a guard by name and never copied its body, even with `-fexpose-all-unfoldings`.
 Inlining an instrumented function into another module worked at `-O1` and higher levels, and at `-O0` the interface carried no unfolding, so GHC inlined nothing.
 After a fixture deleted a guard's trace file, 1,001 further uses of that guard in the same process didn't recreate the file.
@@ -245,9 +247,10 @@ The record [activate one mutant per process through the environment](adr/activat
 ### Self-contained synthesis
 
 The synthesized code refers only to entities of the `ghc-internal` package, so user packages need no new dependency.
-The guard and probe use `lookupEnv` from `GHC.Internal.System.Environment`, `unsafePerformIO` from `GHC.Internal.IO.Unsafe`, and `writeFile` from `GHC.Internal.System.IO`.
-They also use `bindIO`, `thenIO`, `returnIO`, `eqString`, and `++` from `GHC.Internal.Base`, and `unpackCString#` from `GHC.Internal.CString`, which `mkStringExpr` emits for string literals.
-They need the wired-in constructors of `Maybe`, `Bool`, lists, the unit type, and `Char`, and the `IO` type constructor, and `ghc-internal` defines each of them.
+The probe uses `lookupEnv` from `GHC.Internal.System.Environment`, `unsafePerformIO` from `GHC.Internal.IO.Unsafe`, and `writeFile` from `GHC.Internal.System.IO`.
+It uses `bindIO`, `thenIO`, `returnIO`, `eqString`, and `++` from `GHC.Internal.Base`.
+`unpackCString#` from `GHC.Internal.CString` decodes id literals and the two environment variable names.
+`ghc-internal` also defines the wired-in constructors for `Maybe`, `Bool`, lists, the unit type, and `Char`, and the `IO` type constructor.
 In experiment 2, an instrumented module built with `-hide-all-packages -package base`, and its interface listed only `base` as a package dependency.
 The module `Infector.Ghc.Switch` owns all synthesis, so a small runtime package or a per-module C stub can replace it without touching the traversal.
 The record [synthesize guards without new dependencies](adr/synthesize-guards-without-new-dependencies.md) weighs those replacements.
@@ -2177,12 +2180,14 @@ Golden manifests complete the plugin suite.
 The recompilation tests run the forms program twice over one output at `-O0`, with a helper that records each module whose type checking finishes.
 The helper answers `purePlugin`, since a helper with GHC's default answer made every module recompile in an export.
 The section on recompilation gives what each later session type-checks and writes.
-The target is that a generated module with 5,000 mutation sites compiles in at most three times its uninstrumented compile time at the default optimization level, `-O1`.
-The present plugin doesn't meet it, before this unit as well.
-For 5,000 candidates, the verifier measured the instrumented build at more than three times the plain build at `-O1`, and so did Green.
-With every candidate decided and none switched, the verifier measured the plugin's build at 1.03 times the plain build at `-O0` and 1.10 times at `-O1`.
-The compiler's work on the code that the plugin adds thus dominates.
-The unit that owns the budget decides the fix.
+
+`mise run bench:compile` generates 5,000 exported `Int -> Int` functions, each adding a distinct constant.
+It times ordinary and instrumented `ghc -O1 -c -fforce-recomp` builds of the same source in separate output directories.
+Every instrumented build must report one addition-to-subtraction mutation on each expected line.
+The benchmark fails if the manifest lists rejected candidates or skipped regions.
+After warming both builds, the benchmark alternates which runs first across three measured pairs.
+The median ratio of instrumented to ordinary elapsed time must be at most three.
+On macOS arm64 with GHC 9.14.1, the median fell from 3.44 to 2.86 when guards shared the IO runner and id decoder.
 Experiment 2 measured such a module at 2.2 times the plain compile time at `-O1` and 4.5 times at `-O0`, with an object file about four times as large.
 The design accepts the cost at `-O0` as known and records it.
 
