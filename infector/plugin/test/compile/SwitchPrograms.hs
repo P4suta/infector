@@ -150,6 +150,7 @@ forms =
             , "lambda case: 6"
             , "where binding without generalisation: 7"
             , "right section of minus: [4,5]"
+            , "expression signatures: (True,13)"
             ]
         }
 
@@ -505,6 +506,14 @@ lexicalSectionSite =
         (operatorAt "LexicalSection.hs" MinusToPlus 6 20)
         ("decremented" :| [])
         [(16, "right section of minus: [6,7]")]
+
+signatureSites :: [Site]
+signatureSites =
+    [ Site "the subtraction at Word" MinusToPlus (operatorAt "Main.hs" MinusToPlus 49 23) ("annotated" :| []) [(17, "expression signatures: (False,13)")]
+    , Site "the addition at an explicit function type" prefix (operatorAt "Main.hs" prefix 50 8) ("annotated" :| []) [(17, "expression signatures: (True,7)")]
+    ]
+  where
+    prefix = Swap "arithmetic-operator" "plus-to-minus" "(+)" "(-)"
 
 -- | The site of 'activation' in the @INLINE@ function, which the other module inlines at @-O1@.
 inlinedSite :: Site
@@ -1154,7 +1163,7 @@ The manifest of a module without any of these sites or rejected candidates lists
 sweptPrograms :: [SweptProgram]
 sweptPrograms =
     [ everyModule operations operationSites operationRefusals
-    , everyModule forms (formSites <> formBoundaries <> [monomorphicSite, lexicalSectionSite]) []
+    , everyModule forms (formSites <> formBoundaries <> [monomorphicSite, lexicalSectionSite] <> signatureSites) []
     , everyModule activation activationSites []
     , everyModule rejections rejectionSites rejectedCandidates
     , everyModule notCandidates (nonCandidateSites <> [outsideSite]) []
@@ -1187,7 +1196,7 @@ sweptPrograms =
 -- | Every occurrence that a test names, with the program whose sources hold it.
 namedOccurrences :: [(Program, [Occurrence])]
 namedOccurrences =
-    [ (forms, map siteOccurrence (formSites <> formBoundaries <> [monomorphicSite, lexicalSectionSite]))
+    [ (forms, map siteOccurrence (formSites <> formBoundaries <> [monomorphicSite, lexicalSectionSite] <> signatureSites))
     , (activation, map siteOccurrence activationSites)
     , (rejections, map siteOccurrence rejectionSites <> [rightSectionPlus, shiftedPlus])
     , (notCandidates, map siteOccurrence nonCandidateSites <> [ownPlus, outsidePlus])

@@ -265,7 +265,7 @@ expression visit context node@(L location body) = case body of
     RecordUpd impossible _ _ -> dataConCantHappen impossible
     HsGetField impossible _ _ -> dataConCantHappen impossible
     HsProjection impossible _ -> dataConCantHappen impossible
-    ExprWithTySig{} -> skip
+    ExprWithTySig extension inner signature -> rebuilt ((\rewritten -> ExprWithTySig extension rewritten signature) <$!> expression visit context inner)
     ArithSeq{} -> skip
     HsTypedBracket{} -> skip
     HsUntypedBracket{} -> skip

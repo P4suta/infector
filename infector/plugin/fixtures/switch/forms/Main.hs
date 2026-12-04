@@ -41,4 +41,11 @@ main =
         , "lambda case: " <> show (lambdaCase 5)
         , "where binding without generalisation: " <> show (offsetStep 2 5)
         , "right section of minus: " <> show (decremented [5, 6])
+        , "expression signatures: " <> show (annotated 0)
         ]
+
+annotated :: Int -> (Bool, Integer)
+annotated n =
+    ( (fromIntegral n - 1 :: Word) == maxBound
+    , ((+) :: Integer -> Integer -> Integer) 10 3
+    )
