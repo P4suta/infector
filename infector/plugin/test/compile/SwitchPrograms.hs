@@ -226,6 +226,22 @@ andToOr, orToAnd :: Variant
 andToOr = Swap "boolean-connective" "and-to-or" "&&" "||"
 orToAnd = Swap "boolean-connective" "or-to-and" "||" "&&"
 
+comprehensions :: Program
+comprehensions = Program "fixtures/switch/list-comprehensions" ["Main.hs"] ["([(1,10)],[(3,30)])", "[6]"]
+
+comprehensionSites :: [Site]
+comprehensionSites =
+    [ site "lower pivot" (Swap "comparison-boundary" "less-to-less-equal" "<" "<=") 5 33 ("splitModel" :| []) 0 "([(1,10),(2,20)],[(3,30)])"
+    , site "upper pivot" greater 6 33 ("splitModel" :| []) 0 "([(1,10)],[(2,20),(3,30)])"
+    , site "result" PlusToMinus 10 15 ("gather" :| []) 1 "[4]"
+    , site "nested generator" MinusToPlus 10 29 ("gather" :| []) 1 "[7,8]"
+    , site "local binding" PlusToMinus 10 59 ("gather" :| ["y"]) 1 "[]"
+    , site "filter" greater 10 66 ("gather" :| []) 1 "[5,6]"
+    ]
+  where
+    greater = Swap "comparison-boundary" "greater-to-greater-equal" ">" ">="
+    site name variant line column path index changed = Site name variant (operatorAt "Main.hs" variant line column) path [(index, changed)]
+
 fixitySites :: [Site]
 fixitySites =
     [ site "between" (Swap "comparison-boundary" "less-to-less-equal" "<" "<=") 11 19 0 "[False,True,True]"
@@ -1182,6 +1198,7 @@ sweptPrograms :: [SweptProgram]
 sweptPrograms =
     [ everyModule operations operationSites operationRefusals
     , everyModule enumerations enumerationSites []
+    , everyModule comprehensions comprehensionSites []
     , everyModule forms (formSites <> formBoundaries <> [monomorphicSite, lexicalSectionSite] <> signatureSites) []
     , everyModule activation activationSites []
     , everyModule rejections rejectionSites rejectedCandidates
@@ -1217,6 +1234,7 @@ namedOccurrences :: [(Program, [Occurrence])]
 namedOccurrences =
     [ (forms, map siteOccurrence (formSites <> formBoundaries <> [monomorphicSite, lexicalSectionSite] <> signatureSites))
     , (enumerations, map siteOccurrence enumerationSites)
+    , (comprehensions, map siteOccurrence comprehensionSites)
     , (activation, map siteOccurrence activationSites)
     , (rejections, map siteOccurrence rejectionSites <> [rightSectionPlus, shiftedPlus])
     , (notCandidates, map siteOccurrence nonCandidateSites <> [ownPlus, outsidePlus])

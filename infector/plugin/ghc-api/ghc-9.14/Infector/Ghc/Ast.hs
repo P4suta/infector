@@ -38,7 +38,7 @@ import GHC.Hs (
     GhcRn,
     GhcTc,
     HsBindLR (FunBind, PatBind, PatSynBind, VarBind, XHsBindsLR, fun_id, fun_matches, pat_lhs, pat_rhs),
-    HsDoFlavour (DoExpr),
+    HsDoFlavour (DoExpr, ListComp),
     HsExpr (
         ArithSeq,
         ExplicitList,
@@ -200,21 +200,21 @@ guardedRightHandSides visit context (GRHSs extension alternatives binds) = do
 
 guardedRightHandSide :: (Occurrence -> TcM (LHsExpr GhcTc)) -> Context -> GRHS GhcTc (LHsExpr GhcTc) -> TcM (GRHS GhcTc (LHsExpr GhcTc))
 guardedRightHandSide visit context (GRHS extension guards body) = do
-    rewrittenGuards <- traverse (located (guard visit context)) guards
+    rewrittenGuards <- traverse (located (statement visit context)) guards
     rewrittenBody <- expression visit context body
     pure $! GRHS extension rewrittenGuards rewrittenBody
 
--- | Keep each guard's pattern and syntax operators when rewriting its expressions.
-guard :: (Occurrence -> TcM (LHsExpr GhcTc)) -> Context -> StmtLR GhcTc GhcTc (LHsExpr GhcTc) -> TcM (StmtLR GhcTc GhcTc (LHsExpr GhcTc))
-guard visit context statement = case statement of
+-- | Visit the written expressions in a guard or comprehension statement.
+statement :: (Occurrence -> TcM (LHsExpr GhcTc)) -> Context -> StmtLR GhcTc GhcTc (LHsExpr GhcTc) -> TcM (StmtLR GhcTc GhcTc (LHsExpr GhcTc))
+statement visit context original = case original of
     BodyStmt extension condition sequencing guarding -> (\rewritten -> BodyStmt extension rewritten sequencing guarding) <$!> expression visit context condition
-    LastStmt{} -> pure statement
+    LastStmt extension result stripped ret -> (\rewritten -> LastStmt extension rewritten stripped ret) <$!> expression visit context result
     BindStmt extension pattern_ value -> BindStmt extension pattern_ <$!> expression visit context value
     LetStmt extension binds -> LetStmt extension <$!> localBinds visit (toList (contextDeclarations context)) binds
-    ParStmt{} -> pure statement
-    TransStmt{} -> pure statement
-    RecStmt{} -> pure statement
-    XStmtLR{} -> pure statement
+    ParStmt{} -> pure original
+    TransStmt{} -> pure original
+    RecStmt{} -> pure original
+    XStmtLR{} -> pure original
 
 {- | The bindings of a @where@ or @let@ clause below the declarations with these names, outermost first.
 The type checker holds value bindings as 'NValBinds' alone, so the traversal skips the renamer's form 'ValBinds' like every other form that it doesn't cover.
@@ -261,6 +261,7 @@ expression visit context node@(L location body) = case body of
         rewrittenBinds <- localBinds visit (toList (contextDeclarations context)) binds
         rewrittenInner <- expression visit context inner
         pure $! HsLet extension rewrittenBinds rewrittenInner
+    HsDo extension ListComp statements -> rebuilt (HsDo extension ListComp <$!> located (traverse (located (statement visit context))) statements)
     HsDo{} -> skip
     ExplicitList extension elements -> rebuilt (ExplicitList extension <$!> traverse (expression visit context) elements)
     RecordCon{} -> skip

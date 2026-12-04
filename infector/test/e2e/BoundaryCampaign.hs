@@ -214,6 +214,16 @@ boundaryTests =
                 , "  [] -> False"
                 ]
                 [("+", Killed), ("-", NotReached), ("+", NotReached), (">", Killed)]
+        , testCase "skips a failed comprehension pattern and the undemanded tail" $
+            assertOperatorStatuses
+                [ "module Eligibility (eligible) where"
+                , "eligible :: Int -> Int -> Bool"
+                , "eligible age limit = case"
+                , "  [ n >= limit | (Just n, keep) <- [(Nothing, age > limit), (Just age, True), (Just (age + 1), True)], keep ] of"
+                , "    first : _ -> first"
+                , "    [] -> False"
+                ]
+                [(">=", Survived), (">", NotReached), ("+", NotReached)]
         , testCase "reaches the default method only through the selected instance" $
             assertOperatorStatuses
                 [ "module Eligibility (eligible) where"
