@@ -22,7 +22,10 @@ import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import GHC.Parser.Lexer (ParserOpts)
+import GHC.Unit.Module (ModuleName)
 import Infector.Ghc.Preprocessed (SourceBuffer, positionFailure)
+import Infector.Ghc.WrittenName (replaceWrittenName)
 import Infector.Protocol.Manifest (
     Instrumentation (Instrumentation, instrumentationMutants, instrumentationRejected, instrumentationSkippedRegions),
     MutantRecord (MutantRecord, mutantBoundaryOperand, mutantDeclarationPath, mutantOccurrences, mutantOperator, mutantOriginal, mutantReplacement, mutantSpan, mutantVariant),
@@ -75,15 +78,15 @@ data CandidateFacts = CandidateFacts
     -- ^ Whether the module enables @LexicalNegation@.
     , candidateNegativeLiterals :: Bool
     -- ^ Whether the module enables @NegativeLiterals@.
-    , candidateReplacementEntities :: [ScopedEntity]
-    -- ^ The entities that the replacement's spelling names, unqualified, in the module's top-level scope.
+    , candidateParserOptions :: ParserOpts
+    , candidateReplacementEntities :: Maybe ModuleName -> [ScopedEntity]
+    -- ^ The entities visible through the qualifier written at the occurrence.
     , candidateReplacementBound :: Bool
     -- ^ Whether the enclosing top-level declaration binds a name with the replacement's spelling anywhere inside it.
     , candidateBoundaryOperand :: Maybe Text
     , candidateDeclarations :: NonEmpty Text
     -- ^ The names of the declarations that enclose the candidate, outermost first.
     }
-    deriving stock (Show)
 
 -- | An entity that a spelling names in a module's top-level scope.
 type ScopedEntity :: Type
@@ -108,7 +111,7 @@ data CandidateDecision
 Six checks run in a fixed order, and the first one that fails decides.
 
 First, a span that names another file gives @other-file@ with the file's name as the detail.
-Then a span whose text isn't exactly the operator gives @span-text-mismatch@ with the text at the span as the original text.
+Then a span whose variable token differs from the catalog name gives @span-text-mismatch@ with the text at the span.
 A span that covers no text gives the same, and the detail of both is empty.
 
 The compiler buffer must place the candidate at the reported token.
@@ -131,15 +134,15 @@ It also rejects a left section whose operator a comment follows, as in a left se
 The rule looks at the one character after the span, whatever section holds the operator.
 GHC's own predicate for a prefix occurrence would keep them, and later work may use it.
 
-Then the replacement's spelling, unqualified, must resolve in the module's top-level scope to exactly one entity, the variant's replacement method.
-The entities that count are all that an unqualified use of the spelling as a variable in an expression can name in the module.
+Then the replacement's spelling, with its written qualifier, must resolve in the module's top-level scope to exactly one entity, the variant's replacement method.
+The entities that count are all that a use of the spelling as a variable in an expression can name in the module.
 A record field's selector counts where the module has it as a function, also when the module imports the field.
 A candidate that fails gives @replacement-not-in-scope@ with the operator as the original text and the replacement's text as the replacement.
 Its detail is empty when no entity has the spelling.
 Otherwise it names the modules that define the entities found, in ascending order and joined by a comma and a space.
 The order compares the names as text, and a module that defines two of the entities appears twice.
 
-Last, the enclosing top-level declaration must bind no name with the replacement's spelling anywhere inside it.
+Last, an unqualified replacement must have no local binding of its spelling inside the enclosing top-level declaration.
 A top-level declaration is one element of the module's typechecked bindings.
 Declarations that call each other without type signatures thus form one declaration, and their bindings count together.
 The rule over-rejects there on purpose, since a binding of one member rejects a candidate of the other.
@@ -162,17 +165,21 @@ decideCandidate operator path text facts =
     decided :: SourceSpan -> CandidateDecision
     decided site
         | not (candidateInOwnFile facts) = rejected site "" Nothing OtherFile (candidateFile facts)
-        | found /= Just (originalText variant) = rejected site (fromMaybe "" found) Nothing SpanTextMismatch ""
-        | Just detail <- positionFailure (candidateLexedSource facts) text (candidateFile facts) site (candidateBufferSpan facts) (originalText variant) = rejected site (originalText variant) Nothing SpanTextMismatch detail
-        | candidateBooleanFixityConflict facts && originalText variant `elem` ["&&", "||"] =
-            rejected site (originalText variant) (Just (replacementText variant)) ReplacementReadsDifferently "fixity"
-        | candidateRightSectionOperator facts && replacementText variant == "-" && not (candidateLexicalNegation facts) =
-            rejected site (originalText variant) (Just (replacementText variant)) ReplacementReadsDifferently "section"
-        | replacementText variant == "-" && readsAsNegation =
-            rejected site (originalText variant) (Just (replacementText variant)) ReplacementReadsDifferently "negation"
-        | not resolvesToReplacement =
-            rejected site (originalText variant) (Just (replacementText variant)) ReplacementNotInScope (Text.intercalate ", " (sort (map entityModule entities)))
-        | candidateReplacementBound facts = rejected site (originalText variant) (Just (replacementText variant)) ReplacementShadowed ""
+        | Just original <- found
+        , Just (qualifier, replacement) <- replaceWrittenName (candidateParserOptions facts) (originalText variant) (replacementText variant) original =
+            check site original qualifier replacement
+        | otherwise = rejected site (fromMaybe "" found) Nothing SpanTextMismatch ""
+      where
+        found = spanText text site
+
+    check :: SourceSpan -> Text -> Maybe ModuleName -> Text -> CandidateDecision
+    check site original qualifier replacement
+        | Just detail <- positionFailure (candidateLexedSource facts) text (candidateFile facts) site (candidateBufferSpan facts) original = rejected site original Nothing SpanTextMismatch detail
+        | candidateBooleanFixityConflict facts && originalText variant `elem` ["&&", "||"] = refuse ReplacementReadsDifferently "fixity"
+        | candidateRightSectionOperator facts && replacement == "-" && not (candidateLexicalNegation facts) = refuse ReplacementReadsDifferently "section"
+        | replacement == "-" && readsAsNegation = refuse ReplacementReadsDifferently "negation"
+        | not resolvesToReplacement = refuse ReplacementNotInScope (Text.intercalate ", " (sort (map entityModule entities)))
+        | Nothing <- qualifier, candidateReplacementBound facts = refuse ReplacementShadowed ""
         | otherwise =
             Switch
                 MutantKey
@@ -180,14 +187,14 @@ decideCandidate operator path text facts =
                     , keySpan = site
                     , keyOperator = operator
                     , keyVariant = variantName variant
-                    , keyOriginal = originalText variant
-                    , keyReplacement = replacementText variant
+                    , keyOriginal = original
+                    , keyReplacement = replacement
                     }
                 (candidateDeclarations facts)
                 (candidateBoundaryOperand facts)
       where
-        found :: Maybe Text
-        found = spanText text site
+        refuse :: RejectionReason -> Text -> CandidateDecision
+        refuse = rejected site original (Just replacement)
 
         -- Whether the patched minus sign could read as a prefix negation or a negative literal.
         readsAsNegation :: Bool
@@ -201,7 +208,7 @@ decideCandidate operator path text facts =
         following = characterAfter text site
 
         entities :: [ScopedEntity]
-        entities = candidateReplacementEntities facts
+        entities = candidateReplacementEntities facts qualifier
 
         -- Whether the replacement's spelling names exactly one entity, the method of the mutant.
         resolvesToReplacement :: Bool

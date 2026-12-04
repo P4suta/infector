@@ -1,0 +1,52 @@
+{-# LANGUAGE OverloadedStrings #-}
+
+-- | Recover the written qualifier and change only the variable token in a GHC occurrence.
+module Infector.Ghc.WrittenName (replaceWrittenName) where
+
+import Control.Monad (guard)
+import Data.Text (Text)
+import Data.Text qualified as Text
+import GHC.Data.FastString (FastString, unpackFS)
+import GHC.Data.Strict qualified as Strict
+import GHC.Data.StringBuffer (stringToStringBuffer)
+import GHC.Parser.Lexer (ParserOpts, Token (ITbackquote, ITblockComment, ITcparen, ITlineComment, ITminus, IToparen, ITqvarid, ITqvarsym, ITvarid, ITvarsym), lexTokenStream)
+import GHC.Parser.Lexer qualified as Lexer
+import GHC.Types.SrcLoc (BufPos (bufPos), BufSpan (bufSpanEnd, bufSpanStart), GenLocated (L), Located, SrcSpan (RealSrcSpan), mkRealSrcLoc, unLoc)
+import GHC.Unit.Module (ModuleName, mkModuleNameFS)
+
+replaceWrittenName :: ParserOpts -> Text -> Text -> Text -> Maybe (Maybe ModuleName, Text)
+replaceWrittenName options original replacement written
+    | written == original = Just (Nothing, replacement)
+    | otherwise = case lexTokenStream options (stringToStringBuffer (Text.unpack written)) (mkRealSrcLoc "<occurrence>" 1 1) of
+        Lexer.POk _ tokens -> do
+            L (RealSrcSpan _ (Strict.Just offsets)) token <- variable (filter (not . comment . unLoc) tokens)
+            (qualifier, name) <- spelling token
+            guard (name == original)
+            let start = bufPos (bufSpanStart offsets)
+                end = bufPos (bufSpanEnd offsets)
+                qualified = foldMap ((<> ".") . pack) qualifier <> original
+            guard (Text.take (end - start) (Text.drop start written) == qualified)
+            pure (mkModuleNameFS <$> qualifier, Text.take (end - Text.length original) written <> replacement <> Text.drop end written)
+        _ -> Nothing
+  where
+    variable :: [Located Token] -> Maybe (Located Token)
+    variable [token] = Just token
+    variable [L _ IToparen, token, L _ ITcparen] = Just token
+    variable [L _ ITbackquote, token, L _ ITbackquote] = Just token
+    variable _ = Nothing
+
+    comment :: Token -> Bool
+    comment (ITblockComment _ _) = True
+    comment (ITlineComment _ _) = True
+    comment _ = False
+
+    spelling :: Token -> Maybe (Maybe FastString, Text)
+    spelling (ITvarid name) = Just (Nothing, pack name)
+    spelling (ITvarsym name) = Just (Nothing, pack name)
+    spelling ITminus = Just (Nothing, "-")
+    spelling (ITqvarid (qualifier, name)) = Just (Just qualifier, pack name)
+    spelling (ITqvarsym (qualifier, name)) = Just (Just qualifier, pack name)
+    spelling _ = Nothing
+
+    pack :: FastString -> Text
+    pack = Text.pack . unpackFS

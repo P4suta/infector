@@ -34,7 +34,7 @@ import Test.Tasty.HUnit (assertEqual, testCase, (@?=))
 rejectionTests :: Harness -> TestTree
 rejectionTests harness =
     testGroup "rejections" $
-        [ manifestTest harness "rejects a prefix use and a qualified use as span-text-mismatch with the text at the span, beside an accepted plus sign" "TextMismatch"
+        [ manifestTest harness "preserves prefix parentheses, comments, backticks and qualified import scope in source patches" "TextMismatch"
         , manifestTest harness "rejects the plus sign of a right section as replacement-reads-differently with the detail section and accepts the one of a left section" "RightSection"
         , manifestTest harness "rejects a plus sign whose span names another file as other-file with that file as the detail, beside an accepted plus sign" "OtherFile"
         , manifestTest

@@ -32,6 +32,7 @@ import GHC.Data.IOEnv (getEnv, runIOEnv)
 import GHC.Data.Strict qualified as Strict
 import GHC.Data.StringBuffer (StringBuffer (cur, len), lexemeToString)
 import GHC.Driver.Config.Core.Lint (initLintConfig)
+import GHC.Driver.Config.Parser (initParserOpts)
 import GHC.Driver.DynFlags (DynFlags, getDynFlags)
 import GHC.Driver.Env (HscEnv)
 import GHC.Driver.Plugins (CommandLineOption, Plugin (pluginRecompile, typeCheckResultAction), PluginRecompile (MaybeRecompile), defaultPlugin)
@@ -51,9 +52,10 @@ import GHC.Types.Error (Messages, getErrorMessages)
 import GHC.Types.GREInfo (GREInfo)
 import GHC.Types.Name (Name, getOccName, isInternalName, nameModule_maybe)
 import GHC.Types.Name.Occurrence (mkVarOcc, occNameString)
-import GHC.Types.Name.Reader (FieldsOrSelectors (WantNormal), LookupGRE (LookupRdrName), WhichGREs (RelevantGREs, includeFieldSelectors, lookupTyConsAsWell, lookupVariablesForFields), greName, lookupGRE, mkRdrUnqual)
+import GHC.Types.Name.Reader (FieldsOrSelectors (WantNormal), LookupGRE (LookupRdrName), WhichGREs (RelevantGREs, includeFieldSelectors, lookupTyConsAsWell, lookupVariablesForFields), greName, lookupGRE, mkRdrQual, mkRdrUnqual)
 import GHC.Types.SrcLoc (BufPos (bufPos), BufSpan (bufSpanEnd, bufSpanStart), GenLocated (L), SrcSpan (RealSrcSpan, UnhelpfulSpan), getLoc, srcSpanEndCol, srcSpanEndLine, srcSpanFile, srcSpanStartCol, srcSpanStartLine, unLoc)
 import GHC.Types.Var (Id, varName)
+import GHC.Unit.Module (ModuleName)
 import GHC.Unit.Module.Location (ml_hs_file)
 import GHC.Unit.Module.ModSummary (ModSummary (ms_hs_hash, ms_hspp_buf, ms_hspp_opts, ms_location), msHiFilePath, ms_mod_name, ms_unitid)
 import GHC.Unit.Types (Module, moduleName, unitIdString)
@@ -77,6 +79,7 @@ import Infector.Ghc.CandidateDecision (
         candidateLexedSource,
         candidateLexicalNegation,
         candidateNegativeLiterals,
+        candidateParserOptions,
         candidateReplacementBound,
         candidateReplacementEntities,
         candidateRightSectionOperator,
@@ -249,7 +252,7 @@ data ResolvedVariant = ResolvedVariant
     -- ^ The variant in the form that the decision reads.
     , resolvedOriginal :: Name
     , resolvedReplacement :: Name
-    , resolvedReplacementEntities :: [ScopedEntity]
+    , resolvedReplacementEntities :: Maybe ModuleName -> [ScopedEntity]
     }
 
 -- | The variant of the catalog with its methods resolved in the module that GHC compiles.
@@ -303,6 +306,7 @@ visitOccurrence inspection spellings occurrence = case find ((== varName (unLoc 
                         , candidateBufferSpan = case buffered of
                             Strict.Just span' -> Just (bufPos (bufSpanStart span'), bufPos (bufSpanEnd span'))
                             Strict.Nothing -> Nothing
+                        , candidateParserOptions = initParserOpts (inspectionFlags inspection)
                         , candidateReplacementEntities = resolvedReplacementEntities resolved
                         , candidateReplacementBound = Set.member (Text.unpack (replacementText (resolvedDecision resolved))) spellings
                         , candidateBoundaryOperand = if renderOperatorId (resolvedOperator resolved) == Text.pack "comparison-boundary" && not (inspectionRebindableSyntax inspection) then boundaryOperand occurrence else Nothing
@@ -401,10 +405,10 @@ declarationSpellings = Set.fromList . spellingsIn
 The lookup is the one of a variable occurrence, so a record field counts where the module has its selector as a function, and a field under @NoFieldSelectors@ doesn't.
 Each entity carries the name of the module that defines it, or an empty name for an entity without a module.
 -}
-scopedEntities :: TcGblEnv -> Name -> String -> [ScopedEntity]
-scopedEntities env method spelling =
+scopedEntities :: TcGblEnv -> Name -> String -> Maybe ModuleName -> [ScopedEntity]
+scopedEntities env method spelling qualifier =
     [ ScopedEntity (greName element == method) (maybe Text.empty (Text.pack . moduleNameString . moduleName) (nameModule_maybe (greName element)))
-    | element <- lookupGRE (tcg_rdr_env env) (LookupRdrName (mkRdrUnqual (mkVarOcc spelling)) variableOccurrence)
+    | element <- lookupGRE (tcg_rdr_env env) (LookupRdrName (maybe mkRdrUnqual mkRdrQual qualifier (mkVarOcc spelling)) variableOccurrence)
     ]
   where
     -- The relevant names of a variable occurrence in an expression, as GHC's pattern @RelevantGREsFOS WantNormal@ spells them.

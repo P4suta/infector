@@ -41,6 +41,7 @@ library ghc-api
     Infector.Ghc.ModuleAction
     Infector.Ghc.Preprocessed
     Infector.Ghc.Switch
+    Infector.Ghc.WrittenName
 
   build-depends:
     bytestring ^>=0.12.2,

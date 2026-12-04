@@ -73,8 +73,6 @@ module SwitchPrograms (
     ignoringSite,
     dividedSite,
     absorbedSite,
-    prefixPlus,
-    qualifiedPlus,
     rightSectionPlus,
     beyondFilePlus,
     shiftedPlus,
@@ -185,6 +183,11 @@ rejections =
             , "before own pragmas: 8"
             , "beyond file: 9"
             , "shifted text: 10"
+            , "commented: 4"
+            , "aliased: 5"
+            , "sliced: [1,2]"
+            , "section: 6"
+            , "missing: 4"
             ]
         }
 
@@ -530,10 +533,16 @@ activationSites =
     arithmetic :: Variant -> Int -> Int -> Occurrence
     arithmetic = operatorAt "Arithmetic.hs"
 
--- | The accepted sites of 'rejections', one in each module.
+-- | The source patches and observable changes of the accepted sites in 'rejections'.
 rejectionSites :: [Site]
 rejectionSites =
-    [ Site "the plain plus sign" PlusToMinus (operatorAt "TextMismatch.hs" PlusToMinus 13 18) ("plainUse" :| []) [(2, "plain use: 1")]
+    [ written "prefixUse" 7 17 (plus "(+)" "(-)") 0 "prefix use: 1"
+    , written "qualifiedUse" 10 22 (plus "P.+" "P.-") 1 "qualified use: 1"
+    , written "commented" 16 15 (plus "( {- keep + 雪 -} + {- + -} )" "( {- keep + 雪 -} - {- + -} )") 10 "commented: 2"
+    , written "aliased" 19 32 (plus "(P.+)" "(P.-)") 11 "aliased: 1"
+    , written "sliced" 22 14 (Swap "list-slice" "take-to-drop" "`P.take`" "`P.drop`") 12 "sliced: [3,4]"
+    , written "section" 25 14 (plus "P.+" "P.-") 13 "section: 0"
+    , Site "the plain plus sign" PlusToMinus (operatorAt "TextMismatch.hs" PlusToMinus 13 18) ("plainUse" :| []) [(2, "plain use: 1")]
     , Site "the plus sign of the left section" PlusToMinus (operatorAt "RightSection.hs" PlusToMinus 7 23) ("leftSection" :| []) [(4, "left section: [9,8]")]
     , Site "the plus sign before the LINE pragma" PlusToMinus (operatorAt "OtherFile.hs" PlusToMinus 4 20) ("beforePragma" :| []) [(5, "before pragma: 6")]
     , Site
@@ -543,6 +552,11 @@ rejectionSites =
         ("beforeOwnPragmas" :| [])
         [(7, "before own pragmas: 6")]
     ]
+  where
+    plus :: Text -> Text -> Variant
+    plus = Swap "arithmetic-operator" "plus-to-minus"
+    written :: Text -> Int -> Int -> Variant -> Int -> String -> Site
+    written binding line column variant index output = Site (Text.unpack binding) variant (operatorAt "TextMismatch.hs" variant line column) (binding :| []) [(index, output)]
 
 {- | The accepted site of 'notCandidates', the plus sign beside the negation.
 The module with its own plus sign holds no Prelude operator, because its scope would resolve the patched spelling of one to its own operator.
@@ -656,14 +670,6 @@ dividedSite = Site "the minus sign whose original divides by zero" MinusToPlus (
 absorbedSite :: Site
 absorbedSite = Site "the plus sign" PlusToMinus (operatorAt "Absorbed.hs" PlusToMinus 4 21) ("absorbedSum" :| []) [(0, "absorbed sum: 1")]
 
--- | The prefix use of the plus sign in 'rejections', whose span covers the parentheses around it.
-prefixPlus :: Occurrence
-prefixPlus = Occurrence "TextMismatch.hs" 7 17 20 "(+)"
-
--- | The qualified use @P.+@ in 'rejections', whose span covers the qualifier.
-qualifiedPlus :: Occurrence
-qualifiedPlus = Occurrence "TextMismatch.hs" 10 22 25 "P.+"
-
 -- | The plus sign of the right section in 'rejections'.
 rightSectionPlus :: Occurrence
 rightSectionPlus = operatorAt "RightSection.hs" PlusToMinus 4 21
@@ -706,7 +712,7 @@ rejectedCandidates =
     [ ("OtherFile.hs", [rejectedCandidate PlusToMinus afterPragmaPlus "" Nothing OtherFile "other.hs"])
     , ("RightSection.hs", [rejectedCandidate PlusToMinus rightSectionPlus "+" (Just "-") ReplacementReadsDifferently "section"])
     , ("SameFile.hs", [rejectedCandidate PlusToMinus beyondFilePlus "" Nothing SpanTextMismatch "", rejectedCandidate PlusToMinus shiftedPlus "e" Nothing SpanTextMismatch ""])
-    , ("TextMismatch.hs", [rejectedCandidate PlusToMinus prefixPlus "(+)" Nothing SpanTextMismatch "", rejectedCandidate PlusToMinus qualifiedPlus "P.+" Nothing SpanTextMismatch ""])
+    , ("TextMismatch.hs", [rejectedCandidate PlusToMinus (Occurrence "TextMismatch.hs" 28 13 20 "(Add.+)") "(Add.+)" (Just "(Add.-)") ReplacementNotInScope ""])
     ]
 
 -- | The plus sign of 'collision' that stays in its place while a line pragma moves a later sign onto it.
@@ -1161,7 +1167,7 @@ namedOccurrences :: [(Program, [Occurrence])]
 namedOccurrences =
     [ (forms, map siteOccurrence (formSites <> formBoundaries <> [monomorphicSite, lexicalSectionSite]))
     , (activation, map siteOccurrence activationSites)
-    , (rejections, map siteOccurrence rejectionSites <> [prefixPlus, qualifiedPlus, rightSectionPlus, shiftedPlus])
+    , (rejections, map siteOccurrence rejectionSites <> [rightSectionPlus, shiftedPlus])
     , (notCandidates, map siteOccurrence nonCandidateSites <> [ownPlus, outsidePlus])
     , (booleanFixity, map siteOccurrence fixitySites)
     , (multiWayIf, map siteOccurrence multiWaySites)

@@ -307,7 +307,7 @@ The text check also filters code that comes from `deriving` clauses and splices.
 The place check rejects an occurrence that a line pragma reported at another occurrence of the same text, and preprocessed occurrences without a verified correspondence to the source.
 It then rejects a replacement whose text would read as something other than an operator there, such as the minus sign of a right section or a negation.
 Next, the replacement's spelling must resolve in the module's top-level scope to exactly the intended name.
-Then no binding inside the enclosing top-level declaration may bind that spelling, so the patched source can't call a local binding.
+For an unqualified replacement, the plugin also checks local bindings inside the enclosing declaration.
 Last, the validation that the section on candidate validation describes must pass.
 When the two operators share a fixity, the patch replaces the text of the whole occurrence span.
 A Boolean connective can change fixity without changing how its operands group.
@@ -358,9 +358,9 @@ An occurrence in a skipped form appears nowhere in the manifest, neither as a mu
 The plugin reads the module's source file again as the section on source positions describes.
 A file that it can't read again, whose digest differs from the source hash, or that isn't UTF-8 is an absorbed failure.
 The module then compiles unchanged with an `internal-error` manifest.
-It accepts a candidate only when the text at the occurrence span is exactly the operator.
-The patch contract provides for adorned replacements, but until they arrive, that check rejects a prefix use `(+)` and a qualified use `P.+` as `span-text-mismatch`.
-Such an entry carries the operator, the variant, the span, the text at the span as its original text, no replacement, and an empty detail.
+For a decorated name, the plugin uses GHC's lexer to locate the variable and preserves its qualifier, punctuation, whitespace, and comments.
+The [source spelling decision](adr/retain-the-source-spelling-of-mutated-names.md) describes the patch and its identity.
+A span without the expected variable token gets `span-text-mismatch` with the source text and no replacement.
 
 A candidate that passes the text check must also stand in its place.
 For a plain module, the start and end of the occurrence must match the original code point offsets after removal of a leading byte order mark.
@@ -398,14 +398,14 @@ It also rejects a left section whose operator a comment follows, such as `(10 +{
 The rule looks at the one character after the span, whatever section holds the operator.
 GHC's own predicate for a prefix occurrence would keep them, and later work may use it.
 
-The replacement's spelling, unqualified, must resolve in the module's top-level scope to exactly one entity, the method of `Num`.
+The written replacement must resolve to the catalog method through its original import qualifier or through unqualified scope.
 A candidate that fails gets `replacement-not-in-scope` with the operator as its original text and the replacement's text as its replacement.
 Its detail is empty when no entity has the spelling.
 Otherwise it names the modules that define the entities found, in ascending order and joined by a comma and a space, such as `GHC.Internal.Num, Ops`.
 An explicit import list, a re-export of another module, and another module's operator imported qualified alone leave the method as the one entity.
-The entities that count are all that an unqualified use of the spelling as a variable in an expression can name in the module.
+The lookup uses the names available to a variable at the written qualification.
 A record field's selector thus counts where the module has it as a function, whether the module declares the field or imports it, and a field under `NoFieldSelectors` doesn't.
-The enclosing top-level declaration must bind no name with the replacement's spelling anywhere inside it.
+For an unqualified replacement, the enclosing top-level declaration must bind no local name with the replacement's spelling.
 The rule is conservative on purpose, so a binding counts also where its scope doesn't cover the candidate.
 A binding in a form that the traversal doesn't enter counts as well, and so does one that a record wildcard makes.
 Only local names count, since a use of an entity of the module binds nothing.
