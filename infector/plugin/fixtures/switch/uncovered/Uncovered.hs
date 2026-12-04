@@ -1,4 +1,4 @@
-module Uncovered (Meters (..), accepted, patternBound, listed, stepped, patternGuarded, letGuarded) where
+module Uncovered (Meters (..), accepted, patternBound, listed, stepped, patternGuarded, letGuarded, grouped) where
 
 newtype Meters = Meters Int
 
@@ -28,3 +28,12 @@ letGuarded :: Int -> Int
 letGuarded x
     | let y = x + 1, y > 0 = y
     | otherwise = 0
+
+grouped :: Int -> Int
+grouped x = result
+  where
+    (result, _spare)
+        | x + 1 == 6 = (step x, x - 20)
+        | otherwise = (0, 0)
+      where
+        step n = n - 2

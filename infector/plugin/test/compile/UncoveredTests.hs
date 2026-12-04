@@ -1,6 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 
-{- | The traversal skips an instance method, a pattern binding, and the builder of a pattern synonym with a derived name.
+{- | The traversal skips an instance method and the builder of a pattern synonym with a derived name.
 A plus sign in such a form appears nowhere in the manifest, neither as a mutant nor as a rejected candidate nor in a skipped region.
 -}
 module UncoveredTests (uncoveredTests) where
@@ -54,7 +54,7 @@ Neither lists a rejected candidate or a skipped region.
 -}
 manifestTest :: Harness -> TestTree
 manifestTest harness =
-    testCase "lists mutations in written expressions and omits unsupported forms" . withWorkspace $ \workspace -> do
+    testCase "lists mutations in pattern binding guards, results and local functions" . withWorkspace $ \workspace -> do
         (result, session) <- buildInstrumented harness workspace O0 uncovered mutableFiles
         mutants <- traverse mutantRecord uncoveredModuleSites
         synonym <- moduleManifest workspace session uncovered "Synonym" "Synonym.hs" [] []

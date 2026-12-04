@@ -6,7 +6,7 @@ module Main (main) where
 
 import ReversedList (reversedElements)
 import Synonym (pattern Doubled)
-import Uncovered (Meters (Meters), accepted, letGuarded, listed, patternBound, patternGuarded, stepped)
+import Uncovered (Meters (Meters), accepted, grouped, letGuarded, listed, patternBound, patternGuarded, stepped)
 
 main :: IO ()
 main =
@@ -14,7 +14,7 @@ main =
         putStrLn
         [ "accepted: " <> show (accepted 41)
         , "instance method: " <> show (Meters 41)
-        , "pattern binding: " <> show patternBound
+        , "pattern binding: " <> show (patternBound, grouped 5)
         , "list element: " <> show listed
         , "do statement: " <> show stepped
         , "pattern guard: " <> show (patternGuarded 41)

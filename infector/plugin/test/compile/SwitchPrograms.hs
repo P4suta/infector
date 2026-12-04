@@ -248,7 +248,7 @@ uncovered =
         , programBaseline =
             [ "accepted: 42"
             , "instance method: 42"
-            , "pattern binding: 42"
+            , "pattern binding: (42,3)"
             , "list element: [1,42]"
             , "do statement: Just 42"
             , "pattern guard: 42"
@@ -578,6 +578,10 @@ uncoveredModuleSites =
     , uncoveredBoundary
     , doSite
     , listElementSite
+    , Site "the constructor pattern binding" PlusToMinus (operatorAt "Uncovered.hs" PlusToMinus 12 30) ("patternBound" :| []) [(2, "pattern binding: (38,3)")]
+    , Site "the guard of a tuple binding" PlusToMinus (operatorAt "Uncovered.hs" PlusToMinus 36 13) ("grouped" :| ["result, _spare"]) [(2, "pattern binding: (42,0)")]
+    , Site "the unused tuple field" MinusToPlus (operatorAt "Uncovered.hs" MinusToPlus 36 35) ("grouped" :| ["result, _spare"]) []
+    , Site "the local function of a tuple binding" MinusToPlus (operatorAt "Uncovered.hs" MinusToPlus 39 20) ("grouped" :| ["result, _spare", "step"]) [(2, "pattern binding: (42,7)")]
     , Site "the expression matched by a pattern guard" PlusToMinus (operatorAt "Uncovered.hs" PlusToMinus 24 25) ("patternGuarded" :| []) [(5, "pattern guard: 40")]
     , Site "the local binding of a let guard" PlusToMinus (operatorAt "Uncovered.hs" PlusToMinus 29 17) ("letGuarded" :| ["y"]) [(6, "let guard: 40")]
     ]
@@ -604,7 +608,6 @@ doSite = Site "the written operator in a do statement" PlusToMinus (operatorAt "
 uncoveredPluses :: [(String, Occurrence)]
 uncoveredPluses =
     [ ("an instance method", operatorAt "Uncovered.hs" PlusToMinus 6 31)
-    , ("a pattern binding", operatorAt "Uncovered.hs" PlusToMinus 12 30)
     , ("the builder of a pattern synonym", operatorAt "Synonym.hs" PlusToMinus 8 19)
     ]
 

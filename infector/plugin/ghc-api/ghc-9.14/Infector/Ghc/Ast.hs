@@ -1,5 +1,5 @@
 {- | The traversal of a typechecked module that reaches each use of an identifier in the forms that the plugin covers.
-It visits the guards and right-hand sides of named function bindings, including local functions in @where@ clauses, @let@ expressions, and @let@ guards.
+It visits the guards and right-hand sides of source function and pattern bindings, including local declarations in @where@ clauses, @let@ expressions, and @let@ guards.
 Inside an expression it descends into function applications, infix applications, list and tuple elements, parentheses, and @if@ expressions.
 It also descends into the scrutinee and the alternatives of @case@ expressions, @let@ expressions, the bodies of all three lambda variants, and both sections.
 It follows ordinary do blocks and overloaded list expansions and matches each use to a written identifier by name and span.
@@ -35,7 +35,7 @@ import GHC.Hs (
     GhcPass,
     GhcRn,
     GhcTc,
-    HsBindLR (FunBind, PatBind, PatSynBind, VarBind, XHsBindsLR, fun_id, fun_matches),
+    HsBindLR (FunBind, PatBind, PatSynBind, VarBind, XHsBindsLR, fun_id, fun_matches, pat_lhs, pat_rhs),
     HsDoFlavour (DoExpr),
     HsExpr (
         ArithSeq,
@@ -88,6 +88,7 @@ import GHC.Hs (
     LHsBind,
     LHsExpr,
     LIdOccP,
+    LPat,
     Match (Match),
     MatchGroup (MG),
     NHsValBindsLR (NValBinds),
@@ -97,6 +98,7 @@ import GHC.Hs (
     XXExprGhcTc (ConLikeTc, ExpandedThingTc, HsBinTick, HsRecSelTc, HsTick, WrapExpr),
  )
 import GHC.Hs.Syn.Type (hsExprType)
+import GHC.Hs.Utils (CollectFlag (CollNoDictBinders), collectPatBinders)
 import GHC.Parser.Annotation (getLocA)
 import GHC.Tc.Types (TcM)
 import GHC.Tc.Types.Evidence (HsWrapper (WpCast))
@@ -118,7 +120,7 @@ data Occurrence = Occurrence
     -- ^ The wrappers of type and dictionary arguments around the identifier, outermost first.
     , occurrenceIdentifier :: LIdOccP GhcTc
     , occurrenceDeclarations :: NonEmpty Text
-    -- ^ The names of the function bindings that enclose the use, outermost first.
+    -- ^ The declarations that enclose the use, outermost first.
     , occurrenceBooleanFixityConflict :: Bool
     , occurrenceLiteral :: Maybe Literal
     , occurrenceRightSectionOperator :: Bool
@@ -143,29 +145,42 @@ rewriteOccurrences visit = traverse (binding visit [])
 
 -- | A binding of a group below the declarations with these names, outermost first.
 binding :: (Occurrence -> TcM (LHsExpr GhcTc)) -> [Text] -> LHsBind GhcTc -> TcM (LHsBind GhcTc)
-binding visit enclosing (L location bind) =
-    L location <$!> case bind of
-        FunBind{fun_id = L _ identifier, fun_matches = matches} -> (\rewritten -> bind{fun_matches = rewritten}) <$!> function visit enclosing identifier matches
-        PatBind{} -> pure bind
-        VarBind{} -> pure bind
-        PatSynBind{} -> pure bind
-        XHsBindsLR abstraction -> (\rewritten -> XHsBindsLR abstraction{abs_binds = rewritten}) <$!> traverse (abstracted visit enclosing) (abs_binds abstraction)
+binding visit enclosing (L location (XHsBindsLR abstraction)) = do
+    rewritten <- traverse (sourceBinding visit enclosing) (abs_binds abstraction)
+    pure $! L location $! XHsBindsLR abstraction{abs_binds = rewritten}
+binding visit enclosing bind = sourceBinding visit enclosing bind
 
--- | A binding that the type checker abstracted over its type variables and dictionaries, which holds the user's function binding directly.
-abstracted :: (Occurrence -> TcM (LHsExpr GhcTc)) -> [Text] -> LHsBind GhcTc -> TcM (LHsBind GhcTc)
-abstracted visit enclosing (L location bind) =
+-- | Visit a source declaration inside or outside a typechecker abstraction.
+sourceBinding :: (Occurrence -> TcM (LHsExpr GhcTc)) -> [Text] -> LHsBind GhcTc -> TcM (LHsBind GhcTc)
+sourceBinding visit enclosing (L location bind) =
     L location <$!> case bind of
         FunBind{fun_id = L _ identifier, fun_matches = matches} -> (\rewritten -> bind{fun_matches = rewritten}) <$!> function visit enclosing identifier matches
-        PatBind{} -> pure bind
+        PatBind{pat_lhs = pat, pat_rhs = rhs}
+            | Just path <- patternPath enclosing pat -> (\rewritten -> bind{pat_rhs = rewritten}) <$!> guardedRightHandSides visit (bindingContext path) rhs
+            | otherwise -> pure bind
         VarBind{} -> pure bind
         PatSynBind{} -> pure bind
         XHsBindsLR{} -> pure bind
+
+patternPath :: [Text] -> LPat GhcTc -> Maybe (NonEmpty Text)
+patternPath enclosing pat
+    | RealSrcSpan{} <- getLocA pat
+    , not (any isDerivedOccName names) = case names of
+        [] -> NonEmpty.nonEmpty enclosing
+        _ -> Just (NonEmpty.prependList enclosing (groupName :| []))
+    | otherwise = Nothing
+  where
+    names = map getOccName (collectPatBinders CollNoDictBinders pat)
+    groupName = Text.intercalate (Text.pack ", ") (map (Text.pack . occNameString) names)
+
+bindingContext :: NonEmpty Text -> Context
+bindingContext path = Context{contextDeclarations = path, contextSectionOperator = Nothing, contextLiteral = Nothing, contextBooleanFixityConflicts = []}
 
 -- | The matches of a function binding with this identifier, entered below its name when a user wrote that name.
 function :: (Occurrence -> TcM (LHsExpr GhcTc)) -> [Text] -> Id -> MatchGroup GhcTc (LHsExpr GhcTc) -> TcM (MatchGroup GhcTc (LHsExpr GhcTc))
 function visit enclosing identifier matches
     | isDerivedOccName name = pure matches
-    | otherwise = matchGroup visit Context{contextDeclarations = NonEmpty.prependList enclosing (Text.pack (occNameString name) :| []), contextSectionOperator = Nothing, contextLiteral = Nothing, contextBooleanFixityConflicts = []} matches
+    | otherwise = matchGroup visit (bindingContext (NonEmpty.prependList enclosing (Text.pack (occNameString name) :| []))) matches
   where
     name :: OccName
     name = getOccName identifier
