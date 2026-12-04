@@ -162,30 +162,30 @@ confirmsReplacement Original _ _ _ _ _ _ _ = pure True
 confirmsReplacement Unmapped _ _ _ _ _ _ _ = pure False
 
 preprocessEdit :: Preprocessing -> HscEnv -> DynFlags -> MarkerFile -> Text -> IO Bytes.ByteString
-preprocessEdit phases env flags name edited = do
-    let logger = pushLogHook (\_ _ _ _ _ -> pure ()) (hsc_logger env)
-        temps = hsc_tmpfs env
-        temporary = newTempName logger temps (tmpDir flags) TFL_CurrentModule
-    prepared <- case phases of
-        CppOnly -> do
-            input <- temporary "hs"
-            Bytes.writeFile input (encodeUtf8 ("#line 1 " <> quotedName name <> "\n" <> edited))
-            pure input
-        _ -> do
-            input <- temporary "lhs"
-            output <- temporary "lpp"
-            Bytes.writeFile input (encodeUtf8 edited)
-            -- GHC passes the escaped source name to unlit without its enclosing quotes.
-            let header = Text.unpack (Text.dropEnd 1 (Text.drop 1 (quotedName name)))
-            runUnlit logger flags [Option "-h", Option header, FileOption "" input, FileOption "" output]
-            pure output
-    case phases of
-        UnlitOnly -> Bytes.readFile prepared
-        _ -> do
-            output <- temporary "hspp"
-            let includes = includePaths flags
-                options
-                    | phases == CppOnly = flags{includePaths = includes{includePathsQuote = takeDirectory (Text.unpack (sourceName name)) : includePathsQuote includes}}
-                    | otherwise = flags
-            doCpp logger temps options (hsc_unit_env env) (CppOpts SCPHsCpp True) prepared output
-            Bytes.readFile output
+preprocessEdit phases env flags name edited = case phases of
+    CppOnly -> do
+        input <- temporary "hs"
+        Bytes.writeFile input (encodeUtf8 ("#line 1 " <> quotedName name <> "\n" <> edited))
+        let includes = includePaths flags
+            directory = takeDirectory (Text.unpack (sourceName name))
+        cpp flags{includePaths = includes{includePathsQuote = directory : includePathsQuote includes}} input
+    UnlitOnly -> unlit >>= Bytes.readFile
+    UnlitThenCpp -> unlit >>= cpp flags
+  where
+    logger = pushLogHook (\_ _ _ _ _ -> pure ()) (hsc_logger env)
+    temps = hsc_tmpfs env
+    temporary = newTempName logger temps (tmpDir flags) TFL_CurrentModule
+
+    unlit = do
+        input <- temporary "lhs"
+        output <- temporary "lpp"
+        Bytes.writeFile input (encodeUtf8 edited)
+        -- GHC passes the escaped source name to unlit without its enclosing quotes.
+        let header = Text.unpack (Text.dropEnd 1 (Text.drop 1 (quotedName name)))
+        runUnlit logger flags [Option "-h", Option header, FileOption "" input, FileOption "" output]
+        pure output
+
+    cpp options input = do
+        output <- temporary "hspp"
+        doCpp logger temps options (hsc_unit_env env) (CppOpts SCPHsCpp True) input output
+        Bytes.readFile output
