@@ -28,9 +28,10 @@ module Infector.Adapter.CampaignInterpreter (
 
 import Control.Concurrent (threadDelay)
 import Control.Exception (IOException, bracket, bracketOnError, mask, onException, try, tryJust)
-import Control.Monad (filterM, guard, (>=>))
+import Control.Monad (filterM, guard, unless, void, when, (>=>))
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
+import Data.Either (fromRight)
 import Data.Foldable (traverse_)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
@@ -38,6 +39,8 @@ import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Distribution.InstalledPackageInfo (importDirs, installedUnitId, libraryDirs, parseInstalledPackageInfo)
+import Distribution.Types.UnitId (unUnitId)
 import Foreign.C.Error (Errno (Errno), eLOOP, eNOTDIR, throwErrnoIfMinus1Retry_)
 import Foreign.C.Types (CInt (CInt))
 import GHC.Clock (getMonotonicTimeNSec)
@@ -45,6 +48,7 @@ import GHC.IO.Exception (IOException (ioe_errno))
 import GHC.IO.Handle (hDuplicate)
 import Infector.Adapter.GitDiff (changedLines, resolveCommit)
 import Infector.Adapter.PluginBuild (provisionPlugin)
+import Infector.Core.BuildPlan (UnitId (UnitId))
 import Infector.Core.CampaignProgram (
     Program (Finish, Perform),
     Step (
@@ -61,8 +65,10 @@ import Infector.Core.CampaignProgram (
         RandomBytes,
         ReadChangedLines,
         ReadFileBytes,
+        RefreshCabalRegistration,
         RegularFilesBelow,
         RegularFilesIn,
+        RegularFilesInSubtrees,
         RemoveRuns,
         ResolveGitCommit,
         RunCabal,
@@ -80,7 +86,7 @@ import Infector.Protocol.Digest (renderDigest)
 import System.Directory (canonicalizePath, createDirectory, createDirectoryIfMissing, findExecutable, getCurrentDirectory, listDirectory, makeAbsolute, removeDirectoryRecursive, removeFile, renameFile)
 import System.Environment (getEnvironment, getExecutablePath)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
-import System.FilePath (takeDirectory, takeFileName, (</>))
+import System.FilePath (equalFilePath, isRelative, makeRelative, normalise, splitDirectories, takeDirectory, takeFileName, (</>))
 import System.IO (Handle, IOMode (ReadMode, WriteMode), hClose, openBinaryTempFileWithDefaultPermissions, stderr, withBinaryFile)
 import System.IO.Error (isAlreadyExistsError, isDoesNotExistError)
 import System.Posix.Directory (closeDirStream, openDirStream)
@@ -111,6 +117,8 @@ perform step = case step of
     RunCabal arguments environment directory continue -> answered (continue <$> runCabal arguments environment directory)
     DirectoryEntries directory continue -> answered (continue <$> listDirectory directory)
     RegularFilesBelow directory continue -> answered (continue <$> regularFilesBelow directory)
+    RegularFilesInSubtrees root directories continue -> answered (continue <$> regularFilesInSubtrees root directories)
+    RefreshCabalRegistration root compiler unit directory next -> answered (next <$ refreshCabalRegistration root compiler unit directory)
     ResolveGitCommit root reference continue -> answered (continue <$> resolveCommit root reference)
     ReadChangedLines root commit paths continue -> answered (continue <$> changedLines root commit paths)
     MonotonicNanoseconds continue -> answered (continue . toInteger <$> getMonotonicTimeNSec)
@@ -209,6 +217,47 @@ regularFilesBelow directory = tryJust (guard . leadsNowhere) (getFileStatus dire
         | isRegularFile entry = pure [path]
         | isDirectory entry = walk path
         | otherwise = pure []
+
+-- | Enter each selected directory through real directories below the build root.
+regularFilesInSubtrees :: FilePath -> Set FilePath -> IO [FilePath]
+regularFilesInSubtrees root directories = concat <$> traverse (\directory -> withinDirectory root directory [] regularFilesBelow) (Set.toAscList directories)
+
+-- | Reach the target through real directories below the root, or return the supplied value when the route is absent.
+withinDirectory :: FilePath -> FilePath -> a -> (FilePath -> IO a) -> IO a
+withinDirectory root target absent action
+    | isRelative relative && equalFilePath (root </> relative) target && ".." `notElem` components = descend root components
+    | otherwise = pure absent
+  where
+    relative = makeRelative (normalise root) (normalise target)
+    components = filter (/= ".") (splitDirectories relative)
+    descend parent [] = action parent
+    descend parent (name : rest) = do
+        let child = parent </> name
+        directory <- tryJust (guard . leadsNowhere) (isDirectory <$> getSymbolicLinkStatus child)
+        if fromRight False directory then descend child rest else pure absent
+
+refreshCabalRegistration :: FilePath -> Text -> UnitId -> FilePath -> IO ()
+refreshCabalRegistration root compiler (UnitId unit) directory =
+    when (all simpleName [compiler, unit]) $
+        withinDirectory root (root </> "build") () $ \build ->
+            withinDirectory build (directory </> "cache") () refresh
+  where
+    simpleName name = not (Text.null name) && name `notElem` [".", ".."] && takeFileName (Text.unpack name) == Text.unpack name
+    refresh cache = do
+        let marker = cache </> "registration"
+        cached <- tryJust (guard . leadsNowhere) (getSymbolicLinkStatus marker)
+        when (either (const False) isRegularFile cached) $ do
+            bytes <- fileBytes (root </> "packagedb" </> Text.unpack compiler </> Text.unpack unit <> ".conf")
+            current <- maybe (pure False) matchesOutput bytes
+            unless current (void (tryJust (guard . isDoesNotExistError) (removeFile marker)))
+    matchesOutput bytes = case parseInstalledPackageInfo bytes of
+        Left _ -> pure False
+        Right (_, info) | unUnitId (installedUnitId info) == Text.unpack unit -> do
+            let directories = if null (importDirs info) then libraryDirs info else importDirs info
+            output <- canonicalizePath (directory </> "build")
+            paths <- traverse canonicalizePath directories
+            pure (null paths || any (isRelative . makeRelative output) paths)
+        Right _ -> pure False
 
 {- | Runs the suite with exactly the run's executable, arguments, working directory, and environment, and answers the process's ending.
 Its two output streams go to the two files, and the interpreter creates or truncates each of them.

@@ -22,6 +22,7 @@ import Data.Map.Strict (Map)
 import Data.Set (Set)
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Infector.Core.BuildPlan (UnitId)
 import Infector.Core.CaptureProtocol (RunId)
 import Infector.Core.CommandLine (PluginLocation)
 import Infector.Core.InertText (LineFeeds (EscapeLineFeeds), inertText)
@@ -157,6 +158,10 @@ data Step next
       A directory below it that the interpreter can't list is a failure, and a failure ends the run.
       -}
       RegularFilesBelow FilePath ([FilePath] -> next)
+    | -- | Regular files under the selected output directories, without following symbolic links below the root.
+      RegularFilesInSubtrees FilePath (Set FilePath) ([FilePath] -> next)
+    | -- | Let Cabal register a cached local library again if its package database points to another build.
+      RefreshCabalRegistration FilePath Text UnitId FilePath next
     | {- | Run a suite with exactly the run's executable, arguments, working directory, and environment, and with a standard input at its end from the start.
       The interpreter creates or truncates the two files, and the suite's standard output goes to the first and its standard error to the second.
       The answer is the process's ending, or nothing when the suite didn't start, which the program decides on.
@@ -202,6 +207,8 @@ abortLine step = case step of
     RunCabal{} -> line "can't run cabal"
     DirectoryEntries directory _ -> line ("can't list " <> inert directory)
     RegularFilesBelow directory _ -> line ("can't walk " <> inert directory)
+    RegularFilesInSubtrees directory _ _ -> line ("can't walk " <> inert directory)
+    RefreshCabalRegistration _ _ _ directory _ -> line ("can't refresh the Cabal registration for " <> inert directory)
     ResolveGitCommit _ reference _ -> line ("can't resolve Git revision " <> inert reference)
     ReadChangedLines _ (GitCommit commit) _ _ -> line ("can't read Git changes since " <> inert commit)
     MonotonicNanoseconds _ -> line "can't read the monotonic clock"

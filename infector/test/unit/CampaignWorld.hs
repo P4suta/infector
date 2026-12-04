@@ -56,8 +56,10 @@ import Infector.Core.CampaignProgram (
         RandomBytes,
         ReadChangedLines,
         ReadFileBytes,
+        RefreshCabalRegistration,
         RegularFilesBelow,
         RegularFilesIn,
+        RegularFilesInSubtrees,
         RemoveRuns,
         ResolveGitCommit,
         RunCabal,
@@ -231,6 +233,9 @@ answer world step = case step of
                 ( continue [directory <> drop (length target) path | (path, entry) <- Map.toList (worldEntries world), (target <> "/") `isPrefixOf` path, entry == Unreadable || isFile entry]
                 , logged (Walked directory) world
                 )
+    RegularFilesInSubtrees directory outputs continue ->
+        answer world (RegularFilesBelow directory (continue . filter (\path -> any (\output -> (output <> "/") `isPrefixOf` path) outputs)))
+    RefreshCabalRegistration _ _ _ _ next -> pure (next, world)
     ResolveGitCommit{} -> Left "the scenario supplied no Git revision"
     ReadChangedLines{} -> Left "the scenario supplied no Git changes"
     MonotonicNanoseconds continue -> pure (continue (toInteger (length (worldLog world))), world)
@@ -277,6 +282,12 @@ It starts each suite spelled as the real cabal spells it: the package's director
 The plan keeps the plain @bin-file@, and a suite's run and its acts count by the lexical path, whatever the spelling.
 -}
 runCabal :: World -> [String] -> Map String String -> FilePath -> Either String World
+runCabal world ["test", "all:tests", "--dry-run", option] _ directory
+    | let build = directory </> "dist-infector"
+    , directory == worldRoot world
+    , option == "--builddir=" <> build
+    , Just entry <- lookup "cache/plan.json" (cabalOutputs (worldCabal world)) =
+        insertWithParents (build </> "cache/plan.json") entry world
 runCabal world arguments environment directory = do
     if directory == worldRoot world then Right () else Left ("cabal ran in " <> directory <> " instead of the project root")
     sessionFile <- single "-fplugin-opt" (mapMaybe (Text.stripPrefix "--ghc-option=-fplugin-opt=Infector.Plugin:" . Text.pack) arguments)

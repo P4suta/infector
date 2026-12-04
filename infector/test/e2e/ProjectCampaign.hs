@@ -78,6 +78,23 @@ projectTests =
                     )
                 (result, mutants) <- run []
                 assertEqual (describeRun result) (ExitFailure 1, [Survived, Killed]) (runExitCode result, map mutantStatus mutants)
+        , testCase "uses only the active comparison when Cabal changes optimization" $
+            withEligibility $ \project run -> do
+                let configuration = project </> "cabal.project"
+                    originalScope :: [(Text.Text, MutantStatus)]
+                    originalScope = [("Bounds.>", Survived)]
+                    check settings code expected = do
+                        Bytes.writeFile configuration (Bytes.unlines (["packages: .", "active-repositories: :none"] <> settings))
+                        (result, mutants) <- run []
+                        assertEqual (describeRun result) (code, expected) (runExitCode result, [(mutantReplacement m, mutantStatus m) | m <- mutants])
+                        pure (map mutantId mutants)
+                Bytes.writeFile
+                    (project </> "src/Eligibility.hs")
+                    (Bytes.unlines ["{-# LANGUAGE CPP #-}", "module Eligibility (eligible) where", "import Prelude", "#ifdef OPPOSITE", "import qualified Prelude as Bounds ((>=), (<))", "#else", "import qualified Prelude as Bounds ((>=), (>))", "#endif", "eligible age limit = age Bounds.>= limit"])
+                original <- check [] (ExitFailure 1) originalScope
+                _ <- check ["package eligibility", "  optimization: False", "  ghc-options: -DOPPOSITE"] ExitSuccess [("Bounds.<", Killed)]
+                restored <- check [] (ExitFailure 1) originalScope
+                assertEqual "restored comparison ID" original restored
         , testCase "selects the source directory of the configured Cabal branch" $
             withEligibility $ \project run -> do
                 let package = project </> "eligibility.cabal"

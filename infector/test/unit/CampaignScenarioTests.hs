@@ -355,7 +355,7 @@ noMutant = do
     values <- either assertFailure pure fixture
     let world =
             withActs suiteExecutable [(Nothing, SuiteAct [] (Just (ExitedWith 0)))] $
-                withOutput "build/layout-0/Layout.infector.json" (Just (RegularFile (encodeManifest (manifestOf values (fixtureLayout values) "Layout" layoutSource [])))) (layoutWorld values)
+                withOutput "build/layout-0/build/Layout.infector.json" (Just (RegularFile (encodeManifest (manifestOf values (fixtureLayout values) "Layout" layoutSource [])))) (layoutWorld values)
     (outcome, after) <- campaign world arguments
     snd (outcomeExit outcome) @?= GatePassed
     length [() | RanSuite{} <- worldLog after] @?= 2
@@ -455,7 +455,7 @@ sourceDirectorySpellings = do
         traverse
             ( \(relative, _, name, bytes) -> do
                 path <- either (assertFailure . show) pure (parseSourcePath (Text.pack relative))
-                pure ("build/layout-0/" <> Text.unpack name <> ".infector.json", RegularFile (encodeManifest ((manifestOf values path name bytes []){manifestSession = sessionDigest encoded})))
+                pure ("build/layout-0/build/" <> Text.unpack name <> ".infector.json", RegularFile (encodeManifest ((manifestOf values path name bytes []){manifestSession = sessionDigest encoded})))
             )
             sources
     let entries = [(root </> "layout.cabal", RegularFile description), (shared, Directory)] <> [(canonical, RegularFile bytes) | (_, canonical, _, bytes) <- sources]
@@ -641,8 +641,8 @@ spelledCaptureFailures = do
 manifestFailures :: Assertion
 manifestFailures = do
     values <- either assertFailure pure fixture
-    let otherPath = "build/layout-0/Other.infector.json" :: FilePath
-        layoutPath = "build/layout-0/Layout.infector.json" :: FilePath
+    let otherPath = "build/layout-0/build/Other.infector.json" :: FilePath
+        layoutPath = "build/layout-0/build/Layout.infector.json" :: FilePath
         otherManifest = manifestOf values (fixtureOther values) "Other" otherSource []
         layoutManifest = manifestOf values (fixtureLayout values) "Layout" layoutSource (map fst (fixtureRecords values))
         cases =
@@ -777,8 +777,8 @@ unreadableFiles = do
 unreadableManifest :: Assertion
 unreadableManifest = do
     values <- either assertFailure pure fixture
-    (outcome, _) <- campaign (withOutput "build/layout-0/Other.infector.json" (Just Unreadable) (layoutWorld values)) arguments
-    outcome @?= stopped (MissingManifests ((fixtureOther values, []) :| []) [root </> "dist-infector/build/layout-0/Other.infector.json"])
+    (outcome, _) <- campaign (withOutput "build/layout-0/build/Other.infector.json" (Just Unreadable) (layoutWorld values)) arguments
+    outcome @?= stopped (MissingManifests ((fixtureOther values, []) :| []) [root </> "dist-infector/build/layout-0/build/Other.infector.json"])
 
 -- | The manifest of @src/Other.hs@ below the build directory is a symbolic link to a current manifest elsewhere, which the walk below the build directory never follows.
 linkedManifest :: Assertion
@@ -786,7 +786,7 @@ linkedManifest = do
     values <- either assertFailure pure fixture
     let elsewhere = "/work/elsewhere/Other.infector.json" :: FilePath
         world =
-            withOutput "build/layout-0/Other.infector.json" (Just (SymbolicLink elsewhere))
+            withOutput "build/layout-0/build/Other.infector.json" (Just (SymbolicLink elsewhere))
                 . withEntry elsewhere (Just (RegularFile (encodeManifest (manifestOf values (fixtureOther values) "Other" otherSource []))))
                 . withEntry "/work/elsewhere" (Just Directory)
                 $ layoutWorld values

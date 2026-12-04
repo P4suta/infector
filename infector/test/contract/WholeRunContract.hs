@@ -303,9 +303,9 @@ prepare infector project scenario = do
     writeExpectation project "suites" (unlines [suiteExecutable project name <> " --hide-successes --log=" <> projectLogs project </> Text.unpack name <> ".log" | name <- names])
     when (scenarioNoise scenario) (writeExpectation project "noise" "")
     when (scenarioMarker scenario) (writeExpectation project "marker" "")
-    traverse_ (createDirectoryIfMissing True) [projectPrepared project </> "cache", projectPrepared project </> "build" </> "layout-0"]
+    traverse_ (createDirectoryIfMissing True) [projectPrepared project </> "cache", projectPrepared project </> "build" </> "layout-0" </> "build"]
     ByteString.writeFile (projectPrepared project </> "cache" </> "plan.json") (plan project names)
-    ByteString.writeFile (projectPrepared project </> "build" </> "layout-0" </> "Layout.infector.json") (encodeManifest manifest)
+    ByteString.writeFile (projectPrepared project </> "build" </> "layout-0" </> "build" </> "Layout.infector.json") (encodeManifest manifest)
     traverse_ (prepareSuite project) (scenarioSuites scenario)
     writeScript (projectBin project </> "cabal") (cabalStandIn project)
     pure sessionBytes
@@ -323,6 +323,8 @@ plan project names =
     Lazy.toStrict . encode $
         object
             [ "compiler-id" .= ("ghc-9.14.1" :: Text)
+            , "arch" .= ("aarch64" :: Text)
+            , "os" .= ("osx" :: Text)
             , "install-plan" .= (unit "layout-0-inplace" "lib" Nothing : [unit ("layout-0-inplace-" <> name) ("test:" <> name) (Just (suiteExecutable project name)) | name <- names] :: [Value])
             ]
   where
@@ -337,7 +339,7 @@ plan project names =
             , "dist-dir" .= (projectDirectory project </> "dist-infector/build/layout-0")
             , "component-name" .= component
             ]
-                <> ["bin-file" .= path | Just path <- [binFile]]
+                <> maybe [] (\path -> ["depends" .= ["layout-0-inplace" :: Text], "bin-file" .= path]) binFile
 
 -- | Writes a suite's acts and its stand-in into the prepared tree, at the place that the plan's @bin-file@ names below the build directory.
 prepareSuite :: Project -> SuiteActs -> IO ()
@@ -419,6 +421,12 @@ cabalStandIn project =
     , "( yes; echo \"$?\" > \"$probe\" ) | head -c 1 > /dev/null"
     , "[ \"$(cat \"$probe\")\" = 141 ] || exit 211"
     , "[ \"$(pwd -P)\" = \"$(cat \"$e/root\")\" ] || exit 202"
+    , "if [ \"$#\" -eq 4 ] && [ \"$1\" = test ] && [ \"$2\" = all:tests ] && [ \"$3\" = --dry-run ]; then"
+    , "  [ \"$4\" = \"--builddir=$(cat \"$e/root\")/dist-infector\" ] || exit 203"
+    , "  mkdir -p \"${4#--builddir=}/cache\" || exit 203"
+    , "  cp " <> quoted (projectPrepared project </> "cache/plan.json") <> " \"${4#--builddir=}/cache/plan.json\" || exit 203"
+    , "  exit 0"
+    , "fi"
     , "printf '%s\\n' \"$@\" | cmp -s - \"$e/arguments\" || exit 203"
     , "builddir= session= wrapper="
     , "for argument in \"$@\"; do"

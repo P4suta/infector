@@ -11,14 +11,13 @@ import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import Data.Foldable (for_)
 import Data.Kind (Type)
-import Data.List (sort)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (isJust)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Infector.Core.BuildPlan (BuildPlan (planCompilerId, planPlatform), ComponentName (ExecutableComponent, ForeignLibraryComponent, LibraryComponent, SubLibraryComponent), LocalTestSuite (suiteExecutable, suiteId), LocalUnit (localPackageName), decodeBuildPlan, localTestSuites, localUnits, testBuildComponents, testBuildComponentsFor)
+import Infector.Core.BuildPlan (BuildPlan (planCompilerId, planPlatform), ComponentName (ExecutableComponent, ForeignLibraryComponent, LibraryComponent, SubLibraryComponent), LocalTestSuite (suiteExecutable, suiteId), LocalUnit (localPackageName), PlanComponent (componentName), PlanUnit (unitComponents, unitDistDir, unitId), localTestSuites, localUnits, testBuildComponents, testBuildComponentsFor, testBuildUnits)
 import Infector.Core.CabalInvocation (cabalBuildTestsArguments, cabalTestArguments)
 import Infector.Core.Campaign (
     BaselineRun (BaselineRun),
@@ -34,7 +33,7 @@ import Infector.Core.Campaign (
     packageDescriptionFile,
     packageShape,
  )
-import Infector.Core.CampaignFailure (CampaignFailure (InvalidGitReference, MissingRequestedMutant, PlanWithoutLocalTestSuite, PluginProvisionFailed, RejectedRequestedMutant, UndecodablePlan, UnknownLocalPackage, UnreadablePackage), campaignExitStatus)
+import Infector.Core.CampaignFailure (CampaignFailure (InvalidGitReference, MissingRequestedMutant, PlanWithoutLocalTestSuite, PluginProvisionFailed, RejectedRequestedMutant, UnknownLocalPackage, UnreadablePackage), campaignExitStatus)
 import Infector.Core.CampaignProgram (
     Program (Finish),
     Step (
@@ -51,8 +50,9 @@ import Infector.Core.CampaignProgram (
         RandomBytes,
         ReadChangedLines,
         ReadFileBytes,
-        RegularFilesBelow,
+        RefreshCabalRegistration,
         RegularFilesIn,
+        RegularFilesInSubtrees,
         RemoveRuns,
         ResolveGitCommit,
         RunCabal,
@@ -71,8 +71,8 @@ import Infector.Core.Pipeline (
     CaptureEntries (captureFileNames, failureMarkerNames),
     RunOutcome (CampaignCompleted, CampaignStopped, HelpRequested, UsageFailed),
     cabalRequest,
+    campaignBuildPlan,
     campaignEnvironment,
-    campaignPlan,
     captureEntries,
     currentHashes,
     markerLine,
@@ -132,7 +132,7 @@ It makes the capture directory just before it runs cabal once with the capture's
 It then reads the capture directory, the markers' lines, and the build's outcome.
 It reads the plan and the captures and decodes the captures.
 It asks for the canonical path of each suite's @bin-file@ in the plan's order and then of each capture's executable, and it takes the suites' setups.
-It then reads the manifests below the build directory, the mutable files' hashes, and the campaign's mutants.
+It reads the manifests from the active local units' build outputs and checks them against the mutable files' hashes.
 Two baseline runs per suite establish reach and measure the time allowed for active mutations.
 The mutant phase then asks for each run, which gets a trace directory made just before it.
 The run's observation comes from its ending and that directory's entries.
@@ -186,8 +186,12 @@ campaign separator options = do
     let resolve reference = decided . maybe (Left (InvalidGitReference reference)) Right =<< ask (ResolveGitCommit root reference id)
     commit <- traverse resolve (optionSince options)
     entriesAtRoot <- ask (RegularFilesIn root id)
-    (canonical, needsBuild) <-
+    needsPlan <-
         if "cabal.project" `elem` entriesAtRoot || isJust (optionMutatePackage options)
+            then pure True
+            else not . Set.null <$> ask (ExistingRegularFiles root [planPath "."] id)
+    (canonical, needsBuild) <-
+        if needsPlan
             then projectSourceFiles root (optionMutatePackage options)
             else do
                 description <- pathIn root <$> decided (packageDescriptionFile entriesAtRoot)
@@ -231,13 +235,16 @@ campaign separator options = do
     entries <- decided . captureEntries =<< ask (DirectoryEntries captures id)
     markerLines <- traverse (fmap markerLine . readBytes . pathIn captures) (failureMarkerNames entries)
     decided (buildOutcome ending markerLines)
-    suites <- decided . campaignPlan (planPath root) =<< readBytes (planPath root)
+    plan <- readPlan root
+    let suites = localTestSuites plan
     captureFiles <- traverse (captureOf . pathIn captures) (captureFileNames entries)
     decoded <- decided (decodedCaptures suites captureFiles)
     canonicalSuites <- traverse canonicalSuiteOf suites
     canonicalCaptures <- traverse canonicalCaptureOf decoded
     setups <- decided (canonicalSuiteSetups separator salt snapshot canonicalSuites canonicalCaptures)
-    manifests <- traverse manifestOf . sort . filter isManifestFile =<< ask (RegularFilesBelow (manifestDirectory root) id)
+    let outputs = Set.fromList [pathIn (reportPath root directory) "build" | unit <- testBuildUnits plan, Just directory <- [unitDistDir unit]]
+    paths <- ask (RegularFilesInSubtrees (manifestDirectory root) outputs id)
+    manifests <- traverse manifestOf (Set.toAscList (Set.fromList (filter isManifestFile paths)))
     contents <- traverse readBytes files
     CampaignInventory mutants rejected traceable <- decided (campaignInventory projectSession (currentHashes projectSession (fmap digestOf contents)) manifests)
     let requested = optionMutant options
@@ -282,22 +289,31 @@ overlaps ranges site = any (\(firstLine, lastLine) -> firstLine <= end && spanSt
   where
     end = spanEndLine site - if spanEndColumn site == 1 then 1 else 0
 
+readPlan :: FilePath -> Campaign BuildPlan
+readPlan root = decided . campaignBuildPlan (planPath root) =<< readBytes (planPath root)
+
 -- | Cabal resolves project imports, globs, flags, and local package directories in its dry run.
 projectSourceFiles :: FilePath -> Maybe Text -> Campaign ([FilePath], Bool)
 projectSourceFiles root selected = do
     environment <- snapshotVariables . snapshotOf <$> ask (EnvironmentEntries id)
     ending <- ask (RunCabal ["test", "all:tests", "--dry-run", "--builddir=" <> buildDirectory root] environment root id)
     decided (buildOutcome ending [])
-    plan <- decided . first (UndecodablePlan (planPath root)) . decodeBuildPlan =<< readBytes (planPath root)
+    plan <- readPlan root
     case selected of
         Just name | name `notElem` map localPackageName (localUnits plan) -> decided (Left (UnknownLocalPackage name))
         _ -> pure ()
     if null (localTestSuites plan)
         then decided (Left PlanWithoutLocalTestSuite)
         else do
+            for_ (testBuildUnits plan) $ \unit ->
+                when (any (isLibrary . componentName) (unitComponents unit)) $
+                    for_ (unitDistDir unit) $ \directory ->
+                        ask (RefreshCabalRegistration (buildDirectory root) (planCompilerId plan) (unitId unit) (reportPath root directory) ())
             paths <- concat <$> traverse (packageFiles plan) (Map.toAscList (testBuildComponentsFor selected plan))
             pure (paths, any (any isInternalLibrary) (testBuildComponents plan))
   where
+    isLibrary LibraryComponent = True
+    isLibrary kind = isInternalLibrary kind
     isInternalLibrary SubLibraryComponent{} = True
     isInternalLibrary _ = False
     packageFiles plan ((path, flags), built) = do

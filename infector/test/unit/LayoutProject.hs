@@ -223,8 +223,8 @@ projectWorld values suites =
                 , cabalSuites = [(executable, suiteArguments, root) | (_, executable, _) <- suites]
                 , cabalOutputs =
                     [ ("cache/plan.json", RegularFile (planWith [(name, executable) | (name, executable, _) <- suites]))
-                    , ("build/layout-0/Layout.infector.json", RegularFile (encodeManifest (manifestOf values (fixtureLayout values) "Layout" layoutSource (map fst (fixtureRecords values)))))
-                    , ("build/layout-0/Other.infector.json", RegularFile (encodeManifest (manifestOf values (fixtureOther values) "Other" otherSource [])))
+                    , ("build/layout-0/build/Layout.infector.json", RegularFile (encodeManifest (manifestOf values (fixtureLayout values) "Layout" layoutSource (map fst (fixtureRecords values)))))
+                    , ("build/layout-0/build/Other.infector.json", RegularFile (encodeManifest (manifestOf values (fixtureOther values) "Other" otherSource [])))
                     ]
                         <> [(below, RegularFile "suite executable\n") | (_, executable, _) <- suites, Just below <- [stripPrefix (root </> "dist-infector/") executable]]
                 , cabalSession = fixtureSession values
@@ -252,6 +252,8 @@ planWith suites =
     Lazy.toStrict . encode $
         object
             [ "compiler-id" .= ("ghc-9.14.1" :: Text)
+            , "arch" .= ("aarch64" :: Text)
+            , "os" .= ("osx" :: Text)
             , "install-plan" .= (unit "layout-0-inplace" "lib" Nothing : [unit ("layout-0-inplace-" <> name) ("test:" <> name) (Just executable) | (name, executable) <- suites] :: [Value])
             ]
   where
@@ -266,7 +268,7 @@ planWith suites =
             , "dist-dir" .= (root </> "dist-infector/build/layout-0")
             , "component-name" .= component
             ]
-                <> ["bin-file" .= path | Just path <- [binFile]]
+                <> maybe [] (\path -> ["depends" .= ["layout-0-inplace" :: Text], "bin-file" .= path]) binFile
 
 {- | The report's bytes of a campaign with these suites by id and plan executable, each with cabal's three changes, and each mutant with its default status.
 The report names each executable as cabal spelled it when it started the suite.
