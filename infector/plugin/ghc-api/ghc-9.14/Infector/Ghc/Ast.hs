@@ -1,6 +1,7 @@
 {- | The traversal of a typechecked module that reaches each use of an identifier in the forms that the plugin covers.
 It visits source function and pattern bindings, including written class defaults, instance methods, and local declarations in @where@ clauses, @let@ expressions, and @let@ guards.
 It visits arguments, infix operands, list and tuple elements, arithmetic sequence terms, and expressions inside parentheses or type signatures.
+It visits results, qualifiers, and transform functions in list and monad comprehensions.
 It also visits the condition and branches of an @if@ expression.
 It also descends into the scrutinee and the alternatives of @case@ expressions, @let@ expressions, the bodies of all three lambda variants, and both sections.
 It follows ordinary do blocks and overloaded list expansions and matches each use to a written identifier by name and span.
@@ -98,7 +99,7 @@ import GHC.Hs (
     NHsValBindsLR (NValBinds),
     OverLitVal (HsFractional, HsIntegral),
     ParStmtBlock (ParStmtBlock),
-    StmtLR (BindStmt, BodyStmt, LastStmt, LetStmt, ParStmt, RecStmt, TransStmt, XStmtLR),
+    StmtLR (BindStmt, BodyStmt, LastStmt, LetStmt, ParStmt, RecStmt, TransStmt, XStmtLR, trS_by, trS_stmts, trS_using),
     XXExprGhcRn (ExpandedThingRn, HsRecSelRn, PopErrCtxt),
     XXExprGhcTc (ConLikeTc, ExpandedThingTc, HsBinTick, HsRecSelTc, HsTick, WrapExpr),
  )
@@ -217,12 +218,22 @@ statement visit context original = case original of
     BindStmt extension pattern_ value -> BindStmt extension pattern_ <$!> expression visit context value
     LetStmt extension binds -> LetStmt extension <$!> localBinds visit (toList (contextDeclarations context)) binds
     ParStmt extension blocks mzip bind -> (\rewritten -> ParStmt extension rewritten mzip bind) <$!> traverse parallelBlock blocks
-    TransStmt{} -> pure original
+    TransStmt{trS_stmts = qualifiers, trS_using = using, trS_by = key} -> do
+        rewrittenQualifiers <- statements visit context qualifiers
+        rewrittenUsing <- transformFunction using
+        rewrittenKey <- traverse (expression visit context) key
+        pure $! original{trS_stmts = rewrittenQualifiers, trS_using = rewrittenUsing, trS_by = rewrittenKey}
     RecStmt{} -> pure original
     XStmtLR{} -> pure original
   where
     parallelBlock :: ParStmtBlock GhcTc GhcTc -> TcM (ParStmtBlock GhcTc GhcTc)
     parallelBlock (ParStmtBlock extension qualifiers binders ret) = (\rewritten -> ParStmtBlock extension rewritten binders ret) <$!> statements visit context qualifiers
+
+    -- GHC abstracts the transform over the row type and then applies it to the bound variables' tuple type.
+    transformFunction :: LHsExpr GhcTc -> TcM (LHsExpr GhcTc)
+    transformFunction (L location (XExpr (WrapExpr wrapper inner)))
+        | Nothing <- usedIdentifier inner = L location . XExpr . WrapExpr wrapper . unLoc <$!> transformFunction (L location inner)
+    transformFunction node = expression visit context node
 
 {- | The bindings of a @where@ or @let@ clause below the declarations with these names, outermost first.
 The type checker holds value bindings as 'NValBinds' alone, so the traversal skips the renamer's form 'ValBinds' like every other form that it doesn't cover.

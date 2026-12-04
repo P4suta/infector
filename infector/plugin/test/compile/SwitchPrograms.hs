@@ -246,17 +246,22 @@ extendedComprehensions :: Program
 extendedComprehensions =
     Program
         "fixtures/switch/list-comprehensions/extended"
-        ["Main.hs", "Monadic.hs", "Parallel.hs"]
-        ["[Nothing,Nothing,Just 7,Nothing]", "[(2,4)]", "[Nothing,Just (1,2)]"]
+        ["Main.hs", "Monadic.hs", "Parallel.hs", "Transformed.hs"]
+        ["[Nothing,Nothing,Just 7,Nothing]", "[(2,4)]", "[Nothing,Just (1,2)]", "[[3],[1,2]]", "[1,2]", "[True]"]
 
 extendedComprehensionSites :: [Site]
 extendedComprehensionSites =
-    [ site "Monadic.hs" "select" PlusToMinus 6 22 0 "[Nothing,Nothing,Just (-1),Nothing]"
-    , site "Monadic.hs" "select" less 6 48 0 "[Nothing,Nothing,Just 7,Just 8]"
+    [ site "Monadic.hs" "select" PlusToMinus 9 22 0 "[Nothing,Nothing,Just (-1),Nothing]"
+    , site "Monadic.hs" "select" less 9 48 0 "[Nothing,Nothing,Just 7,Just 8]"
     , site "Parallel.hs" "pairs" MinusToPlus 6 29 1 "[]"
     , site "Parallel.hs" "pairs" less 6 40 1 "[(2,4),(3,3)]"
     , site "Parallel.hs" "pairs" PlusToMinus 6 54 1 "[(2,2)]"
-    , site "Monadic.hs" "paired" MinusToPlus 9 54 2 "[Nothing,Just (1,4)]"
+    , site "Monadic.hs" "paired" MinusToPlus 12 54 2 "[Nothing,Just (1,4)]"
+    , site "Transformed.hs" "groups" GreaterToGreaterEqual 8 31 3 "[[3],[0,1,2]]"
+    , site "Transformed.hs" "groups" less 8 52 3 "[[1,2,3]]"
+    , site "Transformed.hs" "prefix" (Swap "list-slice" "take-to-drop" "take" "drop") 11 34 4 "[3,4]"
+    , site "Transformed.hs" "prefix" MinusToPlus 11 42 4 "[1,2,3,4]"
+    , site "Monadic.hs" "rows" less 15 50 5 "[]"
     ]
   where
     less = Swap "comparison-boundary" "less-to-less-equal" "<" "<="
