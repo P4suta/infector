@@ -26,10 +26,12 @@ module Infector.Core.Pipeline (
     protocolSession,
     campaignEnvironment,
     campaignPlan,
+    campaignBuildPlan,
     usableManifest,
     reportTargets,
 ) where
 
+import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Containers.ListUtils (nubOrd)
@@ -43,7 +45,7 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8Lenient, encodeUtf8)
-import Infector.Core.BuildPlan (LocalTestSuite, decodeBuildPlan, localTestSuites)
+import Infector.Core.BuildPlan (BuildPlan, LocalTestSuite, decodeBuildPlan, localTestSuites)
 import Infector.Core.CabalInvocation (
     CabalTestRequest (
         CabalTestRequest,
@@ -259,7 +261,10 @@ campaignEnvironment separator salt directory snapshot = case cabalEnvironment se
 
 -- | The local test suites of the build plan at this path with these bytes, where a plan that doesn't decode fails with @UndecodablePlan@, the path, and the failure.
 campaignPlan :: FilePath -> ByteString -> Either CampaignFailure [LocalTestSuite]
-campaignPlan path bytes = either (Left . UndecodablePlan path) (Right . localTestSuites) (decodeBuildPlan bytes)
+campaignPlan path = fmap localTestSuites . campaignBuildPlan path
+
+campaignBuildPlan :: FilePath -> ByteString -> Either CampaignFailure BuildPlan
+campaignBuildPlan path = first (UndecodablePlan path) . decodeBuildPlan
 
 {- | The manifest of a manifest file, as @campaignMutants@ takes it, given the bytes that the request for them answered.
 A file that the interpreter can't read and bytes that don't decode both give nothing, so the decision names the file as one without a manifest.

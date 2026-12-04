@@ -27,12 +27,13 @@ import Infector.Core.BuildPlan (
     MemberStep (ArrayElement, MemberKey),
     PackageSource (LocalPackageSource, OtherPackageSource),
     PlanComponent (PlanComponent),
-    PlanUnit (PlanUnit, unitFlags, unitSource, unitStyle, unitType),
+    PlanUnit (PlanUnit, unitFlags, unitId, unitSource, unitStyle, unitType),
     UnitId (UnitId),
     decodeBuildPlan,
     localTestSuites,
     localUnits,
     owningUnit,
+    testBuildUnits,
  )
 
 import Test.Tasty (TestTree, testGroup)
@@ -68,6 +69,16 @@ queryTests =
         , testCase "gives no test suite of a unit from the store" $
             localTestSuites (BuildPlan "ghc-9.14.1" Nothing [fromStore "tasty-1.5.5-0a1b2c3d" "tasty" [PlanComponent (TestSuiteComponent "tasty-test") (Just "/store/tasty-test") [] []]])
                 @?= []
+        , testCase "keeps local libraries, transitive build tools, and test units across package boundaries" $ do
+            let unit name kind depends tools = local name name "/src" "/build" [PlanComponent kind Nothing (map UnitId depends) (map UnitId tools)]
+                units =
+                    [ unit "model" LibraryComponent ["base"] ["codegen"]
+                    , unit "unbuilt" LibraryComponent [] []
+                    , unit "codegen" (ExecutableComponent "gen") [] []
+                    , unit "spec" (TestSuiteComponent "suite") ["model"] []
+                    , preExisting "base" "base"
+                    ]
+            map unitId (testBuildUnits (BuildPlan "ghc-9.14.1" Nothing units)) @?= map UnitId ["model", "codegen", "spec"]
         , testCase "gives the local units of the plain plan with their source paths" $
             localUnits layoutPlan
                 @?= [ LocalUnit (UnitId "layout-0.1.0.0-inplace") "layout" "/work/layout"

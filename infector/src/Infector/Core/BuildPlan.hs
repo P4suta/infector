@@ -17,6 +17,7 @@ module Infector.Core.BuildPlan (
     MemberStep (..),
     LocalTestSuite (..),
     localTestSuites,
+    testBuildUnits,
     testBuildComponents,
     testBuildComponentsFor,
     LocalUnit (..),
@@ -200,12 +201,14 @@ testBuildComponentsFor selected plan =
     Map.fromListWith
         Set.union
         [ ((directory, unitFlags unit), Set.fromList (map componentName (unitComponents unit)))
-        | unit <- planUnits plan
-        , isLocal unit
+        | unit <- testBuildUnits plan
         , maybe True (== unitPackageName unit) selected
-        , unitId unit `Set.member` needed
         , Just (LocalPackageSource directory) <- [unitSource unit]
         ]
+
+-- | Local units needed by the test targets, including suites that compile their own copy of a library.
+testBuildUnits :: BuildPlan -> [PlanUnit]
+testBuildUnits plan = [unit | unit <- planUnits plan, isLocal unit, unitId unit `Set.member` needed]
   where
     dependencies = Map.fromList [(unitId unit, concatMap (\component -> componentDepends component <> componentExeDepends component) (unitComponents unit)) | unit <- planUnits plan]
     targets = [unitId unit | unit <- planUnits plan, isLocal unit, component <- unitComponents unit, TestSuiteComponent _ <- [componentName component]]
