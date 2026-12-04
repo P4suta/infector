@@ -1314,6 +1314,10 @@ The first campaign's report takes each suite's executable, working directory, an
 
 The terminal lists findings in source order with the change, the reaching suites, and a replay command.
 For a surviving built-in replacement, a GHCi expression evaluates the original and replacement on the same Prelude values.
+The expression uses Prelude names so it runs without the source module's imports.
+For a prefix or infix comparison, a character or numeric literal can supply the equality boundary when GHC confirms the operand type.
+The right operand takes precedence when both operands supply a literal.
+The terminal labels the example as generic when it has no usable literal.
 A focused replay names the suite that detected the mutant and gives the paths to its captured output.
 An inconclusive result names the suites whose runs produced that result and gives their output paths.
 
