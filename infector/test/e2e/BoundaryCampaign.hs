@@ -229,6 +229,7 @@ boundaryTests =
                 [(">=", Survived), (">", NotReached)]
         , lazyElementTest "a lazy list" "head [age >= minimumAge, age > minimumAge]"
         , lazyElementTest "a tuple" "fst (age >= minimumAge, age > minimumAge)"
+        , lazyElementTest "a tuple with an expression type signature" "fst ((age >= minimumAge, age > minimumAge) :: (Bool, Bool))"
         , testCase "preserves demand through an overloaded list conversion" $
             assertOperatorStatuses
                 [ "{-# LANGUAGE OverloadedLists, TypeFamilies #-}"
