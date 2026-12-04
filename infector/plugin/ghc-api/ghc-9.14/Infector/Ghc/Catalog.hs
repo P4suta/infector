@@ -15,10 +15,10 @@ module Infector.Ghc.Catalog (
 import Data.Kind (Type)
 import Data.Text (Text)
 import Data.Text qualified as Text
-import GHC.Builtin.Names (gHC_CLASSES, gHC_INTERNAL_LIST, gHC_INTERNAL_NUM, gHC_INTERNAL_REAL, gHC_TYPES)
+import GHC.Builtin.Names (gHC_CLASSES, gHC_INTERNAL_ENUM, gHC_INTERNAL_LIST, gHC_INTERNAL_NUM, gHC_INTERNAL_REAL, gHC_TYPES)
 import GHC.Types.Name.Occurrence (OccName, mkDataOcc, mkVarOcc)
 import GHC.Unit.Types (Module, ghcInternalUnit, mkModule)
-import Infector.Protocol.OperatorCatalog (OperatorFamily (Arithmetic), OperatorSwap (swapBinding, swapOriginal, swapReplacement, swapVariant), PreludeBinding (BooleanConstructor, BooleanFunction, EqMethod, FoldableFunction, IntegralMethod, ListFunction, NumMethod, OrdMethod), familyName, familySwaps)
+import Infector.Protocol.OperatorCatalog (OperatorFamily (Arithmetic), OperatorSwap (swapBinding, swapOriginal, swapReplacement, swapVariant), PreludeBinding (BooleanConstructor, BooleanFunction, BoundedMethod, EqMethod, FoldableFunction, IntegralMethod, ListFunction, NumMethod, OrdMethod), familyName, familySwaps)
 import Language.Haskell.Syntax.Module.Name (mkModuleName)
 
 {- | One operator with the variants that the plugin embeds for it.
@@ -76,3 +76,4 @@ catalogFor family = Catalog (familyName family) (map variant (familySwaps family
         ListFunction -> variable gHC_INTERNAL_LIST
         IntegralMethod -> variable gHC_INTERNAL_REAL
         BooleanConstructor -> CatalogName gHC_TYPES . mkDataOcc . Text.unpack
+        BoundedMethod -> variable gHC_INTERNAL_ENUM

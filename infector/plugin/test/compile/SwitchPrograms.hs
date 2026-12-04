@@ -291,6 +291,43 @@ booleanScopeRefusals =
   where
     refusal file line column variant = rejectedCandidate variant (operatorAt file variant line column) (original variant) (Just (replacement variant)) ReplacementNotInScope
 
+extrema :: Program
+extrema =
+    Program
+        "fixtures/switch/extrema"
+        ["Main.hs"]
+        ["(2,7)", "(-4,7)", "(-128,127)", "(LT,GT)", "Tie", "exception", "exception", "exception", "(2,2)"]
+
+extremumSites :: [Site]
+extremumSites =
+    [ site "lower" 14 9 (Swap "extremum" "min-to-max" "min" "max") [(0, "(7,7)"), (4, "exception")]
+    , site "higher" 15 16 (Swap "extremum" "max-to-min" "`P.max`" "`P.min`") [(0, "(2,2)"), (5, "Tie")]
+    , site "least" 18 9 (Swap "extremum" "minimum-to-maximum" "F.minimum" "F.maximum") [(1, "(7,7)")]
+    , site "greatest" 19 12 (Swap "extremum" "maximum-to-minimum" "maximum" "minimum") [(1, "(-4,-4)")]
+    , site "bottom" 22 10 (Swap "extremum" "min-bound-to-max-bound" "minBound" "maxBound") [(2, "(127,127)"), (3, "(GT,GT)")]
+    , site "top" 23 7 (Swap "extremum" "max-bound-to-min-bound" "P.maxBound" "P.minBound") [(2, "(-128,-128)"), (3, "(LT,LT)")]
+    ]
+  where
+    site binding line column variant = Site (Text.unpack binding) variant (operatorAt "Main.hs" variant line column) (binding :| [])
+
+maximumOfTwo :: FilePath -> NonEmpty Text -> Int -> Int -> [(Int, String)] -> Site
+maximumOfTwo file binding line column = Site "the greater of two values" variant (operatorAt file variant line column) binding
+  where
+    variant = Swap "extremum" "max-to-min" "max" "min"
+
+extremumRefusals :: [(FilePath, [IO RejectedCandidate])]
+extremumRefusals =
+    [
+        ( "Main.hs"
+        ,
+            [ refusal 26 10 (Swap "extremum" "min-to-max" "Only.min" "Only.max") ReplacementNotInScope
+            , refusal 29 25 (Swap "extremum" "min-to-max" "min" "max") ReplacementShadowed
+            ]
+        )
+    ]
+  where
+    refusal line column variant reason = rejectedCandidate variant (operatorAt "Main.hs" variant line column) (original variant) (Just (replacement variant)) reason ""
+
 predicateSlices :: Program
 predicateSlices =
     Program
@@ -748,9 +785,11 @@ signatureSites =
     [ Site "the subtraction at Word" MinusToPlus (operatorAt "Main.hs" MinusToPlus 49 23) ("annotated" :| []) [(17, "expression signatures: (False,13)")]
     , Site "the addition at an explicit function type" prefix (operatorAt "Main.hs" prefix 50 8) ("annotated" :| []) [(17, "expression signatures: (True,7)")]
     , Site "equality after an explicit conversion" equalToNotEqual (operatorAt "Main.hs" equalToNotEqual 49 36) ("annotated" :| []) [(17, "expression signatures: (False,13)")]
+    , Site "the upper bound of Word" bound (operatorAt "Main.hs" bound 49 39) ("annotated" :| []) [(17, "expression signatures: (False,13)")]
     ]
   where
     prefix = Swap "arithmetic-operator" "plus-to-minus" "(+)" "(-)"
+    bound = Swap "extremum" "max-bound-to-min-bound" "maxBound" "minBound"
 
 -- | The site of 'activation' in the @INLINE@ function, which the other module inlines at @-O1@.
 inlinedSite :: Site
@@ -1120,6 +1159,17 @@ GHC types the two as one element of the bindings, so they count as one declarati
 mutualPlus :: Occurrence
 mutualPlus = operatorAt "Mutual.hs" PlusToMinus 3 25
 
+scopeSites :: [Site]
+scopeSites =
+    [ listedSite
+    , reexportedSite
+    , qualifiedSite
+    , dashFieldSite
+    , quietFieldSite
+    , maximumOfTwo "Main.hs" ("main" :| []) 32 55 []
+    , maximumOfTwo "Ops.hs" ("-" :| []) 6 9 []
+    ]
+
 shadowingSites :: [Site]
 shadowingSites =
     [ untouchedSite
@@ -1128,7 +1178,21 @@ shadowingSites =
     , mainBoolean 28 38 trueToFalse [(15, "branch: 4")]
     , mainBoolean 32 48 trueToFalse []
     , booleanSite "Mutual.hs" ("second" :| []) 5 43 trueToFalse []
+    , maximumOfTwo "Main.hs" ("main" :| []) 31 49 [(18, "own field: 0")]
+    , maximumOfTwo "Mutual.hs" ("second" :| ["-"]) 5 22 []
     ]
+        <> [maximumOfTwo "Main.hs" ("main" :| []) line column [] | (line, column) <- [(15, 42), (16, 38), (17, 54), (26, 47), (27, 37), (29, 38), (30, 51)]]
+        <> [ maximumOfTwo "Shadowing.hs" binding line column []
+           | (binding, line, column) <-
+                [ ("letPattern" :| ["-"], 40, 34)
+                , ("wherePattern" :| ["-"], 50, 17)
+                , ("patternGuard" :| ["helper"], 57, 29)
+                , ("letGuard" :| ["helper", "-"], 65, 21)
+                , ("statement" :| ["helper"], 73, 22)
+                , ("generator" :| ["helper"], 80, 27)
+                , ("branch" :| ["-"], 89, 53)
+                ]
+           ]
 
 -- | The rejected candidates of 'shadowing' as their manifests list them.
 shadowedCandidates :: [(FilePath, [IO RejectedCandidate])]
@@ -1396,9 +1460,11 @@ divisionSites =
     , site "modulo" (Swap "integral-division" "mod-to-div" "P.mod" "P.div") 9 10 [(1, "[-3,-3,2,2]"), (5, "Left arithmetic overflow")]
     , site "truncated" (Swap "integral-division" "quot-to-rem" "`quot`" "`rem`") 10 18 [(2, "[-1,1,-1,1]"), (6, "Right 0")]
     , site "remainderOf" (Swap "integral-division" "rem-to-quot" "`P.rem`" "`P.quot`") 11 22 [(3, "[-2,-2,2,2]"), (7, "Left arithmetic overflow")]
+    , site "overflow" (Swap "extremum" "min-bound-to-max-bound" "minBound" "maxBound") 19 40 [(4, quotient), (6, quotient)]
     ]
   where
     site name variant line column = Site (Text.unpack name) variant (operatorAt "Main.hs" variant line column) (name :| [])
+    quotient = show (Right (negate (maxBound :: Int)) :: Either () Int)
 
 shadowedDivision :: Occurrence
 shadowedDivision = operatorAt "Main.hs" infixDivision 14 27
@@ -1531,6 +1597,7 @@ sweptPrograms =
     , everyModule booleanPatternCoverage [conditionalFlag] booleanCoverageRefusals
     , everyModule booleanScope booleanScopeSites booleanScopeRefusals
     , everyModule predicateSlices predicateSliceSites predicateSliceRefusals
+    , everyModule extrema extremumSites extremumRefusals
     , everyModule extendedComprehensions extendedComprehensionSites []
     , everyModule forms (formSites <> formBoundaries <> [monomorphicSite, lexicalSectionSite] <> signatureSites) []
     , everyModule activation activationSites []
@@ -1547,7 +1614,7 @@ sweptPrograms =
     , everyModule literate literateSites [("LiterateCpp.lhs", [rejectedCandidate foldVariant literateFold "sum" (Just "product") SpanTextMismatch "preprocessed replacement"])]
     , everyModule preprocessed ([keptSite, cppSite] <> cppOperandSites) preprocessedCandidates
     , everyModule positions positionSites []
-    , everyModule scope [listedSite, reexportedSite, qualifiedSite, dashFieldSite, quietFieldSite] (outOfScopeCandidates <> orderCandidates <> [(occurrenceFile hiddenPlusMinus, [rejectedCandidate MinusToPlus hiddenPlusMinus "-" (Just "+") ReplacementNotInScope ""])])
+    , everyModule scope scopeSites (outOfScopeCandidates <> orderCandidates <> [(occurrenceFile hiddenPlusMinus, [rejectedCandidate MinusToPlus hiddenPlusMinus "-" (Just "+") ReplacementNotInScope ""])])
     , everyModule shadowing shadowingSites shadowedCandidates
     , everyModule negation negationSites negationCandidates
     , everyModule validation validationSites []
@@ -1579,6 +1646,7 @@ namedOccurrences =
     , (booleanPatternCoverage, [siteOccurrence conditionalFlag])
     , (booleanScope, map siteOccurrence booleanScopeSites)
     , (predicateSlices, map siteOccurrence predicateSliceSites)
+    , (extrema, map siteOccurrence extremumSites)
     , (extendedComprehensions, map siteOccurrence extendedComprehensionSites)
     , (activation, map siteOccurrence activationSites)
     , (rejections, map siteOccurrence rejectionSites <> [rightSectionPlus, shiftedPlus])
@@ -1594,7 +1662,7 @@ namedOccurrences =
     , (collision, map siteOccurrence [earlySite, afterSite] <> [movedPlus])
     , (preprocessed, map siteOccurrence ([keptSite, cppSite] <> cppOperandSites) <> preprocessedPluses)
     , (positions, map siteOccurrence positionSites)
-    , (scope, map siteOccurrence [listedSite, reexportedSite, qualifiedSite, dashFieldSite, quietFieldSite] <> map fst outOfScopePluses <> [occurrence | (occurrence, _, _) <- orderPluses] <> [hiddenPlusMinus])
+    , (scope, map siteOccurrence scopeSites <> map fst outOfScopePluses <> [occurrence | (occurrence, _, _) <- orderPluses] <> [hiddenPlusMinus])
     , (shadowing, map siteOccurrence shadowingSites <> shadowedPluses <> [nestedPlus, plusArgumentMinus, mutualPlus])
     , (negation, map siteOccurrence negationSites <> map fst negationPluses <> [displacedSectionPlus])
     , (validation, map siteOccurrence validationSites)

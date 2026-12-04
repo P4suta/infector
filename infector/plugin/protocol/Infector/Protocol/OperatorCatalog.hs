@@ -10,7 +10,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 
 type OperatorFamily :: Type
-data OperatorFamily = Arithmetic | ComparisonBoundary | ComparisonNegation | BooleanConnective | FoldMonoid | ListSlice | IntegralDivision | BooleanConstant
+data OperatorFamily = Arithmetic | ComparisonBoundary | ComparisonNegation | BooleanConnective | FoldMonoid | ListSlice | IntegralDivision | BooleanConstant | Extremum
     deriving stock (Bounded, Enum)
 
 familyName :: OperatorFamily -> Text
@@ -23,6 +23,7 @@ familyName family = case family of
     ListSlice -> "list-slice"
     IntegralDivision -> "integral-division"
     BooleanConstant -> "boolean-constant"
+    Extremum -> "extremum"
 
 -- | Both comparison families can demonstrate their edit at a verified source literal.
 usesComparisonOperand :: Text -> Bool
@@ -30,7 +31,7 @@ usesComparisonOperand operator = operator == familyName ComparisonBoundary || op
 
 -- | The class or group that supplies both Prelude bindings of a swap.
 type PreludeBinding :: Type
-data PreludeBinding = NumMethod | EqMethod | OrdMethod | BooleanFunction | FoldableFunction | ListFunction | IntegralMethod | BooleanConstructor
+data PreludeBinding = NumMethod | EqMethod | OrdMethod | BooleanFunction | FoldableFunction | ListFunction | IntegralMethod | BooleanConstructor | BoundedMethod
 
 type OperatorSwap :: Type
 data OperatorSwap = OperatorSwap
@@ -63,6 +64,10 @@ familySwaps family = case family of
         swaps IntegralMethod ("div", "div") ("mod", "mod") signedDivision
             <> swaps IntegralMethod ("quot", "quot") ("rem", "rem") signedDivision
     BooleanConstant -> swaps BooleanConstructor ("true", "True") ("false", "False") id
+    Extremum ->
+        swaps OrdMethod ("min", "min") ("max", "max") (<> " (2 :: Int) 7")
+            <> swaps FoldableFunction ("minimum", "minimum") ("maximum", "maximum") (<> " [2,-4,7 :: Int]")
+            <> swaps BoundedMethod ("min-bound", "minBound") ("max-bound", "maxBound") (<> " :: Ordering")
   where
     signedDivision :: Text -> Text
     signedDivision = (<> " (-7 :: Int) 3")
