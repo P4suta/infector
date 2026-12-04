@@ -151,27 +151,29 @@ checkContainers root infector project = do
     comparePatch project path properSubset output intSetSuite (ExitFailure 1) witnesses
     partial <- run project infector ["run", "--mutate-package", "containers", "--mutant", "12c421c830a635d6"] (ExitFailure 64)
     contains partial "mutant 12c421c830a635d6 was rejected: partial-occurrence (not instrumented in containers-tests-0-inplace)"
-    checkChunksOf infector project
+    checkSequenceSplits infector project
     checkGraphIndegree root infector project
 
-checkChunksOf :: FilePath -> FilePath -> IO ()
-checkChunksOf infector project = do
+checkSequenceSplits :: FilePath -> FilePath -> IO ()
+checkSequenceSplits infector project = do
     let path :: FilePath
         path = "containers/src/Data/Sequence/Internal.hs"
-        identifier, suite :: Text
-        identifier = "d361c8b7cdfaabf2"
+        suite :: Text
         suite = "containers-tests:test:seq-properties"
         replaySeed :: String
         replaySeed = "TASTY_QUICKCHECK_REPLAY"
-        failure :: [String]
-        failure = ["chunksOf: FAIL", "Single (Elem {getElem = 2}) 2 EmptyT /= Single (Elem {getElem = 2})"]
+        check :: Text -> Int -> Int -> String -> [String] -> IO ()
+        check identifier line column name witness = do
+            (_, output, report) <- replay project infector ["--mutate-package", "containers"] path identifier line column "-" "+" Killed (Just suite)
+            checkLibraryManifests project "Data/Sequence/Internal" identifier
+            compareBaseline project report suite [name <> ": OK", "All 174 tests passed"]
+            let failure = (name <> ": FAIL") : witness
+            activeOutput output >>= \actual -> mapM_ (containsWords actual) failure
+            comparePatch project path identifier output suite (ExitFailure 1) failure
     previous <- lookupEnv replaySeed
     bracket_ (setEnv replaySeed "42") (maybe (unsetEnv replaySeed) (setEnv replaySeed) previous) $ do
-        (_, output, report) <- replay project infector ["--mutate-package", "containers"] path identifier 4032 37 "-" "+" Killed (Just suite)
-        checkLibraryManifests project "Data/Sequence/Internal" identifier
-        compareBaseline project report suite ["chunksOf: OK", "All 174 tests passed"]
-        activeOutput output >>= \actual -> mapM_ (containsWords actual) failure
-        comparePatch project path identifier output suite (ExitFailure 1) failure
+        check "d361c8b7cdfaabf2" 4032 37 "chunksOf" ["Single (Elem {getElem = 2}) 2 EmptyT /= Single (Elem {getElem = 2})"]
+        check "acaa852ddd1fcc3f" 3827 52 "splitAt" ["([3],[5]) /= ([3,5],[])"]
 
 checkGraphIndegree :: FilePath -> FilePath -> FilePath -> IO ()
 checkGraphIndegree root infector project = do
