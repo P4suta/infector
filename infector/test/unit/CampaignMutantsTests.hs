@@ -21,7 +21,7 @@ import Data.Text.Encoding (encodeUtf8)
 import Hedgehog (PropertyT, cover, evalEither, evalMaybe, forAll, property, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
-import Infector.Core.Campaign (campaignMutants)
+import Infector.Core.Campaign (campaignCandidates, campaignMutants)
 import Infector.Core.CampaignFailure (
     CampaignFailure (ConflictingMutantId, DisagreeingManifests, MissingManifests, MixedPluginBuilds, ModuleInternalError),
  )
@@ -34,7 +34,7 @@ import Infector.Protocol.Manifest (
     MutantRecord (MutantRecord, mutantBoundaryOperand, mutantDeclarationPath, mutantOccurrences, mutantOperator, mutantOriginal, mutantReplacement, mutantSpan, mutantVariant),
     PluginIdentity (PluginIdentity),
     RejectedCandidate (RejectedCandidate, candidateDetail, candidateOperator, candidateOriginal, candidateReason, candidateReplacement, candidateSpan, candidateVariant),
-    RejectionReason (SpanTextMismatch),
+    RejectionReason (PartialOccurrence, SpanTextMismatch),
     SourceFile (SourceFile),
     encodeManifest,
     mutantRecordId,
@@ -116,6 +116,31 @@ campaignMutantsTests =
             let twin = (fixtureFirst fixture){mutantOccurrences = 2}
             mutants fixture [("/work/build/layout.infector.json", Just (layoutManifest fixture){manifestOutcome = instrumented [fixtureFirst fixture, twin]}), ("/work/build/other.infector.json", Just (otherManifest fixture))]
                 @?= Left (ConflictingMutantId (mutantRecordId (fixtureLayout fixture) (fixtureFirst fixture)))
+        , testCase "keeps the refused occurrences supplied by agreeing units" $ do
+            fixture <- campaign
+            let path = fixtureLayout fixture
+                repeated = replicate 2 (displacedAt (fixtureFirst fixture))
+                repeatedManifest = (layoutManifest fixture){manifestOutcome = Instrumented (Instrumentation [] repeated [])}
+                entries :: [(FilePath, Maybe Manifest)]
+                entries = [("first.json", Just repeatedManifest), ("second.json", Just repeatedManifest{manifestUnit = "second"}), ("other.json", Just (otherManifest fixture))]
+            fmap (Map.lookup path . snd) (campaignCandidates (fixtureSession fixture) (fixtureHashes fixture) entries) @?= Right (Just repeated)
+        , testCase "keeps shared edits when another unit omits or refuses an edit" $ do
+            fixture <- campaign
+            let path = fixtureLayout fixture
+                shared = fixtureFirst fixture
+                partial = fixtureSecond fixture
+                refusal = RejectedCandidate (mutantOperator partial) (mutantVariant partial) (mutantSpan partial) (mutantOriginal partial) (Just (mutantReplacement partial))
+                otherUnit rejected = (layoutManifest fixture){manifestUnit = "test-copy", manifestOutcome = Instrumented (Instrumentation [shared] rejected [])}
+                check rejected = do
+                    let entries = ("test-copy.json", Just (otherUnit rejected)) : complete fixture
+                        expectedRefusals = refusal PartialOccurrence "not instrumented in test-copy" : rejected
+                        collect = campaignCandidates (fixtureSession fixture) (fixtureHashes fixture)
+                    (accepted, refused) <- either (assertFailure . show) pure (collect entries)
+                    Map.lookup path accepted @?= Just (Map.singleton (mutantRecordId path shared) shared)
+                    Map.lookup path refused @?= Just expectedRefusals
+                    collect (reverse entries) @?= collect entries
+            check []
+            check [refusal SpanTextMismatch "preprocessed"]
         , testProperty "merges the current manifests of generated files and ignores the manifests that aren't current" (property merging)
         ]
   where

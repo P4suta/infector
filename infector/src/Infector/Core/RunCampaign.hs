@@ -22,11 +22,12 @@ import Infector.Core.BuildPlan (BuildPlan (planCompilerId, planPlatform), Compon
 import Infector.Core.CabalInvocation (cabalBuildTestsArguments, cabalTestArguments)
 import Infector.Core.Campaign (
     BaselineRun (BaselineRun),
+    CampaignInventory (CampaignInventory),
     CanonicalCapture (CanonicalCapture),
     CanonicalSuite (CanonicalSuite),
     baselineReach,
     buildOutcome,
-    campaignCandidates,
+    campaignInventory,
     campaignReport,
     canonicalSuiteSetups,
     decodedCaptures,
@@ -238,7 +239,7 @@ campaign separator options = do
     setups <- decided (canonicalSuiteSetups separator salt snapshot canonicalSuites canonicalCaptures)
     manifests <- traverse manifestOf . sort . filter isManifestFile =<< ask (RegularFilesBelow (manifestDirectory root) id)
     contents <- traverse readBytes files
-    (mutants, rejected) <- decided (campaignCandidates projectSession (currentHashes projectSession (fmap digestOf contents)) manifests)
+    CampaignInventory mutants rejected traceable <- decided (campaignInventory projectSession (currentHashes projectSession (fmap digestOf contents)) manifests)
     let requested = optionMutant options
         requestedRejected path = filter (\candidate -> maybe True (\identifier -> rejectedCandidateId path candidate == Just identifier) requested)
         byId = maybe mutants (\identifier -> fmap (`Map.restrictKeys` Set.singleton identifier) mutants) requested
@@ -260,7 +261,7 @@ campaign separator options = do
     let numbered = numberedSuites setups
         measure directory = do
             runsBySuite <- Map.traverseWithKey (baseline directory) numbered
-            reached <- decided (baselineReach (foldMap Map.keysSet mutants) runsBySuite)
+            reached <- decided (baselineReach traceable runsBySuite)
             pure (Map.map snd runsBySuite, reached)
     (firstDurations, firstReach) <- measure run
     (secondDurations, secondReach) <- measure (pathIn run "repeat")
