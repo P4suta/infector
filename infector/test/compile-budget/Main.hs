@@ -1,6 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 
--- | Compare elapsed compiler time for ordinary and instrumented builds of the same source.
+-- | Compare elapsed compiler time for ordinary and instrumented builds of the same 5,000-site module.
 module Main (main) where
 
 import Control.Monad (unless, void)

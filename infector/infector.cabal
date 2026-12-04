@@ -226,7 +226,7 @@ test-suite infector-e2e
 executable compile-budget
   import: language
   scope: private
-  hs-source-dirs: bench/compile-budget
+  hs-source-dirs: test/compile-budget
   main-is: Main.hs
   build-depends:
     bytestring ^>=0.12.2,
