@@ -18,7 +18,7 @@ import Data.Text qualified as Text
 import GHC.Builtin.Names (gHC_CLASSES, gHC_INTERNAL_LIST, gHC_INTERNAL_NUM, gHC_INTERNAL_REAL, gHC_TYPES)
 import GHC.Types.Name.Occurrence (OccName, mkDataOcc, mkVarOcc)
 import GHC.Unit.Types (Module, ghcInternalUnit, mkModule)
-import Infector.Protocol.OperatorCatalog (OperatorFamily (Arithmetic, BooleanConnective, BooleanConstant, ComparisonBoundary, ComparisonNegation, FoldMonoid, IntegralDivision, ListSlice), OperatorSwap (swapOriginal, swapReplacement, swapVariant), familyName, familySwaps)
+import Infector.Protocol.OperatorCatalog (OperatorFamily (Arithmetic), OperatorSwap (swapBinding, swapOriginal, swapReplacement, swapVariant), PreludeBinding (BooleanConstructor, BooleanFunction, EqMethod, FoldableFunction, IntegralMethod, ListFunction, NumMethod, OrdMethod), familyName, familySwaps)
 import Language.Haskell.Syntax.Module.Name (mkModuleName)
 
 {- | One operator with the variants that the plugin embeds for it.
@@ -61,15 +61,18 @@ productCatalog :: [Catalog]
 productCatalog = map catalogFor [minBound .. maxBound]
 
 catalogFor :: OperatorFamily -> Catalog
-catalogFor family =
-    Catalog (familyName family) [CatalogVariant (swapVariant entry) (name (swapOriginal entry)) (name (swapReplacement entry)) | entry <- familySwaps family]
+catalogFor family = Catalog (familyName family) (map variant (familySwaps family))
   where
-    name = case family of
-        Arithmetic -> variable gHC_INTERNAL_NUM
-        ComparisonBoundary -> variable gHC_CLASSES
-        ComparisonNegation -> variable gHC_CLASSES
-        BooleanConnective -> variable gHC_CLASSES
-        FoldMonoid -> variable (mkModule ghcInternalUnit (mkModuleName "GHC.Internal.Data.Foldable"))
-        ListSlice -> variable gHC_INTERNAL_LIST
-        IntegralDivision -> variable gHC_INTERNAL_REAL
-        BooleanConstant -> CatalogName gHC_TYPES . mkDataOcc . Text.unpack
+    variant entry =
+        let name = bindingName (swapBinding entry)
+         in CatalogVariant (swapVariant entry) (name (swapOriginal entry)) (name (swapReplacement entry))
+
+    bindingName binding = case binding of
+        NumMethod -> variable gHC_INTERNAL_NUM
+        EqMethod -> variable gHC_CLASSES
+        OrdMethod -> variable gHC_CLASSES
+        BooleanFunction -> variable gHC_CLASSES
+        FoldableFunction -> variable (mkModule ghcInternalUnit (mkModuleName "GHC.Internal.Data.Foldable"))
+        ListFunction -> variable gHC_INTERNAL_LIST
+        IntegralMethod -> variable gHC_INTERNAL_REAL
+        BooleanConstructor -> CatalogName gHC_TYPES . mkDataOcc . Text.unpack
