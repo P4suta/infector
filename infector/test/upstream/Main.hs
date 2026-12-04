@@ -3,10 +3,10 @@
 -- | Exercise the built command against pinned public source trees.
 module Main (main) where
 
-import Control.Exception (bracket_)
+import Control.Exception (bracket, bracket_)
 import Control.Monad (unless, void, when)
 import Data.ByteString qualified as Bytes
-import Data.List (elemIndex, isInfixOf, isPrefixOf)
+import Data.List (elemIndex, intercalate, isInfixOf, isPrefixOf)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -18,7 +18,7 @@ import Infector.Protocol.Manifest (Instrumentation (instrumentationMutants), Man
 import Infector.Protocol.MutantIdentity qualified as Protocol
 import Infector.Protocol.SourceText (patchLine, patchSpan, sourceText)
 import NativeReport (Mutant (mutantId, mutantOriginal, mutantReplacement, mutantRuns, mutantSpan, mutantStatus), MutantStatus (Killed, NotReached, Survived), Report (reportFiles, reportSuites), ReportedFile (reportedMutants, reportedPath), SourceSpan (SourceSpan, spanEndColumn, spanEndLine, spanStartColumn, spanStartLine), SuiteRecord (suiteId), readReport)
-import System.Directory (canonicalizePath, copyFile, createDirectory, doesDirectoryExist, getCurrentDirectory, listDirectory)
+import System.Directory (canonicalizePath, copyFile, createDirectory, doesDirectoryExist, getCurrentDirectory, listDirectory, removeFile)
 import System.Environment (getArgs, lookupEnv, setEnv, unsetEnv)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath ((</>))
@@ -152,6 +152,7 @@ checkContainers root infector project = do
     partial <- run project infector ["run", "--mutate-package", "containers", "--mutant", "12c421c830a635d6"] (ExitFailure 64)
     contains partial "mutant 12c421c830a635d6 was rejected: partial-occurrence (not instrumented in containers-tests-0-inplace)"
     checkSequenceSplits infector project
+    checkBitQueueDisplay root infector project
     checkGraphIndegree root infector project
 
 checkSequenceSplits :: FilePath -> FilePath -> IO ()
@@ -175,16 +176,37 @@ checkSequenceSplits infector project = do
         check "d361c8b7cdfaabf2" 4032 37 "chunksOf" ["Single (Elem {getElem = 2}) 2 EmptyT /= Single (Elem {getElem = 2})"]
         check "acaa852ddd1fcc3f" 3827 52 "splitAt" ["([3],[5]) /= ([3,5],[])"]
 
+checkBitQueueDisplay :: FilePath -> FilePath -> FilePath -> IO ()
+checkBitQueueDisplay root infector project = do
+    let path :: FilePath
+        path = "containers/src/Utils/Containers/Internal/BitQueue.hs"
+        identifier, public :: Text
+        identifier = "1d4ccec3b765d736"
+        public = "containers-tests:test:bitqueue-properties"
+        runDisplay = replay project infector ["--mutate-package", "containers"] path identifier 58 54 "-" "+"
+        sizes :: [String]
+        sizes = ["Size 0: OK", "Size 1: OK"]
+        missingWord :: String
+        missingWord = "bit queue display: ((1,0),[])"
+    (_, publicOutput, publicReport) <- runDisplay NotReached Nothing
+    checkLibraryManifests project "Utils/Containers/Internal/BitQueue" identifier
+    compareBaseline project publicReport public sizes
+    comparePatch project path identifier publicOutput public ExitSuccess sizes
+    withContainersSuite root project "infector-bit-queue-display" "BitQueueDisplay.hs" [] $ \suite -> do
+        (_, output, report) <- runDisplay Killed (Just suite)
+        compareBaseline project report suite ["bit queue display: ((2,0),[0])"]
+        activeOutput output >>= (`contains` missingWord)
+        comparePatch project path identifier output suite (ExitFailure 1) [missingWord]
+
 checkGraphIndegree :: FilePath -> FilePath -> FilePath -> IO ()
 checkGraphIndegree root infector project = do
     let path :: FilePath
         path = "containers/src/Data/Graph.hs"
-        identifier, public, witness :: Text
+        identifier, public :: Text
         identifier = "26ee2fcdf952ff6d"
         options, graphTests :: [String]
         options = ["--mutate-package", "containers"]
         public = "containers-tests:test:graph-properties"
-        witness = "containers-tests:test:infector-graph-indegree"
         graphTests = ["buildG: OK", "All 10 tests passed"]
         counts :: String -> String
         counts values = "incoming edges: " <> values
@@ -192,15 +214,23 @@ checkGraphIndegree root infector project = do
     checkLibraryManifests project "Data/Graph" identifier
     compareBaseline project report public graphTests
     comparePatch project path identifier publicOutput public ExitSuccess graphTests
+    withContainersSuite root project "infector-graph-indegree" "GraphIndegree.hs" ["array"] $ \suite -> do
+        (_, output, extended) <- replay project infector options path identifier 451 25 "(+)" "(-)" Killed (Just suite)
+        compareBaseline project extended suite [counts "[0,2,1,0]"]
+        activeOutput output >>= (`contains` counts "[0,-2,-1,0]")
+        comparePatch project path identifier output suite (ExitFailure 1) [counts "[0,-2,-1,0]"]
+
+withContainersSuite :: FilePath -> FilePath -> String -> FilePath -> [String] -> (Text -> IO ()) -> IO ()
+withContainersSuite root project name file dependencies check = do
     let package = project </> "containers-tests"
-        file :: FilePath
-        file = "GraphIndegree.hs"
-    copyFile (root </> "infector/fixtures/upstream/containers" </> file) (package </> "tests" </> file)
-    appendFile (package </> "containers-tests.cabal") (unlines ["", "test-suite infector-graph-indegree", "  type: exitcode-stdio-1.0", "  main-is: " <> file, "  hs-source-dirs: tests", "  build-depends: base, array, containers-tests", "  default-language: Haskell2010"])
-    (_, output, extended) <- replay project infector options path identifier 451 25 "(+)" "(-)" Killed (Just witness)
-    compareBaseline project extended witness [counts "[0,2,1,0]"]
-    activeOutput output >>= (`contains` counts "[0,-2,-1,0]")
-    comparePatch project path identifier output witness (ExitFailure 1) [counts "[0,-2,-1,0]"]
+        description = package </> "containers-tests.cabal"
+        source = package </> "tests" </> file
+        packages = intercalate ", " ("base" : "containers-tests" : dependencies)
+        stanza = unlines ["", "test-suite " <> name, "  type: exitcode-stdio-1.0", "  main-is: " <> file, "  hs-source-dirs: tests", "  build-depends: " <> packages, "  default-language: Haskell2010"]
+    bracket (Bytes.readFile description) (Bytes.writeFile description) $ \_ ->
+        bracket_ (copyFile (root </> "infector/fixtures/upstream/containers" </> file) source) (removeFile source) $ do
+            appendFile description stanza
+            check (Text.pack ("containers-tests:test:" <> name))
 
 -- | Read the independently compiled public and test libraries from Cabal's build plan.
 checkLibraryManifests :: FilePath -> FilePath -> Text -> IO ()
