@@ -252,6 +252,27 @@ boundaryTests =
                 Bytes.writeFile source (Bytes.unlines ["{-# LANGUAGE CPP #-}", "module Eligibility (eligible) where", "#include \"limit.h\"", "eligible age minimumAge = age >= LIMIT"])
                 (result, selected) <- run []
                 assertEqual (describeRun result) (ExitFailure 1, [Survived, Killed]) (runExitCode result, map mutantStatus selected)
+        , testCase "replays a literate boundary in a source directory with an apostrophe" $
+            withEligibility $ \project run -> do
+                let directory = project </> "reader's λ"
+                    package = project </> "eligibility.cabal"
+                    plain = directory </> "Eligibility.hs"
+                renameDirectory (project </> "src") directory
+                description <- TextIO.readFile package
+                TextIO.writeFile package (Text.replace "hs-source-dirs: src" "hs-source-dirs: \"reader's λ\"" description)
+                original <- Bytes.readFile plain
+                Bytes.writeFile (directory </> "Eligibility.lhs") (Bytes.unlines (["The age threshold is inclusive.", ""] <> map ("> " <>) (Bytes.lines original)))
+                removeFile plain
+                (result, mutants) <- run ["--mutate-package", "eligibility"]
+                assertEqual (describeRun result) (ExitFailure 1, [Survived, Killed]) (runExitCode result, map mutantStatus mutants)
+                case [mutantId mutant | mutant <- mutants, mutantStatus mutant == Survived] of
+                    [boundary] -> do
+                        (replayed, selected) <- run ["--mutant", Text.unpack boundary]
+                        assertEqual (describeRun replayed) (ExitFailure 1, [boundary]) (runExitCode replayed, map mutantId selected)
+                        mapM_
+                            (\line -> assertBool (describeRun replayed) (line `Text.isInfixOf` runStandardError replayed))
+                            ["reader's λ/Eligibility.lhs:6:33", "- > eligible age minimumAge = age >= minimumAge", "+ > eligible age minimumAge = age > minimumAge"]
+                    _ -> assertFailure (describeRun result)
         , testCase "records pattern guard expressions only when the suite evaluates them" $
             assertOperatorStatuses
                 [ "module Eligibility (eligible) where"

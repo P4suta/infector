@@ -91,13 +91,14 @@ marker row = do
             pure (number, MarkerFile (Text.concat (map fst parts)) path (Text.pack quoted))
         _ -> Nothing
 
--- | The C preprocessor quotes UTF-8 bytes in octal, while GHC's lexer simply removes each backslash.
+{- | The C preprocessor quotes UTF-8 bytes in octal, while GHC's lexer simply removes each backslash.
+GHC also escapes apostrophes in the filename it passes to unlit.
+-}
 filenamePart :: ReadP (Text, Bytes.ByteString)
 filenamePart = literal <++ (char '\\' *> (octal <++ escaped))
   where
-    escapable = "\"\\" :: String
-    literal = asText <$> munch1 (`notElem` escapable)
-    escaped = asText . pure <$> satisfy (`elem` escapable)
+    literal = asText <$> munch1 (`notElem` ("\"\\" :: String))
+    escaped = asText . pure <$> satisfy (`elem` ("\"\\'" :: String))
     asText characters = let piece = Text.pack characters in (piece, encodeUtf8 piece)
     octal = do
         a <- satisfy (`elem` ['0' .. '3'])
