@@ -55,6 +55,8 @@ import Infector.Protocol.Manifest (
     SkippedRegion (SkippedRegion, regionReason, regionSpan),
     SourceFile (SourceFile, sourceFileHash, sourceFilePath),
     encodeManifest,
+    mutantRecordId,
+    rejectedCandidateId,
  )
 import Infector.Protocol.MutantIdentity (SourceSpan, parseOperatorId, parseSourcePath, sourceSpan)
 import Infector.Protocol.Session (sessionDigest)
@@ -71,6 +73,13 @@ manifestTests =
             expected <- readContractFile "manifest.json"
             manifest <- representativeManifest
             encodeManifest manifest @?= expected
+        , testCase "uses the same replay ID for accepted and refused qualified source edits" $ do
+            path <- valid (parseSourcePath "Example.hs")
+            let bounds :: (Int, Int, Int, Int)
+                bounds = (1, 1, 1, 6)
+            accepted <- mutantAt (bounds, "arithmetic-operator", "plus-to-minus", "(P.+)", "(P.-)")
+            refused <- candidateAt (bounds, "arithmetic-operator", "plus-to-minus", "(P.+)", Just "(P.-)", ReplacementNotInScope)
+            rejectedCandidateId path refused @?= Just (mutantRecordId path accepted)
         , escapingTests
         , outcomeTests
         , orderingTests

@@ -123,6 +123,23 @@ boundaryTests =
                 (result, selected) <- run ["--mutant", "3675ea67442a428a"]
                 assertEqual (describeRun result) (ExitFailure 1, [Survived]) (runExitCode result, map mutantStatus selected)
                 assertBool (describeRun result) ("+ eligible age minimumAge = age > LIMIT" `Text.isInfixOf` runStandardError result)
+        , testCase "replays a qualified patch after an import hides its replacement" $
+            withEligibility $ \project run -> do
+                let source = project </> "src/Eligibility.hs"
+                    writeImport :: Bytes.ByteString -> IO ()
+                    writeImport names = Bytes.writeFile source (Bytes.unlines ["module Eligibility (eligible) where", "import Prelude", "import qualified Prelude as Bounds " <> names, "eligible :: Int -> Int -> Bool", "eligible age minimumAge = age Bounds.>= minimumAge"])
+                writeImport "((>=), (>))"
+                (accepted, sites) <- run []
+                case sites of
+                    [site] -> do
+                        assertEqual (describeRun accepted) ("Bounds.>=", "Bounds.>", Survived) (mutantOriginal site, mutantReplacement site, mutantStatus site)
+                        writeImport "((>=))"
+                        (refused, remaining) <- run ["--mutant", Text.unpack (mutantId site)]
+                        assertEqual (describeRun refused) (ExitFailure 64, []) (runExitCode refused, remaining)
+                        assertBool (describeRun refused) ("replacement-not-in-scope" `Text.isInfixOf` runStandardError refused)
+                        report <- Bytes.readFile (project </> ".." </> "report.json")
+                        mapM_ (\field -> assertBool (Bytes.unpack report) (field `Bytes.isInfixOf` report)) [Bytes.pack (Text.unpack (mutantId site)), "\"Bounds.>=\"", "\"Bounds.>\""]
+                    _ -> assertFailure (describeRun accepted)
         , testCase "explains a rejected CPP candidate by its replay ID and writes the reason to JSON" $
             withEligibility $ \project run -> do
                 Bytes.writeFile (project </> "src/Eligibility.hs") (Bytes.unlines ["{-# LANGUAGE CPP #-}", "module Eligibility (eligible) where", "#define GE >=", "eligible age minimumAge = age GE minimumAge"])

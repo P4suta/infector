@@ -320,9 +320,11 @@ candidateJson = JsonObject . candidateMembers
 -- | Reconstruct the proposed switch even when the reported source text belongs to a macro.
 rejectedCandidateId :: SourcePath -> RejectedCandidate -> Maybe MutantId
 rejectedCandidateId path candidate = do
-    (original, replacement) <- case find ((== candidateVariant candidate) . swapVariant) variants of
-        Just swap -> Just (swapOriginal swap, swapReplacement swap)
-        Nothing -> (candidateOriginal candidate,) <$> candidateReplacement candidate
+    (original, replacement) <- case candidateReplacement candidate of
+        Just written -> Just (candidateOriginal candidate, written)
+        Nothing -> do
+            swap <- find ((== candidateVariant candidate) . swapVariant) variants
+            pure (swapOriginal swap, swapReplacement swap)
     pure (mutantIdOf (MutantKey path (candidateSpan candidate) (candidateOperator candidate) (candidateVariant candidate) original replacement))
   where
     variants = concat [familySwaps family | family <- [minBound .. maxBound :: OperatorFamily], familyName family == renderOperatorId (candidateOperator candidate)]
