@@ -345,6 +345,7 @@ GHC 9.14 keeps `\case` in the constructor of a plain lambda, so the traversal tr
 Under `LexicalNegation`, `(- 1)` is a right section of `-`, and the plugin switches its operator, because the patched `(+ 1)` is a section too.
 It skips every other form without descending into it.
 The traversal retains a representational cast around a compound expression and visits the expression inside it.
+It also visits the term inside an [expression type signature](https://www.haskell.org/onlinereport/haskell2010/haskellch3.html#x8-560003.16) and keeps the annotated type.
 An identifier retains its type and evidence wrappers during validation and switching.
 A type or evidence abstraction around a compound expression still stops the traversal, including a lambda whose expected type has rank 2.
 The traversal follows written class defaults and instance methods through GHC's type and dictionary abstractions.

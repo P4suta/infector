@@ -51,6 +51,8 @@ infector run --mutant 3675ea67442a428a --report json=report.json
 # infector run --mutate-package containers --mutant c00e12371d7dc3e6
 # seq-properties detects a lost element when chunksOf splits a singleton sequence into chunks of size 2.
 # infector run --mutate-package containers --mutant d361c8b7cdfaabf2
+# Changing the unsigned bound in splitAt splits [1,2] at index 2 into [1] and [2].
+# infector run --mutate-package containers --mutant acaa852ddd1fcc3f
 # No public suite reaches the addition in Data.Graph.indegree.
 # infector run --mutate-package containers --mutant 26ee2fcdf952ff6d
 # Infector checks incoming edge counts [0,2,1,0] for edges [(0,1),(0,1),(1,2)] on vertices 0 through 3.
