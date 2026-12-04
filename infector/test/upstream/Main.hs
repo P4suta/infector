@@ -6,7 +6,7 @@ module Main (main) where
 import Control.Exception (bracket, bracket_)
 import Control.Monad (unless, void, when)
 import Data.ByteString qualified as Bytes
-import Data.List (elemIndex, intercalate, isInfixOf, isPrefixOf)
+import Data.List (elemIndex, intercalate, isInfixOf, isPrefixOf, sort)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -21,7 +21,7 @@ import NativeReport (Mutant (mutantId, mutantOriginal, mutantReplacement, mutant
 import System.Directory (canonicalizePath, copyFile, createDirectory, doesDirectoryExist, getCurrentDirectory, listDirectory, removeFile)
 import System.Environment (getArgs, lookupEnv, setEnv, unsetEnv)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
-import System.FilePath ((</>))
+import System.FilePath (takeBaseName, takeDirectory, takeFileName, (</>))
 import System.IO (BufferMode (LineBuffering), IOMode (WriteMode), hSetBuffering, stdout, withBinaryFile)
 import System.IO.Temp (withSystemTempDirectory)
 import System.Process (CreateProcess (cwd, std_out), StdStream (UseHandle), proc, readCreateProcessWithExitCode, waitForProcess, withCreateProcess)
@@ -77,15 +77,19 @@ checkParsec root infector project = do
     checkEquality parsecTests passingBug
     checkBoundary "infector-string-boundary" "StringBoundary.hs" "quoted" survivor
     checkBoundary "infector-character-boundary" "CharacterBoundary.hs" "character" unreached
+    checkTabColumns parsecTests passingBug
   where
     token :: FilePath
     token = "src/Text/Parsec/Token.hs"
 
-    addSuite :: String -> FilePath -> IO Text
-    addSuite name file = do
-        copyFile (root </> "infector/fixtures/upstream/parsec" </> file) (project </> "test" </> file)
-        appendFile (project </> "parsec.cabal") (unlines ["", "test-suite " <> name, "  type: exitcode-stdio-1.0", "  main-is: " <> file, "  hs-source-dirs: test", "  build-depends: base, parsec", "  default-language: Haskell2010"])
-        pure (Text.pack ("parsec:test:" <> name))
+    publicSuites :: [String]
+    publicSuites = ["parsec-tests", "parsec-issue127", "parsec-issue171", "parsec-issue175"]
+
+    passedPublic :: [String]
+    passedPublic = ["Test suite " <> name <> ": PASS" | name <- publicSuites]
+
+    withSuite :: String -> FilePath -> (Text -> IO ()) -> IO ()
+    withSuite name file = withFixtureSuite (project </> "parsec.cabal") "test" (root </> "infector/fixtures/upstream/parsec" </> file) name []
 
     checkEquality :: Text -> String -> IO ()
     checkEquality public passing = do
@@ -98,16 +102,15 @@ checkParsec root infector project = do
             equality = replay project infector [] path identifier 170 36 "&&" "||"
         (_, publicOutput, publicReport) <- equality NotReached Nothing
         compareBaseline project publicReport public [passing]
-        comparePatch project path identifier publicOutput "all" ExitSuccess ["Test suite " <> name <> ": PASS" | name <- ["parsec-tests", "parsec-issue127", "parsec-issue171", "parsec-issue175"]]
-        suite <- addSuite "infector-error-equality" "ErrorEquality.hs"
-        (_, output, report) <- equality Killed (Just suite)
-        compareBaseline project report suite [outcomes "[True,False,False,False]"]
-        activeOutput output >>= (`contains` outcomes "[True,True,True,False]")
-        comparePatch project path identifier output suite (ExitFailure 1) [outcomes "[True,True,True,False]"]
+        comparePatch project path identifier publicOutput "all" ExitSuccess passedPublic
+        withSuite "infector-error-equality" "ErrorEquality.hs" $ \suite -> do
+            (_, output, report) <- equality Killed (Just suite)
+            compareBaseline project report suite [outcomes "[True,False,False,False]"]
+            activeOutput output >>= (`contains` outcomes "[True,True,True,False]")
+            comparePatch project path identifier output suite (ExitFailure 1) [outcomes "[True,True,True,False]"]
 
     checkBoundary :: String -> FilePath -> String -> Mutant -> IO ()
-    checkBoundary name file label before = do
-        suite <- addSuite name file
+    checkBoundary name file label before = withSuite name file $ \suite -> do
         let message verdict = verdict <> " " <> label <> " U+001A"
             site = mutantSpan before
             identifier = mutantId before
@@ -115,6 +118,26 @@ checkParsec root infector project = do
         compareBaseline project report suite [message "rejected"]
         activeOutput terminal >>= (`contains` message "accepted")
         comparePatch project token identifier terminal suite (ExitFailure 1) [message "accepted"]
+
+    checkTabColumns :: Text -> String -> IO ()
+    checkTabColumns public passing = do
+        let path :: FilePath
+            path = "src/Text/Parsec/Pos.hs"
+            identifier :: Text
+            identifier = "5aae69bc199c75b6"
+            tab = replay project infector [] path identifier 119 63 "`mod`" "`div`"
+            wrong :: String
+            wrong = "tab columns: [9,10,16,16]"
+        (_, before, baseline) <- tab NotReached Nothing
+        let suites = sort (map suiteId (reportSuites baseline))
+        unless (suites == sort ["parsec:test:" <> Text.pack name | name <- publicSuites]) (fail ("expected the four public Parsec suites, found " <> show suites))
+        compareBaseline project baseline public [passing]
+        comparePatch project path identifier before "all" ExitSuccess passedPublic
+        withSuite "infector-tab-columns" "TabColumns.hs" $ \suite -> do
+            (_, after, extended) <- tab Killed (Just suite)
+            compareBaseline project extended suite ["tab columns: [9,9,17,17]"]
+            activeOutput after >>= (`contains` wrong)
+            comparePatch project path identifier after suite (ExitFailure 1) [wrong]
 
 checkContainers :: FilePath -> FilePath -> FilePath -> IO ()
 checkContainers root infector project = do
@@ -221,16 +244,20 @@ checkGraphIndegree root infector project = do
         comparePatch project path identifier output suite (ExitFailure 1) [counts "[0,-2,-1,0]"]
 
 withContainersSuite :: FilePath -> FilePath -> String -> FilePath -> [String] -> (Text -> IO ()) -> IO ()
-withContainersSuite root project name file dependencies check = do
-    let package = project </> "containers-tests"
-        description = package </> "containers-tests.cabal"
-        source = package </> "tests" </> file
-        packages = intercalate ", " ("base" : "containers-tests" : dependencies)
-        stanza = unlines ["", "test-suite " <> name, "  type: exitcode-stdio-1.0", "  main-is: " <> file, "  hs-source-dirs: tests", "  build-depends: " <> packages, "  default-language: Haskell2010"]
+withContainersSuite root project name file =
+    withFixtureSuite (project </> "containers-tests/containers-tests.cabal") "tests" (root </> "infector/fixtures/upstream/containers" </> file) name
+
+withFixtureSuite :: FilePath -> FilePath -> FilePath -> String -> [String] -> (Text -> IO ()) -> IO ()
+withFixtureSuite description sources fixture name dependencies check = do
+    let package = takeBaseName description
+        file = takeFileName fixture
+        source = takeDirectory description </> sources </> file
+        packages = intercalate ", " ("base" : package : dependencies)
+        stanza = unlines ["", "test-suite " <> name, "  type: exitcode-stdio-1.0", "  main-is: " <> file, "  hs-source-dirs: " <> sources, "  build-depends: " <> packages, "  default-language: Haskell2010"]
     bracket (Bytes.readFile description) (Bytes.writeFile description) $ \_ ->
-        bracket_ (copyFile (root </> "infector/fixtures/upstream/containers" </> file) source) (removeFile source) $ do
+        bracket_ (copyFile fixture source) (removeFile source) $ do
             appendFile description stanza
-            check (Text.pack ("containers-tests:test:" <> name))
+            check (Text.pack (package <> ":test:" <> name))
 
 -- | Read the independently compiled public and test libraries from Cabal's build plan.
 checkLibraryManifests :: FilePath -> FilePath -> Text -> IO ()
