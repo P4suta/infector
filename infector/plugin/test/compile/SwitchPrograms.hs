@@ -242,6 +242,17 @@ comprehensionSites =
     greater = Swap "comparison-boundary" "greater-to-greater-equal" ">" ">="
     site name variant line column path index changed = Site name variant (operatorAt "Main.hs" variant line column) path [(index, changed)]
 
+extendedComprehensions :: Program
+extendedComprehensions = Program "fixtures/switch/list-comprehensions/extended" ["Main.hs", "Monadic.hs"] ["[Nothing,Nothing,Just 7,Nothing]"]
+
+extendedComprehensionSites :: [Site]
+extendedComprehensionSites =
+    [ monadic "result" PlusToMinus 22 "[Nothing,Nothing,Just (-1),Nothing]"
+    , monadic "guard" (Swap "comparison-boundary" "less-to-less-equal" "<" "<=") 48 "[Nothing,Nothing,Just 7,Just 8]"
+    ]
+  where
+    monadic name variant column changed = Site name variant (operatorAt "Monadic.hs" variant 6 column) ("select" :| []) [(0, changed)]
+
 fixitySites :: [Site]
 fixitySites =
     [ site "between" (Swap "comparison-boundary" "less-to-less-equal" "<" "<=") 11 19 0 "[False,True,True]"
@@ -1199,6 +1210,7 @@ sweptPrograms =
     [ everyModule operations operationSites operationRefusals
     , everyModule enumerations enumerationSites []
     , everyModule comprehensions comprehensionSites []
+    , everyModule extendedComprehensions extendedComprehensionSites []
     , everyModule forms (formSites <> formBoundaries <> [monomorphicSite, lexicalSectionSite] <> signatureSites) []
     , everyModule activation activationSites []
     , everyModule rejections rejectionSites rejectedCandidates
@@ -1235,6 +1247,7 @@ namedOccurrences =
     [ (forms, map siteOccurrence (formSites <> formBoundaries <> [monomorphicSite, lexicalSectionSite] <> signatureSites))
     , (enumerations, map siteOccurrence enumerationSites)
     , (comprehensions, map siteOccurrence comprehensionSites)
+    , (extendedComprehensions, map siteOccurrence extendedComprehensionSites)
     , (activation, map siteOccurrence activationSites)
     , (rejections, map siteOccurrence rejectionSites <> [rightSectionPlus, shiftedPlus])
     , (notCandidates, map siteOccurrence nonCandidateSites <> [ownPlus, outsidePlus])

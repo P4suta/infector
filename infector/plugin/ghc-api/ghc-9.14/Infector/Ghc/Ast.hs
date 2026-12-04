@@ -38,7 +38,7 @@ import GHC.Hs (
     GhcRn,
     GhcTc,
     HsBindLR (FunBind, PatBind, PatSynBind, VarBind, XHsBindsLR, fun_id, fun_matches, pat_lhs, pat_rhs),
-    HsDoFlavour (DoExpr, ListComp),
+    HsDoFlavour (DoExpr, ListComp, MonadComp),
     HsExpr (
         ArithSeq,
         ExplicitList,
@@ -261,8 +261,9 @@ expression visit context node@(L location body) = case body of
         rewrittenBinds <- localBinds visit (toList (contextDeclarations context)) binds
         rewrittenInner <- expression visit context inner
         pure $! HsLet extension rewrittenBinds rewrittenInner
-    HsDo extension ListComp statements -> rebuilt (HsDo extension ListComp <$!> located (traverse (located (statement visit context))) statements)
-    HsDo{} -> skip
+    HsDo extension flavour statements
+        | flavour `elem` [ListComp, MonadComp] -> rebuilt (HsDo extension flavour <$!> located (traverse (located (statement visit context))) statements)
+        | otherwise -> skip
     ExplicitList extension elements -> rebuilt (ExplicitList extension <$!> traverse (expression visit context) elements)
     RecordCon{} -> skip
     RecordUpd impossible _ _ -> dataConCantHappen impossible
