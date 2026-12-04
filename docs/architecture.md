@@ -1088,7 +1088,10 @@ Both the CLI and the plugin identify a file by its canonical absolute path, its 
 Experiment 3 showed that cabal and GHC see the physical directory, such as `/private/tmp` for `/tmp` on macOS, so the CLI resolves its own paths the same way.
 
 A mutable file of a built component without a manifest is an infrastructure error and never means zero mutants.
-When two components compile the same file, the CLI merges identical manifests and reports conflicting ones as an error.
+When two components compile the same file, the CLI [measures edits shared by both Cabal units](adr/measure-edits-shared-by-cabal-units.md).
+A switch missing in another unit receives `partial-occurrence` with the names of units that omitted it.
+The baseline accepts trace markers from every installed switch.
+Conflicting manifests within a unit and conflicting records for one mutant ID still fail the campaign.
 A manifest whose source hash differs from the current file is stale.
 
 ### Plugin provisioning
