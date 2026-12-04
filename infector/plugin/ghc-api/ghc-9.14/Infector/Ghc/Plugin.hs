@@ -42,7 +42,6 @@ import GHC.HsToCore.Expr (dsLExpr)
 import GHC.HsToCore.Monad (initDsTc)
 import GHC.Iface.Env (lookupOrig)
 import GHC.LanguageExtensions (Extension (Cpp, LexicalNegation, NegativeLiterals, RebindableSyntax))
-import GHC.Parser.Annotation (getLocA)
 import GHC.Tc.Errors.Types (TcRnMessage)
 import GHC.Tc.Types (TcGblEnv (tcg_binds, tcg_mod, tcg_rdr_env, tcg_rn_decls), TcM)
 import GHC.Tc.Types.TcRef (TcRef)
@@ -62,7 +61,7 @@ import GHC.Unit.Types (Module, moduleName, unitIdString)
 import GHC.Utils.Error (pprMsgEnvelopeBagWithLocDefault)
 import GHC.Utils.Outputable (Depth (AllTheWay), defaultSDocContext, mkUserStyle, renderWithContext)
 import GHC.Utils.Panic (GhcException (ProgramError), throwGhcExceptionIO)
-import Infector.Ghc.Ast (Occurrence (occurrenceBooleanFixityConflict, occurrenceDeclarations, occurrenceIdentifier, occurrenceNode, occurrenceRightSectionOperator), boundaryOperand, rewriteOccurrences)
+import Infector.Ghc.Ast (Occurrence (occurrenceBooleanFixityConflict, occurrenceDeclarations, occurrenceIdentifier, occurrenceNameSpan, occurrenceNode, occurrenceRightSectionOperator), boundaryOperand, rewriteOccurrences)
 import Infector.Ghc.CandidateDecision (
     CandidateDecision (Reject, Switch),
     CandidateFacts (
@@ -285,7 +284,7 @@ The switch of an accepted candidate replaces its node.
 visitOccurrence :: Inspection -> Set String -> Occurrence -> TcM (LHsExpr GhcTc)
 visitOccurrence inspection spellings occurrence = case find ((== varName (unLoc (occurrenceIdentifier occurrence))) . resolvedOriginal) (inspectionVariants inspection) of
     Nothing -> pure node
-    Just resolved -> case getLocA node of
+    Just resolved -> case occurrenceNameSpan occurrence of
         UnhelpfulSpan _ -> pure node
         RealSrcSpan site buffered -> do
             let file = Text.pack (unpackFS (srcSpanFile site))

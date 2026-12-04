@@ -16,7 +16,6 @@ module Infector.Ghc.Ast (
 
 import Control.Applicative ((<|>))
 import Control.Monad ((<$!>))
-import Data.Bifunctor (first)
 import Data.Char (isControl, ord)
 import Data.Data (Data, cast, gmapQ)
 import Data.Foldable (toList)
@@ -107,7 +106,7 @@ import GHC.Hs.Syn.Type (hsExprType)
 import GHC.Hs.Utils (CollectFlag (CollNoDictBinders), collectPatBinders)
 import GHC.Parser.Annotation (getLocA)
 import GHC.Tc.Types (TcM)
-import GHC.Tc.Types.Evidence (HsWrapper (WpCast))
+import GHC.Tc.Types.Evidence (HsWrapper (WpCast, WpTyApp), idHsWrapper, (<.>))
 import GHC.Types.Basic (isGenerated)
 import GHC.Types.Fixity (Fixity (Fixity), FixityDirection (InfixR), compareFixity)
 import GHC.Types.Name (Name, getOccName)
@@ -124,8 +123,10 @@ type Occurrence :: Type
 data Occurrence = Occurrence
     { occurrenceNode :: LHsExpr GhcTc
     -- ^ The located node of the use, with its wrappers.
-    , occurrenceWrappers :: [HsWrapper]
-    -- ^ The wrappers of type and dictionary arguments around the identifier, outermost first.
+    , occurrenceNameSpan :: SrcSpan
+    -- ^ The written name with its qualification and delimiters.
+    , occurrenceWrapper :: HsWrapper
+    -- ^ The type and evidence arguments needed by the replacement.
     , occurrenceIdentifier :: LIdOccP GhcTc
     , occurrenceDeclarations :: NonEmpty Text
     -- ^ The declarations that enclose the use, outermost first.
@@ -232,7 +233,7 @@ statement visit context original = case original of
     -- GHC abstracts the transform over the row type and then applies it to the bound variables' tuple type.
     transformFunction :: LHsExpr GhcTc -> TcM (LHsExpr GhcTc)
     transformFunction (L location (XExpr (WrapExpr wrapper inner)))
-        | Nothing <- usedIdentifier inner = L location . XExpr . WrapExpr wrapper . unLoc <$!> transformFunction (L location inner)
+        | Nothing <- usedIdentifier (L location inner) = L location . XExpr . WrapExpr wrapper . unLoc <$!> transformFunction (L location inner)
     transformFunction node = expression visit context node
 
 {- | The bindings of a @where@ or @let@ clause below the declarations with these names, outermost first.
@@ -258,7 +259,7 @@ expression visit context node@(L location body) = case body of
         rewrittenFunction <- expression visit (applicationContext context applied argument) applied
         rewrittenArgument <- expression visit context argument
         pure $! HsApp extension rewrittenFunction rewrittenArgument
-    HsAppType{} -> skip
+    HsAppType{} -> occurrence
     OpApp impossible _ _ _ -> dataConCantHappen impossible
     NegApp{} -> skip
     HsPar extension inner -> rebuilt (HsPar extension <$!> expression visit context inner)
@@ -304,7 +305,7 @@ expression visit context node@(L location body) = case body of
     HsFunArr impossible _ _ _ -> dataConCantHappen impossible
     XExpr extension -> case extension of
         WrapExpr wrapper@WpCast{} inner
-            | Nothing <- usedIdentifier inner -> rebuilt ((\(L _ rewritten) -> XExpr (WrapExpr wrapper rewritten)) <$!> expression visit context (L location inner))
+            | Nothing <- usedIdentifier (L location inner) -> rebuilt ((\(L _ rewritten) -> XExpr (WrapExpr wrapper rewritten)) <$!> expression visit context (L location inner))
         WrapExpr{} -> occurrence
         ExpandedThingTc original expanded -> case original of
             OrigExpr written@(HsDo _ DoExpr{} _) -> fromWritten written
@@ -343,18 +344,19 @@ expression visit context node@(L location body) = case body of
         term = expression visit context
 
     occurrence :: TcM (LHsExpr GhcTc)
-    occurrence = case usedIdentifier body of
+    occurrence = case usedIdentifier node of
         Nothing -> skip
-        Just (wrappers, identifier) ->
+        Just (site, wrapper, identifier) ->
             visit
                 Occurrence
                     { occurrenceNode = node
-                    , occurrenceWrappers = wrappers
+                    , occurrenceNameSpan = site
+                    , occurrenceWrapper = wrapper
                     , occurrenceIdentifier = identifier
                     , occurrenceDeclarations = contextDeclarations context
-                    , occurrenceLiteral = lookup (getLocA node) (toList (contextLiteral context))
-                    , occurrenceBooleanFixityConflict = getLocA node `elem` contextBooleanFixityConflicts context
-                    , occurrenceRightSectionOperator = contextSectionOperator context == Just (getLocA node)
+                    , occurrenceLiteral = lookup site (toList (contextLiteral context))
+                    , occurrenceBooleanFixityConflict = site `elem` contextBooleanFixityConflicts context
+                    , occurrenceRightSectionOperator = contextSectionOperator context == Just site
                     }
 
 -- | Visit only identifiers present at the same position in the written expression.
@@ -363,7 +365,7 @@ writtenUses source visit = select
   where
     names = Set.fromList (uses source)
     select occurrence
-        | RealSrcSpan site _ <- getLocA (occurrenceNode occurrence)
+        | RealSrcSpan site _ <- occurrenceNameSpan occurrence
         , (site, varName (unLoc (occurrenceIdentifier occurrence))) `Set.member` names =
             visit occurrence
         | otherwise = pure (occurrenceNode occurrence)
@@ -456,8 +458,7 @@ The outer application supplies the right operand before the inner application vi
 applicationContext :: Context -> LHsExpr GhcTc -> LHsExpr GhcTc -> Context
 applicationContext context functionNode argument
     | Just value <- literal argument
-    , Just _ <- usedIdentifier (unLoc operator)
-    , let site = getLocA operator
+    , Just (site, _, _) <- usedIdentifier operator
     , fmap fst (contextLiteral context) /= Just site =
         context{contextLiteral = Just (site, value)}
     | otherwise = context
@@ -496,12 +497,12 @@ boundaryOperand occurrence = do
   where
     pad digits = replicate (3 - length digits) '0' <> digits
 
--- | The wrappers, outermost first, and the identifier of an expression that uses an identifier, and nothing for any other expression.
-usedIdentifier :: HsExpr GhcTc -> Maybe ([HsWrapper], LIdOccP GhcTc)
-usedIdentifier body = case body of
-    HsVar _ identifier -> Just ([], identifier)
+-- | Recover the name's span and the instantiation that turns the identifier into the typed function.
+usedIdentifier :: LHsExpr GhcTc -> Maybe (SrcSpan, HsWrapper, LIdOccP GhcTc)
+usedIdentifier node@(L location body) = case body of
+    HsVar _ identifier -> Just (getLocA node, idHsWrapper, identifier)
     XExpr extension -> case extension of
-        WrapExpr wrapper inner -> first (wrapper :) <$> usedIdentifier inner
+        WrapExpr wrapper inner -> applied wrapper (L location inner)
         ExpandedThingTc{} -> Nothing
         ConLikeTc{} -> Nothing
         HsTick{} -> Nothing
@@ -513,10 +514,10 @@ usedIdentifier body = case body of
     HsLit{} -> Nothing
     HsLam{} -> Nothing
     HsApp{} -> Nothing
-    HsAppType{} -> Nothing
+    HsAppType argument functionNode _ -> applied (WpTyApp argument) functionNode
     OpApp{} -> Nothing
     NegApp{} -> Nothing
-    HsPar{} -> Nothing
+    HsPar _ inner -> usedIdentifier inner
     SectionL{} -> Nothing
     SectionR{} -> Nothing
     ExplicitTuple{} -> Nothing
@@ -545,6 +546,10 @@ usedIdentifier body = case body of
     HsForAll{} -> Nothing
     HsQual{} -> Nothing
     HsFunArr{} -> Nothing
+  where
+    applied outer inner = do
+        (site, nested, identifier) <- usedIdentifier inner
+        pure (site, outer <.> nested, identifier)
 
 -- | Rewrites the value of a located node and keeps its location.
 located :: (a -> TcM a) -> GenLocated l a -> TcM (GenLocated l a)

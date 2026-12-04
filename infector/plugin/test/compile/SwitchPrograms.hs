@@ -1210,6 +1210,27 @@ divisionSites =
 shadowedDivision :: Occurrence
 shadowedDivision = operatorAt "Main.hs" infixDivision 14 27
 
+visibleApplications :: Program
+visibleApplications = Program "fixtures/switch/visible-type-applications" ["Main.hs"] ["-3", "9", "31", "True", "[9]", "2"]
+
+typedDivision :: Variant
+typedDivision = Swap "integral-division" "div-to-mod" "div" "mod"
+
+visibleSites :: [Site]
+visibleSites =
+    [ site "quotient" typedDivision 16 12 0 "2"
+    , site "total" foldSum 19 10 1 "24"
+    , site "marked" foldSum 22 10 2 "43"
+    , site "inclusive" (Swap "comparison-boundary" "greater-equal-to-greater" "(P.>=)" "(P.>)") 25 17 3 "False"
+    , site "main" (Swap "list-slice" "take-to-drop" "P.take" "P.drop") 36 12 4 "[10]"
+    ]
+  where
+    foldSum = Swap "fold-monoid" "sum-to-product" "P.sum" "P.product"
+    site name variant line column index changed = Site (Text.unpack name) variant (operatorAt "Main.hs" variant line column) (name :| []) [(index, changed)]
+
+shadowedTypedDivision :: Occurrence
+shadowedTypedDivision = operatorAt "Main.hs" typedDivision 28 25
+
 operationSites :: [Site]
 operationSites =
     [ site "inclusive" 3 32 (Swap "comparison-boundary" "greater-equal-to-greater" ">=" ">") "False"
@@ -1247,6 +1268,7 @@ sweptPrograms :: [SweptProgram]
 sweptPrograms =
     [ everyModule operations operationSites operationRefusals
     , everyModule integralDivision divisionSites [("Main.hs", [rejectedCandidate infixDivision shadowedDivision "`div`" (Just "`mod`") ReplacementShadowed ""])]
+    , everyModule visibleApplications visibleSites [("Main.hs", [rejectedCandidate typedDivision shadowedTypedDivision "div" (Just "mod") ReplacementShadowed ""])]
     , everyModule enumerations enumerationSites []
     , everyModule comprehensions comprehensionSites []
     , everyModule extendedComprehensions extendedComprehensionSites []
@@ -1285,6 +1307,7 @@ namedOccurrences :: [(Program, [Occurrence])]
 namedOccurrences =
     [ (forms, map siteOccurrence (formSites <> formBoundaries <> [monomorphicSite, lexicalSectionSite] <> signatureSites))
     , (integralDivision, shadowedDivision : map siteOccurrence divisionSites)
+    , (visibleApplications, shadowedTypedDivision : map siteOccurrence visibleSites)
     , (enumerations, map siteOccurrence enumerationSites)
     , (comprehensions, map siteOccurrence comprehensionSites)
     , (extendedComprehensions, map siteOccurrence extendedComprehensionSites)

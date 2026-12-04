@@ -22,6 +22,7 @@ import GHC.Core.Type (Type, mkTyConApp, mkVisFunTyMany, unrestricted)
 import GHC.Data.Bag (unitBag)
 import GHC.Data.FastString (fsLit)
 import GHC.Hs (GhcTc, HsBindLR (VarBind), HsExpr (HsIf, HsPar, HsVar, XExpr), LHsBind, LHsExpr, XXExprGhcTc (WrapExpr))
+import GHC.Hs.Utils (mkHsWrap)
 import GHC.Iface.Env (lookupOrig, newGlobalBinder)
 import GHC.Parser.Annotation (HasAnnotation, noAnnSrcSpan)
 import GHC.Tc.Types (TcM)
@@ -34,7 +35,7 @@ import GHC.Types.Name.Occurrence (mkVarOcc)
 import GHC.Types.SrcLoc (GenLocated (L), generatedSrcSpan, getLoc)
 import GHC.Types.Var (Id)
 import GHC.Unit.Types (Module, ghcInternalUnit, mkModule)
-import Infector.Ghc.Ast (Occurrence (occurrenceNode, occurrenceWrappers))
+import Infector.Ghc.Ast (Occurrence (occurrenceNode, occurrenceWrapper))
 import Infector.Protocol.MutantIdentity (MutantId, renderMutantId)
 import Language.Haskell.Syntax.Extension (noExtField)
 import Language.Haskell.Syntax.Module.Name (mkModuleName)
@@ -52,7 +53,7 @@ switchOccurrence guard replacement occurrence =
 
 -- | The use of the replacement in place of the original use, inside the original use's wrappers of type and dictionary arguments.
 replacementUse :: Id -> Occurrence -> HsExpr GhcTc
-replacementUse replacement occurrence = foldl' (\inner wrapper -> XExpr (WrapExpr wrapper inner)) (HsVar noExtField (generated replacement)) (reverse (occurrenceWrappers occurrence))
+replacementUse replacement occurrence = mkHsWrap (occurrenceWrapper occurrence) (HsVar noExtField (generated replacement))
 
 -- | A new top-level binder of type @Bool@ that GHC never inlines, named after the mutant's id.
 newGuard :: Module -> MutantId -> TcM Id
