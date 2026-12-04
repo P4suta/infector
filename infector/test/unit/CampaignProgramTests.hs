@@ -5,6 +5,7 @@ module CampaignProgramTests (campaignProgramTests) where
 
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
+import Infector.Core.BuildPlan (UnitId (UnitId))
 import Infector.Core.CampaignProgram (
     Step (
         CanonicalPath,
@@ -17,8 +18,10 @@ import Infector.Core.CampaignProgram (
         MakeNewDirectory,
         RandomBytes,
         ReadFileBytes,
+        RefreshCabalRegistration,
         RegularFilesBelow,
         RegularFilesIn,
+        RegularFilesInSubtrees,
         RemoveRuns,
         RunCabal,
         RunSuite,
@@ -60,6 +63,8 @@ campaignProgramTests =
         , (RunCabal ["test"] Map.empty "/work/layout" (const ()), "infector: can't run cabal")
         , (DirectoryEntries "/work/run/captures" (const ()), "infector: can't list /work/run/captures")
         , (RegularFilesBelow "/work/layout/dist-infector/build" (const ()), "infector: can't walk /work/layout/dist-infector/build")
+        , (RegularFilesInSubtrees "/work/build" mempty (const ()), "infector: can't walk /work/build")
+        , (RefreshCabalRegistration "/work/dist" "ghc" (UnitId "example") "/work/dist/build/example" (), "infector: can't refresh the Cabal registration for /work/dist/build/example")
         , (RunSuite (SuiteRun "/work/layout/layout-test" [] "/work/layout" Map.empty "/work/run/baseline/1") "/work/run/baseline/1.stdout" "/work/run/baseline/1.stderr" (const ()), "infector: can't run the suite /work/layout/layout-test")
         , (RunSuite (SuiteRun "/work/a\nb" [] "/work/layout" Map.empty "/work/run/baseline/1") "/work/run/baseline/1.stdout" "/work/run/baseline/1.stderr" (const ()), "infector: can't run the suite /work/a<U+000A>b")
         ]

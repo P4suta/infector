@@ -4,8 +4,10 @@
 module InterpreterFileContract (interpreterFileTests) where
 
 import Data.ByteString qualified as ByteString
+import Data.ByteString.Char8 qualified as Char8
 import Data.List (sort)
 import Data.Set qualified as Set
+import Infector.Core.BuildPlan (UnitId (UnitId))
 import Infector.Core.CampaignProgram (
     Step (
         CanonicalPath,
@@ -15,8 +17,10 @@ import Infector.Core.CampaignProgram (
         MakeNewDirectory,
         RandomBytes,
         ReadFileBytes,
+        RefreshCabalRegistration,
         RegularFilesBelow,
         RegularFilesIn,
+        RegularFilesInSubtrees,
         RemoveRuns,
         WriteFileAtomically
     ),
@@ -50,6 +54,7 @@ interpreterFileTests =
             , testCase "gives the asked count of random bytes, and two answers of 16 bytes differ" randomBytes
             , testCase "lists the names of a directory without . and .., whatever each entry is" directoryEntries
             , testCase "walks every depth, a named link to a directory through its target, follows no link below, lists an unreadable file, and gives nothing for a path that leads nowhere or to a regular file" regularFilesBelow
+            , testCase "walks only selected output directories through real directories below the build root" selectedOutputs
             ]
         , testGroup
             "changes"
@@ -59,6 +64,7 @@ interpreterFileTests =
             , testCase "writes the exact bytes, replaces an existing file, and leaves no other entry" writeExactBytes
             , testCase "replaces a file by a rename, so a hard link to the old file keeps the old bytes" writeByRename
             , testCase "replaces a symbolic link at the path by the written file and leaves the link's target" writeOverLink
+            , testCase "refreshes a registration only when its installed directories disagree with the active build" libraryRegistration
             , testCase "answers false for a missing parent and a directory, leaves the directory, and leaves no other entry" writeFailures
             , testCase "gives a written file the permission bits of a plainly created file beside it" writePermissions
             ]
@@ -171,6 +177,51 @@ regularFilesBelow = withBase $ \base -> do
     createFileLink (base </> "loop") (base </> "loop")
     others <- traverse (\path -> answer (RegularFilesBelow path id)) [base </> "missing", base </> "regular", base </> "regular" </> "below", base </> "loop"]
     others @?= [[], [], [], []]
+
+selectedOutputs :: Assertion
+selectedOutputs = withBase $ \base -> do
+    let root = base </> "build"
+        active = root </> "unit/build"
+        stale = root </> "unit/noopt/build"
+        elsewhere = base </> "other"
+        walk directory outputs = sort <$> answer (RegularFilesInSubtrees directory (Set.fromList outputs) id)
+    mapM_ (createDirectoryIfMissing True) [active, stale, elsewhere </> "build"]
+    mapM_ (\directory -> ByteString.writeFile (directory </> "M.json") "manifest") [active, stale, elsewhere </> "build"]
+    createDirectoryLink elsewhere (root </> "linked-unit")
+    createDirectoryLink elsewhere (active </> "linked-output")
+    createFileLink (stale </> "M.json") (active </> "linked-file")
+    let skipped = [root </> "linked-unit", root </> "linked-unit/build", root </> "missing", active </> "M.json", elsewhere, "unit/build", root </> "../other", root <> "-elsewhere"]
+    walk root skipped >>= (@?= [])
+    withMode stale 0o000 (walk root [active]) >>= (@?= [active </> "M.json"])
+    let linked = base </> "linked-root"
+    createDirectoryLink root linked
+    walk linked [linked </> "unit/build"] >>= (@?= [linked </> "unit/build/M.json"])
+
+libraryRegistration :: Assertion
+libraryRegistration = withBase $ \base -> do
+    let unit = base </> "build/example"
+        cache = unit </> "cache"
+        marker = cache </> "registration"
+        database = base </> "packagedb/ghc-9.14.1"
+        registration = database </> "example-0-inplace.conf"
+        refresh directory = answer (RefreshCabalRegistration base "ghc-9.14.1" (UnitId "example-0-inplace") directory ())
+        fields :: String -> FilePath -> ByteString.ByteString
+        fields key directory = Char8.pack (unlines ["name: example", "version: 0", "id: example-0-inplace", key <> ": " <> show directory])
+        check contents keep = do
+            ByteString.writeFile registration contents
+            ByteString.writeFile marker "cached"
+            refresh unit
+            doesFileExist marker >>= (@?= keep)
+    mapM_ (createDirectoryIfMissing True) [database, cache, unit </> "build", unit </> "noopt/build"]
+    check (fields "import-dirs" (unit </> "build")) True
+    check (fields "library-dirs" (unit </> "build")) True
+    check (fields "import-dirs" (unit </> "noopt/build")) False
+    check "broken registration" False
+    ByteString.writeFile marker "cached"
+    createDirectoryLink unit (base </> "build/linked")
+    refresh (base </> "build/linked")
+    refresh (base </> "build/../build/example")
+    ByteString.readFile marker >>= (@?= "cached")
 
 makeDirectories :: Assertion
 makeDirectories = withBase $ \base -> do
@@ -322,6 +373,7 @@ abortLines = withBase $ \base -> do
             createDirectoryIfMissing True (walked </> "closed")
             ByteString.writeFile (walked </> "closed" </> "file") "file\n"
             withMode (walked </> "closed") 0o000 (abortsWithItsLine (RegularFilesBelow walked id))
+            withMode (walked </> "closed") 0o000 (abortsWithItsLine (RegularFilesInSubtrees walked (Set.singleton (walked </> "closed")) id))
             createDirectoryIfMissing True (base </> "unsearchable")
             ByteString.writeFile (base </> "unsearchable" </> "A.hs") "module A where\n"
             withMode (base </> "unsearchable") 0o600 (abortsWithItsLine (ExistingRegularFiles base ["unsearchable/A.hs"] id))
