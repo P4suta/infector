@@ -70,6 +70,11 @@ infector run --mutant 3675ea67442a428a --report json=report.json
 # Changing the second term of the bit queue's display range removes its high word.
 # infector run --mutate-package containers --mutant 1d4ccec3b765d736
 
+# The public prop_bcc property detects a change from min to max in Data.Graph.bcc.
+# The triangle test supplies the edges [(1,2),(2,1),(2,3),(3,2),(3,1),(1,3)].
+# Its sorted components change from [[1,2,3]] to [[1,3],[2,3]].
+# TASTY_QUICKCHECK_REPLAY=42 infector run --mutate-package containers --mutant 702af28e0fcdce24
+
 # No public suite reaches the addition in Data.Graph.indegree.
 # infector run --mutate-package containers --mutant 26ee2fcdf952ff6d
 

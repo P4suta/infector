@@ -739,6 +739,9 @@ It depends only on GHC boot packages.
 The internal library `ghc-api` is the only library that depends on the `ghc` library, and it also depends on `ghc-boot` for the names of the language extensions.
 It holds the traversal in `Infector.Ghc.Ast`, the synthesis in `Infector.Ghc.Switch`, the decision in `Infector.Ghc.CandidateDecision`, and the catalog in `Infector.Ghc.Catalog`.
 A catalog names each operator and identifies the original and replacement names by defining module, spelling, and namespace.
+The built-in catalog records the Prelude binding for each pair.
+The `extremum` operator resolves its three pairs through the `Ord`, `Foldable`, and `Bounded` classes.
+Each replacement keeps the type arguments and dictionaries of the original occurrence.
 The plugin [checks every distinct replacement](adr/validate-all-replacements-at-a-source-occurrence.md) for a written name and nests the accepted guards at the function head.
 Repeating a catalog entry counts the source occurrence once.
 The two comparison families use the `Eq` and `Ord` methods from the occurrence's dictionary.
