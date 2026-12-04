@@ -354,6 +354,10 @@ It skips every other form without descending into it.
 The traversal retains a representational cast around a compound expression and visits the expression inside it.
 It also visits the term inside an [expression type signature](https://www.haskell.org/onlinereport/haskell2010/haskellch3.html#x8-560003.16) and keeps the annotated type.
 An identifier retains its type and evidence wrappers during validation and switching.
+In `(P.sum @[]) @Integer`, the plugin validates the fold at `[Integer] -> Integer` and edits only `P.sum`.
+The patch and mutant ID use the span of the [written name](adr/switch-instantiated-functions-at-the-written-name.md).
+A [visible type argument](https://downloads.haskell.org/ghc/9.14.1/docs/users_guide/exts/type_applications.html) can follow a term argument, as in `keep (n + 1) @Bool`.
+The traversal visits `n + 1` and retains the written `@Bool`.
 GHC wraps a comprehension's transform function in a type abstraction and applies it to the bound variables' tuple type.
 The plugin visits the function inside the wrappers.
 Elsewhere, a type or evidence abstraction around a compound expression stops the traversal, including a lambda whose expected type has rank 2.
@@ -491,6 +495,9 @@ XExpr (WrapExpr (WpCompose (WpEvApp (EvExpr (Var $dNum))) (WpTyApp t)) (HsVar (L
 A method with type variables of its own, such as `foldr`, `>>`, `>>=`, or `return`, carries two nested `WrapExpr` nodes.
 A polymorphic function that isn't a method, such as `fst`, has one `WrapExpr` that applies only a type.
 A monomorphic function such as `not` or `&&` arrives as a bare `HsVar`.
+
+In `div @Int`, GHC stores the checked type in `HsAppType` and applies the `Integral Int` dictionary in an enclosing `WrapExpr`.
+The replacement receives both arguments in order.
 
 An infix operator expression keeps the renamed original beside an expansion that applies the operator occurrence to the operands.
 
