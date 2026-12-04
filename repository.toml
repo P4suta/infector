@@ -52,6 +52,8 @@ infector run --mutant 3675ea67442a428a --report json=report.json
 # infector run --mutant 0af8b3a0b1adbef2  # No public suite reaches the character literal boundary.
 # infector run --mutant 9a3c62599530446c  # Quoted U+001A survives the public suites.
 # infector run --mutant 98f8c20725cac426  # Bug35 detects the subtraction in the numeric parser.
+# infector run --mutant 1c1c3c6d89fc01e7  # No public suite reaches the equality method for ParseError.
+# Infector compares errors with matching and differing positions and messages.
 '''
 copyright = "Yasunobu"
 license = "MIT OR Apache-2.0"
