@@ -681,6 +681,13 @@ ignoringSite =
 dividedSite :: Site
 dividedSite = Site "the minus sign whose original divides by zero" MinusToPlus (operatorAt "Lazy.hs" MinusToPlus 18 26) ("divided" :| []) [(1, "divided: 1")]
 
+lazySites :: [Site]
+lazySites =
+    [ Site "the subtraction in the unused Num method" MinusToPlus (operatorAt "Lazy.hs" MinusToPlus 8 31) ("instance Num Lazy" :| ["-"]) []
+    , ignoringSite
+    , dividedSite
+    ]
+
 -- | The site of 'absorbed', which the plugin leaves unswitched when it can't check the source file again.
 absorbedSite :: Site
 absorbedSite = Site "the plus sign" PlusToMinus (operatorAt "Absorbed.hs" PlusToMinus 4 21) ("absorbedSum" :| []) [(0, "absorbed sum: 1")]
@@ -1156,7 +1163,7 @@ sweptPrograms =
     , everyModule uncovered (uncoveredModuleSites <> methodSites <> tupleSites <> reversedListSites) []
     , SweptProgram unrepresentable Nothing Nothing
     , everyModule traced [tracedTaken, tracedBranch, tracedBoundary, untakenBranchSite, neverCalledSite, tracedRepeated, tracedSum] []
-    , everyModule laziness [ignoringSite, dividedSite] []
+    , everyModule laziness lazySites []
     , everyModule absorbed [absorbedSite] []
     , everyModule collision [earlySite, afterSite] displacedCandidates
     , everyModule preprocessed ([keptSite, cppSite] <> cppOperandSites) preprocessedCandidates
@@ -1189,7 +1196,7 @@ namedOccurrences =
     , (uncovered, map siteOccurrence (uncoveredModuleSites <> methodSites <> tupleSites <> reversedListSites) <> map snd uncoveredPluses)
     , (unrepresentable, zeroLineNeighbours)
     , (traced, map siteOccurrence [tracedTaken, tracedBranch, tracedRepeated, tracedSum] <> [untakenBranchPlus, neverCalledMinus])
-    , (laziness, map siteOccurrence [ignoringSite, dividedSite])
+    , (laziness, map siteOccurrence lazySites)
     , (absorbed, [siteOccurrence absorbedSite])
     , (collision, map siteOccurrence [earlySite, afterSite] <> [movedPlus])
     , (preprocessed, map siteOccurrence ([keptSite, cppSite] <> cppOperandSites) <> preprocessedPluses)
