@@ -12,9 +12,10 @@ import Control.Exception (evaluate)
 import Control.Monad.IO.Class (liftIO)
 import Data.Kind qualified as Kind
 import Data.Text qualified as Text
-import GHC.Builtin.Names (ioTyConName)
+import GHC.Builtin.Names (ioTyConName, unpackCStringName)
 import GHC.Builtin.Types (boolTy, charTy, consDataCon, falseDataConId, justDataCon, manyDataConTy, maybeTyCon, nilDataCon, nothingDataCon, stringTy, trueDataConId, unitTy)
-import GHC.Core (Alt (Alt), AltCon (DataAlt), Bind (NonRec), CoreExpr, Expr (Type, Var))
+import GHC.Builtin.Types.Prim (addrPrimTy)
+import GHC.Core (Alt (Alt), AltCon (DataAlt), Bind (NonRec), CoreExpr, Expr (Lit, Type, Var))
 import GHC.Core.Make (mkCharExpr, mkConsExpr, mkCoreApps, mkCoreLams, mkCoreLet, mkIfThenElse, mkNilExpr, mkStringExpr, mkWildCase)
 import GHC.Core.Seq (seqExpr)
 import GHC.Core.TyCon (TyCon)
@@ -31,6 +32,7 @@ import GHC.Tc.Utils.Env (tcLookupId, tcLookupTyCon)
 import GHC.Tc.Utils.Monad (newSysLocalId)
 import GHC.Types.Basic (neverInlinePragma)
 import GHC.Types.Id (idType, mkLocalId, setInlinePragma)
+import GHC.Types.Literal (mkLitString)
 import GHC.Types.Name.Occurrence (mkVarOcc)
 import GHC.Types.SrcLoc (GenLocated (L), generatedSrcSpan, getLoc)
 import GHC.Types.Var (Id)
@@ -74,10 +76,11 @@ guardBindings :: Module -> [(MutantId, Id)] -> TcM [LHsBind GhcTc]
 guardBindings owner guards = do
     internals <- lookupInternals
     probeName <- newGlobalBinder owner (mkVarOcc "$infector_probe") generatedSrcSpan
-    let probe = mkLocalId probeName manyDataConTy (mkVisFunTyMany stringTy boolTy) `setInlinePragma` neverInlinePragma
-    probeBody <- probeExpression internals
-    guardBodies <- traverse (\(identity, guard) -> (,) guard <$> guardBody probe identity) guards
-    traverse (uncurry embedded) ((probe, probeBody) : guardBodies)
+    let probe = mkLocalId probeName manyDataConTy (mkVisFunTyMany addrPrimTy boolTy) `setInlinePragma` neverInlinePragma
+        guardBinding :: (MutantId, Id) -> TcM (LHsBind GhcTc)
+        guardBinding (mutant, guard) = embedded guard (apply probe [Lit (mkLitString (Text.unpack (renderMutantId mutant)))])
+    probeBinding <- embedded probe =<< probeExpression internals
+    (probeBinding :) <$> traverse guardBinding guards
 
 -- | The entities of @ghc-internal@ that the probe and the guards use.
 type Internals :: Kind.Type
@@ -117,7 +120,7 @@ lookupInternals = do
             , internalIO = io
             }
 
-{- | The probe of type @String -> Bool@, which gives @True@ for an id exactly when @INFECTOR_ACTIVE@ holds that id.
+{- | The probe of type @Addr# -> Bool@ decodes a hexadecimal id and gives @True@ exactly when @INFECTOR_ACTIVE@ holds that id.
 An empty @INFECTOR_ACTIVE@ or @INFECTOR_TRACE@ counts as an absent one.
 When @INFECTOR_TRACE@ names a directory, the probe creates the empty file named after the id in that directory before it returns.
 It creates the file when no mutant is active or when the id is the active one, which leaves the active mutant's witness alone.
@@ -125,6 +128,8 @@ A failure to create the file raises from the probe.
 -}
 probeExpression :: Internals -> TcM CoreExpr
 probeExpression internals = do
+    address <- newSysLocalId (fsLit "address") manyDataConTy addrPrimTy
+    unpack <- tcLookupId unpackCStringName
     mutant <- newSysLocalId (fsLit "mutant") manyDataConTy stringTy
     active <- newSysLocalId (fsLit "active") manyDataConTy maybeString
     trace <- newSysLocalId (fsLit "trace") manyDataConTy maybeString
@@ -151,7 +156,8 @@ probeExpression internals = do
         lookedUp name variable continuation = apply (internalBindIO internals) [Type maybeString, Type boolTy, apply (internalLookupEnv internals) [name], mkCoreLams [variable] continuation]
     traced <- matchNonEmpty trace (mkTyConApp (internalIO internals) [boolTy]) answer (\directory -> mkIfThenElse (Var record) (created directory) answer)
     let action = lookedUp activeName active (lookedUp traceName trace (mkCoreLet (NonRec hit hitBody) (mkCoreLet (NonRec record recordBody) traced)))
-    pure (mkCoreLams [mutant] (apply (internalUnsafePerformIO internals) [Type boolTy, action]))
+        decoded = NonRec mutant (apply unpack [Var address])
+    pure (mkCoreLams [address] (mkCoreLet decoded (apply (internalUnsafePerformIO internals) [Type boolTy, action])))
 
 {- | The Core that matches a variable that holds what @lookupEnv@ gave and that gives a value of this type.
 It gives the first expression for @Nothing@ and the function's expression for the string of @Just@.
@@ -176,12 +182,6 @@ apply function = mkCoreApps (Var function)
 -- | What @lookupEnv@ gives for an environment variable: its value, or nothing when the variable is absent.
 maybeString :: Type
 maybeString = mkTyConApp maybeTyCon [stringTy]
-
--- | The shared probe applied to the mutant's id.
-guardBody :: Id -> MutantId -> TcM CoreExpr
-guardBody probe mutant = do
-    identity <- mkStringExpr (Text.unpack (renderMutantId mutant))
-    pure (apply probe [identity])
 
 {- | A top-level binding of the binder to the Core expression, embedded in the typechecked syntax tree as the right-hand side of an evidence binding.
 It evaluates the expression before it returns the binding.

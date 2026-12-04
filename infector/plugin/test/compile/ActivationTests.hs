@@ -39,13 +39,15 @@ activationTests harness =
 
 sharedProbeTest :: Harness -> TestTree
 sharedProbeTest harness =
-    testCase "keeps one copy of the IO runner for six optimized guards" . withWorkspace $ \workspace -> do
+    testCase "shares the IO runner and id decoding across six optimized guards" . withWorkspace $ \workspace -> do
         session <- programSession workspace activation ["Arithmetic.hs"]
         let request = (instrumentedRequest WithPlugin workspace O1 activation session){requestCoreDump = True}
         result <- compile harness request
         assertCompiled result
         core <- simplifiedCore request (programDirectory activation </> "Arithmetic.hs")
         Text.count "GHC.Internal.Prim.noDuplicate#" core @?= 1
+        let decoders = Text.count "GHC.Internal.CString.unpackCString#" core
+        assertBool ("expected at most one decoder for mutant ids and two for environment names, found " <> show decoders) (decoders <= 3)
 
 {- | At @-O1@, the simplified Core of @Main@ names the guard of the @INLINE@ function's mutant, because @Main@ inlines the function together with its switch.
 At @-O0@, the interface carries no unfolding, so the Core of @Main@ names no guard of that mutant, which is the control.
