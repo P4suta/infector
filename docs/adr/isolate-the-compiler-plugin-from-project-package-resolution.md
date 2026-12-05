@@ -7,14 +7,15 @@ date: 2026-12-05
 
 ## Context
 
-The [shared library loader](load-the-registered-library-when-a-project-defines-the-plugin-module.md) still added the plugin's package database to the project.
-With the same Cabal unit ID in both databases, a test imported the cache's module and lost a function from its own library.
-In Infector's release rehearsal, all 211 plugin protocol tests passed while tracing zero mutation sites.
+The [shared library loader](load-the-registered-library-when-a-project-defines-the-plugin-module.md) added the plugin's database to the project.
+Identical Cabal unit IDs made a test import the cached module.
+All 211 protocol tests passed with zero traced sites.
 
 ## Decision
 
-Read the plugin's shared library path from the requested registration and pass it to GHC through [the external plugin option](https://downloads.haskell.org/ghc/9.14.1/docs/users_guide/extending_ghc.html).
+Pass the registered library to GHC through [the external plugin option](https://downloads.haskell.org/ghc/9.14.1/docs/users_guide/extending_ghc.html).
 Let Cabal supply the project's package databases throughout compilation and linking.
+Clearing the session option changes the [recompilation fingerprint](https://github.com/ghc/ghc/blob/ghc-9.14.1-release/compiler/GHC/Iface/Recomp.hs#L408-L442) to GHC's value for a pure plugin.
 
 ## Alternatives
 
@@ -24,9 +25,10 @@ Reordering the databases would still let an unrelated registration supply a depe
 ## Consequences
 
 Every campaign needs the registered shared library for the selected compiler.
-The instrumented build keeps the project's dependency choices even when a supplied plugin database contains other packages.
+The project keeps its own dependencies.
 
 ## Confirmation
 
-Run a project with the plugin's unit ID with matching and distinct module names.
+Test identical unit IDs with matching and distinct modules.
 Check mutation verdicts and trace the protocol tests in the Linux self-campaign.
+Switch instrumentation off and on without editing the source, then check the verdict after each build.

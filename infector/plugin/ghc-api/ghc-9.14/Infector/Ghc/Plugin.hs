@@ -37,8 +37,8 @@ import GHC.Data.StringBuffer (StringBuffer (cur, len), lexemeToString)
 import GHC.Driver.Config.Core.Lint (initLintConfig)
 import GHC.Driver.Config.Parser (initParserOpts)
 import GHC.Driver.DynFlags (DynFlags (pluginModNameOpts), getDynFlags, initSDocContext)
-import GHC.Driver.Env (HscEnv)
-import GHC.Driver.Plugins (CommandLineOption, Plugin (pluginRecompile, renamedResultAction, typeCheckResultAction), PluginRecompile (MaybeRecompile), defaultPlugin, keepRenamedSource)
+import GHC.Driver.Env (HscEnv (hsc_dflags, hsc_plugins))
+import GHC.Driver.Plugins (CommandLineOption, ExternalPlugin (epModule, epPlugin), Plugin (driverPlugin, pluginRecompile, renamedResultAction, typeCheckResultAction), PluginRecompile (MaybeRecompile), PluginWithArgs (paArguments, paPlugin), Plugins (externalPlugins), defaultPlugin, keepRenamedSource, purePlugin)
 import GHC.Driver.Session (GeneralFlag (Opt_Pp), gopt, xopt)
 import GHC.Hs (GhcRn, GhcTc, HsGroup, LHsBind, LHsExpr, Match (Match))
 import GHC.Hs.Utils (CollectFlag (CollNoDictBinders), collectPatsBinders)
@@ -148,11 +148,13 @@ Two Core types that differ give @type-mismatch@, and so does a comparison that t
 The plugin catches the synchronous exceptions of each step, and no test reaches a step that throws.
 Each such entry holds the operator as its original text and the replacement's text, with an empty detail, so no name that the compiler generated reaches the manifest.
 A rejected candidate never fails the user's build, and its id activates nothing.
-It takes exactly one option, the path of the session file.
+A named plugin takes the session file path as its only option.
+The external loader also passes @--require-module-option@ and honors the module's session option.
 It stops the compilation with a message that starts with @infector:@ when it can't read its option, read or decode that file, or write a manifest.
-It writes a manifest for each module whose canonical source path is in the session's mutable set and for no other module.
+It writes a manifest for each enabled module whose canonical source path is in the session's mutable set.
 Every other failure while it inspects a mutable module leaves the module unchanged, and the manifest records it as an internal error.
-Its recompilation fingerprint covers the option and the identity's build fingerprint.
+The active plugin fingerprints its options and its build identity.
+A cleared session uses GHC's pure plugin recompilation result.
 -}
 mkPlugin :: Catalog -> PluginIdentity -> Plugin
 mkPlugin catalog = mkCatalogPlugin [catalog]
@@ -164,16 +166,38 @@ mkCatalogPlugin = mkModulePlugin . const
 mkModulePlugin :: ([TyCon] -> [Catalog]) -> PluginIdentity -> Plugin
 mkModulePlugin catalog identity =
     defaultPlugin
-        { renamedResultAction = keepRenamedSource
+        { driverPlugin = \options env -> pure (sessionRecompilation options env)
+        , renamedResultAction = keepRenamedSource
         , typeCheckResultAction = \options summary env -> recordModule (catalog (tcg_tcs env)) identity options summary env
         , pluginRecompile = pure . MaybeRecompile . recompilationFingerprint identity
         }
+
+-- | GHC checks external plugin arguments separately from the module options cleared by @-fclear-plugins@.
+sessionRecompilation :: [CommandLineOption] -> HscEnv -> HscEnv
+sessionRecompilation options env
+    | [mode, path] <- options
+    , mode == requireModuleOption
+    , not (hasSessionOption path (hsc_dflags env)) =
+        env{hsc_plugins = plugins{externalPlugins = map markDisabled (externalPlugins plugins)}}
+    | otherwise = env
+  where
+    plugins = hsc_plugins env
+    markDisabled external
+        | epModule external == "Infector.Plugin"
+        , paArguments loaded == options =
+            external{epPlugin = loaded{paPlugin = (paPlugin loaded){pluginRecompile = purePlugin}}}
+        | otherwise = external
+      where
+        loaded = epPlugin external
+
+hasSessionOption :: FilePath -> DynFlags -> Bool
+hasSessionOption path flags = (mkModuleName "Infector.Plugin", path) `elem` pluginModNameOpts flags
 
 -- | Reads the plugin's instructions, gathers the facts about the module, and performs what 'moduleAction' decides.
 recordModule :: [Catalog] -> PluginIdentity -> [CommandLineOption] -> ModSummary -> TcGblEnv -> TcM TcGblEnv
 recordModule catalog identity options summary env = do
     let (sessionOptions, enabled) = case options of
-            [mode, path] | mode == requireModuleOption -> ([path], (mkModuleName "Infector.Plugin", path) `elem` pluginModNameOpts (ms_hspp_opts summary))
+            [mode, path] | mode == requireModuleOption -> ([path], hasSessionOption path (ms_hspp_opts summary))
             _ -> (options, True)
         output = manifestPath (msHiFilePath summary)
     instructions <- liftIO (readInstructions sessionOptions)
