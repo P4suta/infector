@@ -50,6 +50,24 @@ main = do
     failure -> fail (show failure)
 ```
 
+To replay an ID from a report, add `text` to `build-depends` and pass the selected options to `runCampaignWithWrapper`.
+
+```haskell
+import Data.Text (Text)
+import Infector.Core.CommandLine (RunOptions(..))
+import Infector.Protocol.Digest (DigestRejection)
+import Infector.Protocol.MutantIdentity (parseMutantId)
+
+selectMutation :: Text -> RunOptions -> Either DigestRejection RunOptions
+selectMutation token options = do
+  identifier <- parseMutantId token
+  pure options{optionMutant = Just identifier}
+```
+
+To inspect the linked plugin, add `infector-plugin ^>=1.0.0` to `build-depends` and import `Infector.Plugin` qualified as `Plugin`.
+Read its version with `Plugin.pluginVersion Plugin.identity`.
+Read its build fingerprint with `Plugin.renderDigest (Plugin.pluginBuild Plugin.identity)`.
+
 ## Verify upstream suites
 
 From the Infector checkout, run `mise run test:upstream` to fetch the pinned Parsec and containers revisions with the authenticated GitHub CLI.
