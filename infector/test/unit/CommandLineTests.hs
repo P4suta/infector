@@ -12,7 +12,7 @@ import Hedgehog.Range qualified as Range
 import InertTextTests (steeringText, steers)
 import Infector.Core.BuildPlan (UnitId (UnitId))
 import Infector.Core.CommandLine (
-    Command (RunCommand),
+    Command (RunCommand, ShowHelp),
     PluginLocation (PluginLocation),
     ReportRequest (JsonReport),
     RunOptions (RunOptions, optionMutant, optionMutatePackage, optionPlugin, optionReports, optionSince),
@@ -83,6 +83,9 @@ commandLineTests =
                 groups <- forAll (Gen.shuffle (["--plugin-package-db", "/work/db"] : ["--plugin-unit-id=infector-plugin-0-inplace"] : [["--report", "json=" <> path] | path <- reports]))
                 parseCommandLine ("run" : concat groups) === Right (RunCommand (runOptions [JsonReport path | group <- groups, ["--report", value] <- [group], let path = drop (length ("json=" :: String)) value]))
             ]
+        , testCase "recognizes an explicit help flag before or after an unknown command" $ do
+            map parseCommandLine [["unknown", "--help"], ["-h", "unknown"]] @?= [Right ShowHelp, Right ShowHelp]
+            parseCommandLine ["unknown", "--helpful"] @?= Left (UnknownCommand "unknown")
         , testGroup
             "usage errors"
             [ refuses "refuses no argument as no command" [] NoCommand
