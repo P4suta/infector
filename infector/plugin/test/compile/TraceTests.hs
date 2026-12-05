@@ -39,6 +39,21 @@ traceTests harness =
                , inactiveTest harness "an active id that no mutant has" (pure "0123456789abcdef")
                ]
             <> [emptyActiveTest harness, emptyTraceTest harness, missingDirectoryTest harness, onceOnlyTest harness]
+            <> [overlappingWritersTest harness optimisation | optimisation <- [minBound .. maxBound]]
+
+overlappingWritersTest :: Harness -> Optimisation -> TestTree
+overlappingWritersTest harness optimisation =
+    testCase ("records a shared trace marker while another thread holds it open at " <> show optimisation) . withWorkspace $ \workspace -> do
+        buildTraced harness workspace optimisation
+        identifier <- siteId tracedTaken
+        let check name selection expectedOutput expectedFiles = do
+                directory <- traceDirectory workspace name
+                let environment = ("INFECTOR_TRACE", directory) : ("FIXTURE_HELD", directory </> identifier) : selection
+                runProgram workspace environment >>= (@?= printing expectedOutput)
+                listing directory >>= (@?= expectedFiles)
+        reached <- reachedSet
+        check "baseline" [] (programBaseline traced) reached
+        check "active" [("INFECTOR_ACTIVE", identifier)] (activeLines traced tracedTaken) (emptyFiles [identifier])
 
 {- | A guard evaluates at most once per process, so a file that the run removes after the guard's first evaluation never comes back.
 @FIXTURE_REMOVE@ names the file of the repeated site, and the program removes that file between the site's first call and its thousand further calls.
