@@ -93,8 +93,8 @@ main = withSystemTempDirectory "infector-distribution" $ \temporary -> do
                         , "  type: exitcode-stdio-1.0"
                         , "  main-is: Main.hs"
                         , "  default-language: Haskell2010"
-                        , "  build-depends: base, containers, directory, filepath, infector, infector-plugin"
-                        , "  build-tool-depends: infector:infector"
+                        , "  build-depends: base, containers, directory, filepath, infector ^>=1.0.0, infector-plugin ^>=1.0.0"
+                        , "  build-tool-depends: infector:infector ^>=1.0.0"
                         ]
                 writeFile (consumer </> "Main.hs") $
                     unlines
@@ -125,7 +125,7 @@ main = withSystemTempDirectory "infector-distribution" $ \temporary -> do
                         , "          let observed = Map.singleton \"suite\" (Just (RunObservation ending witness))"
                         , "          unless (classifyMutant observed == Decided expected) (fail (show expected))"
                         ]
-                cabalAt consumer ["test", "infector-consumer:test:verdicts", "--test-show-details=failures"]
+                cabalAt consumer ["test", "infector-consumer:test:verdicts", "--enable-tests", "--test-show-details=failures"]
             , testCase "the packaged upstream checker retains a failed checkout and its replay seed" $
                 failedUpstreamCheck sources scratch
             , testCase "the shipped CLI and plugin pass their Cabal test suites" $ do
