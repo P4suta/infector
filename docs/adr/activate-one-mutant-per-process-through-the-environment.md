@@ -7,28 +7,28 @@ date: 2026-11-30
 
 ## Context
 
-Test suites are opaque executables that infector must run without changing test code.
-The decisive constraint is a channel that reaches every guard in any `exitcode-stdio-1.0` suite.
+Infector must reach every guard in an unmodified `exitcode-stdio-1.0` suite.
 
 ## Decision
 
 `INFECTOR_ACTIVE=<id>` activates one mutant for the whole process.
-`INFECTOR_TRACE=<directory>` makes a guard create an empty file named after its id: every evaluated guard in the baseline, only the true guard otherwise.
+`INFECTOR_TRACE=<directory>` records each reached id in an empty file during baseline runs and only the active id during mutant runs.
+Writers that encounter a lock conflict share the existing regular marker.
 With neither variable set, a guard is `False`.
 
 ## Alternatives
 
 Command-line arguments collide with each framework's own parser.
-A shared trace file fails because GHC permits one writing handle per file within a process.
+GHC permits one writing handle per file within a process, including when separate guards share an id.
 
 ## Consequences
 
-A test that clears the environment never activates the mutant, so conclusive results need an activation witness.
+Tests can clear the environment, so conclusive results require a witness.
 Every mutant run pays one process start.
 
 ## Confirmation
 
-In experiment 2, a baseline run left one file per evaluated guard, and an active run left only the active guard's file.
-Two threads forcing 200 guards over 100 runs never hit a lock error.
-The acceptance test replays the report's suite, which fails with the killed mutant's id in `INFECTOR_ACTIVE` and passes without it.
+Experiment 2 recorded both marker sets and exercised 200 guards across two threads.
+The containers IntMap suite exposed overlapping writes to one id.
+The acceptance test replays a killed mutant and its passing baseline.
 Reconsider if process start-up dominates campaign time.

@@ -240,7 +240,10 @@ The witness thus precedes the mutant's effect, and a mutant that crashes the pro
 A guard that can't create its file raises from its evaluation, and the run fails.
 A silent failure would show a reached mutant as unreached, and the run's failure makes the fault visible.
 
-One file per mutant avoids GHC's in-process file lock, which permits one writing handle per file.
+GHC permits one writing handle per file within a process.
+When two units compile the same source, concurrent threads can force separate guards for the same id.
+On a lock conflict, the probe checks that the marker path resolves to a regular file.
+Other failures propagate to the suite.
 In experiment 2, two threads forced 200 guards in opposite orders in 100 runs with `+RTS -N4`, and every run left exactly 200 files and no lock error.
 The record [activate one mutant per process through the environment](adr/activate-one-mutant-per-process-through-the-environment.md) compares the other channels.
 
