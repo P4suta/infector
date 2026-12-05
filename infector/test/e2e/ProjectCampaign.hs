@@ -39,6 +39,13 @@ projectTests =
                 assertEqual (describeRun result) (ExitFailure 1) (runExitCode result)
                 parsed <- readReport report >>= either assertFailure pure
                 assertEqual "mutation verdicts" [Survived, Killed] (map mutantStatus (concatMap reportedMutants (reportFiles parsed)))
+        , testCase "honors a package that clears plugins when it defines Infector.Plugin" $
+            withEligibility $ \project run -> do
+                definePluginModule project
+                writeFile (project </> "cabal.project.local") "package eligibility\n  ghc-options: -fclear-plugins\n"
+                (result, mutants) <- run []
+                assertEqual (describeRun result) (ExitFailure 5, []) (runExitCode result, mutants)
+                assertBool (describeRun result) ("src/Infector/Plugin.hs" `Text.isInfixOf` runStandardError result)
         , testCase "keeps an implicit package inside an unrelated enclosing Cabal project" $
             withEligibility $ \project run -> do
                 let parent = takeDirectory project
