@@ -23,8 +23,8 @@ The check installs the CLI from its own archive and exercises a surviving mutati
 Add the library and its matching test wrapper to the executable or test suite that runs the campaign.
 
 ```cabal
-build-depends: base, directory, filepath, infector
-build-tool-depends: infector:infector
+build-depends: base, directory, filepath, infector ^>=1.0.0
+build-tool-depends: infector:infector ^>=1.0.0
 ```
 
 Run the program in the target Cabal project.
