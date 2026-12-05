@@ -16,6 +16,8 @@ license-files:
 build-type: Simple
 extra-doc-files: README.md
 extra-source-files:
+  fixtures/build-plans/*.json
+  fixtures/capture-files/*.json
   fixtures/e2e/eligibility/cabal.project
   fixtures/e2e/eligibility/eligibility.cabal
   fixtures/e2e/eligibility/src/*.hs
@@ -25,6 +27,8 @@ extra-source-files:
   fixtures/e2e/plain/layout.cabal
   fixtures/e2e/plain/src/*.hs
   fixtures/e2e/plain/test/*.hs
+  fixtures/package-descriptions/**/*.cabal
+  fixtures/reports/*.json
   fixtures/upstream/**/*.hs
   plugin/fixtures/contract/*.json
   plugin/fixtures/contract/*.txt

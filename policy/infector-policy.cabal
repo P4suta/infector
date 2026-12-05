@@ -74,6 +74,7 @@ executable check-distribution
     tasty ^>=1.5.5,
     tasty-hunit ^>=0.10.2,
     temporary ^>=1.3,
+    text ^>=2.1,
 
 test-suite gates
   import: suite

@@ -6,6 +6,7 @@ module Main (main) where
 import Control.Monad (filterM, forM_)
 import Data.ByteString qualified as Bytes
 import Data.List (isInfixOf, isPrefixOf)
+import Data.Text qualified as Text
 import System.Directory (canonicalizePath, createDirectory, doesFileExist, getCurrentDirectory, listDirectory)
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
@@ -27,10 +28,12 @@ main = withSystemTempDirectory "infector-distribution" $ \temporary -> do
     tarballs <- listDirectory archives
     forM_ tarballs $ \archive -> callProcess "tar" ["-xzf", archives </> archive, "-C", sources]
     let packages = map (dropExtension . dropExtension) tarballs
-    cliPackage <-
-        filterM (\p -> doesFileExist (sources </> p </> "infector.cabal")) packages >>= \case
-            [directory] -> pure directory
-            found -> fail ("expected one CLI source archive, found " <> show found)
+        packageWith description =
+            filterM (\p -> doesFileExist (sources </> p </> description)) packages >>= \case
+                [directory] -> pure directory
+                found -> fail ("expected one archive containing " <> description <> ", found " <> show found)
+    cliPackage <- packageWith "infector.cabal"
+    pluginPackage <- packageWith "infector-plugin.cabal"
     writeFile (sources </> "cabal.project") (unlines ("packages:" : map ("  " <>) packages))
     defaultMain $
         testGroup
@@ -43,6 +46,17 @@ main = withSystemTempDirectory "infector-distribution" $ \temporary -> do
                         expected <- Bytes.readFile (root </> file)
                         actual <- Bytes.readFile (sources </> packageDir </> file)
                         assertEqual (packageDir </> file) expected actual
+            , testCase "both archives preserve their tracked fixtures byte for byte" $
+                forM_ [("infector", cliPackage, ["fixtures", "plugin/fixtures/contract"]), ("infector/plugin", pluginPackage, ["fixtures"])] $ \(checkout, archive, paths) -> do
+                    let directory = root </> checkout
+                    (status, output, errors) <- readCreateProcessWithExitCode (proc "git" (["ls-files", "-z", "--"] <> paths)){cwd = Just directory} ""
+                    assertEqual errors ExitSuccess status
+                    let files = filter (not . null) (map Text.unpack (Text.split (== '\0') (Text.pack output)))
+                    assertBool ("no tracked fixtures in " <> directory) (not (null files))
+                    forM_ files $ \file -> do
+                        expected <- Bytes.readFile (directory </> file)
+                        actual <- Bytes.readFile (sources </> archive </> file)
+                        assertEqual file expected actual
             , testCase "the installed CLI detects the missing boundary assertion" $ do
                 let bin = scratch </> "archive-bin"
                     project = scratch </> "consumer"
