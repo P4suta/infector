@@ -17,6 +17,7 @@ module Infector.Core.Campaign (
     campaignCandidates,
     CampaignInventory (..),
     campaignInventory,
+    currentManifest,
     BaselineRun (..),
     baselineReach,
     campaignReport,
@@ -311,7 +312,7 @@ campaignInventory campaignSession hashes files = do
     decoded = [(sourceFilePath (manifestSource manifest), (path, manifest)) | (path, Just manifest) <- files, sourceFilePath (manifestSource manifest) `Set.member` mutable]
 
     isCurrent :: Manifest -> Bool
-    isCurrent manifest = manifestSession manifest == digest && Map.lookup (sourceFilePath (manifestSource manifest)) hashes == Just (sourceFileHash (manifestSource manifest))
+    isCurrent = currentManifest digest hashes
 
     current :: Map SourcePath [(FilePath, Manifest)]
     current = Map.fromListWith (<>) [(file, [entry]) | (file, entry@(_, manifest)) <- decoded, isCurrent manifest]
@@ -371,6 +372,13 @@ baselineReach mutants runsWithValues = do
     tracedMutant suite name = case parseMutantId (Text.pack name) of
         Right mutant | mutant `Set.member` mutants -> Right mutant
         _ -> Left (UnknownTracedMutant suite name)
+
+-- | Whether the manifest identifies the requested session and the current contents of a mutable file.
+currentManifest :: SessionDigest -> Map SourcePath Digest -> Manifest -> Bool
+currentManifest expected hashes manifest =
+    manifestSession manifest == expected && Map.lookup (sourceFilePath source) hashes == Just (sourceFileHash source)
+  where
+    source = manifestSource manifest
 
 {- | The native report of a campaign, given each suite's setup by its id and each mutable file's mutants with their statuses.
 A suite's record takes its executable, its working directory, and its changes, and never its resolved environment.

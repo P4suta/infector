@@ -44,7 +44,7 @@ import Infector.Core.Pipeline (RunOutcome (CampaignStopped, UsageFailed), outcom
 import Infector.Core.ProcessEnding (ProcessEnding (ExitedWith))
 import Infector.Core.Report (Report (Report), ReportedMutant (ReportedMutant), SuiteRecord (SuiteRecord), encodeReportWithRuns)
 import Infector.Core.Result (MutantStatus (Killed, NotActivated, NotReached, Survived))
-import Infector.Protocol.Digest (digestOf)
+import Infector.Protocol.Digest (digestOf, fingerprintOf)
 import Infector.Protocol.Manifest (
     Instrumentation (Instrumentation),
     Manifest (Manifest, manifestModule, manifestOutcome, manifestPlugin, manifestSession, manifestSource, manifestUnit),
@@ -306,7 +306,14 @@ prepare infector project scenario = do
     when (scenarioMarker scenario) (writeExpectation project "marker" "")
     traverse_ (createDirectoryIfMissing True) [projectPrepared project </> "cache", projectPrepared project </> "build" </> "layout-0" </> "build"]
     ByteString.writeFile (projectPrepared project </> "cache" </> "plan.json") (plan project names)
-    ByteString.writeFile (projectPrepared project </> "build" </> "layout-0" </> "build" </> "Layout.infector.json") (encodeManifest manifest)
+    let interface = "build" </> "layout-0" </> "build" </> "Layout.hi"
+        sidecar = interface <> ".infector.json"
+        absolute = directory </> "dist-infector" </> sidecar
+        encoded = encodeManifest manifest
+        usage = "  usages: [addDependentFile \"" <> absolute <> "\" " <> show (fingerprintOf encoded) <> "]"
+    ByteString.writeFile (projectPrepared project </> sidecar) encoded
+    writeFile (projectPrepared project </> interface) usage
+    writeScript (projectBin project </> "ghc") ["[ \"$1\" = --show-iface ] || exit 1", "exec /bin/cat \"$2\""]
     traverse_ (prepareSuite project) (scenarioSuites scenario)
     writeScript (projectBin project </> "cabal") (cabalStandIn project)
     pure sessionBytes

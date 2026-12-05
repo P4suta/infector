@@ -6,11 +6,12 @@ The program decides every step and its order, and the interpreter only answers i
 -}
 module Infector.Core.RunCampaign (runCampaign) where
 
-import Control.Monad (ap, when)
+import Control.Monad (ap, unless, when)
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import Data.Foldable (for_)
 import Data.Kind (Type)
+import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (isJust)
@@ -29,11 +30,12 @@ import Infector.Core.Campaign (
     campaignInventory,
     campaignReport,
     canonicalSuiteSetups,
+    currentManifest,
     decodedCaptures,
     packageDescriptionFile,
     packageShape,
  )
-import Infector.Core.CampaignFailure (CampaignFailure (InvalidGitReference, MissingRequestedMutant, PlanWithoutLocalTestSuite, PluginProvisionFailed, RejectedRequestedMutant, UnknownLocalPackage, UnreadablePackage), campaignExitStatus)
+import Infector.Core.CampaignFailure (CampaignFailure (InvalidGitReference, MissingManifests, MissingRequestedMutant, PlanWithoutLocalTestSuite, PluginProvisionFailed, RejectedRequestedMutant, UnknownLocalPackage, UnreadablePackage), campaignExitStatus)
 import Infector.Core.CampaignProgram (
     Program (Finish),
     Step (
@@ -43,6 +45,7 @@ import Infector.Core.CampaignProgram (
         EnvironmentEntries,
         ExecutablePath,
         ExistingRegularFiles,
+        InterfaceUsesManifest,
         MakeDirectories,
         MakeNewDirectory,
         MonotonicNanoseconds,
@@ -115,7 +118,7 @@ import Infector.Core.Workspace (
     suiteTemporaryDirectory,
  )
 import Infector.Protocol.Digest (digestOf)
-import Infector.Protocol.Manifest (Manifest, MutantRecord (mutantSpan), RejectedCandidate (candidateDetail, candidateReason, candidateSpan), rejectedCandidateId, renderRejectionReason)
+import Infector.Protocol.Manifest (Manifest (manifestSource), MutantRecord (mutantSpan), RejectedCandidate (candidateDetail, candidateReason, candidateSpan), SourceFile (sourceFilePath), rejectedCandidateId, renderRejectionReason)
 import Infector.Protocol.MutantIdentity (MutantId, SourceSpan, spanEndColumn, spanEndLine, spanStartLine)
 import Infector.Protocol.Session (SessionDigest, encodeSession, mutableSourcePath, sessionDigest)
 import Infector.Protocol.SourceText (sourceText)
@@ -247,9 +250,10 @@ campaign separator options = do
     setups <- decided (canonicalSuiteSetups separator salt snapshot canonicalSuites canonicalCaptures)
     let outputs = Set.fromList [pathIn (reportPath root directory) "build" | unit <- testBuildUnits plan, Just directory <- [unitDistDir unit]]
     paths <- ask (RegularFilesInSubtrees (manifestDirectory root) outputs id)
-    manifests <- traverse manifestOf (Set.toAscList (Set.fromList (filter isManifestFile paths)))
     contents <- traverse readBytes files
-    CampaignInventory mutants rejected traceable <- decided (campaignInventory projectSession (currentHashes projectSession (fmap digestOf contents)) manifests)
+    let hashes = currentHashes projectSession (fmap digestOf contents)
+    manifests <- traverse (manifestOf (currentManifest digest hashes)) (Set.toAscList (Set.fromList (filter isManifestFile paths)))
+    CampaignInventory mutants rejected traceable <- decided (campaignInventory projectSession hashes manifests)
     let requested = optionMutant options
         requestedRejected path = filter (\candidate -> maybe True (\identifier -> rejectedCandidateId path candidate == Just identifier) requested)
         byId = maybe mutants (\identifier -> fmap (`Map.restrictKeys` Set.singleton identifier) mutants) requested
@@ -357,8 +361,16 @@ canonicalCaptureOf :: (FilePath, CaptureFile) -> Campaign CanonicalCapture
 canonicalCaptureOf (path, capture) = CanonicalCapture path capture <$> ask (CanonicalPath (Text.unpack (captureExecutable capture)) id)
 
 -- | A manifest file below the build directory with its manifest, or with nothing when the program can't use it.
-manifestOf :: FilePath -> Campaign (FilePath, Maybe Manifest)
-manifestOf path = (path,) . usableManifest <$> ask (ReadFileBytes path id)
+manifestOf :: (Manifest -> Bool) -> FilePath -> Campaign (FilePath, Maybe Manifest)
+manifestOf current path = do
+    bytes <- ask (ReadFileBytes path id)
+    let manifest = usableManifest bytes
+    case (bytes, manifest) of
+        (Just contents, Just value) | current value -> do
+            verified <- ask (InterfaceUsesManifest path contents id)
+            unless verified (decided (Left (MissingManifests ((sourceFilePath (manifestSource value), [path]) :| []) [])))
+        _ -> pure ()
+    pure (path, manifest)
 
 {- | The baseline run of the suite with this id, number, and setup, in a trace directory made just before the run.
 The elapsed time is measured in nanoseconds and includes the lifetime of the suite process.

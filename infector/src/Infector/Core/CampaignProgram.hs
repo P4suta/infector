@@ -82,6 +82,8 @@ data Step next
       RegularFilesIn FilePath ([FilePath] -> next)
     | -- | The bytes of the file at this path, or nothing when the interpreter can't read them, which the program decides on.
       ReadFileBytes FilePath (Maybe ByteString -> next)
+    | -- | Whether the current GHC interface records the path and fingerprint of these manifest bytes.
+      InterfaceUsesManifest FilePath ByteString (Bool -> next)
     | {- | Which of these paths, relative to this directory, name regular files, following symbolic links.
       The answer holds a subset of the paths as given.
       A candidate that leads nowhere stays out: a missing component, a component that's no directory, and a loop of links all mean that nothing is there.
@@ -195,6 +197,7 @@ abortLine step = case step of
     CanonicalWorkingDirectory _ -> line "can't resolve the working directory"
     RegularFilesIn directory _ -> line ("can't list the regular files in " <> inert directory)
     ReadFileBytes path _ -> line ("can't read the file " <> inert path)
+    InterfaceUsesManifest path _ _ -> line ("can't verify the compiler interface for " <> inert path)
     ExistingRegularFiles directory _ _ -> line ("can't check which source files exist below " <> inert directory)
     CanonicalPath path _ -> line ("can't resolve the canonical path of " <> inert path)
     EnvironmentEntries _ -> line "can't read the environment"

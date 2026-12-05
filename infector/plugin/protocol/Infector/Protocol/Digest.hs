@@ -7,6 +7,7 @@ MD5 here is the digest that "GHC.Fingerprint" computes.
 module Infector.Protocol.Digest (
     Digest,
     digestOf,
+    fingerprintOf,
     fingerprintDigest,
     renderDigest,
     parseDigest,
@@ -45,9 +46,11 @@ data DigestRejection
 
 -- | The first eight bytes of the MD5 digest of the bytes, so that the rendering starts with the first 16 hexadecimal digits that @md5@ prints.
 digestOf :: ByteString -> Digest
-digestOf bytes = Digest high
-  where
-    Fingerprint high _ = unsafeDupablePerformIO (unsafeUseAsCStringLen bytes (\(start, size) -> fingerprintData (castPtr start) size))
+digestOf = fingerprintDigest . fingerprintOf
+
+-- | The full content fingerprint that GHC stores for a file dependency.
+fingerprintOf :: ByteString -> Fingerprint
+fingerprintOf bytes = unsafeDupablePerformIO (unsafeUseAsCStringLen bytes (\(start, size) -> fingerprintData (castPtr start) size))
 
 {- | The first word of a fingerprint that "GHC.Fingerprint" computed.
 For the fingerprint of some bytes, such as the source hash that GHC keeps for a module, it equals 'digestOf' of those bytes.

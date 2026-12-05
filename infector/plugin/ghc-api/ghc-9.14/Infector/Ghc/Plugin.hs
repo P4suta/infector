@@ -8,7 +8,6 @@ module Infector.Ghc.Plugin (
 
 import Control.Exception (SomeAsyncException, SomeException, bracketOnError, evaluate, fromException, throwIO, try, tryJust)
 import Control.Monad ((<$!>))
-import Control.Monad qualified as Monad
 import Control.Monad.IO.Class (liftIO)
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
@@ -52,7 +51,7 @@ import GHC.Tc.Errors.Types (TcRnMessage)
 import GHC.Tc.Types (TcGblEnv (tcg_binds, tcg_mod, tcg_rdr_env, tcg_rn_decls, tcg_tcs), TcM)
 import GHC.Tc.Types.TcRef (TcRef)
 import GHC.Tc.Utils.Env (tcLookupDataCon, tcLookupId)
-import GHC.Tc.Utils.Monad (getNamePprCtx, getTopEnv, newTcRef, readTcRef, tryTc, updTcRef)
+import GHC.Tc.Utils.Monad (addDependentFiles, getNamePprCtx, getTopEnv, newTcRef, readTcRef, tryTc, updTcRef)
 import GHC.Types.Error (Messages, getErrorMessages)
 import GHC.Types.GREInfo (GREInfo)
 import GHC.Types.Name (Name, getOccName, isInternalName, isVarName, nameModule_maybe)
@@ -134,7 +133,6 @@ import Language.Haskell.Syntax.Module.Name (mkModuleName, moduleNameString)
 import System.Directory (canonicalizePath, createDirectoryIfMissing, removeFile, renameFile)
 import System.FilePath (takeDirectory, takeFileName)
 import System.IO (Handle, hClose, openBinaryTempFileWithDefaultPermissions)
-import System.IO.Error (isDoesNotExistError)
 
 {- | The plugin with this catalog and this identity.
 It switches the variants of the catalog's operator and no other occurrence, so the product's plugin is this function applied to the product's catalog.
@@ -182,13 +180,13 @@ recordModule catalog identity options summary env = do
     facts <- liftIO (moduleFacts summary)
     case moduleAction identity instructions facts of
         LeaveUnchanged -> pure env
-        Inspect _ | not enabled -> do
-            _ <- liftIO (tryJust (Monad.guard . isDoesNotExistError) (removeFile output))
-            pure env
+        Inspect _ | not enabled -> pure env
         Inspect target -> do
             inspected <- absorbing (inspect catalog target summary env)
             let (result, manifest) = either (\failure -> (env, encodeManifest (mutableManifest target (InternalError (renderInspectionFailure failure))))) id inspected
             liftIO (writeManifest output manifest)
+            dependency <- liftIO (canonicalizePath output)
+            addDependentFiles [dependency]
             pure result
 
 {- | The module after the plugin's inspection, and the bytes of its manifest, both evaluated.

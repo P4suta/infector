@@ -27,7 +27,7 @@ module Infector.Adapter.CampaignInterpreter (
 ) where
 
 import Control.Concurrent (threadDelay)
-import Control.Exception (IOException, bracket, bracketOnError, mask, onException, try, tryJust)
+import Control.Exception (IOException, bracket, bracketOnError, evaluate, mask, onException, try, tryJust)
 import Control.Monad (filterM, guard, unless, void, when, (>=>))
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
@@ -39,6 +39,8 @@ import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Text.Lazy qualified as LazyText
+import Data.Text.Lazy.IO qualified as LazyTextIO
 import Distribution.InstalledPackageInfo (importDirs, installedUnitId, libraryDirs, parseInstalledPackageInfo)
 import Distribution.Types.UnitId (unUnitId)
 import Foreign.C.Error (Errno (Errno), eLOOP, eNOTDIR, throwErrnoIfMinus1Retry_)
@@ -58,6 +60,7 @@ import Infector.Core.CampaignProgram (
         EnvironmentEntries,
         ExecutablePath,
         ExistingRegularFiles,
+        InterfaceUsesManifest,
         MakeDirectories,
         MakeNewDirectory,
         MonotonicNanoseconds,
@@ -83,11 +86,11 @@ import Infector.Core.CaptureProtocol (RunId (RunId))
 import Infector.Core.ProcessEnding (ProcessEnding, endingOfCode)
 import Infector.Core.Result (RunEnding (TimedOut))
 import Infector.Core.SuiteRun (SuiteRun (runArguments, runEnvironment, runExecutable, runWorkingDirectory), processRunEnding)
-import Infector.Protocol.Digest (renderDigest)
+import Infector.Protocol.Digest (fingerprintOf, renderDigest)
 import System.Directory (canonicalizePath, createDirectory, createDirectoryIfMissing, createDirectoryLink, findExecutable, getCurrentDirectory, listDirectory, makeAbsolute, removeDirectoryRecursive, removeFile, renameFile)
 import System.Environment (getEnvironment, getExecutablePath)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
-import System.FilePath (equalFilePath, isRelative, makeRelative, normalise, splitDirectories, takeDirectory, takeFileName, (</>))
+import System.FilePath (dropExtension, equalFilePath, isRelative, makeRelative, normalise, splitDirectories, takeDirectory, takeFileName, (</>))
 import System.IO (Handle, IOMode (ReadMode, WriteMode), hClose, openBinaryTempFileWithDefaultPermissions, stderr, withBinaryFile)
 import System.IO.Error (isAlreadyExistsError, isDoesNotExistError)
 import System.Posix.Directory (closeDirStream, openDirStream)
@@ -96,7 +99,7 @@ import System.Posix.IO (FdOption (CloseOnExec), OpenMode (ReadOnly), closeFd, de
 import System.Posix.Signals (sigKILL, signalProcessGroup)
 import System.Posix.Temp (mkdtemp)
 import System.Posix.Types (Fd (Fd))
-import System.Process (CreateProcess (close_fds, create_group, cwd, env, std_err, std_in, std_out), ProcessHandle, StdStream (UseHandle), createProcess, getPid, getProcessExitCode, proc, terminateProcess, waitForProcess)
+import System.Process (CreateProcess (close_fds, create_group, cwd, env, std_err, std_in, std_out), ProcessHandle, StdStream (CreatePipe, NoStream, UseHandle), createProcess, getPid, getProcessExitCode, proc, terminateProcess, waitForProcess, withCreateProcess)
 
 {- | The answer to one request, or the request's fixed line when the interpreter can't answer it.
 Each request's own handling gives the answers that its documentation names, and one wrapper turns any other @IOException@ into the fixed line.
@@ -106,6 +109,7 @@ perform step = case step of
     CanonicalWorkingDirectory continue -> answered (continue <$> (canonicalizePath =<< getCurrentDirectory))
     RegularFilesIn directory continue -> answered (continue <$> (filterM (isRegularPath . (directory </>)) =<< listDirectory directory))
     ReadFileBytes path continue -> answered (continue <$> fileBytes path)
+    InterfaceUsesManifest path bytes continue -> answered (continue <$> interfaceUsesManifest path bytes)
     ExistingRegularFiles directory candidates continue -> answered (continue <$> existingRegularFiles directory candidates)
     CanonicalPath path continue -> answered (continue <$> existingCanonicalPath path)
     EnvironmentEntries continue -> answered (continue <$> getEnvironment)
@@ -167,6 +171,21 @@ interpretProject program = case program of
 
 foreign import capi interruptible "sys/file.h flock" flock :: Fd -> CInt -> IO CInt
 foreign import capi unsafe "sys/file.h value LOCK_EX" exclusiveLock :: CInt
+
+-- | Check the file dependency in GHC's self-recompilation metadata before reading any exported declarations.
+interfaceUsesManifest :: FilePath -> ByteString -> IO Bool
+interfaceUsesManifest path bytes = do
+    absolute <- canonicalizePath path
+    let interface = dropExtension (dropExtension absolute)
+        expected = LazyText.pack ("addDependentFile \"" <> absolute <> "\" " <> show (fingerprintOf bytes))
+        command = (proc "ghc" ["--show-iface", interface]){std_out = CreatePipe, std_err = NoStream, close_fds = True}
+    withCreateProcess command $ \_ output _ _ -> maybe (pure False) (scan expected) output
+  where
+    scan expected handle = do
+        rendered <- LazyTextIO.hGetContents handle
+        let header = takeWhile (not . LazyText.isPrefixOf "exports:") (LazyText.lines rendered)
+            usages = takeWhile (not . LazyText.isPrefixOf "  orphan hash:") (dropWhile (not . LazyText.isPrefixOf "  usages:") header)
+        evaluate (any (LazyText.isInfixOf expected) usages)
 
 {- | The candidates, relative to this directory, that lead to regular files after their symbolic links, each as given.
 The directory must exist, so a missing directory or another entry in its place reaches the caller as a failure.

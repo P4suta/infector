@@ -49,6 +49,7 @@ import Infector.Core.CampaignProgram (
         EnvironmentEntries,
         ExecutablePath,
         ExistingRegularFiles,
+        InterfaceUsesManifest,
         MakeDirectories,
         MakeNewDirectory,
         MonotonicNanoseconds,
@@ -184,6 +185,7 @@ answer world step = case step of
     RegularFilesIn directory continue -> do
         requireDirectory world "list the regular files in" directory
         pure (continue [name | (path, name) <- children world directory, isRegular world path], logged (ListedRegularFiles directory) world)
+    InterfaceUsesManifest path bytes continue -> pure (continue (Map.lookup (resolved world path) (worldEntries world) == Just (RegularFile bytes)), world)
     ReadFileBytes path continue -> case Map.lookup (resolved world path) (worldEntries world) of
         Just (RegularFile bytes) -> pure (continue (Just bytes), logged (ReadBytes path) world)
         Just _ -> pure (continue Nothing, logged (ReadBytes path) world)
