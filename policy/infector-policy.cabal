@@ -66,11 +66,17 @@ executable check-distribution
   import: language
   hs-source-dirs: test/distribution
   main-is: Main.hs
+  other-modules: DocumentationLinks
   build-depends:
+    aeson ^>=2.3.3,
     bytestring ^>=0.12.2,
+    Cabal-syntax ^>=3.16,
+    containers ^>=0.8,
     directory ^>=1.3.10,
     filepath ^>=1.5.4,
+    network-uri ^>=2.6.4,
     process ^>=1.6.26,
+    tagsoup ^>=0.14.8,
     tasty ^>=1.5.5,
     tasty-hunit ^>=0.10.2,
     temporary ^>=1.3,

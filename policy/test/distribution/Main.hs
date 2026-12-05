@@ -8,6 +8,7 @@ import Data.ByteString qualified as Bytes
 import Data.ByteString.Char8 qualified as Char8
 import Data.List (isInfixOf, isPrefixOf)
 import Data.Text qualified as Text
+import DocumentationLinks (Location (Hackage, Local), brokenLinks, undocumentedDeclarations)
 import System.Directory (canonicalizePath, copyFile, createDirectory, doesFileExist, getCurrentDirectory, getPermissions, listDirectory, removeFile, setOwnerExecutable, setPermissions)
 import System.Environment (getEnv, getEnvironment)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
@@ -43,7 +44,7 @@ main = withSystemTempDirectory "infector-distribution" $ \temporary -> do
                 installCli root (scratch </> "checkout-bin")
             , testCase "both archives carry the license texts and instructions" $
                 forM_ packages $ \packageDir ->
-                    forM_ ["LICENSE-APACHE", "LICENSE-MIT", "README.md", "docs/README.md"] $ \file -> do
+                    forM_ ["LICENSE-APACHE", "LICENSE-MIT", "README.md", "docs/README.md", "docs/haddock-links.hs"] $ \file -> do
                         expected <- Bytes.readFile (root </> file)
                         actual <- Bytes.readFile (sources </> packageDir </> file)
                         assertEqual (packageDir </> file) expected actual
@@ -106,6 +107,30 @@ main = withSystemTempDirectory "infector-distribution" $ \temporary -> do
                 cabalAt consumer (["test", "infector-consumer:test:verdicts", "--enable-tests", "--test-show-details=failures"] <> map ("--test-option=" <>) [target, sources </> cliPackage, pluginPackage])
             , testCase "the Hackage documentation archives link the public campaign and plugin types" $
                 checkHackageDocs sources scratch cliPackage pluginPackage
+            , testCase "Hackage module coverage includes exposed modules missing from the index" $ do
+                let directory = scratch </> "missing-module"
+                createDirectory directory
+                writeFile (directory </> "example.cabal") $
+                    unlines ["cabal-version: 3.0", "name: example", "version: 1", "library", "  exposed-modules: Infector.Missing"]
+                missing <- undocumentedDeclarations (directory </> "example.cabal") directory
+                assertEqual "absent public module" ["Infector-Missing.html"] missing
+            , testCase "Hackage fragment links require an element ID or named anchor" $ do
+                let directory = scratch </> "reference-fixture"
+                createDirectory directory
+                writeFile (directory </> "index.html") $
+                    unlines
+                        [ "<meta name='description'><a name='legacy'></a><div id='present'></div>"
+                        , "<a href='#legacy'></a><a href='#present'></a><a href='#description'></a>"
+                        , "<a href='/package/example-1/doc/missing.html'></a>"
+                        ]
+                broken <- brokenLinks Hackage directory "example-1"
+                assertEqual "unresolved destinations" ["index.html -> #description", "index.html -> /package/example-1/doc/missing.html"] broken
+            , testCase "the Hackage driver in the plugin archive builds a local reference" $ do
+                let output = scratch </> "local-reference"
+                cabalAt sources ["run", sources </> pluginPackage </> "docs/haddock-links.hs", "--", "build", "--haddock-quickjump", "--haddock-output-dir=" <> output, "--builddir=" <> (scratch </> "local-docs-build"), "infector:lib:infector", "infector-plugin:lib:infector-plugin"]
+                forM_ [("infector", cliPackage), ("infector-plugin", pluginPackage)] $ \(name, package) -> do
+                    broken <- brokenLinks Local (output </> name) package
+                    assertBool (unlines (take 8 broken)) (null broken)
             , testCase "the packaged upstream checker retains a failed checkout and its replay seed" $
                 failedUpstreamCheck sources scratch
             , testCase "the shipped CLI and plugin pass their Cabal test suites" $ do
@@ -121,7 +146,7 @@ checkHackageDocs sources scratch cliPackage pluginPackage = do
             let file = scratch </> (package <> "-docs") </> page
             contents <- Bytes.readFile file
             assertBool (file <> " is missing " <> snippet) (Char8.pack snippet `Bytes.isInfixOf` contents)
-    cabalAt sources ["haddock", "--haddock-for-hackage", "--builddir=" <> build, "infector:lib:infector", "infector-plugin:lib:infector-plugin"]
+    cabalAt sources ["run", sources </> cliPackage </> "docs/haddock-links.hs", "--", "build", "--haddock-for-hackage", "--builddir=" <> build, "infector:lib:infector", "infector-plugin:lib:infector-plugin"]
     forM_ [cliPackage, pluginPackage] $ \package ->
         callProcess "tar" ["-xzf", build </> (package <> "-docs.tar.gz"), "-C", scratch]
     forM_ [cliPackage, pluginPackage] $ \package ->
@@ -153,6 +178,20 @@ checkHackageDocs sources scratch cliPackage pluginPackage = do
     forM_ ["pluginVersion", "pluginBuild", "renderDigest"] $ \accessor -> do
         pageContains pluginPackage "doc-index.html" ("href=\"Infector-Plugin.html#v:" <> accessor <> "\"")
         pageContains pluginPackage "Infector-Plugin.html" ("id=\"v:" <> accessor <> "\"")
+    pageContains pluginPackage "Infector-Plugin.html" "The first eight bytes of an MD5 digest"
+    pageContains pluginPackage "Infector-Plugin.html" "The 16 lowercase hexadecimal digits of a digest"
+    pageContains pluginPackage "Infector-Plugin.html" "Data-Eq.html#v:-61--61-"
+    pageContains pluginPackage "doc-index.json" "Infector-Plugin.html#v:pluginVersion"
+    pageContains cliPackage "doc-index.json" "Infector-Protocol-MutantIdentity.html#v:parseMutantId"
+    forM_ [(cliPackage, "src/Infector/Core/JsonMembers.hs", "Infector.Core.JsonMembers"), (pluginPackage, "protocol/Infector/Protocol/Digest.hs", "Infector.Protocol.Digest"), (pluginPackage, "protocol/Infector/Protocol/Manifest.hs", "Infector.Protocol.Manifest")] $ \(package, source, name) -> do
+        expected <- Bytes.readFile (sources </> package </> source)
+        actual <- Bytes.readFile (scratch </> (package <> "-docs") </> "docs/source" </> name <> ".hs")
+        assertEqual name expected actual
+    forM_ [(cliPackage, "infector.cabal"), (pluginPackage, "infector-plugin.cabal")] $ \(package, manifest) -> do
+        broken <- brokenLinks Hackage (scratch </> (package <> "-docs")) package
+        assertBool (show (length broken) <> " broken links in " <> package <> "\n" <> unlines (take 8 broken)) (null broken)
+        undocumented <- undocumentedDeclarations (sources </> package </> manifest) (scratch </> (package <> "-docs"))
+        assertEqual ("public declarations without documentation in " <> package) [] undocumented
 
 failedUpstreamCheck :: FilePath -> FilePath -> IO ()
 failedUpstreamCheck sources scratch = do
