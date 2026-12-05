@@ -7,6 +7,8 @@ Exit status 1 means at least one mutation survived or no suite reached it.
 Exit status 2 means a result was inconclusive and the run found no undetected mutation.
 A failing baseline exits with status 3, a failing build with status 4, and an infrastructure error with status 5.
 Use `infector run --mutant ID` to rerun one change after adding an assertion.
+The CLI builds its bundled plugin automatically.
+If you supply `--plugin-package-db` and `--plugin-unit-id`, use a plugin that records its mutation manifests as GHC interface dependencies.
 
 ## Verify the source distributions
 
