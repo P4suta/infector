@@ -5,7 +5,3 @@ packages:
 index-state: 2026-11-30T10:13:29Z
 tests: True
 import: cabal/warnings.project
-package infector
-  haddock-location: ./docs/haddock-driver.hs
-package infector-plugin
-  haddock-location: ./docs/haddock-driver.hs

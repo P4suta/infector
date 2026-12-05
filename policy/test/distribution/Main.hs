@@ -108,7 +108,7 @@ main = withSystemTempDirectory "infector-distribution" $ \temporary -> do
             , testCase "the Hackage documentation archives link the public campaign and plugin types" $
                 checkHackageDocs sources scratch cliPackage pluginPackage
             , testCase "the checkout reports the native Haddock version for Hackage before Cabal can build the driver" $ do
-                project <- readFile (root </> "cabal.project")
+                project <- readFile (root </> "cabal.project.haddock")
                 let programs = [path | ["haddock-location:", path] <- map words (lines project)]
                     unavailable = scratch </> "unavailable-cabal-home"
                 assertEqual "configured Haddock programs" 2 (length programs)
@@ -120,6 +120,11 @@ main = withSystemTempDirectory "infector-distribution" $ \temporary -> do
                     let directory = root </> package
                     (status, output, errors) <- readCreateProcessWithExitCode (proc (directory </> program) ["--version"]){cwd = Just directory, env = Just isolated} ""
                     assertEqual errors (ExitSuccess, native) (status, output)
+                let build = scratch </> "checkout-docs"
+                cabalAt root ["haddock", "--project-file=cabal.project.haddock", "--haddock-for-hackage", "--builddir=" <> build, "infector-plugin:lib:infector-plugin"]
+                callProcess "tar" ["-xzf", build </> (pluginPackage <> "-docs.tar.gz"), "-C", build]
+                broken <- brokenLinks Hackage (build </> (pluginPackage <> "-docs")) pluginPackage
+                assertEqual "checkout reference" [] broken
             , testCase "Hackage module coverage includes exposed modules missing from the index" $ do
                 let directory = scratch </> "missing-module"
                 createDirectory directory

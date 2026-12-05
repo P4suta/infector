@@ -1,0 +1,8 @@
+import: cabal.project
+import: cabal.project.freeze
+
+package infector
+  haddock-location: ./docs/haddock-driver.hs
+
+package infector-plugin
+  haddock-location: ./docs/haddock-driver.hs

@@ -60,8 +60,8 @@ description = "Install the CLI and test the two source distributions outside the
 run = "cabal run infector-policy:exe:check-distribution --"
 
 [tasks."test:docs"]
-description = "Follow links in the Haddock archives built from both source distributions"
-run = "cabal run infector-policy:exe:check-distribution -- -p Hackage"
+description = "Verify CLI installation and the Haddock reference from the checkout and source archives"
+run = 'cabal run infector-policy:exe:check-distribution -- -p "/Hackage/ || /installing from the checkout/"'
 
 [tasks."test:links"]
 description = "Check file, web and fragment links in the project documentation"

@@ -23,7 +23,7 @@ The check installs the CLI from its own archive and exercises a surviving mutati
 From the checkout, generate the documentation archives for Hackage with the following command.
 
 ```sh
-cabal haddock --haddock-for-hackage infector:lib:infector infector-plugin:lib:infector-plugin
+cabal haddock --project-file=cabal.project.haddock --haddock-for-hackage infector:lib:infector infector-plugin:lib:infector-plugin
 ```
 
 Cabal writes both archives to `dist-newstyle`.
