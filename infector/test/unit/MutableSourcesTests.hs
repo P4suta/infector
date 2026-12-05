@@ -6,6 +6,7 @@ The decision runs on the sources that the tests build, so it doesn't depend on t
 module MutableSourcesTests (mutableSourcesTests) where
 
 import Data.ByteString (ByteString)
+import Data.ByteString.Char8 qualified as Char8
 import Data.Foldable (toList)
 import Data.Map.Strict qualified as Map
 import Data.Set (Set)
@@ -26,6 +27,7 @@ import Infector.Core.MutableSources (
     componentSources,
     configuredSources,
     mutableSources,
+    testsBuildLibrary,
  )
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
@@ -37,6 +39,7 @@ mutableSourcesTests =
     testGroup
         "mutable sources"
         [ readingTests
+        , standaloneLibraryTests
         , testCase "resolves modules for the target platform in the plan" $ do
             bytes <- readToolFixture "package-descriptions/conditionals/conditional.cabal"
             configuredSources (Just "x86_64-windows") "ghc-9.14.1" Map.empty bytes
@@ -55,6 +58,36 @@ mutableSourcesTests =
         , readAndDecidedTests
         , candidateTests
         ]
+
+-- | A standalone library needs one enabled suite whose dependency is unconditional.
+standaloneLibraryTests :: TestTree
+standaloneLibraryTests =
+    testGroup
+        "standalone library planning"
+        [ testCase label $ do
+            let bytes = Char8.unlines (header <> libraryFields <> concat suites)
+            case componentSources bytes of
+                Left reason -> assertFailure (show reason)
+                Right _ -> testsBuildLibrary bytes @?= expected
+        | (label, libraryFields, suites, expected) <-
+            [ ("accepts one dependent suite among independent suites", [], [independent, linked], True)
+            , ("accepts a dependent suite before an independent suite", [], [linked, independent], True)
+            , ("requires a plan without any suite", [], [], False)
+            , ("requires a plan when no suite depends on the library", [], [independent], False)
+            , ("requires a plan when the only dependent suite is disabled", [], [linked <> ["  buildable: False"], independent], False)
+            , ("requires a plan when the dependent suite is conditional", [], [linked <> conditional], False)
+            , ("requires a plan when only a conditional branch adds the dependency", [], [independent <> ["  if os(windows)", "    build-depends: sample"]], False)
+            , ("requires a plan when the library is conditional", conditional, [linked], False)
+            ]
+        ]
+  where
+    header, conditional, linked, independent :: [ByteString]
+    header = ["cabal-version: 3.0", "name: sample", "version: 1", "library", "  exposed-modules: Sample"]
+    conditional = ["  if os(windows)", "    buildable: False"]
+    suite :: ByteString -> [ByteString]
+    suite name = ["test-suite " <> name, "  type: exitcode-stdio-1.0", "  main-is: Main.hs"]
+    linked = suite "linked" <> ["  build-depends: base, sample"]
+    independent = suite "independent" <> ["  build-depends: base"]
 
 -- | The paths that the decision may ask about, which the campaign asks the interpreter about once.
 candidateTests :: TestTree
