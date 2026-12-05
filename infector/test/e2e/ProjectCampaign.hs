@@ -8,6 +8,7 @@ import Data.ByteString.Char8 qualified as Bytes
 import Data.List (isPrefixOf, nub)
 import Data.Text qualified as Text
 import Data.Text.IO qualified as TextIO
+import FixtureTree (copyFixture)
 import NativeReport (Mutant (mutantId, mutantOriginal, mutantReplacement, mutantStatus), MutantStatus (Killed, Survived, Timeout), Report (reportFiles, reportSuites), ReportedFile (reportedMutants, reportedPath), SuiteRecord (suiteId), readReport)
 import PluginBuild (PluginBuild (pluginPackageDb, pluginUnitId), locatePluginBuild)
 import System.Directory (copyFile, createDirectory, createDirectoryLink, doesDirectoryExist, doesFileExist, removeFile, renameDirectory, renameFile)
@@ -35,6 +36,14 @@ projectTests =
                 mapM_ renameModule [package, source, suite]
                 (result, mutants) <- run []
                 assertEqual (describeRun result) (ExitFailure 1, [Survived, Killed]) (runExitCode result, map mutantStatus mutants)
+        , testCase "keeps an implicit package inside an unrelated enclosing Cabal project" $
+            withEligibility $ \project run -> do
+                let parent = takeDirectory project
+                copyFixture ("fixtures" </> "e2e" </> "plain") (parent </> "unrelated")
+                writeFile (parent </> "cabal.project") "packages: unrelated\nactive-repositories: :none\n"
+                removeFile (project </> "cabal.project")
+                (result, mutants) <- run ["--mutate-package", "eligibility"]
+                assertEqual (describeRun result) (ExitFailure 1, [(">=", Survived), (">=", Killed)]) (runExitCode result, [(mutantOriginal m, mutantStatus m) | m <- mutants])
         , testCase "times out a mutant that outlives its passing baselines" $
             withEligibility $ \project run -> do
                 Bytes.writeFile
