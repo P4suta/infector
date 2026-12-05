@@ -942,7 +942,7 @@ tracedRepeated =
 
 -- | The final statement folds a thousand consecutive machine integers.
 tracedSum :: Site
-tracedSum = Site "the sum in the last do statement" variant (operatorAt "Main.hs" variant 20 42) ("main" :| []) [(3, "repeated many: 0")]
+tracedSum = Site "the sum in the last do statement" variant (operatorAt "Main.hs" variant 34 42) ("exercise" :| []) [(3, "repeated many: 0")]
   where
     variant = Swap "fold-monoid" "sum-to-product" "sum" "product"
 
