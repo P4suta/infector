@@ -9,6 +9,9 @@ A failing baseline exits with status 3, a failing build with status 4, and an in
 Use `infector run --mutant ID` to rerun one change after adding an assertion.
 The CLI builds its bundled plugin automatically.
 If you supply `--plugin-package-db` and `--plugin-unit-id`, use a plugin that records its mutation manifests as GHC interface dependencies.
+Infector loads the registered shared library and leaves package resolution to the target project.
+A custom plugin receives `--require-module-option` and the session path as its external plugin options.
+It must honor the module's `Infector.Plugin` session option so that Cabal configurations can turn off instrumentation.
 
 ## Verify the source distributions
 
