@@ -3,7 +3,7 @@
 -- | Exercise the built command against pinned public source trees.
 module Main (main) where
 
-import Control.Exception (bracket, bracket_)
+import Control.Exception (bracket, bracket_, mask, onException)
 import Control.Monad (forM_, unless, void, when)
 import Data.ByteString qualified as Bytes
 import Data.List (elemIndex, intercalate, isInfixOf, isPrefixOf, sort)
@@ -18,12 +18,12 @@ import Infector.Protocol.Manifest (Instrumentation (instrumentationMutants), Man
 import Infector.Protocol.MutantIdentity qualified as Protocol
 import Infector.Protocol.SourceText (patchLine, patchSpan, sourceText)
 import NativeReport (Mutant (mutantId, mutantOriginal, mutantReplacement, mutantRuns, mutantSpan, mutantStatus), MutantStatus (Ignored, Killed, NotActivated, NotReached, OutputLimit, Survived, Timeout), Report (reportFiles, reportSuites), ReportedFile (reportedMutants, reportedPath), SourceSpan (SourceSpan, spanEndColumn, spanEndLine, spanStartColumn, spanStartLine), SuiteRecord (suiteId), readReport)
-import System.Directory (canonicalizePath, copyFile, createDirectory, doesDirectoryExist, getCurrentDirectory, listDirectory, removeFile)
+import System.Directory (canonicalizePath, copyFile, createDirectory, doesDirectoryExist, getCurrentDirectory, listDirectory, removeDirectoryRecursive, removeFile)
 import System.Environment (getArgs, lookupEnv, setEnv, unsetEnv)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath (takeBaseName, takeDirectory, takeFileName, (</>))
-import System.IO (BufferMode (LineBuffering), IOMode (WriteMode), hSetBuffering, stdout, withBinaryFile)
-import System.IO.Temp (withSystemTempDirectory)
+import System.IO (BufferMode (LineBuffering), IOMode (WriteMode), hPutStrLn, hSetBuffering, stderr, stdout, withBinaryFile)
+import System.IO.Temp (createTempDirectory, getCanonicalTemporaryDirectory)
 import System.Process (CreateProcess (cwd, std_out), StdStream (UseHandle), proc, readCreateProcessWithExitCode, waitForProcess, withCreateProcess)
 
 main :: IO ()
@@ -34,12 +34,16 @@ main = do
     infector <- case arguments of
         [binary] -> canonicalizePath binary
         _ -> fail "expected the path to the built infector executable"
-    withSystemTempDirectory "infector-upstream" $ \temporary -> do
-        scratch <- canonicalizePath temporary
-        parsec <- checkout scratch "parsec" "6845fdd1cad92717f6a03cf3975b16c3ec7727cd"
-        checkParsec root infector parsec
-        containers <- checkout scratch "containers" "953428ad079d5708df696442f9bdeaccd1acfc6c"
-        checkContainers root infector containers
+    temporary <- getCanonicalTemporaryDirectory
+    mask $ \restore -> do
+        scratch <- createTempDirectory temporary "infector-upstream"
+        let check = do
+                parsec <- checkout scratch "parsec" "6845fdd1cad92717f6a03cf3975b16c3ec7727cd"
+                checkParsec root infector parsec
+                containers <- checkout scratch "containers" "953428ad079d5708df696442f9bdeaccd1acfc6c"
+                checkContainers root infector containers
+        restore check `onException` hPutStrLn stderr ("Retained upstream test output in " <> scratch)
+        removeDirectoryRecursive scratch
 
 checkout :: FilePath -> String -> String -> IO FilePath
 checkout scratch name revision = do
