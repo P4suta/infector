@@ -5,6 +5,7 @@ module Main (main) where
 
 import Control.Monad (filterM, forM_)
 import Data.ByteString qualified as Bytes
+import Data.ByteString.Char8 qualified as Char8
 import Data.List (isInfixOf, isPrefixOf)
 import Data.Text qualified as Text
 import System.Directory (canonicalizePath, copyFile, createDirectory, doesFileExist, getCurrentDirectory, getPermissions, listDirectory, removeFile, setOwnerExecutable, setPermissions)
@@ -103,6 +104,8 @@ main = withSystemTempDirectory "infector-distribution" $ \temporary -> do
                         ]
                 copyFile (root </> "policy/fixtures/distribution/campaign-client/Main.hs") (consumer </> "Main.hs")
                 cabalAt consumer (["test", "infector-consumer:test:verdicts", "--enable-tests", "--test-show-details=failures"] <> map ("--test-option=" <>) [target, sources </> cliPackage, pluginPackage])
+            , testCase "the Hackage documentation archives link the public campaign and plugin types" $
+                checkHackageDocs sources scratch cliPackage pluginPackage
             , testCase "the packaged upstream checker retains a failed checkout and its replay seed" $
                 failedUpstreamCheck sources scratch
             , testCase "the shipped CLI and plugin pass their Cabal test suites" $ do
@@ -110,6 +113,32 @@ main = withSystemTempDirectory "infector-distribution" $ \temporary -> do
                 cabalAt sources (["build", "all"] <> options)
                 cabalAt sources (["test", "all", "--test-show-details=failures"] <> options)
             ]
+
+checkHackageDocs :: FilePath -> FilePath -> String -> String -> IO ()
+checkHackageDocs sources scratch cliPackage pluginPackage = do
+    let build = scratch </> "docs-build"
+        pageContains package page snippet = do
+            let file = scratch </> (package <> "-docs") </> page
+            contents <- Bytes.readFile file
+            assertBool (file <> " is missing " <> snippet) (Char8.pack snippet `Bytes.isInfixOf` contents)
+    cabalAt sources ["haddock", "--haddock-for-hackage", "--builddir=" <> build, "infector:lib:infector", "infector-plugin:lib:infector-plugin"]
+    forM_ [cliPackage, pluginPackage] $ \package ->
+        callProcess "tar" ["-xzf", build </> (package <> "-docs.tar.gz"), "-C", scratch]
+    pageContains cliPackage "Infector-Core-CommandLine.html" "href=\"Infector-Protocol-MutantIdentity.html#t:MutantId\""
+    forM_
+        [ ("Digest", "t:DigestRejection")
+        , ("Json", "v:renderJson")
+        , ("Manifest", "t:Manifest")
+        , ("MutantIdentity", "t:MutantId")
+        , ("MutantIdentity", "v:parseMutantId")
+        , ("Path", "v:renderSourcePath")
+        , ("Session", "v:decodeSession")
+        , ("SourceText", "v:spanText")
+        ]
+        $ \(name, anchor) -> pageContains cliPackage ("Infector-Protocol-" <> name <> ".html") ("id=\"" <> anchor <> "\"")
+    forM_ ["pluginVersion", "pluginBuild", "renderDigest"] $ \accessor -> do
+        pageContains pluginPackage "doc-index.html" ("href=\"Infector-Plugin.html#v:" <> accessor <> "\"")
+        pageContains pluginPackage "Infector-Plugin.html" ("id=\"v:" <> accessor <> "\"")
 
 failedUpstreamCheck :: FilePath -> FilePath -> IO ()
 failedUpstreamCheck sources scratch = do
