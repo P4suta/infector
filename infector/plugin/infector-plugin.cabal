@@ -2,8 +2,19 @@ cabal-version: 3.12
 name: infector-plugin
 version: 0
 synopsis: The GHC plugin that embeds every mutant of a module behind its own guard
+description:
+  The Infector plugin checks source replacements with GHC, instruments the
+  accepted expressions, and records the source edits that the CLI can activate.
+
+category: Testing
+maintainer: Yasunobu
 license: MIT OR Apache-2.0
+license-files:
+  LICENSE-APACHE
+  LICENSE-MIT
+
 build-type: Simple
+extra-doc-files: README.md
 extra-source-files:
   fixtures/**/*.hs
   fixtures/**/*.lhs

@@ -1,9 +1,20 @@
 cabal-version: 3.12
 name: infector
 version: 0
-synopsis: Mutation testing for Haskell projects that builds once and changes no project or test file
+synopsis: Find source changes that a Cabal project's tests miss
+description:
+  Infector instruments Haskell source expressions with a GHC plugin and runs
+  the project's test suites to report which source changes they detect.
+
+category: Testing
+maintainer: Yasunobu
 license: MIT OR Apache-2.0
+license-files:
+  LICENSE-APACHE
+  LICENSE-MIT
+
 build-type: Simple
+extra-doc-files: README.md
 extra-source-files:
   fixtures/e2e/eligibility/cabal.project
   fixtures/e2e/eligibility/eligibility.cabal
