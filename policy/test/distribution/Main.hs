@@ -62,8 +62,10 @@ main = withSystemTempDirectory "infector-distribution" $ \temporary -> do
                 checkCampaign (ExitFailure 1) "survived"
                 writeFile (project </> "test/Main.hs") (unlines ["module Main (main) where", "import Control.Monad (unless)", "import Eligibility (eligible)", "import System.Exit (exitFailure)", "main :: IO ()", "main = unless (not (eligible 17 18) && eligible 18 18 && eligible 19 18) exitFailure"])
                 checkCampaign ExitSuccess "killed"
-            , testCase "the shipped CLI and plugin pass their Cabal test suites" $
-                cabalAt sources ["test", "all", "--builddir=" <> (scratch </> "tests-build"), "--test-show-details=failures"]
+            , testCase "the shipped CLI and plugin pass their Cabal test suites" $ do
+                let options = ["--enable-tests", "--builddir=" <> (scratch </> "tests-build")]
+                cabalAt sources (["build", "all"] <> options)
+                cabalAt sources (["test", "all", "--test-show-details=failures"] <> options)
             ]
 
 installCli :: FilePath -> FilePath -> IO ()
