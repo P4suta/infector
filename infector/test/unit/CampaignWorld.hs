@@ -284,7 +284,7 @@ It starts each suite spelled as the real cabal spells it: the package's director
 The plan keeps the plain @bin-file@, and a suite's run and its acts count by the lexical path, whatever the spelling.
 -}
 runCabal :: World -> [String] -> Map String String -> FilePath -> Either String World
-runCabal world ["test", "all:tests", "--dry-run", option] _ directory
+runCabal world ["test", "all:tests", "--dry-run", option, "--project-dir=."] _ directory
     | let build = directory </> "dist-infector"
     , directory == worldRoot world
     , option == "--builddir=" <> build

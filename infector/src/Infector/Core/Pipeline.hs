@@ -121,7 +121,7 @@ captureEntries names = case sort [name | name <- names, not (isCapture name || i
 
 {- | The one invocation of cabal, given the run options, the project root, the session digest, and the path of the infector executable.
 The workspace provides the build directory and session file, and the executable serves as the test wrapper.
-The request passes no extra argument.
+The working directory is the project root even when a parent has a Cabal project.
 -}
 cabalRequest :: PluginLocation -> FilePath -> SessionDigest -> FilePath -> CabalTestRequest
 cabalRequest (PluginLocation database unit) root digest executable =
@@ -131,7 +131,7 @@ cabalRequest (PluginLocation database unit) root digest executable =
         , requestPluginUnitId = unit
         , requestSessionFile = sessionFilePath root digest
         , requestTestWrapper = executable
-        , requestExtraArguments = []
+        , requestExtraArguments = ["--project-dir=."]
         }
 
 {- | The current hash of each mutable file by its source path, which @campaignMutants@ takes.

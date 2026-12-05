@@ -52,7 +52,7 @@ registeredPluginLibrary root (PluginLocation database (UnitId unit)) = do
 
 provisionPlugin :: FilePath -> IO (Either Text PluginLocation)
 provisionPlugin root = do
-    (status, output, _) <- readCreateProcessWithExitCode ((proc "cabal" ["path", "--compiler-info", "--output-format=json", "--builddir=" <> buildDirectory root]){cwd = Just root}) ""
+    (status, output, _) <- readCreateProcessWithExitCode ((proc "cabal" ["path", "--compiler-info", "--output-format=json", "--builddir=" <> buildDirectory root, "--project-dir=."]){cwd = Just root}) ""
     case (status, eitherDecodeStrict (encodeUtf8 (Text.pack output)) >>= parseEither compilerInfo) of
         (ExitSuccess, Right (compiler, abi)) -> cachedPlugin compiler abi
         _ -> pure (Left "expected Cabal 3.16.1.0 and GHC 9.14.1 from cabal path --compiler-info")

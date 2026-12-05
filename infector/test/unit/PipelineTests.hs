@@ -99,7 +99,7 @@ pipelineTests =
                     , requestPluginUnitId = UnitId "infector-plugin-0-inplace"
                     , requestSessionFile = "/work/layout/dist-infector/infector/sessions/" <> sessionFileName (sessionDigest "session")
                     , requestTestWrapper = "/work/bin/infector"
-                    , requestExtraArguments = []
+                    , requestExtraArguments = ["--project-dir=."]
                     }
         , testCase "keys each mutable file's digest by its source path, without a file that has no digest and without a path that isn't mutable" $ do
             root <- orFail (parseAbsolutePath "/work/layout")

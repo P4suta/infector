@@ -299,7 +299,7 @@ readPlan root = decided . campaignBuildPlan (planPath root) =<< readBytes (planP
 projectSourceFiles :: FilePath -> Maybe Text -> Campaign ([FilePath], Bool, Bool)
 projectSourceFiles root selected = do
     environment <- snapshotVariables . snapshotOf <$> ask (EnvironmentEntries id)
-    ending <- ask (RunCabal ["test", "all:tests", "--dry-run", "--builddir=" <> buildDirectory root] environment root id)
+    ending <- ask (RunCabal ["test", "all:tests", "--dry-run", "--builddir=" <> buildDirectory root, "--project-dir=."] environment root id)
     decided (buildOutcome ending [])
     plan <- readPlan root
     case selected of
