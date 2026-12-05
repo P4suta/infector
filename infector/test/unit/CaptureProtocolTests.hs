@@ -176,6 +176,8 @@ inheritedListTests =
             segment <- literalDigest high
             fmap (\list -> (boundTo list, inheritedEntries list)) (parseInherited (bound <> oneRecord))
                 @?= Right ((RunId run, ':'), [(NameFingerprint name, SegmentFingerprint segment :| [])])
+        , testCase "reads the highest Unicode code point as an inherited-list separator" $
+            fmap inheritedSeparator (parseInherited ("1;" <> run16 <> ";1114111;" <> oneRecord)) @?= Right '\x10FFFF'
         , testCase "gives a variable with the empty value one segment fingerprint" $ do
             salt <- saltOf [1 .. 16]
             inheritedEntries <$> inheritedOf ':' salt (snapshotOf [("EMPTY", "")]) @?= Just [(nameFingerprint salt "EMPTY", segmentFingerprint salt "EMPTY" "" :| [])]

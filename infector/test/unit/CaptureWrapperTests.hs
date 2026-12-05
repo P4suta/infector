@@ -62,7 +62,7 @@ import Infector.Core.EnvironmentChange (
     ObservedChange (ObservedSet),
     SearchPathItem (AddedSegment, InheritedValue),
  )
-import Infector.Protocol.Digest (parseDigest)
+import Infector.Protocol.Digest (digestOf, parseDigest, renderDigest)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
@@ -101,6 +101,12 @@ captureWrapperTests =
                 decided id [layoutExecutable <> "\xDCFF", "--hide-successes"] suiteDirectory >>= (@?= WriteFailureMarker "ad4132ee554e06d3.failure" ArgumentNotUnicode)
             , testCase "fails with a suite argument that isn't valid Unicode" $
                 decided id [layoutExecutable, "--pattern=\xDCFF"] suiteDirectory >>= (@?= layoutMarker ArgumentNotUnicode)
+            , testCase "rejects the surrogate endpoints and captures the adjacent scalar values" $ do
+                salt <- fixedSalt
+                let capture argument = WriteCapture (layoutDigits <> ".json") (encodeCaptureFile (expectedCapture salt [argument]))
+                    rejected = layoutMarker ArgumentNotUnicode
+                outcomes <- traverse (\point -> decided id [layoutExecutable, [point]] suiteDirectory) "\xD7FF\xD800\xDBFF\xDC00\xDFFF\xE000"
+                outcomes @?= [capture "\xD7FF", rejected, rejected, rejected, rejected, capture "\xE000"]
             , testCase "fails with a working directory that isn't valid Unicode" $
                 decided id suiteArguments (suiteDirectory <> "\xDCFF") >>= (@?= layoutMarker WorkingDirectoryNotUnicode)
             ]
@@ -145,6 +151,9 @@ captureWrapperTests =
                     @?= [(name, "value-not-unicode", "value-not-unicode\n") | name <- unsafeNames]
             , testCase "names a capture by the digits of the executable's code points in UTF-8, lone surrogates included" $
                 map captureName [layoutExecutable, layoutExecutable <> "\xDCFF"] @?= [layoutDigits, "ad4132ee554e06d3"]
+            , testCase "hashes the UTF-8 bytes on both sides of every encoding width boundary" $ do
+                let executables = [layoutExecutable <> [point] | point <- "\x7F\x80\x7FF\x800\xFFFF\x10000\x10FFFF"]
+                map captureName executables @?= map (Text.unpack . renderDigest . digestOf . encodeUtf8 . Text.pack) executables
             ]
         , testProperty "writes no inherited segment into a capture, a failure's line, or a marker" (withTests 400 (property noInheritedSegment))
         ]
