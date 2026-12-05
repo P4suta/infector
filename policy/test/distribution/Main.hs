@@ -75,6 +75,7 @@ main = withSystemTempDirectory "infector-distribution" $ \temporary -> do
                         let transcript = output <> errors
                         assertEqual transcript code status
                         assertBool transcript ((verdict <> " " <> mutant) `isInfixOf` transcript)
+                        assertEqual transcript ["infector: 1 " <> verdict] (filter ("infector: " `isPrefixOf`) (lines errors))
                 checkCampaign (ExitFailure 1) "survived"
                 writeFile (project </> "test/Main.hs") (unlines ["module Main (main) where", "import Control.Monad (unless)", "import Eligibility (eligible)", "import System.Exit (exitFailure)", "main :: IO ()", "main = unless (not (eligible 17 18) && eligible 18 18 && eligible 19 18) exitFailure"])
                 checkCampaign ExitSuccess "killed"
