@@ -54,6 +54,8 @@ main = do
 
 From the Infector checkout, run `mise run test:upstream` to fetch the pinned Parsec and containers revisions with the authenticated GitHub CLI.
 The task runs the public suites before checking each mutation and Infector's regression cases.
+The checker uses QuickCheck replay seed `42` for plain builds, instrumented builds, and builds with a source patch.
+On failure, the checker prints the path to the temporary workspace and keeps the test output.
 Use the commands below to replay a single change in the corresponding repository.
 A native JSON report records the outcome of each suite under the mutant's `runs` field.
 For a failing QuickCheck property, inspect its counterexample in the reported output before starting another campaign.
