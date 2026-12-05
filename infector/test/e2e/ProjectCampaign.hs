@@ -6,12 +6,13 @@ import BoundaryCampaign (withEligibility)
 import CapturedRun (CapturedRun (runExitCode, runStandardError), describeRun, runCaptured)
 import Data.ByteString.Char8 qualified as Bytes
 import Data.List (isPrefixOf, nub)
+import Data.Maybe (fromMaybe)
 import Data.Text qualified as Text
 import Data.Text.IO qualified as TextIO
 import FixtureTree (copyFixture)
 import NativeReport (Mutant (mutantId, mutantOriginal, mutantReplacement, mutantStatus), MutantStatus (Killed, Survived, Timeout), Report (reportFiles, reportSuites), ReportedFile (reportedMutants, reportedPath), SuiteRecord (suiteId), readReport)
 import PluginBuild (PluginBuild (pluginPackageDb, pluginUnitId), locatePluginBuild)
-import System.Directory (copyFile, createDirectory, createDirectoryLink, doesDirectoryExist, doesFileExist, removeFile, renameDirectory, renameFile)
+import System.Directory (copyFile, createDirectory, createDirectoryLink, createFileLink, doesDirectoryExist, doesFileExist, findExecutable, makeAbsolute, removeFile, renameDirectory, renameFile)
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath (takeDirectory, (</>))
@@ -28,6 +29,10 @@ projectTests =
                 definePluginModule project
                 (result, mutants) <- run []
                 assertEqual (describeRun result) (ExitFailure 1, [Survived, Killed]) (runExitCode result, map mutantStatus mutants)
+        , testCase "reads interfaces with the compiler selected by Cabal" $
+            checkProjectTools (const (pure ()))
+        , testCase "loads a shadowed plugin with the package tool selected by Cabal" $
+            checkProjectTools definePluginModule
         , testCase "loads a shadowed plugin from a cache path containing a semicolon" $
             withEligibility $ \project _ -> do
                 definePluginModule project
@@ -233,6 +238,26 @@ projectTests =
                 (missing, _) <- run ["--mutate-package=absent"]
                 assertBool (describeRun missing) ("unknown local package: absent" `Text.isInfixOf` runStandardError missing)
         ]
+
+checkProjectTools :: (FilePath -> IO ()) -> IO ()
+checkProjectTools prepare = withEligibility $ \project _ -> do
+    prepare project
+    let scratch = takeDirectory project
+        unrelated = scratch </> "unrelated-tools"
+        report = scratch </> "selected-tools.json"
+        executable name = findExecutable name >>= maybe (assertFailure ("missing " <> name)) makeAbsolute
+    compiler <- executable "ghc"
+    packageTool <- executable "ghc-pkg"
+    unused <- executable "false"
+    createDirectory unrelated
+    mapM_ (createFileLink unused . (unrelated </>)) ["ghc", "ghc-pkg"]
+    writeFile (project </> "cabal.project.local") (unlines ["with-compiler: " <> compiler, "with-hc-pkg: " <> packageTool])
+    inherited <- getEnvironment
+    let environment = ("PATH", unrelated <> ":" <> fromMaybe "" (lookup "PATH" inherited)) : filter (\(key, _) -> key /= "PATH" && not ("INFECTOR_" `isPrefixOf` key)) inherited
+    result <- runCaptured project "infector" ["run", "--report", "json=" <> report] environment
+    assertEqual (describeRun result) (ExitFailure 1) (runExitCode result)
+    parsed <- readReport report >>= either assertFailure pure
+    assertEqual "mutation verdicts" [Survived, Killed] (map mutantStatus (concatMap reportedMutants (reportFiles parsed)))
 
 definePluginModule :: FilePath -> IO ()
 definePluginModule project = do
