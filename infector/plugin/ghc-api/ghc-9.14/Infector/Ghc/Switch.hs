@@ -13,13 +13,15 @@ import Control.Monad.IO.Class (liftIO)
 import Data.Kind qualified as Kind
 import Data.Text qualified as Text
 import GHC.Builtin.Names (ioTyConName, unpackCStringName)
-import GHC.Builtin.Types (boolTy, charTy, consDataCon, falseDataConId, justDataCon, manyDataConTy, maybeTyCon, nilDataCon, nothingDataCon, stringTy, trueDataConId, unitTy)
+import GHC.Builtin.Types (boolTy, charTy, consDataCon, falseDataConId, justDataCon, manyDataConTy, maybeTyCon, nilDataCon, nothingDataCon, stringTy, trueDataConId, unitDataConId, unitTy)
 import GHC.Builtin.Types.Prim (addrPrimTy)
-import GHC.Core (Alt (Alt), AltCon (DataAlt), Bind (NonRec), CoreExpr, Expr (Lit, Type, Var))
-import GHC.Core.Make (mkCharExpr, mkConsExpr, mkCoreApps, mkCoreLams, mkCoreLet, mkIfThenElse, mkNilExpr, mkStringExpr, mkWildCase)
+import GHC.Core (Alt (Alt), AltCon (DEFAULT, DataAlt), Bind (NonRec), CoreExpr, Expr (Lit, Type, Var))
+import GHC.Core.DataCon (dataConOrigResTy)
+import GHC.Core.Make (mkCharExpr, mkConsExpr, mkCoreApps, mkCoreLams, mkCoreLet, mkIfThenElse, mkJustExpr, mkNilExpr, mkNothingExpr, mkStringExpr, mkWildCase)
 import GHC.Core.Seq (seqExpr)
 import GHC.Core.TyCon (TyCon)
-import GHC.Core.Type (Type, mkTyConApp, mkVisFunTyMany, unrestricted)
+import GHC.Core.Type (Type, funArgTy, mkTyConApp, mkVisFunTyMany, unrestricted)
+import GHC.Core.Utils (exprType)
 import GHC.Data.Bag (unitBag)
 import GHC.Data.FastString (fsLit)
 import GHC.Hs (GhcTc, HsBindLR (VarBind), HsExpr (HsIf, HsPar, HsVar, XExpr), LHsBind, LHsExpr, XXExprGhcTc (WrapExpr))
@@ -28,12 +30,12 @@ import GHC.Iface.Env (lookupOrig, newGlobalBinder)
 import GHC.Parser.Annotation (HasAnnotation, noAnnSrcSpan)
 import GHC.Tc.Types (TcM)
 import GHC.Tc.Types.Evidence (EvTerm (EvExpr), HsWrapper (WpLet), TcEvBinds (EvBinds), mkGivenEvBind)
-import GHC.Tc.Utils.Env (tcLookupId, tcLookupTyCon)
+import GHC.Tc.Utils.Env (tcLookupDataCon, tcLookupId, tcLookupTyCon)
 import GHC.Tc.Utils.Monad (newSysLocalId)
 import GHC.Types.Basic (neverInlinePragma)
 import GHC.Types.Id (idType, mkLocalId, setInlinePragma)
 import GHC.Types.Literal (mkLitString)
-import GHC.Types.Name.Occurrence (mkVarOcc)
+import GHC.Types.Name.Occurrence (mkDataOcc, mkVarOcc)
 import GHC.Types.SrcLoc (GenLocated (L), generatedSrcSpan, getLoc)
 import GHC.Types.Var (Id)
 import GHC.Unit.Types (Module, ghcInternalUnit, mkModule)
@@ -87,7 +89,7 @@ type Internals :: Kind.Type
 data Internals = Internals
     { internalLookupEnv :: Id
     , internalUnsafePerformIO :: Id
-    , internalWriteFile :: Id
+    , internalWriteMarker :: CoreExpr
     , internalBindIO :: Id
     , internalThenIO :: Id
     , internalReturnIO :: Id
@@ -100,18 +102,18 @@ lookupInternals :: TcM Internals
 lookupInternals = do
     lookupEnv <- internal "GHC.Internal.System.Environment" "lookupEnv"
     unsafePerformIO <- internal "GHC.Internal.IO.Unsafe" "unsafePerformIO"
-    fileWriter <- internal "GHC.Internal.System.IO" "writeFile"
     bindIO <- internal "GHC.Internal.Base" "bindIO"
     thenIO <- internal "GHC.Internal.Base" "thenIO"
     returnIO <- internal "GHC.Internal.Base" "returnIO"
     eqString <- internal "GHC.Internal.Base" "eqString"
     append <- internal "GHC.Internal.Base" "++"
+    writeMarker <- traceMarkerWriter bindIO returnIO append
     io <- tcLookupTyCon ioTyConName
     pure
         Internals
             { internalLookupEnv = lookupEnv
             , internalUnsafePerformIO = unsafePerformIO
-            , internalWriteFile = fileWriter
+            , internalWriteMarker = writeMarker
             , internalBindIO = bindIO
             , internalThenIO = thenIO
             , internalReturnIO = returnIO
@@ -120,11 +122,35 @@ lookupInternals = do
             , internalIO = io
             }
 
+-- | A concurrent writer can hold the regular marker for an id shared by two compiled guards.
+traceMarkerWriter :: Id -> Id -> Id -> TcM CoreExpr
+traceMarkerWriter bindIO returnIO append = do
+    writeFileId <- internal "GHC.Internal.System.IO" "writeFile"
+    catchJust <- internal "GHC.Internal.Control.Exception.Base" "catchJust"
+    busy <- internal "GHC.Internal.System.IO.Error" "isAlreadyInUseError"
+    exceptionInstance <- internal "GHC.Internal.IO.Exception" "$fExceptionIOException"
+    fileType <- internal "GHC.Internal.System.Posix.Internals" "fileType"
+    regular <- tcLookupDataCon =<< lookupOrig (mkModule ghcInternalUnit (mkModuleName "GHC.Internal.IO.Device")) (mkDataOcc "RegularFile")
+    failIO <- internal "GHC.Internal.Base" "failIO"
+    message <- mkStringExpr "expected a regular trace marker at "
+    path <- newSysLocalId (fsLit "marker") manyDataConTy stringTy
+    exception <- newSysLocalId (fsLit "exception") manyDataConTy (funArgTy (idType busy))
+    ignored <- newSysLocalId (fsLit "busy") manyDataConTy unitTy
+    kind <- newSysLocalId (fsLit "fileType") manyDataConTy (dataConOrigResTy regular)
+    let done = apply returnIO [Type unitTy, Var unitDataConId]
+        invalid = apply failIO [Type unitTy, apply append [Type charTy, message, Var path]]
+        verified = mkWildCase (Var kind) (unrestricted (idType kind)) (exprType done) [Alt DEFAULT [] invalid, Alt (DataAlt regular) [] done]
+        verify = apply bindIO [Type (idType kind), Type unitTy, apply fileType [Var path], mkCoreLams [kind] verified]
+        select = mkCoreLams [exception] (mkIfThenElse (apply busy [Var exception]) (mkJustExpr unitTy (Var unitDataConId)) (mkNothingExpr unitTy))
+        write = apply writeFileId [Var path, mkNilExpr charTy]
+    pure (mkCoreLams [path] (apply catchJust [Type (idType exception), Type unitTy, Type unitTy, Var exceptionInstance, select, write, mkCoreLams [ignored] verify]))
+
 {- | The probe of type @Addr# -> Bool@ decodes a hexadecimal id and gives @True@ exactly when @INFECTOR_ACTIVE@ holds that id.
 An empty @INFECTOR_ACTIVE@ or @INFECTOR_TRACE@ counts as an absent one.
 When @INFECTOR_TRACE@ names a directory, the probe creates the empty file named after the id in that directory before it returns.
 It creates the file when no mutant is active or when the id is the active one, which leaves the active mutant's witness alone.
-A failure to create the file raises from the probe.
+A concurrent writer can supply the same marker.
+Other failures raise from the probe.
 -}
 probeExpression :: Internals -> TcM CoreExpr
 probeExpression internals = do
@@ -148,7 +174,7 @@ probeExpression internals = do
                 (internalThenIO internals)
                 [ Type unitTy
                 , Type boolTy
-                , apply (internalWriteFile internals) [apply (internalAppend internals) [Type charTy, Var directory, mkConsExpr charTy (mkCharExpr '/') (Var mutant)], mkNilExpr charTy]
+                , mkCoreApps (internalWriteMarker internals) [apply (internalAppend internals) [Type charTy, Var directory, mkConsExpr charTy (mkCharExpr '/') (Var mutant)]]
                 , answer
                 ]
 

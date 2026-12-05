@@ -2,6 +2,7 @@ module Main (main) where
 
 import Control.Concurrent (forkFinally, newEmptyMVar, putMVar, takeMVar)
 import Control.Exception (throwIO)
+import Control.Monad (void)
 import Foreign.C.String (CString, withCString)
 import Foreign.C.Types (CInt (CInt))
 import System.Environment (lookupEnv)
@@ -28,6 +29,6 @@ exercise = do
     putStrLn ("repeated once: " <> show (repeated 0))
     removed <- lookupEnv "FIXTURE_REMOVE"
     case removed of
-        Just path | not (null path) -> withCString path unlink >> pure ()
+        Just path | not (null path) -> void (withCString path unlink)
         _ -> pure ()
     putStrLn ("repeated many: " <> show (sum (map repeated [1 .. 1000])))
