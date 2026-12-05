@@ -33,6 +33,10 @@ projectTests =
             checkProjectTools (const (pure ()))
         , testCase "loads a shadowed plugin with the toolchain selected by Cabal" $
             checkProjectTools definePluginModule
+        , testCase "links the project's library when it shares the plugin's Cabal unit ID" $
+            checkLocalPluginUnit (const (pure ()))
+        , testCase "links the project's library when it shares the plugin's Cabal unit ID and module" $
+            checkLocalPluginUnit definePluginModule
         , testCase "loads a shadowed plugin from a cache path containing a semicolon" $
             withEligibility $ \project _ -> do
                 definePluginModule project
@@ -238,6 +242,16 @@ projectTests =
                 (missing, _) <- run ["--mutate-package=absent"]
                 assertBool (describeRun missing) ("unknown local package: absent" `Text.isInfixOf` runStandardError missing)
         ]
+
+checkLocalPluginUnit :: (FilePath -> IO ()) -> IO ()
+checkLocalPluginUnit prepare = withEligibility $ \project run -> do
+    prepare project
+    let old = project </> "eligibility.cabal"
+    original <- TextIO.readFile old
+    TextIO.writeFile (project </> "infector-plugin.cabal") (Text.replace "0.1.0.0" "0" (Text.replace "eligibility" "infector-plugin" original))
+    removeFile old
+    (result, mutants) <- run []
+    assertEqual (describeRun result) (ExitFailure 1, [Survived, Killed]) (runExitCode result, map mutantStatus mutants)
 
 checkProjectTools :: (FilePath -> IO ()) -> IO ()
 checkProjectTools prepare = withEligibility $ \project _ -> do
