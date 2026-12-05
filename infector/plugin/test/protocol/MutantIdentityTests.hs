@@ -168,6 +168,8 @@ parseMutantIdTests =
             <> [ rejects "" EmptyDigest
                , rejects "b7a283aa95a3761" (WrongDigestLength 15)
                , rejects "b7a283aa95a376180" (WrongDigestLength 17)
+               , rejects "@7a283aa95a37618" (NonHexadecimalCharacter 0 '@')
+               , rejects "A7a283aa95a37618" (UppercaseDigit 0 'A')
                , rejects "B7a283aa95a37618" (UppercaseDigit 0 'B')
                , rejects "b7a283aa95a3761F" (UppercaseDigit 15 'F')
                , rejects "b7a283aa95a3761G" (NonHexadecimalCharacter 15 'G')
