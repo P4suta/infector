@@ -7,7 +7,7 @@ import Control.Monad (filterM, forM_)
 import Data.ByteString qualified as Bytes
 import Data.List (isInfixOf, isPrefixOf)
 import Data.Text qualified as Text
-import System.Directory (canonicalizePath, createDirectory, doesFileExist, getCurrentDirectory, getPermissions, listDirectory, removeFile, setOwnerExecutable, setPermissions)
+import System.Directory (canonicalizePath, copyFile, createDirectory, doesFileExist, getCurrentDirectory, getPermissions, listDirectory, removeFile, setOwnerExecutable, setPermissions)
 import System.Environment (getEnv, getEnvironment)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath (dropExtension, searchPathSeparator, takeDirectory, (</>))
@@ -98,39 +98,11 @@ main = withSystemTempDirectory "infector-distribution" $ \temporary -> do
                         , "  type: exitcode-stdio-1.0"
                         , "  main-is: Main.hs"
                         , "  default-language: Haskell2010"
-                        , "  build-depends: base, containers, directory, filepath, infector ^>=1.0.0, infector-plugin ^>=1.0.0"
+                        , "  build-depends: base, bytestring, containers, directory, filepath, infector ^>=1.0.0, infector-plugin ^>=1.0.0, text"
                         , "  build-tool-depends: infector:infector ^>=1.0.0"
                         ]
-                writeFile (consumer </> "Main.hs") $
-                    unlines
-                        [ "module Main (main) where"
-                        , "import Control.Monad (unless, when)"
-                        , "import qualified Data.Map.Strict as Map"
-                        , "import Infector.Adapter.CampaignInterpreter (interpretProject)"
-                        , "import Infector.Core.CommandLine (RunOptions(..))"
-                        , "import Infector.Core.Pipeline (RunOutcome(CampaignCompleted))"
-                        , "import Infector.Core.Result"
-                        , "import Infector.Core.RunCampaign (runCampaignWithWrapper)"
-                        , "import Infector.Plugin (plugin)"
-                        , "import System.Directory (findExecutable, makeAbsolute, withCurrentDirectory)"
-                        , "import System.Environment (lookupEnv)"
-                        , "import System.FilePath (searchPathSeparator)"
-                        , "main :: IO ()"
-                        , "main = do"
-                        , "  capture <- lookupEnv \"INFECTOR_CAPTURE_DIR\""
-                        , "  when (capture /= Nothing) (fail \"Cabal invoked the consuming application as its test wrapper\")"
-                        , "  plugin `seq` mapM_ check [(Failed, Witnessed, Killed), (Passed, Witnessed, Survived), (Failed, Unwitnessed, NotActivated)]"
-                        , "  wrapper <- findExecutable \"infector\" >>= maybe (fail \"missing infector build tool\") makeAbsolute"
-                        , "  let options = RunOptions Nothing Nothing Nothing Nothing []"
-                        , "  result <- withCurrentDirectory " <> show target <> " $ interpretProject (runCampaignWithWrapper wrapper searchPathSeparator options)"
-                        , "  case result of"
-                        , "    Right (CampaignCompleted counts _) | summaryCount Survived counts == 1 && summaryCount Killed counts == 1 -> pure ()"
-                        , "    _ -> fail (show result)"
-                        , "  where check (ending, witness, expected) = do"
-                        , "          let observed = Map.singleton \"suite\" (Just (RunObservation ending witness))"
-                        , "          unless (classifyMutant observed == Decided expected) (fail (show expected))"
-                        ]
-                cabalAt consumer ["test", "infector-consumer:test:verdicts", "--enable-tests", "--test-show-details=failures"]
+                copyFile (root </> "policy/fixtures/distribution/campaign-client/Main.hs") (consumer </> "Main.hs")
+                cabalAt consumer (["test", "infector-consumer:test:verdicts", "--enable-tests", "--test-show-details=failures"] <> map ("--test-option=" <>) [target, sources </> cliPackage, pluginPackage])
             , testCase "the packaged upstream checker retains a failed checkout and its replay seed" $
                 failedUpstreamCheck sources scratch
             , testCase "the shipped CLI and plugin pass their Cabal test suites" $ do
