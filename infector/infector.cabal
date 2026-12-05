@@ -14,7 +14,10 @@ license-files:
   LICENSE-MIT
 
 build-type: Simple
-extra-doc-files: README.md
+extra-doc-files:
+  docs/README.md
+  README.md
+
 extra-source-files:
   fixtures/build-plans/*.json
   fixtures/capture-files/*.json

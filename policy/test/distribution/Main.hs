@@ -42,7 +42,7 @@ main = withSystemTempDirectory "infector-distribution" $ \temporary -> do
                 installCli root (scratch </> "checkout-bin")
             , testCase "both archives carry the license texts and instructions" $
                 forM_ packages $ \packageDir ->
-                    forM_ ["LICENSE-APACHE", "LICENSE-MIT", "README.md"] $ \file -> do
+                    forM_ ["LICENSE-APACHE", "LICENSE-MIT", "README.md", "docs/README.md"] $ \file -> do
                         expected <- Bytes.readFile (root </> file)
                         actual <- Bytes.readFile (sources </> packageDir </> file)
                         assertEqual (packageDir </> file) expected actual
