@@ -27,6 +27,7 @@ module Infector.Protocol.Session (
     renderSessionDigest,
     parseSessionDigest,
     sessionFileName,
+    requireModuleOption,
     mutableSourcePath,
 ) where
 
@@ -49,6 +50,10 @@ import Infector.Protocol.Path (AbsolutePath, SourcePath, parseAbsolutePath, rela
 type Session :: Type
 data Session = Session AbsolutePath (Map AbsolutePath SourcePath)
     deriving stock (Eq, Show)
+
+-- | Ask an external GHC plugin to honor the module's effective session option.
+requireModuleOption :: String
+requireModuleOption = "--require-module-option"
 
 {- | The session with this root and these mutable files, or the rejection that names the first offending path.
 It checks the root first and then the files in ascending order.

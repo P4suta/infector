@@ -8,6 +8,7 @@ module Infector.Ghc.Plugin (
 
 import Control.Exception (SomeAsyncException, SomeException, bracketOnError, evaluate, fromException, throwIO, try, tryJust)
 import Control.Monad ((<$!>))
+import Control.Monad qualified as Monad
 import Control.Monad.IO.Class (liftIO)
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
@@ -36,7 +37,7 @@ import GHC.Data.Strict qualified as Strict
 import GHC.Data.StringBuffer (StringBuffer (cur, len), lexemeToString)
 import GHC.Driver.Config.Core.Lint (initLintConfig)
 import GHC.Driver.Config.Parser (initParserOpts)
-import GHC.Driver.DynFlags (DynFlags, getDynFlags, initSDocContext)
+import GHC.Driver.DynFlags (DynFlags (pluginModNameOpts), getDynFlags, initSDocContext)
 import GHC.Driver.Env (HscEnv)
 import GHC.Driver.Plugins (CommandLineOption, Plugin (pluginRecompile, renamedResultAction, typeCheckResultAction), PluginRecompile (MaybeRecompile), defaultPlugin, keepRenamedSource)
 import GHC.Driver.Session (GeneralFlag (Opt_Pp), gopt, xopt)
@@ -127,12 +128,13 @@ import Infector.Protocol.Manifest (
  )
 import Infector.Protocol.MutantIdentity (MutantId, MutantKey (keyOperator, keyOriginal, keyReplacement, keySpan, keyVariant), OperatorId, SpanRejection, mutantIdOf, parseOperatorId, renderOperatorId)
 import Infector.Protocol.OperatorCatalog (usesComparisonOperand)
-import Infector.Protocol.Session (AbsolutePath, parseAbsolutePath, renderAbsolutePath)
+import Infector.Protocol.Session (AbsolutePath, parseAbsolutePath, renderAbsolutePath, requireModuleOption)
 import Infector.Protocol.SourceText (SourceText)
-import Language.Haskell.Syntax.Module.Name (moduleNameString)
+import Language.Haskell.Syntax.Module.Name (mkModuleName, moduleNameString)
 import System.Directory (canonicalizePath, createDirectoryIfMissing, removeFile, renameFile)
 import System.FilePath (takeDirectory, takeFileName)
 import System.IO (Handle, hClose, openBinaryTempFileWithDefaultPermissions)
+import System.IO.Error (isDoesNotExistError)
 
 {- | The plugin with this catalog and this identity.
 It switches the variants of the catalog's operator and no other occurrence, so the product's plugin is this function applied to the product's catalog.
@@ -172,14 +174,21 @@ mkModulePlugin catalog identity =
 -- | Reads the plugin's instructions, gathers the facts about the module, and performs what 'moduleAction' decides.
 recordModule :: [Catalog] -> PluginIdentity -> [CommandLineOption] -> ModSummary -> TcGblEnv -> TcM TcGblEnv
 recordModule catalog identity options summary env = do
-    instructions <- liftIO (readInstructions options)
+    let (sessionOptions, enabled) = case options of
+            [mode, path] | mode == requireModuleOption -> ([path], (mkModuleName "Infector.Plugin", path) `elem` pluginModNameOpts (ms_hspp_opts summary))
+            _ -> (options, True)
+        output = manifestPath (msHiFilePath summary)
+    instructions <- liftIO (readInstructions sessionOptions)
     facts <- liftIO (moduleFacts summary)
     case moduleAction identity instructions facts of
         LeaveUnchanged -> pure env
+        Inspect _ | not enabled -> do
+            _ <- liftIO (tryJust (Monad.guard . isDoesNotExistError) (removeFile output))
+            pure env
         Inspect target -> do
             inspected <- absorbing (inspect catalog target summary env)
             let (result, manifest) = either (\failure -> (env, encodeManifest (mutableManifest target (InternalError (renderInspectionFailure failure))))) id inspected
-            liftIO (writeManifest (manifestPath (msHiFilePath summary)) manifest)
+            liftIO (writeManifest output manifest)
             pure result
 
 {- | The module after the plugin's inspection, and the bytes of its manifest, both evaluated.

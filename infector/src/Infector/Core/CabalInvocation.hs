@@ -15,6 +15,7 @@ import Data.Kind (Type)
 import Data.List (intercalate, unsnoc)
 import Data.Text qualified as Text
 import Infector.Core.BuildPlan (UnitId (UnitId))
+import Infector.Protocol.Session (requireModuleOption)
 
 -- | What the invocation needs to know.
 type CabalTestRequest :: Type
@@ -57,9 +58,10 @@ cabalTestCommands library request =
     flags = ["--builddir=" <> requestBuildDirectory request] <> map ghcOption (["-package-db=" <> databaseArgument] <> loader <> ["-fplugin-trustworthy"])
     unit = unitIdString (requestPluginUnitId request)
     session = requestSessionFile request
+    sessionOption = "-fplugin-opt=" <> pluginModule <> ":" <> session
     loader = case library of
-        Nothing -> ["-plugin-package-id=" <> unit, "-fplugin=" <> pluginModule, "-fplugin-opt=" <> pluginModule <> ":" <> session]
-        Just path -> ["-fplugin-library=" <> intercalate ";" [path, unit, pluginModule, show [session]]]
+        Nothing -> ["-plugin-package-id=" <> unit, "-fplugin=" <> pluginModule, sessionOption]
+        Just path -> ["-fplugin-library=" <> intercalate ";" [path, unit, pluginModule, show [requireModuleOption, session]], sessionOption]
     -- GHC trims trailing whitespace from an attached option value.
     database = requestPluginPackageDb request
     databaseArgument = case unsnoc database of
