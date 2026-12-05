@@ -18,6 +18,30 @@ It must honor the module's `Infector.Plugin` session option so that Cabal config
 From the checkout, run `mise run test:distribution` to build both archives and test them outside the source tree.
 The check installs the CLI from its own archive and exercises a surviving mutation before and after adding a boundary assertion.
 
+## Build the API reference
+
+From the checkout, generate the documentation archives for Hackage with the following command.
+
+```sh
+cabal haddock --haddock-for-hackage infector:lib:infector infector-plugin:lib:infector-plugin
+```
+
+Cabal writes both archives to `dist-newstyle`.
+Run `mise run test:docs` to check the module pages, source listings, assets, and Quick Jump entries from fresh source distributions.
+Run `mise run test:links` to check the links in the Markdown documentation, including external sites.
+After publishing each source package, pass its documentation archive to `cabal upload --documentation --publish`.
+
+An unpacked source distribution includes the same Haddock driver.
+Run the following command in its root to generate the local reference.
+
+```sh
+cabal run docs/haddock-links.hs -- build
+```
+
+Add `--haddock-for-hackage` after `build` to create a documentation archive.
+The local reference links to the compiler's installed documentation.
+If the compiler supplies an interface without HTML, the driver links to the matching version on Hackage.
+
 ## Run a campaign from Haskell
 
 Add the library and its matching test wrapper to the executable or test suite that runs the campaign.

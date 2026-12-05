@@ -7,6 +7,7 @@ cabal = "3.16.1.0"
 actionlint = "1.7.12"
 zizmor = "1.33.1"
 osv-scanner = "2.7.1"
+lychee = "0.24.2"
 
 [tools.hlint]
 version = "3.10"
@@ -57,6 +58,14 @@ run = 'cabal run -fmaintainer-tools infector:exe:upstream-acceptance -- "$(cabal
 [tasks."test:distribution"]
 description = "Install the CLI and test the two source distributions outside the checkout"
 run = "cabal run infector-policy:exe:check-distribution --"
+
+[tasks."test:docs"]
+description = "Follow links in the Haddock archives built from both source distributions"
+run = "cabal run infector-policy:exe:check-distribution -- -p Hackage"
+
+[tasks."test:links"]
+description = "Check file, web and fragment links in the project documentation"
+run = "lychee --include-fragments --no-progress README.md 'docs/**/*.md'"
 
 [tasks."bench:compile"]
 description = "Check optimized compile time for 5,000 mutation sites"

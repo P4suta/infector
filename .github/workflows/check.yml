@@ -35,6 +35,8 @@ jobs:
       - run: mise x -- cabal update
       - run: mise run check
       - run: mise run e2e
+      - run: mise run test:docs
+      - run: mise run test:links -- --offline
       - run: mise run advisories
 
   check:
