@@ -19,12 +19,13 @@ Enable the private executables through the manual Cabal flag `maintainer-tools` 
 ## Alternatives
 
 A separate package would keep the executables outside both release archives.
-Both tools use the private protocol library, so moving them would also change the library boundary or duplicate protocol code.
+When Cabal failed to install the CLI, both tools depended on its private protocol library.
+A separate package would then have required another library boundary or a copy of the protocol code.
 
 ## Consequences
 
 A normal installation builds the CLI.
-Maintainers can still run both tools with the same private protocol implementation as the CLI.
+Both tools now use the [public campaign library](expose-the-protocol-types-used-by-campaign-clients.md) for their protocol types.
 
 ## Confirmation
 

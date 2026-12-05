@@ -794,8 +794,9 @@ It keeps effects on files, clocks, the environment, and processes under `Infecto
 The CLI never links the `ghc` library, so one executable serves every supported GHC version.
 The manifest and the session file carry format numbers, and the tests of the plugin and the CLI share the same golden files.
 Those golden files live in `infector/plugin/fixtures/contract/`.
-The package `infector` compiles the same source directory, `infector/plugin/protocol`, as an internal library of its own.
-In this way the CLI and the plugin share one implementation of the digest, the mutant identity, the session file, and the column mapping.
+The main `infector` library compiles `infector/plugin/protocol` alongside the campaign modules.
+The two packages share one implementation of the digest, mutation ID, session file, and source positions.
+The campaign library [exposes the protocol types in its signatures](adr/expose-the-protocol-types-used-by-campaign-clients.md).
 The CLI never depends on the package `infector-plugin`.
 The manifest reader lives in the CLI, because it uses a JSON library that the plugin can't depend on.
 Round-trip properties with the shared encoder and the golden manifest keep that reader compatible with the plugin.
