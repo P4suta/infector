@@ -207,7 +207,11 @@ booleanFixity :: Program
 booleanFixity = Program "fixtures/switch/boolean-fixity" ["Main.hs"] ["[False,False,True]", "False", "True", "False", "False", "[False,True]", "False"]
 
 enumerations :: Program
-enumerations = Program "fixtures/switch/enumerations" ["Backwards.hs", "Main.hs"] ["[5,6]", "[3,5]", "[3,4,5]", "[7,5,3]", "Backwards [4,3]"]
+enumerations =
+    Program
+        "fixtures/switch/enumerations"
+        ["Backwards.hs", "Main.hs"]
+        ["[5,6]", "[3,5]", "[3,4,5]", "[7,5,3]", "Backwards [4,3]", "(North,South)", "Tagged"]
 
 enumerationSites :: [Site]
 enumerationSites =
@@ -219,6 +223,8 @@ enumerationSites =
     , term "descending" PlusToMinus 9 19 3 "[1]"
     , term "descending" PlusToMinus 9 26 3 "[7,3]"
     , term "descending" MinusToPlus 9 35 3 "[7]"
+    , term "choices" (Swap "enumeration-constructor" "swap" "North" "South") 28 12 5 "(South,South)"
+    , term "choices" (Swap "enumeration-constructor" "swap" "Main.South" "Main.North") 28 19 5 "(North,North)"
     , Site "the start of an overloaded list" MinusToPlus (operatorAt "Backwards.hs" MinusToPlus 16 18) ("backwards" :| []) [(4, "Backwards []")]
     ]
   where

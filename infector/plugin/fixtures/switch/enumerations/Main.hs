@@ -19,3 +19,15 @@ main = do
     print (bounded 4)
     print (descending 4)
     print (backwards 4)
+    print choices
+    print tagged
+
+data Direction = North | South deriving (Show)
+
+choices :: (Direction, Direction)
+choices = (North, Main.South)
+
+data Tag a = Untagged | Tagged deriving (Show)
+
+tagged :: Tag ()
+tagged = Tagged
