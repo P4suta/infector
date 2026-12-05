@@ -17,14 +17,33 @@ import Hedgehog (Gen, Property, PropertyT, cover, evalEither, evalMaybe, forAll,
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Infector.Protocol.MutantIdentity (SourceSpan, sourceSpan)
-import Infector.Protocol.SourceText (PatchRefusal (OriginalDiffers, SpanOutsideSource), patchSpan, sourceText, spanOffsets, spanText)
+import Infector.Protocol.SourceText (PatchRefusal (OriginalDiffers, SpanOutsideSource), characterAfter, patchLine, patchSpan, sourceText, spanOffsets, spanText)
 import SourcePositionModel (Position, modelSpanText, modelText, positionAfter, positions)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
 
 sourceTextTests :: TestTree
-sourceTextTests = testGroup "source text" [testGroup "spanText" [measuredTests, edgeTests, modelProperties], patchTests, offsetTests]
+sourceTextTests = testGroup "source text" [testGroup "spanText" [measuredTests, edgeTests, modelProperties], patchTests, offsetTests, followingCharacterTest, patchLineTest]
+
+followingCharacterTest :: TestTree
+followingCharacterTest =
+    testCase "characterAfter distinguishes CRLF from a carriage return inside a line or at EOF" $ do
+        source <- maybe (assertFailure "invalid UTF-8") pure (sourceText "x\r\nx\ry\nx\nx\r")
+        sites <- traverse spanFrom [(1, 1, 1, 2), (2, 1, 2, 2), (3, 1, 3, 2), (4, 1, 4, 2), (4, 1, 4, 3), (5, 1, 5, 1)]
+        map (characterAfter source) sites @?= [Nothing, Just '\r', Nothing, Just '\r', Nothing, Nothing]
+
+patchLineTest :: TestTree
+patchLineTest =
+    testCase "patchLine requires a matching original and a span on one source line" $ do
+        source <- maybe (assertFailure "invalid UTF-8") pure (sourceText (encodeUtf8 "\té+界\r\nz"))
+        operator <- spanFrom (1, 10, 1, 11)
+        crossing <- spanFrom (1, 10, 2, 2)
+        insideTab <- spanFrom (1, 3, 1, 9)
+        patchLine source operator "+" "-" @?= Just ("\té+界\r", "\té-界\r")
+        patchLine source operator "*" "-" @?= Nothing
+        patchLine source crossing "+界\r\nz" "-" @?= Nothing
+        patchLine source insideTab "" "-" @?= Nothing
 
 {- | The offsets of a span's start and end in code points.
 The measured examples hold files of the first experiment of the third unit, each with spans that GHC 9.14.1 reported for occurrences of @+@.
