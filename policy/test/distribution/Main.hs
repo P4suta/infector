@@ -124,6 +124,13 @@ checkHackageDocs sources scratch cliPackage pluginPackage = do
     cabalAt sources ["haddock", "--haddock-for-hackage", "--builddir=" <> build, "infector:lib:infector", "infector-plugin:lib:infector-plugin"]
     forM_ [cliPackage, pluginPackage] $ \package ->
         callProcess "tar" ["-xzf", build </> (package <> "-docs.tar.gz"), "-C", scratch]
+    forM_ [cliPackage, pluginPackage] $ \package ->
+        forM_ ["LICENSE-APACHE", "LICENSE-MIT"] $ \name -> do
+            shipped <- Bytes.readFile (sources </> package </> name)
+            linked <- Bytes.readFile (scratch </> (package <> "-docs") </> name)
+            assertEqual (package </> name) shipped linked
+    pageContains cliPackage "Infector-Core-BuildPlan.html" ">cache/plan.json</code>"
+    pageContains cliPackage "Infector-Protocol-Session.html" ">session-0123456789abcdef.txt</code>"
     pageContains cliPackage "Infector-Core-CommandLine.html" "href=\"Infector-Protocol-MutantIdentity.html#t:MutantId\""
     forM_
         [ ("Digest", "t:DigestRejection")

@@ -1,7 +1,8 @@
 {-# LANGUAGE DerivingStrategies #-}
 {-# LANGUAGE OverloadedStrings #-}
 
-{- | The reader of the build plan that cabal writes to @<builddir>/cache/plan.json@, and the queries that the CLI asks of a plan.
+{- | Cabal writes the build plan to @cache/plan.json@ in the build directory.
+The CLI queries the plan to find the units and components Cabal configured.
 Paths stay as cabal writes them, with @/@ between their components, because a core module imports no module below @System@.
 -}
 module Infector.Core.BuildPlan (

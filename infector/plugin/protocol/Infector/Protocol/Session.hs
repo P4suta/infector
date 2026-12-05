@@ -176,7 +176,7 @@ It refuses every other text with the rejection that @parseDigest@ gives for that
 parseSessionDigest :: Text -> Either DigestRejection SessionDigest
 parseSessionDigest text = SessionDigest <$> parseDigest text
 
--- | The name of the file that holds the session with this digest, @session-<digest>.txt@.
+-- | File name for a session digest, for example @session-0123456789abcdef.txt@.
 sessionFileName :: SessionDigest -> FilePath
 sessionFileName digest = "session-" <> Text.unpack (renderSessionDigest digest) <> ".txt"
 

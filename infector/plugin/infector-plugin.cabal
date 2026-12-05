@@ -16,6 +16,8 @@ license-files:
 build-type: Simple
 extra-doc-files:
   docs/README.md
+  LICENSE-APACHE
+  LICENSE-MIT
   README.md
 
 extra-source-files:
