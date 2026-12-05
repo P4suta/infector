@@ -4,6 +4,13 @@ version: 0
 synopsis: The GHC plugin that embeds every mutant of a module behind its own guard
 license: MIT OR Apache-2.0
 build-type: Simple
+extra-source-files:
+  fixtures/**/*.hs
+  fixtures/**/*.lhs
+  fixtures/contract/*.json
+  fixtures/contract/*.txt
+  fixtures/switch/negation/.gitattributes
+  fixtures/switch/positions/.gitattributes
 
 common language
   default-language: GHC2021

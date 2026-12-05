@@ -5,6 +5,18 @@ synopsis: Mutation testing for Haskell projects that builds once and changes no 
 license: MIT OR Apache-2.0
 build-type: Simple
 extra-source-files:
+  fixtures/e2e/eligibility/cabal.project
+  fixtures/e2e/eligibility/eligibility.cabal
+  fixtures/e2e/eligibility/src/*.hs
+  fixtures/e2e/eligibility/test/*.hs
+  fixtures/e2e/plain/cabal.project
+  fixtures/e2e/plain/cabal.project.freeze
+  fixtures/e2e/plain/layout.cabal
+  fixtures/e2e/plain/src/*.hs
+  fixtures/e2e/plain/test/*.hs
+  fixtures/upstream/**/*.hs
+  plugin/fixtures/contract/*.json
+  plugin/fixtures/contract/*.txt
   plugin/ghc-api/**/*.hs
   plugin/infector-plugin.cabal
   plugin/protocol/**/*.hs
