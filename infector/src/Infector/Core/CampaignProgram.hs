@@ -10,6 +10,7 @@ The campaign runs each suite in a separate process and gives active mutations a 
 module Infector.Core.CampaignProgram (
     Program (..),
     GitCommit (..),
+    ProjectCompiler (..),
     Step (..),
     request,
     abortLine,
@@ -30,6 +31,13 @@ import Infector.Core.ProcessEnding (ProcessEnding)
 import Infector.Core.Result (RunEnding)
 import Infector.Core.SuiteRun (SuiteRun (runExecutable))
 import Infector.Protocol.MutantIdentity (SourcePath)
+
+-- | Cabal's compiler executable and the ABI used to cache a compatible bundled plugin.
+type ProjectCompiler :: Type
+data ProjectCompiler = ProjectCompiler
+    { compilerExecutable :: FilePath
+    , bundledPluginAbi :: Maybe Text
+    }
 
 -- | The object name that Git resolved before the campaign started.
 type GitCommit :: Type
@@ -101,9 +109,9 @@ data Step next
       A failure ends the run.
       -}
       EnvironmentEntries ([(String, String)] -> next)
-    | ProvisionPlugin FilePath (Either Text PluginLocation -> next)
-    | ProjectCompilerPath FilePath (FilePath -> next)
-    | RegisteredPluginLibrary FilePath PluginLocation (Either Text FilePath -> next)
+    | ProvisionPlugin FilePath Text (Either Text PluginLocation -> next)
+    | ReadProjectCompiler FilePath (Maybe ProjectCompiler -> next)
+    | RegisteredPluginLibrary FilePath FilePath PluginLocation (Either Text FilePath -> next)
     | {- | This many random bytes from the operating system's source of randomness.
       A negative count is a failure, and a failure ends the run.
       -}
@@ -209,7 +217,7 @@ abortLine step = case step of
     RemoveRuns directory _ _ -> line ("can't remove the earlier runs in " <> inert directory)
     WriteFileAtomically path _ _ -> line ("can't write the file " <> inert path)
     ProvisionPlugin{} -> line "can't provision the bundled plugin"
-    ProjectCompilerPath{} -> line "can't find the compiler selected by Cabal"
+    ReadProjectCompiler{} -> line "can't find the compiler selected by Cabal"
     RegisteredPluginLibrary{} -> line "can't locate the registered plugin library"
     RunCabal{} -> line "can't run cabal"
     DirectoryEntries directory _ -> line ("can't list " <> inert directory)

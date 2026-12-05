@@ -42,6 +42,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Infector.Core.CampaignProgram (
     Program (Finish, Perform),
+    ProjectCompiler (ProjectCompiler),
     Step (
         CanonicalPath,
         CanonicalWorkingDirectory,
@@ -53,11 +54,11 @@ import Infector.Core.CampaignProgram (
         MakeDirectories,
         MakeNewDirectory,
         MonotonicNanoseconds,
-        ProjectCompilerPath,
         ProvisionPlugin,
         RandomBytes,
         ReadChangedLines,
         ReadFileBytes,
+        ReadProjectCompiler,
         RefreshCabalRegistration,
         RegisteredPluginLibrary,
         RegularFilesBelow,
@@ -222,8 +223,8 @@ answer world step = case step of
             then pure (continue False, logged (Wrote path bytes False) world)
             else pure (continue True, logged (Wrote path bytes True) (insert path (RegularFile bytes) world))
     ProvisionPlugin{} -> Left "the scenario expected an explicit plugin registration"
-    ProjectCompilerPath _ continue -> pure (continue "/toolchain/ghc", world)
-    RegisteredPluginLibrary{} -> Left "the scenario has no project module named Infector.Plugin"
+    ReadProjectCompiler _ continue -> pure (continue (Just (ProjectCompiler "/toolchain/ghc" Nothing)), world)
+    RegisteredPluginLibrary _ _ _ continue -> pure (continue (Right "/toolchain/libHSinfector-plugin.so"), world)
     RunCabal arguments environment directory continue -> do
         let event = RanCabal arguments (Map.toList environment) directory
         later <- runCabal world arguments environment directory

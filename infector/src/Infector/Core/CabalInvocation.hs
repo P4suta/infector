@@ -52,12 +52,12 @@ cabalTestCommands library request =
     )
   where
     extra = requestExtraArguments request
-    flags = ["--builddir=" <> requestBuildDirectory request] <> map ghcOption (["-package-db=" <> databaseArgument] <> loader <> ["-fplugin-trustworthy"])
+    flags = ["--builddir=" <> requestBuildDirectory request] <> map ghcOption (loader <> ["-fplugin-trustworthy"])
     unit = unitIdString (requestPluginUnitId request)
     session = requestSessionFile request
     sessionOption = "-fplugin-opt=" <> pluginModule <> ":" <> session
     loader = case library of
-        Nothing -> ["-plugin-package-id=" <> unit, "-fplugin=" <> pluginModule, sessionOption]
+        Nothing -> ["-package-db=" <> databaseArgument, "-plugin-package-id=" <> unit, "-fplugin=" <> pluginModule, sessionOption]
         Just path -> ["-fplugin-library=" <> intercalate ";" [path, unit, pluginModule, show [requireModuleOption, session]], sessionOption]
     -- GHC trims trailing whitespace from an attached option value.
     database = requestPluginPackageDb request

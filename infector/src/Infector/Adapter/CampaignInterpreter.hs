@@ -49,7 +49,7 @@ import GHC.Clock (getMonotonicTimeNSec)
 import GHC.IO.Exception (IOException (ioe_errno))
 import GHC.IO.Handle (hDuplicate)
 import Infector.Adapter.GitDiff (changedLines, resolveCommit)
-import Infector.Adapter.PluginBuild (projectCompilerPath, provisionPlugin, registeredPluginLibrary)
+import Infector.Adapter.PluginBuild (provisionPlugin, readProjectCompiler, registeredPluginLibrary)
 import Infector.Core.BuildPlan (UnitId (UnitId))
 import Infector.Core.CampaignProgram (
     Program (Finish, Perform),
@@ -64,11 +64,11 @@ import Infector.Core.CampaignProgram (
         MakeDirectories,
         MakeNewDirectory,
         MonotonicNanoseconds,
-        ProjectCompilerPath,
         ProvisionPlugin,
         RandomBytes,
         ReadChangedLines,
         ReadFileBytes,
+        ReadProjectCompiler,
         RefreshCabalRegistration,
         RegisteredPluginLibrary,
         RegularFilesBelow,
@@ -120,9 +120,9 @@ perform step = case step of
     MakeNewDirectory directory continue -> answered (continue <$> newDirectory directory)
     RemoveRuns directory runs next -> answered (next <$ removeRuns directory runs)
     WriteFileAtomically path bytes continue -> answered (continue <$> writeAtomically path bytes)
-    ProvisionPlugin root continue -> answered (continue <$> provisionPlugin root)
-    ProjectCompilerPath root continue -> answered (continue <$> projectCompilerPath root)
-    RegisteredPluginLibrary root location continue -> answered (continue <$> registeredPluginLibrary root location)
+    ProvisionPlugin compiler abi continue -> answered (continue <$> provisionPlugin compiler abi)
+    ReadProjectCompiler root continue -> answered (continue <$> readProjectCompiler root)
+    RegisteredPluginLibrary root compiler location continue -> answered (continue <$> registeredPluginLibrary root compiler location)
     RunCabal arguments environment directory continue -> answered (continue <$> runCabal arguments environment directory)
     DirectoryEntries directory continue -> answered (continue <$> listDirectory directory)
     RegularFilesBelow directory continue -> answered (continue <$> regularFilesBelow directory)
@@ -147,8 +147,8 @@ No request runs after that one.
 interpret :: Program a -> IO (Either Text a)
 interpret program = case program of
     Finish value -> pure (Right value)
-    Perform step@(RegisteredPluginLibrary root location continue) -> do
-        library <- perform (RegisteredPluginLibrary root location id)
+    Perform step@(RegisteredPluginLibrary root compiler location continue) -> do
+        library <- perform (RegisteredPluginLibrary root compiler location id)
         case library of
             Right (Right path) | ';' `elem` path -> do
                 -- GHC treats semicolons as field separators and accepts no escape in the library path.

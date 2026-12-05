@@ -26,7 +26,7 @@ import Data.Set qualified as Set
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
 import Infector.Core.BuildPlan (UnitId (UnitId), decodeBuildPlan)
-import Infector.Core.CabalInvocation (CabalTestRequest (CabalTestRequest), cabalTestArguments)
+import Infector.Core.CabalInvocation (CabalTestRequest (CabalTestRequest), cabalTestArguments, cabalTestCommands)
 import Infector.Core.Campaign (packageShape)
 import Infector.Core.CampaignFailure (
     CampaignFailure (
@@ -329,7 +329,7 @@ mixedCampaign = do
     snd (outcomeExit outcome) @?= UndetectedMutants
     Map.lookup "/work/report.json" (worldEntries world) @?= Just (RegularFile (expectedReport values))
     [cabalArguments | RanCabal cabalArguments _ _ <- reverse (worldLog world)]
-        @?= [cabalTestArguments (CabalTestRequest (root </> "dist-infector") "/work/db" (UnitId "infector-plugin-0-inplace") (sessionFile values) "/work/bin/infector" ["--project-dir=."])]
+        @?= [snd (cabalTestCommands (Just "/toolchain/libHSinfector-plugin.so") (CabalTestRequest (root </> "dist-infector") "/work/db" (UnitId "infector-plugin-0-inplace") (sessionFile values) "/work/bin/infector" ["--project-dir=."]))]
     [Map.lookup path (worldEntries world) | path <- [root </> "dist-infector/.gitignore", sessionFile values]]
         @?= [Just (RegularFile gitignoreContent), Just (RegularFile (fixtureSession values))]
     length [() | RanSuite{} <- worldLog world] @?= 5

@@ -17,9 +17,9 @@ import Infector.Core.CampaignProgram (
         InterfaceUsesManifest,
         MakeDirectories,
         MakeNewDirectory,
-        ProjectCompilerPath,
         RandomBytes,
         ReadFileBytes,
+        ReadProjectCompiler,
         RefreshCabalRegistration,
         RegularFilesBelow,
         RegularFilesIn,
@@ -54,7 +54,7 @@ campaignProgramTests =
         , (RegularFilesIn "/work/a\nb" (const ()), "infector: can't list the regular files in /work/a<U+000A>b")
         , (ReadFileBytes "/work/layout/layout.cabal" (const ()), "infector: can't read the file /work/layout/layout.cabal")
         , (InterfaceUsesManifest "/toolchain/ghc" "/work/Layout.hi.infector.json" "{}" (const ()), "infector: can't verify the compiler interface for /work/Layout.hi.infector.json")
-        , (ProjectCompilerPath "/work" (const ()), "infector: can't find the compiler selected by Cabal")
+        , (ReadProjectCompiler "/work" (const ()), "infector: can't find the compiler selected by Cabal")
         , (ExistingRegularFiles "/work/layout" ["src/Layout.hs"] (const ()), "infector: can't check which source files exist below /work/layout")
         , (CanonicalPath "/work/layout/src/Layout.hs" (const ()), "infector: can't resolve the canonical path of /work/layout/src/Layout.hs")
         , (EnvironmentEntries (const ()), "infector: can't read the environment")

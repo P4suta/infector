@@ -11,11 +11,11 @@ import BundledCampaign (bundledTests)
 import CabalShim (CabalInvocation (invocationArguments, invocationDirectory), CabalShim (shimDirectory), installCabalShim, recordedInvocations)
 import CapturedRun (CapturedRun (runExitCode, runStandardError, runStandardOutput), describeRun, runCaptured)
 import Control.Exception (onException)
-import Control.Monad (filterM, unless)
+import Control.Monad (filterM, unless, when)
 import Data.ByteString qualified as ByteString
 import Data.Char (isDigit)
 import Data.Kind (Type)
-import Data.List (intercalate, isPrefixOf, sort)
+import Data.List (intercalate, isInfixOf, isPrefixOf, sort)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -257,13 +257,12 @@ buildsOnce campaign = do
     let expectations =
             [ prefixed "--builddir"
             , prefixed "--test-wrapper="
-            , exactly ("--ghc-option=-package-db=" <> pluginPackageDb plugin)
-            , exactly ("--ghc-option=-plugin-package-id=" <> pluginUnitId plugin)
-            , exactly "--ghc-option=-fplugin=Infector.Plugin"
+            , ("registered plugin library", \argument -> "--ghc-option=-fplugin-library=" `isPrefixOf` argument && (";" <> pluginUnitId plugin <> ";Infector.Plugin;") `isInfixOf` argument)
             , prefixed "--ghc-option=-fplugin-opt=Infector.Plugin:"
             , exactly "--ghc-option=-fplugin-trustworthy"
             ]
         unmet = [description | (description, matches) <- expectations, length (filter matches arguments) /= 1]
+    when (any ("--ghc-option=-package-db=" `isPrefixOf`) arguments) (failWith campaign "the plugin database entered the project's package search path")
     unless (null unmet) . failWith campaign $
         "expected exactly one cabal argument for each of " <> show unmet <> ", but the invocation has " <> show arguments
   where

@@ -33,6 +33,7 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8Lenient, encodeUtf8)
+import Data.Version (showVersion)
 import ExactEnvironment (Run (runExitCode, runStandardError, runStandardOutput), runExactly)
 import Infector.Core.BuildPlan (UnitId (UnitId))
 import Infector.Core.CampaignFailure (CampaignFailure (BaselineFailedIn, BuildFailedWithStatus, CabalDidNotStart, CabalKilledBy, CaptureFailed))
@@ -57,13 +58,14 @@ import Infector.Protocol.Manifest (
  )
 import Infector.Protocol.MutantIdentity (SourcePath, parseMutantId, parseOperatorId, parseSourcePath, renderMutantId, sourceSpan)
 import Infector.Protocol.Path (parseAbsolutePath)
-import Infector.Protocol.Session (encodeSession, session, sessionDigest, sessionFileName)
+import Infector.Protocol.Session (encodeSession, requireModuleOption, session, sessionDigest, sessionFileName)
 import InfectorRun (deepEnough, runInfector, runInfectorWithBrokenError)
 import InterpreterTree (expectedBytes)
 import System.Directory (canonicalizePath, createDirectoryIfMissing, createDirectoryLink, createFileLink, doesDirectoryExist, doesFileExist, doesPathExist, getPermissions, listDirectory, pathIsSymbolicLink, setOwnerExecutable, setPermissions)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath (takeDirectory, (</>))
 import System.IO.Temp (withSystemTempDirectory)
+import System.Info (fullCompilerVersion, os)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, assertBool, assertFailure, testCase, (@?=))
 
@@ -279,13 +281,16 @@ prepare infector project scenario = do
                 , manifestOutcome = Instrumented (Instrumentation (scenarioMutants scenario) [] [])
                 }
         snapshot = nubBy (\(left, _) (right, _) -> left == right) [entry | entry@(name, _) <- scenarioEnvironment scenario, take 9 name /= "INFECTOR_"]
+    let sharedName = "libHSinfector-contract-ghc" <> showVersion fullCompilerVersion <> if os == "darwin" then ".dylib" else ".so"
+        shared = projectBin project </> sharedName
+    writeFile shared ""
+    writeExpectation project "registered-plugin" (unlines ["name: infector-plugin", "version: 0", "id: infector-plugin-0-inplace", "key: infector-plugin-0-inplace", "dynamic-library-dirs: " <> show (projectBin project), "hs-libraries: HSinfector-contract"])
+    writeScript (projectBin project </> "ghc-pkg") ["[ \"$#\" -eq 6 ] && [ \"$1\" = --no-user-package-db ] && [ \"$2\" = --package-db=/work/db ] && [ \"$3\" = --ipid ] && [ \"$4\" = --expand-pkgroot ] && [ \"$5\" = describe ] && [ \"$6\" = infector-plugin-0-inplace ] || exit 1", "exec /bin/cat " <> quoted (projectExpect project </> "registered-plugin")]
     writeExpectation project "arguments" . unlines $
         [ "test"
         , "all"
         , "--builddir=" <> directory </> "dist-infector"
-        , "--ghc-option=-package-db=/work/db"
-        , "--ghc-option=-plugin-package-id=infector-plugin-0-inplace"
-        , "--ghc-option=-fplugin=Infector.Plugin"
+        , "--ghc-option=-fplugin-library=" <> intercalate ";" [shared, "infector-plugin-0-inplace", "Infector.Plugin", show [requireModuleOption, sessionFile]]
         , "--ghc-option=-fplugin-opt=Infector.Plugin:" <> sessionFile
         , "--ghc-option=-fplugin-trustworthy"
         , "--test-wrapper=" <> wrapper
@@ -313,7 +318,7 @@ prepare infector project scenario = do
         usage = "  usages: [addDependentFile \"" <> absolute <> "\" " <> show (fingerprintOf encoded) <> "]"
     ByteString.writeFile (projectPrepared project </> sidecar) encoded
     writeFile (projectPrepared project </> interface) usage
-    writeScript (projectBin project </> "ghc") ["[ \"$1\" = --show-iface ] || exit 1", "exec /bin/cat \"$2\""]
+    writeScript (projectBin project </> "ghc") ["if [ \"$1\" = --print-libdir ]; then printf '%s\\n' " <> quoted (projectRoot project </> "lib") <> "; exit 0; fi", "[ \"$1\" = --show-iface ] || exit 1", "exec /bin/cat \"$2\""]
     let compiler = object ["id" .= ("ghc-9.14.1" :: Text), "abi-tag" .= ("ghc-9.14.1-test" :: Text), "path" .= (projectBin project </> "ghc")]
     Lazy.writeFile (projectExpect project </> "compiler.json") (encode (object ["cabal-version" .= ("3.16.1.0" :: Text), "compiler" .= compiler]))
     traverse_ (prepareSuite project) (scenarioSuites scenario)
