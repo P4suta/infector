@@ -78,9 +78,11 @@ main = withSystemTempDirectory "infector-distribution" $ \temporary -> do
                 checkCampaign (ExitFailure 1) "survived"
                 writeFile (project </> "test/Main.hs") (unlines ["module Main (main) where", "import Control.Monad (unless)", "import Eligibility (eligible)", "import System.Exit (exitFailure)", "main :: IO ()", "main = unless (not (eligible 17 18) && eligible 18 18 && eligible 19 18) exitFailure"])
                 checkCampaign ExitSuccess "killed"
-            , testCase "a separate Cabal package imports both public libraries" $ do
+            , testCase "a separate Cabal package imports both libraries and runs a campaign" $ do
                 let consumer = scratch </> "library-consumer"
+                    target = scratch </> "library-target"
                 createDirectory consumer
+                callProcess "cp" ["-R", sources </> cliPackage </> "fixtures/e2e/eligibility", target]
                 writeFile (consumer </> "cabal.project") (unlines ("packages: ." : ["  ../archives/" <> archive | archive <- tarballs]))
                 writeFile (consumer </> "infector-consumer.cabal") $
                     unlines
@@ -91,17 +93,31 @@ main = withSystemTempDirectory "infector-distribution" $ \temporary -> do
                         , "  type: exitcode-stdio-1.0"
                         , "  main-is: Main.hs"
                         , "  default-language: Haskell2010"
-                        , "  build-depends: base, containers, infector, infector-plugin"
+                        , "  build-depends: base, containers, directory, filepath, infector, infector-plugin"
+                        , "  build-tool-depends: infector:infector"
                         ]
                 writeFile (consumer </> "Main.hs") $
                     unlines
                         [ "module Main (main) where"
-                        , "import Control.Monad (unless)"
+                        , "import Control.Monad (unless, when)"
                         , "import qualified Data.Map.Strict as Map"
+                        , "import Infector.Adapter.CampaignInterpreter (interpretProject)"
+                        , "import Infector.Core.Pipeline (RunOutcome(CampaignCompleted))"
                         , "import Infector.Core.Result"
+                        , "import Infector.Core.RunCampaign (runCampaign)"
                         , "import Infector.Plugin (plugin)"
+                        , "import System.Directory (withCurrentDirectory)"
+                        , "import System.Environment (lookupEnv)"
+                        , "import System.FilePath (searchPathSeparator)"
                         , "main :: IO ()"
-                        , "main = plugin `seq` mapM_ check [(Failed, Witnessed, Killed), (Passed, Witnessed, Survived), (Failed, Unwitnessed, NotActivated)]"
+                        , "main = do"
+                        , "  capture <- lookupEnv \"INFECTOR_CAPTURE_DIR\""
+                        , "  when (capture /= Nothing) (fail \"Cabal invoked the consuming application as its test wrapper\")"
+                        , "  plugin `seq` mapM_ check [(Failed, Witnessed, Killed), (Passed, Witnessed, Survived), (Failed, Unwitnessed, NotActivated)]"
+                        , "  result <- withCurrentDirectory " <> show target <> " $ interpretProject (runCampaign searchPathSeparator [\"run\"])"
+                        , "  case result of"
+                        , "    Right (CampaignCompleted counts _) | summaryCount Survived counts == 1 && summaryCount Killed counts == 1 -> pure ()"
+                        , "    _ -> fail (show result)"
                         , "  where check (ending, witness, expected) = do"
                         , "          let observed = Map.singleton \"suite\" (Just (RunObservation ending witness))"
                         , "          unless (classifyMutant observed == Decided expected) (fail (show expected))"
