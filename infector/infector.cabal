@@ -57,7 +57,10 @@ common maintainer-tool
 
 library
   import: language
-  hs-source-dirs: src
+  hs-source-dirs:
+    src
+    plugin/protocol
+
   exposed-modules:
     Infector.Adapter.CampaignInterpreter
     Infector.Adapter.CaptureWrapper
@@ -83,21 +86,22 @@ library
     Infector.Core.RunCampaign
     Infector.Core.SuiteRun
     Infector.Core.Workspace
-
-  reexported-modules:
-    Infector.Protocol.Digest,
-    Infector.Protocol.Json,
-    Infector.Protocol.Manifest,
-    Infector.Protocol.MutantIdentity,
-    Infector.Protocol.Path,
-    Infector.Protocol.Session,
-    Infector.Protocol.SourceText,
+    Infector.Protocol.Digest
+    Infector.Protocol.Json
+    Infector.Protocol.Manifest
+    Infector.Protocol.MutantIdentity
+    Infector.Protocol.Path
+    Infector.Protocol.Session
+    Infector.Protocol.SourceText
 
   other-modules:
     Infector.Adapter.GitDiff
     Infector.Adapter.PluginBuild
     Infector.Adapter.PluginSources
     Infector.Core.JsonMembers
+    Infector.Protocol.Netstring
+    Infector.Protocol.OperatorCatalog
+    Infector.Protocol.SourceTree
 
   build-depends:
     aeson ^>=2.3.3,
@@ -106,32 +110,11 @@ library
     containers ^>=0.8,
     directory ^>=1.3.10,
     filepath ^>=1.5.4,
-    infector:protocol,
     process ^>=1.6.26,
     scientific ^>=0.3.10,
     template-haskell ^>=2.24,
     text ^>=2.1,
     unix ^>=2.8.8,
-
-library protocol
-  import: language
-  hs-source-dirs: plugin/protocol
-  exposed-modules:
-    Infector.Protocol.Digest
-    Infector.Protocol.Json
-    Infector.Protocol.Manifest
-    Infector.Protocol.MutantIdentity
-    Infector.Protocol.OperatorCatalog
-    Infector.Protocol.Path
-    Infector.Protocol.Session
-    Infector.Protocol.SourceText
-    Infector.Protocol.SourceTree
-
-  other-modules: Infector.Protocol.Netstring
-  build-depends:
-    bytestring ^>=0.12.2,
-    containers ^>=0.8,
-    text ^>=2.1,
 
 executable infector
   import: language
@@ -201,7 +184,6 @@ test-suite infector-test
     containers ^>=0.8,
     hedgehog ^>=1.7,
     infector,
-    infector:protocol,
     tasty ^>=1.5.5,
     tasty-hedgehog ^>=1.4.0.2,
     tasty-hunit ^>=0.10.2,
@@ -231,7 +213,6 @@ test-suite infector-contract-test
     directory ^>=1.3.10,
     filepath ^>=1.5.4,
     infector,
-    infector:protocol,
     process ^>=1.6.26,
     tasty ^>=1.5.5,
     tasty-hunit ^>=0.10.2,
@@ -285,7 +266,6 @@ executable compile-budget
     directory ^>=1.3.10,
     filepath ^>=1.5.4,
     infector,
-    infector:protocol,
     process ^>=1.6.26,
     temporary ^>=1.3,
     text ^>=2.1,
@@ -306,7 +286,6 @@ executable upstream-acceptance
     directory ^>=1.3.10,
     filepath ^>=1.5.4,
     infector,
-    infector:protocol,
     process ^>=1.6.26,
     temporary ^>=1.3,
     text ^>=2.1,
