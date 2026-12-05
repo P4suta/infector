@@ -125,7 +125,7 @@ main = withSystemTempDirectory "infector-distribution" $ \temporary -> do
                 createDirectory directory
                 writeFile (directory </> "example.cabal") $
                     unlines ["cabal-version: 3.0", "name: example", "version: 1", "library", "  exposed-modules: Infector.Missing"]
-                missing <- undocumentedDeclarations (directory </> "example.cabal") directory
+                missing <- undocumentedDeclarations Hackage (directory </> "example.cabal") directory
                 assertEqual "absent public module" ["Infector-Missing.html"] missing
             , testCase "Hackage fragment links require an element ID or named anchor" $ do
                 let directory = scratch </> "reference-fixture"
@@ -144,6 +144,8 @@ main = withSystemTempDirectory "infector-distribution" $ \temporary -> do
                 forM_ [("infector", cliPackage), ("infector-plugin", pluginPackage)] $ \(name, package) -> do
                     broken <- brokenLinks Local (output </> name) package
                     assertBool (unlines (take 8 broken)) (null broken)
+                    undocumented <- undocumentedDeclarations Local (sources </> package </> name <> ".cabal") (output </> name)
+                    assertEqual ("declarations without local documentation in " <> package) [] undocumented
             , testCase "the local reference uses versioned Hackage links when only a compiler interface is installed" $ do
                 let directory = scratch </> "interface-only"
                     interface = directory </> "base.haddock"
@@ -215,7 +217,7 @@ checkHackageDocs sources scratch cliPackage pluginPackage = do
     forM_ [(cliPackage, "infector.cabal"), (pluginPackage, "infector-plugin.cabal")] $ \(package, manifest) -> do
         broken <- brokenLinks Hackage (scratch </> (package <> "-docs")) package
         assertBool (show (length broken) <> " broken links in " <> package <> "\n" <> unlines (take 8 broken)) (null broken)
-        undocumented <- undocumentedDeclarations (sources </> package </> manifest) (scratch </> (package <> "-docs"))
+        undocumented <- undocumentedDeclarations Hackage (sources </> package </> manifest) (scratch </> (package <> "-docs"))
         assertEqual ("public declarations without documentation in " <> package) [] undocumented
 
 failedUpstreamCheck :: FilePath -> FilePath -> IO ()

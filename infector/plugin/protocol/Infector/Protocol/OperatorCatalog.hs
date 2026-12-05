@@ -9,10 +9,12 @@ import Data.Maybe (listToMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
 
+-- | A group of built-in mutations that share an operator identifier.
 type OperatorFamily :: Type
 data OperatorFamily = Arithmetic | ComparisonBoundary | ComparisonNegation | BooleanConnective | FoldMonoid | ListSlice | IntegralDivision | BooleanConstant | Extremum
     deriving stock (Bounded, Enum)
 
+-- | The operator identifier that manifests and reports use for the family.
 familyName :: OperatorFamily -> Text
 familyName family = case family of
     Arithmetic -> "arithmetic-operator"
@@ -33,15 +35,22 @@ usesComparisonOperand operator = operator == familyName ComparisonBoundary || op
 type PreludeBinding :: Type
 data PreludeBinding = NumMethod | EqMethod | OrdMethod | BooleanFunction | FoldableFunction | ListFunction | IntegralMethod | BooleanConstructor | BoundedMethod
 
+-- | One direction of a replacement between two Prelude bindings.
 type OperatorSwap :: Type
 data OperatorSwap = OperatorSwap
     { swapBinding :: PreludeBinding
+    -- ^ The class or group that supplies both bindings.
     , swapVariant :: Text
+    -- ^ The variant identifier that distinguishes the direction of the replacement.
     , swapOriginal :: Text
+    -- ^ The original Prelude name without qualification or delimiters.
     , swapReplacement :: Text
+    -- ^ The replacement Prelude name without qualification or delimiters.
     , swapExample :: Text
+    -- ^ A GHCi expression that pairs the original result with the replacement result.
     }
 
+-- | Both directions of every replacement in the family.
 familySwaps :: OperatorFamily -> [OperatorSwap]
 familySwaps family = case family of
     Arithmetic -> swaps NumMethod ("plus", "+") ("minus", "-") (infixAt "(2 :: Int)" "1")
@@ -95,5 +104,6 @@ swapForPatch operator variant original replacement =
         , prefix <> swapReplacement entry <> Text.drop (Text.length (swapOriginal entry)) rest == replacement
         ]
 
+-- | Return the GHCi example when the operator, variant, and source edit match a catalog entry.
 exampleFor :: Text -> Text -> Text -> Text -> Maybe Text
 exampleFor operator variant original replacement = swapExample <$> swapForPatch operator variant original replacement

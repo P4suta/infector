@@ -17,7 +17,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8)
 import Distribution.ModuleName (components)
-import Distribution.PackageDescription (exposedModules, library)
+import Distribution.PackageDescription (LibraryName (LSubLibName), exposedModules, libName, library, subLibraries, unUnqualComponentName)
 import Distribution.PackageDescription.Configuration (flattenPackageDescription)
 import Distribution.PackageDescription.Parsec (parseGenericPackageDescription, runParseResult)
 import Network.URI (parseURI, parseURIReference, relativeTo, unEscapeString, uriAuthority, uriFragment, uriPath, uriScheme)
@@ -26,12 +26,15 @@ import System.FilePath.Posix (takeDirectory, takeExtension, takeFileName, (</>))
 import Text.HTML.TagSoup (Tag (TagOpen), parseTags)
 import Text.HTML.TagSoup.Tree (TagTree (TagBranch), parseTree, universeTree)
 
-undocumentedDeclarations :: FilePath -> FilePath -> IO [String]
-undocumentedDeclarations description root = do
+undocumentedDeclarations :: Location -> FilePath -> FilePath -> IO [String]
+undocumentedDeclarations location description root = do
     bytes <- Bytes.readFile description
     package <- either (fail . show) pure (snd (runParseResult (parseGenericPackageDescription bytes)))
-    public <- maybe (fail ("missing public library in " <> description)) pure (library (flattenPackageDescription package))
-    concat <$> forM (exposedModules public) (checkPage . (<> ".html") . intercalate "-" . components)
+    let manifest = flattenPackageDescription package
+    public <- maybe (fail ("missing public library in " <> description)) pure (library manifest)
+    let sublibraries = [(unUnqualComponentName name, lib) | location == Local, lib <- subLibraries manifest, LSubLibName name <- [libName lib]]
+        pages = [directory </> intercalate "-" (components mdl) <> ".html" | (directory, lib) <- ("", public) : sublibraries, mdl <- exposedModules lib]
+    concat <$> traverse checkPage pages
   where
     checkPage file = do
         let path = root </> file
