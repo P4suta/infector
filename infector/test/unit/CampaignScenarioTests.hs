@@ -10,7 +10,7 @@ import CampaignWorld (
     Event (DrewRandom, MadeDirectories, MadeNewDirectory, RanCabal, RanSuite, RemovedRuns, ResolvedPath, Wrote),
     RunView (viewEnvironment, viewExecutable),
     SuiteAct (SuiteAct),
-    World (worldCabal, worldEntries, worldEnvironment, worldLog, worldRandom, worldRoot, worldSuites, worldUnwritable),
+    World (worldCabal, worldClock, worldDeadlines, worldEntries, worldEnvironment, worldLog, worldRandom, worldRoot, worldSuites, worldUnwritable),
     WorldCabal (cabalCaptureExtras, cabalEnding, cabalOutputs, cabalRemoved, cabalSession, cabalSuites),
     cabalSpelling,
     interpret,
@@ -126,6 +126,7 @@ campaignScenarioTests =
         , testGroup
             "completed campaigns"
             [ testCase "ends a campaign of a killed, a survived, a not-reached, and a not-activated mutant with the status 1 and the report" mixedCampaign
+            , testCase "uses the longer elapsed baseline for each active run in either measurement order" baselineDeadlines
             , testCase "ends a campaign of killed mutants alone with the status 0" allKilled
             , testCase "ends a campaign of inconclusive results alone with the status 2" onlyInconclusive
             , testCase "ends a campaign without mutants with the status 0 after the baseline alone" noMutant
@@ -335,6 +336,14 @@ mixedCampaign = do
     length [() | RanSuite{} <- worldLog world] @?= 5
     -- The first run in a project without a workspace has no earlier run, so it asks for no removal at all.
     [() | RemovedRuns{} <- worldLog world] @?= []
+
+baselineDeadlines :: Assertion
+baselineDeadlines = do
+    values <- either assertFailure pure fixture
+    let check readings = do
+            (_, result) <- campaign (layoutWorld values){worldClock = map (* 1000000000) readings} arguments
+            (worldClock result, worldDeadlines result) @?= ([], replicate 3 12000000)
+    mapM_ check [[40, 44, 80, 82], [40, 42, 80, 84]]
 
 allKilled :: Assertion
 allKilled = do

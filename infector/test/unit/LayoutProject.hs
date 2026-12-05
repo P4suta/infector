@@ -29,7 +29,7 @@ module LayoutProject (
     otherSource,
 ) where
 
-import CampaignWorld (Entry (Directory, RegularFile), SuiteAct (SuiteAct), World (World, worldCabal, worldEntries, worldEnvironment, worldExecutable, worldLog, worldRandom, worldRoot, worldSeparator, worldSuites, worldUnwritable), WorldCabal (WorldCabal, cabalAdded, cabalCaptureExtras, cabalEnding, cabalOutputs, cabalPrepended, cabalRemoved, cabalSession, cabalSuites), cabalSpelling, (</>))
+import CampaignWorld (Entry (Directory, RegularFile), SuiteAct (SuiteAct), World (World, worldCabal, worldClock, worldDeadlines, worldEntries, worldEnvironment, worldExecutable, worldLog, worldRandom, worldRoot, worldSeparator, worldSuites, worldUnwritable), WorldCabal (WorldCabal, cabalAdded, cabalCaptureExtras, cabalEnding, cabalOutputs, cabalPrepended, cabalRemoved, cabalSession, cabalSuites), cabalSpelling, (</>))
 import CompositionExamples (composedOf)
 import Data.Aeson (Value, encode, object, (.=))
 import Data.ByteString (ByteString)
@@ -212,6 +212,8 @@ projectWorld values suites =
                 ]
         , worldEnvironment = [("PATH", "/usr/bin:/bin"), ("HOME", "/work/home"), ("LANG", "C"), ("INFECTOR_ACTIVE", "0000000000000000")]
         , worldRandom = [firstRandom, ByteString.pack [17 .. 32]]
+        , worldClock = []
+        , worldDeadlines = []
         , worldExecutable = "/work/bin/infector"
         , worldSeparator = ':'
         , worldCabal =

@@ -124,6 +124,10 @@ data World = World
     , worldEnvironment :: [(String, String)]
     , worldRandom :: [ByteString]
     -- ^ The answers to the requests for random bytes, one after the other.
+    , worldClock :: [Integer]
+    -- ^ Monotonic clock readings in nanoseconds for scenarios with measured baseline durations.
+    , worldDeadlines :: [Int]
+    -- ^ The active runs' deadlines in microseconds, in reverse order.
     , worldExecutable :: FilePath
     , worldSeparator :: Char
     , worldCabal :: WorldCabal
@@ -245,8 +249,11 @@ answer world step = case step of
     RefreshCabalRegistration _ _ _ _ next -> pure (next, world)
     ResolveGitCommit{} -> Left "the scenario supplied no Git revision"
     ReadChangedLines{} -> Left "the scenario supplied no Git changes"
-    MonotonicNanoseconds continue -> pure (continue (toInteger (length (worldLog world))), world)
-    RunWithDeadline _ run stdout stderr continue -> answer world (RunSuite run stdout stderr (continue . fmap processRunEnding))
+    MonotonicNanoseconds continue -> case worldClock world of
+        [] -> pure (continue (toInteger (length (worldLog world))), world)
+        now : later -> pure (continue now, world{worldClock = later})
+    RunWithDeadline deadline run stdout stderr continue ->
+        answer world{worldDeadlines = deadline : worldDeadlines world} (RunSuite run stdout stderr (continue . fmap processRunEnding))
     RunSuite run standardOutput standardError continue -> do
         let environment = runEnvironment run
             view = RunView (runExecutable run) (runArguments run) (runWorkingDirectory run) (Map.toList environment) (runTraceDirectory run)
