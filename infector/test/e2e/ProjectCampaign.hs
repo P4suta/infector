@@ -46,6 +46,17 @@ projectTests =
                 (result, mutants) <- run []
                 assertEqual (describeRun result) (ExitFailure 5, []) (runExitCode result, mutants)
                 assertBool (describeRun result) ("src/Infector/Plugin.hs" `Text.isInfixOf` runStandardError result)
+        , testCase "ignores cached mutation sites when Cabal clears the named plugin" $
+            withEligibility $ \project run -> do
+                (before, initial) <- run []
+                assertEqual (describeRun before) (ExitFailure 1, [Survived, Killed]) (runExitCode before, map mutantStatus initial)
+                let configuration = project </> "cabal.project.local"
+                writeFile configuration "package eligibility\n  ghc-options: -fclear-plugins\n"
+                (cleared, mutants) <- run []
+                assertEqual (describeRun cleared) (ExitFailure 5, []) (runExitCode cleared, mutants)
+                removeFile configuration
+                (after, restored) <- run []
+                assertEqual (describeRun after) (runExitCode before, initial) (runExitCode after, restored)
         , testCase "keeps an implicit package inside an unrelated enclosing Cabal project" $
             withEligibility $ \project run -> do
                 let parent = takeDirectory project
