@@ -10,7 +10,7 @@ module InterpreterRunContract (interpreterRunTests) where
 
 import Control.Concurrent (forkIO, threadDelay)
 import Control.Concurrent.MVar (newEmptyMVar, putMVar, takeMVar)
-import Control.Exception (IOException, bracket, try)
+import Control.Exception (IOException, bracket, finally, try)
 import Control.Monad (mfilter, unless, when)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
@@ -24,14 +24,19 @@ import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8Lenient, encodeUtf8)
 import Data.Text.Read (decimal)
 import Infector.Adapter.CampaignInterpreter (perform)
-import Infector.Core.CampaignProgram (Step (RunSuite))
+import Infector.Core.CampaignProgram (Step (RunSuite, RunWithDeadline))
 import Infector.Core.ProcessEnding (ProcessEnding (ExitedWith, KilledBy))
+import Infector.Core.Result (RunEnding (TimedOut))
 import Infector.Core.SuiteRun (SuiteRun (SuiteRun))
 import InterpreterTree (answer, expectedBytes, namesIn, withBase)
 import ProcessLock (exclusively)
 import System.Directory (createDirectory, doesFileExist, doesPathExist, getPermissions, setOwnerExecutable, setPermissions)
 import System.FilePath ((</>))
-import System.Posix.IO (FdOption (CloseOnExec), closeFd, createPipe, dup, dupTo, fdToHandle, setFdOption, stdInput)
+import System.IO (IOMode (ReadWriteMode), hPutStrLn, withFile)
+import System.IO.Error (isEOFError, isFullError)
+import System.Posix.Files (createNamedPipe)
+import System.Posix.IO (FdOption (CloseOnExec), OpenFileFlags (nonBlock), OpenMode (ReadOnly), closeFd, createPipe, defaultFileFlags, dup, dupTo, fdToHandle, openFd, setFdOption, stdInput)
+import System.Posix.IO.ByteString qualified as Posix
 import System.Posix.Signals (nullSignal, sigKILL, signalProcess)
 import System.Posix.Types (ProcessID)
 import System.Timeout (timeout)
@@ -48,6 +53,7 @@ interpreterRunTests =
         , testCase "answers the status of a suite that exited with 0 and with 3, and the signal of a suite that killed itself" endings
         , testCase "answers that a suite didn't start for each failure before the process exists, and no process ran" notStarted
         , testCase "ends the suite's process when an exception interrupts the wait, and passes the exception on" interruptedWait
+        , testCase "a deadline ends the suite and its child" deadlineEndsChild
         , testCase "gives the suite its three standard streams and no other descriptor of the test" noOtherDescriptor
         ]
 
@@ -103,6 +109,37 @@ runWithin input run standardOutput standardError =
     parent = case input of
         SharedInput -> id
         OpenPipe -> withOpenStandardInput
+
+-- | The child holds a pipe open until the deadline ends it or the test releases it.
+deadlineEndsChild :: Assertion
+deadlineEndsChild = withBase $ \base -> do
+    let suite = base </> "timed-suite"
+        held = base </> "held"
+        release = base </> "release"
+        started = base </> "started"
+    mapM_ (`createNamedPipe` 0o600) [held, release]
+    standIn
+        suite
+        [ "(: > " <> quoted started
+        , "read -r line) 3>" <> quoted held <> " <" <> quoted release <> " &"
+        , "exec /bin/sleep 5"
+        ]
+    let reader = openFd held ReadOnly defaultFileFlags{nonBlock = True}
+        run = RunWithDeadline 2000000 (plainRun base suite []) (base </> "stdout") (base </> "stderr") id
+        waitForClose descriptor = do
+            bytes <- try (Posix.fdRead descriptor 1)
+            case bytes of
+                Left err
+                    | isFullError err -> threadDelay 10000 >> waitForClose descriptor
+                    | isEOFError err -> pure True
+                    | otherwise -> ioError err
+                Right _ -> pure False
+    bracket reader closeFd $ \descriptor -> withFile release ReadWriteMode $ \control ->
+        flip finally (hPutStrLn control "") $ do
+            ending <- answer run
+            childStarted <- doesFileExist started
+            closed <- timeout 1000000 (waitForClose descriptor)
+            (ending, childStarted, closed) @?= (Just TimedOut, True, Just True)
 
 -- | A minimal run of this stand-in with these arguments in the base directory.
 plainRun :: FilePath -> FilePath -> [String] -> SuiteRun
