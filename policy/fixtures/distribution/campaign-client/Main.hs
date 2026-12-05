@@ -4,11 +4,13 @@ module Main (main) where
 
 import Control.Monad (unless)
 import qualified Data.ByteString as Bytes
+import qualified Data.ByteString.Char8 as Char8
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as Text
 import Infector.Adapter.CampaignInterpreter (interpretProject)
 import Infector.Core.CommandLine (RunOptions (..))
 import Infector.Core.ManifestFile (decodeManifest)
+import Infector.Core.MutableSources (testsBuildLibrary)
 import Infector.Core.Pipeline (RunOutcome (CampaignCompleted))
 import Infector.Core.Result
 import Infector.Core.RunCampaign (runCampaignWithWrapper)
@@ -33,6 +35,10 @@ main = do
     expect "plugin version" pluginPackage (Text.unpack ("infector-plugin-" <> Plugin.pluginVersion Plugin.identity))
     expect "plugin build digest" (Right build) (renderDigest <$> parseDigest build)
     checkManifest package
+    description <- Bytes.readFile (target </> "eligibility.cabal")
+    expect "suite depends on the main library" True (testsBuildLibrary description)
+    let renameLibrary line = if line == "library" then "library helper" else line
+    expect "suite depends on an absent main library" False (testsBuildLibrary (Char8.unlines (map renameLibrary (Char8.lines description))))
     wrapper <- findExecutable "infector" >>= maybe (fail "Missing infector build tool") makeAbsolute
     let run settings expected = do
             outcome <- withCurrentDirectory target (interpretProject (runCampaignWithWrapper wrapper searchPathSeparator settings))
