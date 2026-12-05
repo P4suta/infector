@@ -75,6 +75,7 @@ data ReportedMutant = ReportedMutant
 type SuiteExecution :: Type
 data SuiteExecution = SuiteExecution RunObservation MutantRunPaths
 
+-- | Recorded executions indexed first by mutant ID and then by suite ID.
 type SuiteExecutions :: Type
 type SuiteExecutions = Map MutantId (Map Text SuiteExecution)
 
@@ -82,6 +83,7 @@ type SuiteExecutions = Map MutantId (Map Text SuiteExecution)
 terminalReport :: Maybe MutantId -> Map SourcePath SourceText -> Map MutantId (Map Text suite) -> Report -> [Text]
 terminalReport = terminalReportWithRuns Map.empty
 
+-- | Render findings with captured output paths for suites whose observations explain a diagnostic.
 terminalReportWithRuns :: SuiteExecutions -> Maybe MutantId -> Map SourcePath SourceText -> Map MutantId (Map Text suite) -> Report -> [Text]
 terminalReportWithRuns executions requested = terminalReportForRun (RunOptions Nothing requested Nothing Nothing []) executions
 
@@ -174,6 +176,7 @@ encodeReport = encodeReportWithRuns Map.empty
 encodeReportWithRuns :: Map MutantId (Map Text MutantStatus) -> Report -> ByteString
 encodeReportWithRuns = encodeReportWithRejections Nothing Map.empty
 
+-- | Encode rejected candidates and per-suite verdicts, using the supplied exit status when the campaign stopped early.
 encodeReportWithRejections :: Maybe ExitStatus -> Map SourcePath [RejectedCandidate] -> Map MutantId (Map Text MutantStatus) -> Report -> ByteString
 encodeReportWithRejections failure rejected runs report =
     renderJson $

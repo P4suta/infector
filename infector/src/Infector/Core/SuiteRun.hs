@@ -93,6 +93,7 @@ Any other name fails with @ForeignTracedName@, an infrastructure error, which na
 observeMutantRun :: MutantId -> Text -> ProcessEnding -> [FilePath] -> Either CampaignFailure RunObservation
 observeMutantRun mutant suite = observeRunEnding mutant suite . processRunEnding
 
+-- | Attach the active mutant's witness to the run ending, rejecting any other mutant's trace.
 observeRunEnding :: MutantId -> Text -> RunEnding -> [FilePath] -> Either CampaignFailure RunObservation
 observeRunEnding mutant suite runEnding names = case sort (filter (/= active) names) of
     other : _ -> Left (ForeignTracedName mutant suite other)
@@ -106,6 +107,7 @@ observeRunEnding mutant suite runEnding names = case sort (filter (/= active) na
         | active `elem` names = Witnessed
         | otherwise = Unwitnessed
 
+-- | A zero exit status passes the suite, while any other status or signal fails it.
 processRunEnding :: ProcessEnding -> RunEnding
 processRunEnding ending = case ending of
     ExitedWith 0 -> Passed

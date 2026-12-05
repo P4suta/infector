@@ -263,6 +263,7 @@ campaignEnvironment separator salt directory snapshot = case cabalEnvironment se
 campaignPlan :: FilePath -> ByteString -> Either CampaignFailure [LocalTestSuite]
 campaignPlan path = fmap localTestSuites . campaignBuildPlan path
 
+-- | Decode a Cabal build plan and retain its file path in any diagnostic.
 campaignBuildPlan :: FilePath -> ByteString -> Either CampaignFailure BuildPlan
 campaignBuildPlan path = first (UndecodablePlan path) . decodeBuildPlan
 

@@ -8,7 +8,7 @@ Each further line is the absolute canonical path of one mutable source file.
 Those paths ascend in byte order, and no path appears twice.
 Every line ends with a line feed.
 The file's name carries the digest of its bytes, so a changed mutable set changes the plugin's option and with it the flags of every module.
-A 'Session' exists only when every mutable file has a source path from the root and no path holds a line break, so encoding one always succeeds.
+Each mutable file has a source path from the root, and every path excludes line breaks.
 -}
 module Infector.Protocol.Session (
     AbsolutePath,

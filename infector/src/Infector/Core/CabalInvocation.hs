@@ -29,16 +29,13 @@ data CabalTestRequest = CabalTestRequest
     , requestTestWrapper :: FilePath
     -- ^ The program that cabal runs each test suite through.
     , requestExtraArguments :: [String]
-    -- ^ The arguments that the user passed on with @--cabal-arg@, in their order.
+    -- ^ Additional Cabal arguments in the caller's order.
     }
     deriving stock (Eq, Show)
 
-{- | The arguments after the program name, in this order.
-They're `test`, `all`, `--builddir=<build directory>`, and `--ghc-option=-package-db=<package database>`.
-Then come `--ghc-option=-plugin-package-id=<unit id>`, `--ghc-option=-fplugin=Infector.Plugin`, and `--ghc-option=-fplugin-opt=Infector.Plugin:<session file>`.
-`--ghc-option=-fplugin-trustworthy`, `--test-wrapper=<test wrapper>`, and `--test-show-details=direct` follow.
-The extra arguments come last, in their order.
-Each argument stays one element, whatever spaces or characters beyond ASCII its path holds, because no shell reads the vector.
+{- | Build the argument list for @cabal test all@ with a registered plugin, a session file, and a capture wrapper.
+Each flag occupies one argument, including flags whose paths contain spaces.
+The caller's extra arguments follow the wrapper and test output flags.
 -}
 cabalTestArguments :: CabalTestRequest -> [String]
 cabalTestArguments = snd . cabalTestCommands Nothing

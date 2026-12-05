@@ -266,6 +266,7 @@ data CampaignInventory = CampaignInventory
     , traceableMutants :: Set MutantId
     }
 
+-- | Reconcile the current manifests across build units to identify runnable mutations, rejected candidates, and traceable IDs.
 campaignInventory :: Session -> Map SourcePath Digest -> [(FilePath, Maybe Manifest)] -> Either CampaignFailure CampaignInventory
 campaignInventory campaignSession hashes files = do
     case nonEmpty [(file, sort (Map.findWithDefault [] file stale)) | file <- Set.toAscList mutable, file `Map.notMember` current] of

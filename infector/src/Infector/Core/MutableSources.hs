@@ -122,6 +122,7 @@ definesPluginModule :: PackageDescription -> Bool
 definesPluginModule description =
     any ((== "Infector.Plugin") . moduleText) (concatMap exposedModules (allLibraries description) <> concatMap otherModules (allBuildInfo description))
 
+-- | Resolve the package's mutable components and check whether it defines @Infector.Plugin@ under the selected platform, compiler, and flags.
 configuredPackageSources :: Maybe Text -> Text -> Map Text Bool -> ByteString -> Either PackageDescriptionFailure ([ComponentSources], Bool)
 configuredPackageSources target compiler flags bytes = do
     description <- readDescription bytes

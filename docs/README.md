@@ -15,6 +15,38 @@ If you supply `--plugin-package-db` and `--plugin-unit-id`, use a plugin that re
 From the checkout, run `mise run test:distribution` to build both archives and test them outside the source tree.
 The check installs the CLI from its own archive and exercises a surviving mutation before and after adding a boundary assertion.
 
+## Run a campaign from Haskell
+
+Add the library and its matching test wrapper to the executable or test suite that runs the campaign.
+
+```cabal
+build-depends: base, directory, filepath, infector
+build-tool-depends: infector:infector
+```
+
+Run the program in the target Cabal project.
+Cabal provides the build tool when you run the consumer with `cabal test`.
+For an installed program, pass the installed CLI's path or add its directory to `PATH`.
+The wrapper captures the test suites, and the caller receives their mutation counts.
+
+```haskell
+import Infector.Adapter.CampaignInterpreter (interpretProject)
+import Infector.Core.CommandLine (RunOptions(..))
+import Infector.Core.Pipeline (RunOutcome(CampaignCompleted))
+import Infector.Core.RunCampaign (runCampaignWithWrapper)
+import System.Directory (findExecutable)
+import System.FilePath (searchPathSeparator)
+
+main :: IO ()
+main = do
+  wrapper <- findExecutable "infector" >>= maybe (fail "Missing infector executable") pure
+  let options = RunOptions Nothing Nothing Nothing Nothing []
+  outcome <- interpretProject (runCampaignWithWrapper wrapper searchPathSeparator options)
+  case outcome of
+    Right (CampaignCompleted summary _) -> print summary
+    failure -> fail (show failure)
+```
+
 ## Verify upstream suites
 
 From the Infector checkout, run `mise run test:upstream` to fetch the pinned Parsec and containers revisions with the authenticated GitHub CLI.
