@@ -14,7 +14,7 @@ import System.Environment (getEnv, getEnvironment)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath (dropExtension, searchPathSeparator, takeDirectory, (</>))
 import System.IO.Temp (withSystemTempDirectory)
-import System.Process (CreateProcess (cwd, env), callProcess, proc, readCreateProcessWithExitCode, waitForProcess, withCreateProcess)
+import System.Process (CreateProcess (cwd, env), callProcess, proc, readCreateProcessWithExitCode, readProcess, waitForProcess, withCreateProcess)
 import Test.Tasty (defaultMain, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, testCase)
 
@@ -131,6 +131,18 @@ main = withSystemTempDirectory "infector-distribution" $ \temporary -> do
                 forM_ [("infector", cliPackage), ("infector-plugin", pluginPackage)] $ \(name, package) -> do
                     broken <- brokenLinks Local (output </> name) package
                     assertBool (unlines (take 8 broken)) (null broken)
+            , testCase "the local reference uses versioned Hackage links when only a compiler interface is installed" $ do
+                let directory = scratch </> "interface-only"
+                    interface = directory </> "base.haddock"
+                createDirectory directory
+                registered <- takeWhile (/= '\n') <$> readProcess "ghc-pkg" ["field", "base", "haddock-interfaces", "--simple-output"] ""
+                package <- takeWhile (/= '\n') <$> readProcess "ghc-pkg" ["list", "--global", "--simple-output", "base"] ""
+                copyFile registered interface
+                writeFile (directory </> "Example.hs") $
+                    unlines ["module Example (identity) where", "import Data.Version (Version)", "identity :: Version -> Version", "identity = id"]
+                cabalAt directory ["run", sources </> cliPackage </> "docs/haddock-links.hs", "--", "--html", "--odir=html", "--read-interface=${pkgroot}/missing/" <> package <> ",,visible," <> interface, "Example.hs"]
+                page <- Bytes.readFile (directory </> "html/Example.html")
+                assertBool "version-specific type declaration" (Char8.pack ("https://hackage.haskell.org/package/" <> package <> "/docs/Data-Version.html#t:Version") `Bytes.isInfixOf` page)
             , testCase "the packaged upstream checker retains a failed checkout and its replay seed" $
                 failedUpstreamCheck sources scratch
             , testCase "the shipped CLI and plugin pass their Cabal test suites" $ do

@@ -10,7 +10,7 @@ module Main (main) where
 
 import Control.Monad (filterM, forM_, when)
 import Data.ByteString qualified as Bytes
-import Data.List (stripPrefix)
+import Data.List (isPrefixOf, stripPrefix)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (mapMaybe)
 import Data.Set qualified as Set
@@ -21,10 +21,10 @@ import GHC.ResponseFile (escapeArgs, expandResponse)
 import Network.URI (escapeURIString, isUnreserved, unEscapeString)
 import System.Directory (canonicalizePath, doesDirectoryExist, doesFileExist, listDirectory)
 import System.Environment (getArgs, getExecutablePath)
-import System.FilePath (joinPath, splitDirectories, takeDirectory, takeExtension, takeFileName, (</>))
+import System.FilePath (joinPath, splitDirectories, takeBaseName, takeDirectory, takeExtension, takeFileName, (</>))
 import System.IO (hClose, hPutStr, hSetEncoding, utf8)
 import System.IO.Temp (withSystemTempFile)
-import System.Process (callProcess)
+import System.Process (callProcess, readProcess)
 import Text.HTML.TagSoup (RenderOptions (optMinimize), Tag (TagOpen, TagText), parseTags, renderOptions, renderTagsOptions)
 import Text.HTML.TagSoup.Tree (TagTree (TagBranch, TagLeaf), flattenTree, tagTree, transformTree, universeTree)
 
@@ -74,14 +74,27 @@ installedLinks roots flag
     , Just relative <- Text.stripPrefix "${pkgroot}/" html = do
         let candidates = [root </> Text.unpack relative | root <- roots] <> [takeDirectory (Text.unpack interface)]
         installed <- filterM (\dir -> doesFileExist (dir </> "doc-index.html")) candidates
-        case installed of
-            [] -> fail ("missing installed documentation for " <> Text.unpack interface)
+        url <- case installed of
+            [] -> compilerReference (Text.unpack interface) (Text.unpack relative)
             dir : _ -> do
                 absolute <- canonicalizePath dir
-                let url = Text.pack ("file://" <> escapeURIString (\c -> c == '/' || isUnreserved c) absolute)
-                    sourceUrl = maybe source (url <>) (Text.stripPrefix html source)
-                pure (Text.unpack ("--read-interface=" <> Text.intercalate "," [url, sourceUrl, visibility, interface]))
+                pure (Text.pack ("file://" <> escapeURIString (\c -> c == '/' || isUnreserved c) absolute))
+        let sourceUrl = maybe source (url <>) (Text.stripPrefix html source)
+        pure (Text.unpack ("--read-interface=" <> Text.intercalate "," [url, sourceUrl, visibility, interface]))
     | otherwise = pure flag
+
+-- | Match the documentation directory to the registered compiler package when only its interface is available.
+compilerReference :: FilePath -> FilePath -> IO Text
+compilerReference interface relative = do
+    registered <- words <$> readProcess "ghc-pkg" ["list", "--global", "--simple-output", takeBaseName interface] ""
+    let directory = takeFileName relative
+        matching = [package | package <- registered, package == directory || (package <> "-") `isPrefixOf` directory]
+    case (matching, registered) of
+        ([package], _) -> pure (reference package)
+        ([], [package]) -> pure (reference package)
+        _ -> fail ("cannot identify the compiler package for " <> interface)
+  where
+    reference package = "https://hackage.haskell.org/package/" <> Text.pack package <> "/docs"
 
 -- | Cabal writes sublibrary interfaces below the package HTML directory in both output layouts.
 protocolInterface :: FilePath -> FilePath -> IO [FilePath]
