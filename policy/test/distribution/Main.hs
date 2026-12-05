@@ -7,10 +7,10 @@ import Control.Monad (filterM, forM_)
 import Data.ByteString qualified as Bytes
 import Data.List (isInfixOf, isPrefixOf)
 import Data.Text qualified as Text
-import System.Directory (canonicalizePath, createDirectory, doesFileExist, getCurrentDirectory, listDirectory)
-import System.Environment (getEnvironment)
+import System.Directory (canonicalizePath, createDirectory, doesFileExist, getCurrentDirectory, getPermissions, listDirectory, setOwnerExecutable, setPermissions)
+import System.Environment (getEnv, getEnvironment)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
-import System.FilePath (dropExtension, (</>))
+import System.FilePath (dropExtension, searchPathSeparator, takeDirectory, (</>))
 import System.IO.Temp (withSystemTempDirectory)
 import System.Process (CreateProcess (cwd, env), callProcess, proc, readCreateProcessWithExitCode, waitForProcess, withCreateProcess)
 import Test.Tasty (defaultMain, testGroup)
@@ -126,11 +126,55 @@ main = withSystemTempDirectory "infector-distribution" $ \temporary -> do
                         , "          unless (classifyMutant observed == Decided expected) (fail (show expected))"
                         ]
                 cabalAt consumer ["test", "infector-consumer:test:verdicts", "--test-show-details=failures"]
+            , testCase "the packaged upstream checker retains a failed checkout and its replay seed" $
+                failedUpstreamCheck sources scratch
             , testCase "the shipped CLI and plugin pass their Cabal test suites" $ do
                 let options = ["--enable-tests", "--builddir=" <> (scratch </> "tests-build")]
                 cabalAt sources (["build", "all"] <> options)
                 cabalAt sources (["test", "all", "--test-show-details=failures"] <> options)
             ]
+
+failedUpstreamCheck :: FilePath -> FilePath -> IO ()
+failedUpstreamCheck sources scratch = do
+    let target = ["-fmaintainer-tools", "infector:exe:upstream-acceptance", "--builddir=" <> (scratch </> "upstream-build")]
+    cabalAt sources ("build" : target)
+    (listed, binary, errors) <- readCreateProcessWithExitCode (proc "cabal" ("list-bin" : target)){cwd = Just sources} ""
+    assertEqual errors ExitSuccess listed
+    let bin = scratch </> "public-test-tools"
+        observed = scratch </> "public-test-inputs"
+        executable name script = do
+            let path = bin </> name
+            writeFile path (unlines ("#!/bin/sh" : script))
+            getPermissions path >>= setPermissions path . setOwnerExecutable True
+    createDirectory bin
+    createDirectory (bin </> "fixture")
+    executable "gh" ["exec tar -czf - -C \"$PUBLIC_TEST_TOOLS\" fixture"]
+    executable
+        "cabal"
+        [ "pwd > \"$PUBLIC_TEST_INPUTS\""
+        , "printf '%s\\n' \"$TASTY_QUICKCHECK_REPLAY\" >> \"$PUBLIC_TEST_INPUTS\""
+        , "echo 'failing property' > suite.stdout"
+        , "echo 'upstream build stopped' >&2"
+        , "exit 19"
+        ]
+    search <- getEnv "PATH"
+    let environment =
+            [ ("PATH", bin <> [searchPathSeparator] <> search)
+            , ("TMPDIR", scratch)
+            , ("PUBLIC_TEST_TOOLS", bin)
+            , ("PUBLIC_TEST_INPUTS", observed)
+            , ("TASTY_QUICKCHECK_REPLAY", "17")
+            ]
+    (status, output, failure) <- readCreateProcessWithExitCode (proc (takeWhile (/= '\n') binary) [bin </> "cabal"]){env = Just environment} ""
+    assertEqual (output <> failure) (ExitFailure 1) status
+    assertBool failure ("upstream build stopped" `isInfixOf` failure)
+    inputs <- lines <$> readFile observed
+    case inputs of
+        [checkout, seed] -> do
+            retained <- doesFileExist (checkout </> "suite.stdout")
+            assertEqual "retained suite output, reported workspace, QuickCheck seed" (True, True, "42") (retained, takeDirectory checkout `isInfixOf` failure, seed)
+            assertEqual "original failure output" "failing property\n" =<< readFile (checkout </> "suite.stdout")
+        _ -> fail "the upstream child did not record its checkout and seed"
 
 installCli :: FilePath -> FilePath -> IO ()
 installCli directory destination = do
