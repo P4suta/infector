@@ -757,7 +757,9 @@ For a dividend of −7 and a divisor of 3, `divMod` returns `(-3,2)` and `quotRe
 The prototype of experiment 2 resolved `+`, `-`, `negate`, `/`, `==`, and `<` this way.
 Adding GHC 9.12 or 9.10 means adding another `ghc-api` source directory that passes the same conformance tests.
 
-The public library defines `plugin` by applying `mkCatalogPlugin` to `productCatalog` and the plugin identity.
+The public library defines `plugin` by applying `mkModulePlugin` to `productCatalog` and the plugin identity.
+The product catalog also pairs the two named constructors of a monomorphic enumeration in its defining module.
+Each replacement preserves the written qualifier and passes the same scope and type checks as a Boolean constructor.
 The identity contains the package version and the plugin's build fingerprint.
 The public library computes the build fingerprint with a Template Haskell splice.
 The `ghc-api` library re-exports the `Plugin` type, so the public library can define `plugin` without a direct dependency on `ghc`.

@@ -3,6 +3,7 @@ module Infector.Ghc.Plugin (
     Plugin,
     mkPlugin,
     mkCatalogPlugin,
+    mkModulePlugin,
 ) where
 
 import Control.Exception (SomeAsyncException, SomeException, bracketOnError, evaluate, fromException, throwIO, try, tryJust)
@@ -27,6 +28,7 @@ import GHC.Core.DataCon (dataConWorkId)
 import GHC.Core.FVs (exprFreeVarsList)
 import GHC.Core.Lint (LintConfig (l_flags), LintFlags (lf_check_fixed_rep), lintExpr)
 import GHC.Core.TyCo.Compare (eqType)
+import GHC.Core.TyCon (TyCon)
 import GHC.Core.Utils (exprType)
 import GHC.Data.FastString (unpackFS)
 import GHC.Data.IOEnv (getEnv, runIOEnv)
@@ -46,7 +48,7 @@ import GHC.Iface.Env (lookupOrig)
 import GHC.LanguageExtensions (Extension (Cpp, LexicalNegation, NegativeLiterals))
 import GHC.Parser.Annotation (getLocA)
 import GHC.Tc.Errors.Types (TcRnMessage)
-import GHC.Tc.Types (TcGblEnv (tcg_binds, tcg_mod, tcg_rdr_env, tcg_rn_decls), TcM)
+import GHC.Tc.Types (TcGblEnv (tcg_binds, tcg_mod, tcg_rdr_env, tcg_rn_decls, tcg_tcs), TcM)
 import GHC.Tc.Types.TcRef (TcRef)
 import GHC.Tc.Utils.Env (tcLookupDataCon, tcLookupId)
 import GHC.Tc.Utils.Monad (getNamePprCtx, getTopEnv, newTcRef, readTcRef, tryTc, updTcRef)
@@ -156,10 +158,14 @@ mkPlugin :: Catalog -> PluginIdentity -> Plugin
 mkPlugin catalog = mkCatalogPlugin [catalog]
 
 mkCatalogPlugin :: [Catalog] -> PluginIdentity -> Plugin
-mkCatalogPlugin catalog identity =
+mkCatalogPlugin = mkModulePlugin . const
+
+-- | Resolve type-dependent alternatives from the declarations of the module under inspection.
+mkModulePlugin :: ([TyCon] -> [Catalog]) -> PluginIdentity -> Plugin
+mkModulePlugin catalog identity =
     defaultPlugin
         { renamedResultAction = keepRenamedSource
-        , typeCheckResultAction = recordModule catalog identity
+        , typeCheckResultAction = \options summary env -> recordModule (catalog (tcg_tcs env)) identity options summary env
         , pluginRecompile = pure . MaybeRecompile . recompilationFingerprint identity
         }
 

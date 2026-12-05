@@ -16,7 +16,10 @@ import Data.Kind (Type)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import GHC.Builtin.Names (gHC_CLASSES, gHC_INTERNAL_ENUM, gHC_INTERNAL_LIST, gHC_INTERNAL_NUM, gHC_INTERNAL_REAL, gHC_TYPES)
-import GHC.Types.Name.Occurrence (OccName, mkDataOcc, mkVarOcc)
+import GHC.Core.DataCon (dataConName, isVanillaDataCon)
+import GHC.Core.TyCon (TyCon, isEnumerationTyCon, tyConArity, tyConDataCons)
+import GHC.Types.Name (getOccName, nameModule)
+import GHC.Types.Name.Occurrence (OccName, isSymOcc, mkDataOcc, mkVarOcc)
 import GHC.Unit.Types (Module, ghcInternalUnit, mkModule)
 import Infector.Protocol.OperatorCatalog (OperatorFamily (Arithmetic), OperatorSwap (swapBinding, swapOriginal, swapReplacement, swapVariant), PreludeBinding (BooleanConstructor, BooleanFunction, BoundedMethod, EqMethod, FoldableFunction, IntegralMethod, ListFunction, NumMethod, OrdMethod), familyName, familySwaps)
 import Language.Haskell.Syntax.Module.Name (mkModuleName)
@@ -57,8 +60,19 @@ variable definingModule = CatalogName definingModule . mkVarOcc . Text.unpack
 arithmeticCatalog :: Catalog
 arithmeticCatalog = catalogFor Arithmetic
 
-productCatalog :: [Catalog]
-productCatalog = map catalogFor [minBound .. maxBound]
+productCatalog :: [TyCon] -> [Catalog]
+productCatalog declarations = Catalog "enumeration-constructor" alternatives : map catalogFor [minBound .. maxBound]
+  where
+    alternatives =
+        [ CatalogVariant "swap" (constructorName original) (constructorName replacement)
+        | declaration <- declarations
+        , tyConArity declaration == 0
+        , isEnumerationTyCon declaration
+        , [first, second] <- [tyConDataCons declaration]
+        , all (\constructor -> isVanillaDataCon constructor && not (isSymOcc (getOccName constructor))) [first, second]
+        , (original, replacement) <- [(first, second), (second, first)]
+        ]
+    constructorName constructor = CatalogName (nameModule (dataConName constructor)) (getOccName constructor)
 
 catalogFor :: OperatorFamily -> Catalog
 catalogFor family = Catalog (familyName family) (map variant (familySwaps family))
