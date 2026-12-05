@@ -7,6 +7,7 @@ import CapturedRun (CapturedRun (runExitCode, runStandardError), describeRun, ru
 import Data.ByteString.Char8 qualified as Bytes
 import Data.List (isPrefixOf, nub)
 import Data.Text qualified as Text
+import Data.Text.IO qualified as TextIO
 import NativeReport (Mutant (mutantId, mutantOriginal, mutantReplacement, mutantStatus), MutantStatus (Killed, Survived, Timeout), Report (reportFiles, reportSuites), ReportedFile (reportedMutants, reportedPath), SuiteRecord (suiteId), readReport)
 import PluginBuild (PluginBuild (pluginPackageDb, pluginUnitId), locatePluginBuild)
 import System.Directory (copyFile, createDirectory, createDirectoryLink, doesDirectoryExist, doesFileExist, removeFile, renameDirectory, renameFile)
@@ -21,7 +22,20 @@ projectTests :: TestTree
 projectTests =
     testGroup
         "Cabal test suites"
-        [ testCase "times out a mutant that outlives its passing baselines" $
+        [ testCase "loads the registered plugin when a project defines Infector.Plugin" $
+            withEligibility $ \project run -> do
+                let source = project </> "src/Infector/Plugin.hs"
+                    suite = project </> "test/Main.hs"
+                    package = project </> "eligibility.cabal"
+                    renameModule path = do
+                        contents <- TextIO.readFile path
+                        TextIO.writeFile path (Text.replace "Eligibility" "Infector.Plugin" contents)
+                createDirectory (project </> "src/Infector")
+                renameFile (project </> "src/Eligibility.hs") source
+                mapM_ renameModule [package, source, suite]
+                (result, mutants) <- run []
+                assertEqual (describeRun result) (ExitFailure 1, [Survived, Killed]) (runExitCode result, map mutantStatus mutants)
+        , testCase "times out a mutant that outlives its passing baselines" $
             withEligibility $ \project run -> do
                 Bytes.writeFile
                     (project </> "test/Main.hs")
