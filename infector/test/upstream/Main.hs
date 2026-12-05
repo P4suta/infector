@@ -42,7 +42,8 @@ main = do
                 checkParsec root infector parsec
                 containers <- checkout scratch "containers" "953428ad079d5708df696442f9bdeaccd1acfc6c"
                 checkContainers root infector containers
-        restore check `onException` hPutStrLn stderr ("Retained upstream test output in " <> scratch)
+        restore (withTestSetting "TASTY_QUICKCHECK_REPLAY" "42" check)
+            `onException` hPutStrLn stderr ("Retained upstream test output in " <> scratch)
         removeDirectoryRecursive scratch
 
 checkout :: FilePath -> String -> String -> IO FilePath
@@ -228,9 +229,8 @@ checkSequenceSplits infector project = do
             let failure = (name <> ": FAIL") : witness
             activeOutput output >>= \actual -> mapM_ (containsWords actual) failure
             comparePatch project path identifier output suite (ExitFailure 1) failure
-    withTestSetting "TASTY_QUICKCHECK_REPLAY" "42" $ do
-        check "d361c8b7cdfaabf2" 4032 37 "chunksOf" ["Single (Elem {getElem = 2}) 2 EmptyT /= Single (Elem {getElem = 2})"]
-        check "acaa852ddd1fcc3f" 3827 52 "splitAt" ["([3],[5]) /= ([3,5],[])"]
+    check "d361c8b7cdfaabf2" 4032 37 "chunksOf" ["Single (Elem {getElem = 2}) 2 EmptyT /= Single (Elem {getElem = 2})"]
+    check "acaa852ddd1fcc3f" 3827 52 "splitAt" ["([3],[5]) /= ([3,5],[])"]
 
 checkTreeLevels :: FilePath -> FilePath -> FilePath -> IO ()
 checkTreeLevels root infector project = do
@@ -289,17 +289,16 @@ checkBiconnectedComponents root infector project = do
         counterexample = ["prop_bcc: FAIL", "UndirectedG (array (-1,2) [(-1,[2,1,0,0,0]),(0,[2,-1,-1,-1]),(1,[-1]),(2,[-1,0])])"]
         splitTriangle :: String
         splitTriangle = "biconnected components: [[1,3],[2,3]]"
-    withTestSetting "TASTY_QUICKCHECK_REPLAY" "42" $ do
-        (_, output, report) <- components (Just public)
-        checkLibraryManifests project "Data/Graph" identifier
-        compareBaseline project report public ["prop_bcc: OK", "All 10 tests passed"]
-        activeOutput output >>= \actual -> mapM_ (containsWords actual) counterexample
-        comparePatch project path identifier output public (ExitFailure 1) counterexample
+    (_, output, report) <- components (Just public)
+    checkLibraryManifests project "Data/Graph" identifier
+    compareBaseline project report public ["prop_bcc: OK", "All 10 tests passed"]
+    activeOutput output >>= \actual -> mapM_ (containsWords actual) counterexample
+    comparePatch project path identifier output public (ExitFailure 1) counterexample
     withContainersSuite root project "biconnected-triangle" "BiconnectedTriangle.hs" [] $ \suite -> do
-        (_, output, report) <- components (Just suite)
-        compareBaseline project report suite ["biconnected components: [[1,2,3]]"]
-        activeOutput output >>= (`contains` splitTriangle)
-        comparePatch project path identifier output suite (ExitFailure 1) [splitTriangle]
+        (_, triangle, extended) <- components (Just suite)
+        compareBaseline project extended suite ["biconnected components: [[1,2,3]]"]
+        activeOutput triangle >>= (`contains` splitTriangle)
+        comparePatch project path identifier triangle suite (ExitFailure 1) [splitTriangle]
 
 checkGraphIndegree :: FilePath -> FilePath -> FilePath -> IO ()
 checkGraphIndegree root infector project = do
