@@ -4,7 +4,7 @@
 {- | The whole of @infector run@ as one program, from the arguments to how the run ended.
 The program decides every step and its order, and the interpreter only answers its requests.
 -}
-module Infector.Core.RunCampaign (runCampaign) where
+module Infector.Core.RunCampaign (runCampaign, runCampaignWithWrapper) where
 
 import Control.Monad (ap, unless, when)
 import Data.Bifunctor (first)
@@ -152,7 +152,16 @@ runCampaign :: Char -> [String] -> Program RunOutcome
 runCampaign separator arguments = case parseCommandLine arguments of
     Left usage -> Finish (UsageFailed usage)
     Right ShowHelp -> Finish HelpRequested
-    Right (RunCommand options) -> either CampaignStopped (uncurry CampaignCompleted) <$> campaignProgram (campaign separator options)
+    Right (RunCommand options) -> runWithOptions (ask (ExecutablePath id)) separator options
+
+{- | Run a campaign inside a Haskell program using the supplied Infector CLI as Cabal's test wrapper.
+Pass the platform's search path separator and interpret the program in the target project.
+-}
+runCampaignWithWrapper :: FilePath -> Char -> RunOptions -> Program RunOutcome
+runCampaignWithWrapper wrapper = runWithOptions (ask (CanonicalPath wrapper id))
+
+runWithOptions :: Campaign FilePath -> Char -> RunOptions -> Program RunOutcome
+runWithOptions wrapper separator options = either CampaignStopped (uncurry CampaignCompleted) <$> campaignProgram (campaign wrapper separator options)
 
 -- | A program that ends at its first campaign failure and otherwise gives its value.
 type Campaign :: Type -> Type
@@ -185,8 +194,8 @@ writeBytes :: FilePath -> ByteString -> Campaign ()
 writeBytes path bytes = decided . writtenFile path =<< ask (WriteFileAtomically path bytes id)
 
 -- | The campaign of these run options, which ends with the counts of its results.
-campaign :: Char -> RunOptions -> Campaign (Summary, [Text])
-campaign separator options = do
+campaign :: Campaign FilePath -> Char -> RunOptions -> Campaign (Summary, [Text])
+campaign wrapper separator options = do
     root <- ask (CanonicalWorkingDirectory id)
     let resolve reference = decided . maybe (Left (InvalidGitReference reference)) Right =<< ask (ResolveGitCommit root reference id)
     commit <- traverse resolve (optionSince options)
@@ -220,7 +229,7 @@ campaign separator options = do
         digest :: SessionDigest
         digest = sessionDigest sessionBytes
     environment <- decided (campaignEnvironment separator salt captures snapshot)
-    executable <- ask (ExecutablePath id)
+    executable <- wrapper
     ask (MakeDirectories [sessionsDirectory root, runsDirectory root] ())
     runs <- ask (DirectoryEntries (runsDirectory root) id)
     case earlierRuns (runIdOf salt) runs of
