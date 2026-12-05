@@ -49,6 +49,7 @@ import Infector.Core.CampaignProgram (
         MakeDirectories,
         MakeNewDirectory,
         MonotonicNanoseconds,
+        ProjectCompilerPath,
         ProvisionPlugin,
         RandomBytes,
         ReadChangedLines,
@@ -252,7 +253,8 @@ campaign separator options = do
     paths <- ask (RegularFilesInSubtrees (manifestDirectory root) outputs id)
     contents <- traverse readBytes files
     let hashes = currentHashes projectSession (fmap digestOf contents)
-    manifests <- traverse (manifestOf (currentManifest digest hashes)) (Set.toAscList (Set.fromList (filter isManifestFile paths)))
+    compiler <- ask (ProjectCompilerPath root id)
+    manifests <- traverse (manifestOf compiler (currentManifest digest hashes)) (Set.toAscList (Set.fromList (filter isManifestFile paths)))
     CampaignInventory mutants rejected traceable <- decided (campaignInventory projectSession hashes manifests)
     let requested = optionMutant options
         requestedRejected path = filter (\candidate -> maybe True (\identifier -> rejectedCandidateId path candidate == Just identifier) requested)
@@ -361,13 +363,13 @@ canonicalCaptureOf :: (FilePath, CaptureFile) -> Campaign CanonicalCapture
 canonicalCaptureOf (path, capture) = CanonicalCapture path capture <$> ask (CanonicalPath (Text.unpack (captureExecutable capture)) id)
 
 -- | A manifest file below the build directory with its manifest, or with nothing when the program can't use it.
-manifestOf :: (Manifest -> Bool) -> FilePath -> Campaign (FilePath, Maybe Manifest)
-manifestOf current path = do
+manifestOf :: FilePath -> (Manifest -> Bool) -> FilePath -> Campaign (FilePath, Maybe Manifest)
+manifestOf compiler current path = do
     bytes <- ask (ReadFileBytes path id)
     let manifest = usableManifest bytes
     case (bytes, manifest) of
         (Just contents, Just value) | current value -> do
-            verified <- ask (InterfaceUsesManifest path contents id)
+            verified <- ask (InterfaceUsesManifest compiler path contents id)
             unless verified (decided (Left (MissingManifests ((sourceFilePath (manifestSource value), [path]) :| []) [])))
         _ -> pure ()
     pure (path, manifest)

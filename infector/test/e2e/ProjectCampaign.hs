@@ -31,7 +31,7 @@ projectTests =
                 assertEqual (describeRun result) (ExitFailure 1, [Survived, Killed]) (runExitCode result, map mutantStatus mutants)
         , testCase "reads interfaces with the compiler selected by Cabal" $
             checkProjectTools (const (pure ()))
-        , testCase "loads a shadowed plugin with the package tool selected by Cabal" $
+        , testCase "loads a shadowed plugin with the toolchain selected by Cabal" $
             checkProjectTools definePluginModule
         , testCase "loads a shadowed plugin from a cache path containing a semicolon" $
             withEligibility $ \project _ -> do

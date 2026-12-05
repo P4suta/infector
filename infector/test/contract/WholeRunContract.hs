@@ -314,6 +314,8 @@ prepare infector project scenario = do
     ByteString.writeFile (projectPrepared project </> sidecar) encoded
     writeFile (projectPrepared project </> interface) usage
     writeScript (projectBin project </> "ghc") ["[ \"$1\" = --show-iface ] || exit 1", "exec /bin/cat \"$2\""]
+    let compiler = object ["id" .= ("ghc-9.14.1" :: Text), "abi-tag" .= ("ghc-9.14.1-test" :: Text), "path" .= (projectBin project </> "ghc")]
+    Lazy.writeFile (projectExpect project </> "compiler.json") (encode (object ["cabal-version" .= ("3.16.1.0" :: Text), "compiler" .= compiler]))
     traverse_ (prepareSuite project) (scenarioSuites scenario)
     writeScript (projectBin project </> "cabal") (cabalStandIn project)
     pure sessionBytes
@@ -419,6 +421,10 @@ Last, it copies the prepared tree below @--builddir@, writes its output if the s
 cabalStandIn :: Project -> [String]
 cabalStandIn project =
     [ "e=" <> quoted (projectExpect project)
+    , "if [ \"$1\" = path ]; then"
+    , "  [ \"$#\" -eq 5 ] && [ \"$2\" = --compiler-info ] && [ \"$3\" = --output-format=json ] && [ \"$4\" = \"--builddir=$(/bin/cat \"$e/root\")/dist-infector\" ] && [ \"$5\" = --project-dir=. ] || exit 203"
+    , "  exec /bin/cat \"$e/compiler.json\""
+    , "fi"
     , "actual=$(/usr/bin/env | /usr/bin/grep -v -e '^PWD=' -e '^SHLVL=' -e '^_=' -e '^__CF_USER_TEXT_ENCODING=' -e '^INFECTOR_CAPTURE_DIR=' -e '^INFECTOR_CAPTURE_SALT=' -e '^INFECTOR_CAPTURE_INHERITED=' | /usr/bin/sort)"
     , "[ \"$actual\" = \"$(/bin/cat \"$e/environment\")\" ] || exit 201"
     , "received_path=$PATH"

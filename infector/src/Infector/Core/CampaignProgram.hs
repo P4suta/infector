@@ -83,7 +83,7 @@ data Step next
     | -- | The bytes of the file at this path, or nothing when the interpreter can't read them, which the program decides on.
       ReadFileBytes FilePath (Maybe ByteString -> next)
     | -- | Whether the current GHC interface records the path and fingerprint of these manifest bytes.
-      InterfaceUsesManifest FilePath ByteString (Bool -> next)
+      InterfaceUsesManifest FilePath FilePath ByteString (Bool -> next)
     | {- | Which of these paths, relative to this directory, name regular files, following symbolic links.
       The answer holds a subset of the paths as given.
       A candidate that leads nowhere stays out: a missing component, a component that's no directory, and a loop of links all mean that nothing is there.
@@ -102,6 +102,7 @@ data Step next
       -}
       EnvironmentEntries ([(String, String)] -> next)
     | ProvisionPlugin FilePath (Either Text PluginLocation -> next)
+    | ProjectCompilerPath FilePath (FilePath -> next)
     | RegisteredPluginLibrary FilePath PluginLocation (Either Text FilePath -> next)
     | {- | This many random bytes from the operating system's source of randomness.
       A negative count is a failure, and a failure ends the run.
@@ -197,7 +198,7 @@ abortLine step = case step of
     CanonicalWorkingDirectory _ -> line "can't resolve the working directory"
     RegularFilesIn directory _ -> line ("can't list the regular files in " <> inert directory)
     ReadFileBytes path _ -> line ("can't read the file " <> inert path)
-    InterfaceUsesManifest path _ _ -> line ("can't verify the compiler interface for " <> inert path)
+    InterfaceUsesManifest _ path _ _ -> line ("can't verify the compiler interface for " <> inert path)
     ExistingRegularFiles directory _ _ -> line ("can't check which source files exist below " <> inert directory)
     CanonicalPath path _ -> line ("can't resolve the canonical path of " <> inert path)
     EnvironmentEntries _ -> line "can't read the environment"
@@ -208,6 +209,7 @@ abortLine step = case step of
     RemoveRuns directory _ _ -> line ("can't remove the earlier runs in " <> inert directory)
     WriteFileAtomically path _ _ -> line ("can't write the file " <> inert path)
     ProvisionPlugin{} -> line "can't provision the bundled plugin"
+    ProjectCompilerPath{} -> line "can't find the compiler selected by Cabal"
     RegisteredPluginLibrary{} -> line "can't locate the registered plugin library"
     RunCabal{} -> line "can't run cabal"
     DirectoryEntries directory _ -> line ("can't list " <> inert directory)

@@ -251,8 +251,8 @@ buildsOnce campaign = do
     let project = campaignProject campaign
         plugin = campaignPlugin campaign
         invocations = campaignInvocations campaign
-    arguments <- case [invocation | invocation <- invocations, equalFilePath project (invocationDirectory invocation), "--dry-run" `notElem` invocationArguments invocation] of
-        [single] -> pure (invocationArguments single)
+    arguments <- case [args | invocation <- invocations, equalFilePath project (invocationDirectory invocation), let args = invocationArguments invocation, command : _ <- [args], command `elem` ["test", "build"], "--dry-run" `notElem` args] of
+        [single] -> pure single
         _ -> failWith campaign ("expected exactly one build in " <> project <> ", but the stand-in recorded " <> show invocations)
     let expectations =
             [ prefixed "--builddir"

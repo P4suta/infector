@@ -53,6 +53,7 @@ import Infector.Core.CampaignProgram (
         MakeDirectories,
         MakeNewDirectory,
         MonotonicNanoseconds,
+        ProjectCompilerPath,
         ProvisionPlugin,
         RandomBytes,
         ReadChangedLines,
@@ -185,7 +186,7 @@ answer world step = case step of
     RegularFilesIn directory continue -> do
         requireDirectory world "list the regular files in" directory
         pure (continue [name | (path, name) <- children world directory, isRegular world path], logged (ListedRegularFiles directory) world)
-    InterfaceUsesManifest path bytes continue -> pure (continue (Map.lookup (resolved world path) (worldEntries world) == Just (RegularFile bytes)), world)
+    InterfaceUsesManifest _ path bytes continue -> pure (continue (Map.lookup (resolved world path) (worldEntries world) == Just (RegularFile bytes)), world)
     ReadFileBytes path continue -> case Map.lookup (resolved world path) (worldEntries world) of
         Just (RegularFile bytes) -> pure (continue (Just bytes), logged (ReadBytes path) world)
         Just _ -> pure (continue Nothing, logged (ReadBytes path) world)
@@ -221,6 +222,7 @@ answer world step = case step of
             then pure (continue False, logged (Wrote path bytes False) world)
             else pure (continue True, logged (Wrote path bytes True) (insert path (RegularFile bytes) world))
     ProvisionPlugin{} -> Left "the scenario expected an explicit plugin registration"
+    ProjectCompilerPath _ continue -> pure (continue "/toolchain/ghc", world)
     RegisteredPluginLibrary{} -> Left "the scenario has no project module named Infector.Plugin"
     RunCabal arguments environment directory continue -> do
         let event = RanCabal arguments (Map.toList environment) directory

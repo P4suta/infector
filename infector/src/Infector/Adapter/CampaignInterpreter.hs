@@ -49,7 +49,7 @@ import GHC.Clock (getMonotonicTimeNSec)
 import GHC.IO.Exception (IOException (ioe_errno))
 import GHC.IO.Handle (hDuplicate)
 import Infector.Adapter.GitDiff (changedLines, resolveCommit)
-import Infector.Adapter.PluginBuild (provisionPlugin, registeredPluginLibrary)
+import Infector.Adapter.PluginBuild (projectCompilerPath, provisionPlugin, registeredPluginLibrary)
 import Infector.Core.BuildPlan (UnitId (UnitId))
 import Infector.Core.CampaignProgram (
     Program (Finish, Perform),
@@ -64,6 +64,7 @@ import Infector.Core.CampaignProgram (
         MakeDirectories,
         MakeNewDirectory,
         MonotonicNanoseconds,
+        ProjectCompilerPath,
         ProvisionPlugin,
         RandomBytes,
         ReadChangedLines,
@@ -109,7 +110,7 @@ perform step = case step of
     CanonicalWorkingDirectory continue -> answered (continue <$> (canonicalizePath =<< getCurrentDirectory))
     RegularFilesIn directory continue -> answered (continue <$> (filterM (isRegularPath . (directory </>)) =<< listDirectory directory))
     ReadFileBytes path continue -> answered (continue <$> fileBytes path)
-    InterfaceUsesManifest path bytes continue -> answered (continue <$> interfaceUsesManifest path bytes)
+    InterfaceUsesManifest compiler path bytes continue -> answered (continue <$> interfaceUsesManifest compiler path bytes)
     ExistingRegularFiles directory candidates continue -> answered (continue <$> existingRegularFiles directory candidates)
     CanonicalPath path continue -> answered (continue <$> existingCanonicalPath path)
     EnvironmentEntries continue -> answered (continue <$> getEnvironment)
@@ -120,6 +121,7 @@ perform step = case step of
     RemoveRuns directory runs next -> answered (next <$ removeRuns directory runs)
     WriteFileAtomically path bytes continue -> answered (continue <$> writeAtomically path bytes)
     ProvisionPlugin root continue -> answered (continue <$> provisionPlugin root)
+    ProjectCompilerPath root continue -> answered (continue <$> projectCompilerPath root)
     RegisteredPluginLibrary root location continue -> answered (continue <$> registeredPluginLibrary root location)
     RunCabal arguments environment directory continue -> answered (continue <$> runCabal arguments environment directory)
     DirectoryEntries directory continue -> answered (continue <$> listDirectory directory)
@@ -173,12 +175,12 @@ foreign import capi interruptible "sys/file.h flock" flock :: Fd -> CInt -> IO C
 foreign import capi unsafe "sys/file.h value LOCK_EX" exclusiveLock :: CInt
 
 -- | Check the file dependency in GHC's self-recompilation metadata before reading any exported declarations.
-interfaceUsesManifest :: FilePath -> ByteString -> IO Bool
-interfaceUsesManifest path bytes = do
+interfaceUsesManifest :: FilePath -> FilePath -> ByteString -> IO Bool
+interfaceUsesManifest compiler path bytes = do
     absolute <- canonicalizePath path
     let interface = dropExtension (dropExtension absolute)
         expected = LazyText.pack ("addDependentFile \"" <> absolute <> "\" " <> show (fingerprintOf bytes))
-        command = (proc "ghc" ["--show-iface", interface]){std_out = CreatePipe, std_err = NoStream, close_fds = True}
+        command = (proc compiler ["--show-iface", interface]){std_out = CreatePipe, std_err = NoStream, close_fds = True}
     withCreateProcess command $ \_ output _ _ -> maybe (pure False) (scan expected) output
   where
     scan expected handle = do

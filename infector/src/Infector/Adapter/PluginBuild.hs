@@ -1,7 +1,8 @@
+{-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE TemplateHaskell #-}
 
-module Infector.Adapter.PluginBuild (provisionPlugin, registeredPluginLibrary) where
+module Infector.Adapter.PluginBuild (projectCompilerPath, provisionPlugin, registeredPluginLibrary) where
 
 import Control.Exception (mask, onException, tryJust)
 import Control.Monad (filterM, forM_, guard)
@@ -9,6 +10,7 @@ import Data.Aeson (eitherDecodeStrict, withObject, (.:))
 import Data.Aeson.Types (Parser, Value, parseEither)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
+import Data.List (dropWhileEnd)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -23,7 +25,7 @@ import Infector.Core.CommandLine (PluginLocation (PluginLocation))
 import Infector.Core.Workspace (buildDirectory)
 import Infector.Protocol.Digest (digestOf, renderDigest)
 import Infector.Protocol.SourceTree (sourceTreeDigest)
-import System.Directory (XdgDirectory (XdgCache), canonicalizePath, createDirectoryIfMissing, createDirectoryLink, doesFileExist, getXdgDirectory, removeDirectoryRecursive, renameFile)
+import System.Directory (XdgDirectory (XdgCache), canonicalizePath, createDirectoryIfMissing, createDirectoryLink, doesFileExist, findExecutablesInDirectories, getXdgDirectory, removeDirectoryRecursive, renameFile)
 import System.Exit (ExitCode (ExitSuccess))
 import System.FilePath (takeDirectory, (<.>), (</>))
 import System.IO (IOMode (ReadWriteMode), withFile)
@@ -38,7 +40,15 @@ pluginSources = $(embedPluginSources)
 -- | Locate the shared object of the exact registered unit, expanding any package database variables.
 registeredPluginLibrary :: FilePath -> PluginLocation -> IO (Either Text FilePath)
 registeredPluginLibrary root (PluginLocation database (UnitId unit)) = do
-    (status, output, _) <- readCreateProcessWithExitCode (proc "ghc-pkg" ["--no-user-package-db", "--package-db=" <> database, "--ipid", "--expand-pkgroot", "describe", Text.unpack unit]){cwd = Just root} ""
+    compiler <- projectCompilerPath root
+    (libStatus, outputLibDir, _) <- readCreateProcessWithExitCode (proc compiler ["--print-libdir"]){cwd = Just root} ""
+    let libDir = dropWhileEnd (`elem` ['\r', '\n']) outputLibDir
+        directories = [takeDirectory libDir </> "bin" | libStatus == ExitSuccess, not (null libDir)] <> [takeDirectory compiler]
+    tools <- findExecutablesInDirectories directories "ghc-pkg"
+    let packageTool = case tools of
+            tool : _ -> tool
+            [] -> "ghc-pkg"
+    (status, output, _) <- readCreateProcessWithExitCode (proc packageTool ["--no-user-package-db", "--package-db=" <> database, "--ipid", "--expand-pkgroot", "describe", Text.unpack unit]){cwd = Just root} ""
     case (status, parseInstalledPackageInfo (encodeUtf8 (Text.pack output))) of
         (ExitSuccess, Right (_, info)) | unUnitId (installedUnitId info) == Text.unpack unit -> do
             let extension :: String
@@ -50,12 +60,25 @@ registeredPluginLibrary root (PluginLocation database (UnitId unit)) = do
                 [] -> Left ("no shared library for registered unit " <> unit)
         _ -> pure (Left ("cannot read the registration for unit " <> unit))
 
-provisionPlugin :: FilePath -> IO (Either Text PluginLocation)
-provisionPlugin root = do
+-- | Cabal selects the compiler even when the caller supplies a plugin registration.
+projectCompilerPath :: FilePath -> IO FilePath
+projectCompilerPath root = maybe (fail "cabal path did not identify a compiler") pure =<< queryCompiler root path
+  where
+    path :: Value -> Parser FilePath
+    path = withObject "cabal path" $ \info -> info .: "compiler" >>= (.: "path")
+
+queryCompiler :: FilePath -> (Value -> Parser a) -> IO (Maybe a)
+queryCompiler root parse = do
     (status, output, _) <- readCreateProcessWithExitCode ((proc "cabal" ["path", "--compiler-info", "--output-format=json", "--builddir=" <> buildDirectory root, "--project-dir=."]){cwd = Just root}) ""
-    case (status, eitherDecodeStrict (encodeUtf8 (Text.pack output)) >>= parseEither compilerInfo) of
-        (ExitSuccess, Right (compiler, abi)) -> cachedPlugin compiler abi
-        _ -> pure (Left "expected Cabal 3.16.1.0 and GHC 9.14.1 from cabal path --compiler-info")
+    pure $ case (status, eitherDecodeStrict (encodeUtf8 (Text.pack output)) >>= parseEither parse) of
+        (ExitSuccess, Right info) -> Just info
+        _ -> Nothing
+
+provisionPlugin :: FilePath -> IO (Either Text PluginLocation)
+provisionPlugin root =
+    queryCompiler root compilerInfo >>= \case
+        Just (compiler, abi) -> cachedPlugin compiler abi
+        Nothing -> pure (Left "expected Cabal 3.16.1.0 and GHC 9.14.1 from cabal path --compiler-info")
 
 cachedPlugin :: FilePath -> Text -> IO (Either Text PluginLocation)
 cachedPlugin compiler abi = do
