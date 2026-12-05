@@ -84,6 +84,15 @@ library
     Infector.Core.SuiteRun
     Infector.Core.Workspace
 
+  reexported-modules:
+    Infector.Protocol.Digest,
+    Infector.Protocol.Json,
+    Infector.Protocol.Manifest,
+    Infector.Protocol.MutantIdentity,
+    Infector.Protocol.Path,
+    Infector.Protocol.Session,
+    Infector.Protocol.SourceText,
+
   other-modules:
     Infector.Adapter.GitDiff
     Infector.Adapter.PluginBuild
