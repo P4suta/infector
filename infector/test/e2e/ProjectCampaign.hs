@@ -25,17 +25,20 @@ projectTests =
         "Cabal test suites"
         [ testCase "loads the registered plugin when a project defines Infector.Plugin" $
             withEligibility $ \project run -> do
-                let source = project </> "src/Infector/Plugin.hs"
-                    suite = project </> "test/Main.hs"
-                    package = project </> "eligibility.cabal"
-                    renameModule path = do
-                        contents <- TextIO.readFile path
-                        TextIO.writeFile path (Text.replace "Eligibility" "Infector.Plugin" contents)
-                createDirectory (project </> "src/Infector")
-                renameFile (project </> "src/Eligibility.hs") source
-                mapM_ renameModule [package, source, suite]
+                definePluginModule project
                 (result, mutants) <- run []
                 assertEqual (describeRun result) (ExitFailure 1, [Survived, Killed]) (runExitCode result, map mutantStatus mutants)
+        , testCase "loads a shadowed plugin from a cache path containing a semicolon" $
+            withEligibility $ \project _ -> do
+                definePluginModule project
+                let scratch = takeDirectory project
+                    report = scratch </> "cached.json"
+                inherited <- getEnvironment
+                let environment = ("XDG_CACHE_HOME", scratch </> "cache;plugins") : filter (\(key, _) -> key /= "XDG_CACHE_HOME" && not ("INFECTOR_" `isPrefixOf` key)) inherited
+                result <- runCaptured project "infector" ["run", "--report", "json=" <> report] environment
+                assertEqual (describeRun result) (ExitFailure 1) (runExitCode result)
+                parsed <- readReport report >>= either assertFailure pure
+                assertEqual "mutation verdicts" [Survived, Killed] (map mutantStatus (concatMap reportedMutants (reportFiles parsed)))
         , testCase "keeps an implicit package inside an unrelated enclosing Cabal project" $
             withEligibility $ \project run -> do
                 let parent = takeDirectory project
@@ -212,6 +215,16 @@ projectTests =
                 (missing, _) <- run ["--mutate-package=absent"]
                 assertBool (describeRun missing) ("unknown local package: absent" `Text.isInfixOf` runStandardError missing)
         ]
+
+definePluginModule :: FilePath -> IO ()
+definePluginModule project = do
+    let source = project </> "src/Infector/Plugin.hs"
+        renameModule path = do
+            contents <- TextIO.readFile path
+            TextIO.writeFile path (Text.replace "Eligibility" "Infector.Plugin" contents)
+    createDirectory (project </> "src/Infector")
+    renameFile (project </> "src/Eligibility.hs") source
+    mapM_ renameModule [project </> "eligibility.cabal", source, project </> "test/Main.hs"]
 
 checkPluginDirectory :: FilePath -> IO ()
 checkPluginDirectory database = withEligibility $ \project _ -> do
