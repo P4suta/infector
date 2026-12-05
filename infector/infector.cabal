@@ -156,23 +156,34 @@ test-suite infector-test
     CaptureWrapperTests
     CommandLineTests
     CompositionExamples
+    ContractFiles
+    DigestTests
     EncodingEdits
     EnvironmentCaptureProperties
     EnvironmentCaptureTests
     ExitStatusTests
+    FingerprintDigestTests
     FixedSeed
     Generators
+    GoldenKeys
     InertTextTests
     LayoutProject
     ManifestFileProperties
     ManifestFileTests
+    ManifestProperties
+    ManifestTests
     MutableSourcesTests
+    MutantIdentityTests
     MutantPhaseTests
     PipelineTests
+    ReasonCodeTests
+    RelativeSourcePathTests
     ReportProperties
     ReportTests
     ResultTests
-    SharedContractFiles
+    SessionTests
+    SourcePositionModel
+    SourceTextTests
     SuiteRunTests
     SuiteSetupTests
     ToolFixtures

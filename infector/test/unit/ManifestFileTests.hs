@@ -3,6 +3,7 @@
 -- | The manifest reader: the manifests that it reads, the bytes that it refuses at each of its four steps, and its round trips through the encoder.
 module ManifestFileTests (manifestFileTests) where
 
+import ContractFiles (readContractFile)
 import Control.Monad ((>=>))
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
@@ -36,7 +37,6 @@ import Infector.Protocol.Manifest (
 import Infector.Protocol.MutantIdentity (parseMutantId, parseOperatorId, parseSourcePath, sourceSpan)
 import Infector.Protocol.Session (parseSessionDigest, sessionDigest)
 import ManifestFileProperties (manifestFileProperties)
-import SharedContractFiles (readSharedContractFile)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, assertBool, assertFailure, testCase, (@?=))
 
@@ -349,7 +349,7 @@ refusal = either pure (\value -> assertFailure ("the protocol accepts a value th
 
 -- | The bytes of the golden manifest that the plugin's encoder tests write.
 goldenBytes :: IO ByteString
-goldenBytes = readSharedContractFile "manifest.json"
+goldenBytes = readContractFile "manifest.json"
 
 -- | The manifest of a module after an internal error, whose detail holds characters that the encoder escapes and characters beyond ASCII.
 internalErrorManifest :: IO Manifest
