@@ -46,6 +46,14 @@ main = do
     expect "mutation ID" token (renderMutantId identifier)
     expect "invalid mutation ID" (Left (UppercaseDigit 0 'A')) (parseMutantId "A675ea67442a428a")
     run options{optionMutant = Just identifier} [Survived]
+    writeFile (target </> "src/Eligibility.hs") $
+        unlines
+            [ "module Eligibility (eligible) where"
+            , "import Data.Type.Ord"
+            , "eligible :: Int -> Int -> Bool"
+            , "eligible age minimumAge = age >= minimumAge"
+            ]
+    run options [Killed, Survived]
   where
     checkVerdict (ending, witness, expected) =
         expect "suite verdict" (Decided expected) (classifyMutant (Map.singleton ("suite" :: String) (Just (RunObservation ending witness))))
