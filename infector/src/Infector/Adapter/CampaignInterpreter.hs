@@ -84,7 +84,7 @@ import Infector.Core.ProcessEnding (ProcessEnding, endingOfCode)
 import Infector.Core.Result (RunEnding (TimedOut))
 import Infector.Core.SuiteRun (SuiteRun (runArguments, runEnvironment, runExecutable, runWorkingDirectory), processRunEnding)
 import Infector.Protocol.Digest (renderDigest)
-import System.Directory (canonicalizePath, createDirectory, createDirectoryIfMissing, findExecutable, getCurrentDirectory, listDirectory, makeAbsolute, removeDirectoryRecursive, removeFile, renameFile)
+import System.Directory (canonicalizePath, createDirectory, createDirectoryIfMissing, createDirectoryLink, findExecutable, getCurrentDirectory, listDirectory, makeAbsolute, removeDirectoryRecursive, removeFile, renameFile)
 import System.Environment (getEnvironment, getExecutablePath)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath (equalFilePath, isRelative, makeRelative, normalise, splitDirectories, takeDirectory, takeFileName, (</>))
@@ -94,6 +94,7 @@ import System.Posix.Directory (closeDirStream, openDirStream)
 import System.Posix.Files (FileStatus, getFileStatus, getSymbolicLinkStatus, isDirectory, isRegularFile)
 import System.Posix.IO (FdOption (CloseOnExec), OpenMode (ReadOnly), closeFd, defaultFileFlags, openFd, setFdOption)
 import System.Posix.Signals (sigKILL, signalProcessGroup)
+import System.Posix.Temp (mkdtemp)
 import System.Posix.Types (Fd (Fd))
 import System.Process (CreateProcess (close_fds, create_group, cwd, env, std_err, std_in, std_out), ProcessHandle, StdStream (UseHandle), createProcess, getPid, getProcessExitCode, proc, terminateProcess, waitForProcess)
 
@@ -140,6 +141,17 @@ No request runs after that one.
 interpret :: Program a -> IO (Either Text a)
 interpret program = case program of
     Finish value -> pure (Right value)
+    Perform step@(RegisteredPluginLibrary root location continue) -> do
+        library <- perform (RegisteredPluginLibrary root location id)
+        case library of
+            Right (Right path) | ';' `elem` path -> do
+                -- GHC treats semicolons as field separators and accepts no escape in the library path.
+                result <- try $ bracket (mkdtemp "/tmp/infector-plugin-XXXXXX") removeDirectoryRecursive $ \temporary -> do
+                    let directory = temporary </> "lib"
+                    createDirectoryLink (takeDirectory path) directory
+                    interpret (continue (Right (directory </> takeFileName path)))
+                pure (either (\(_ :: IOException) -> Left (abortLine step)) id result)
+            _ -> either (pure . Left) (interpret . continue) library
     Perform step -> perform step >>= either (pure . Left) interpret
 
 -- | Serialize campaigns sharing a checkout before Cabal plans or writes its build.
