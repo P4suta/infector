@@ -159,6 +159,7 @@ A cleared session uses GHC's pure plugin recompilation result.
 mkPlugin :: Catalog -> PluginIdentity -> Plugin
 mkPlugin catalog = mkCatalogPlugin [catalog]
 
+-- | Use the supplied catalog for every module the compiler instruments.
 mkCatalogPlugin :: [Catalog] -> PluginIdentity -> Plugin
 mkCatalogPlugin = mkModulePlugin . const
 

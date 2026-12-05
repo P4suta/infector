@@ -53,6 +53,7 @@ data CatalogName = CatalogName
     , catalogOccurrence :: OccName
     }
 
+-- | Identify a value by its defining module and occurrence name.
 variable :: Module -> Text -> CatalogName
 variable definingModule = CatalogName definingModule . mkVarOcc . Text.unpack
 
@@ -60,6 +61,7 @@ variable definingModule = CatalogName definingModule . mkVarOcc . Text.unpack
 arithmeticCatalog :: Catalog
 arithmeticCatalog = catalogFor Arithmetic
 
+-- | Combine the built-in operators with constructor swaps from the module's declarations.
 productCatalog :: [TyCon] -> [Catalog]
 productCatalog declarations = Catalog "enumeration-constructor" alternatives : map catalogFor [minBound .. maxBound]
   where

@@ -77,6 +77,7 @@ data Manifest = Manifest
 type PluginIdentity :: Type
 data PluginIdentity = PluginIdentity
     { pluginVersion :: Text
+    -- ^ The version from the plugin's Cabal package description.
     , pluginBuild :: Digest
     -- ^ The digest that the plugin computes from its own sources while it compiles, written as 16 lowercase hexadecimal digits.
     }
@@ -331,6 +332,7 @@ rejectedCandidateId path candidate = do
   where
     variants = concat [familySwaps family | family <- [minBound .. maxBound :: OperatorFamily], familyName family == renderOperatorId (candidateOperator candidate)]
 
+-- | Encode a rejected candidate with a mutant ID when its replacement is known.
 reportedCandidateJson :: SourcePath -> RejectedCandidate -> Json
 reportedCandidateJson path candidate = JsonObject (foldMap (\identifier -> [("id", JsonString (renderMutantId identifier))]) (rejectedCandidateId path candidate) <> candidateMembers candidate)
 

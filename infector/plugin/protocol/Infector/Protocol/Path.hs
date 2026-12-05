@@ -28,6 +28,7 @@ parseAbsolutePath path
     | "/" `Text.isPrefixOf` path = Just (AbsolutePath path)
     | otherwise = Nothing
 
+-- | Return the absolute path with its original spelling.
 renderAbsolutePath :: AbsolutePath -> Text
 renderAbsolutePath (AbsolutePath path) = path
 
@@ -54,6 +55,7 @@ parseSourcePath path
     | Text.elem '\\' path = Left BackslashInSourcePath
     | otherwise = Right (SourcePath path)
 
+-- | Return the project-relative path as it appears in a manifest.
 renderSourcePath :: SourcePath -> Text
 renderSourcePath (SourcePath path) = path
 

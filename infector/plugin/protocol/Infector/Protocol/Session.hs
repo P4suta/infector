@@ -163,6 +163,7 @@ type SessionDigest :: Type
 newtype SessionDigest = SessionDigest Digest
     deriving stock (Eq, Show)
 
+-- | Hash the exact session file bytes, including its line endings.
 sessionDigest :: ByteString -> SessionDigest
 sessionDigest bytes = SessionDigest (digestOf bytes)
 

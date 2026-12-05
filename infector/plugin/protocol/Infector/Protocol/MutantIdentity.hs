@@ -69,15 +69,19 @@ sourceSpan startLine startColumn endLine endColumn
     | (endLine, endColumn) < (startLine, startColumn) = Left EndBeforeStart
     | otherwise = Right (SourceSpan startLine startColumn endLine endColumn)
 
+-- | One-based line of the first character in the span.
 spanStartLine :: SourceSpan -> Int
 spanStartLine (SourceSpan startLine _ _ _) = startLine
 
+-- | One-based column where the span begins.
 spanStartColumn :: SourceSpan -> Int
 spanStartColumn (SourceSpan _ startColumn _ _) = startColumn
 
+-- | One-based line of the exclusive end position.
 spanEndLine :: SourceSpan -> Int
 spanEndLine (SourceSpan _ _ endLine _) = endLine
 
+-- | One-based column of the exclusive end position.
 spanEndColumn :: SourceSpan -> Int
 spanEndColumn (SourceSpan _ _ _ endColumn) = endColumn
 
@@ -104,6 +108,7 @@ parseOperatorId operator
     isSegment :: Text -> Bool
     isSegment segment = not (Text.null segment) && Text.all (\character -> isAsciiLower character || isDigit character) segment
 
+-- | Return the operator name used in manifests and reports.
 renderOperatorId :: OperatorId -> Text
 renderOperatorId (OperatorId operator) = operator
 
@@ -148,6 +153,7 @@ type MutantId :: Type
 newtype MutantId = MutantId Digest
     deriving stock (Eq, Ord, Show)
 
+-- | Hash the netstring encoding of the key to identify the same edit across Cabal units.
 mutantIdOf :: MutantKey -> MutantId
 mutantIdOf key = MutantId (digestOf (encodeNetstrings (mutantKeyFields key)))
 
