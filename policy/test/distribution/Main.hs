@@ -78,6 +78,35 @@ main = withSystemTempDirectory "infector-distribution" $ \temporary -> do
                 checkCampaign (ExitFailure 1) "survived"
                 writeFile (project </> "test/Main.hs") (unlines ["module Main (main) where", "import Control.Monad (unless)", "import Eligibility (eligible)", "import System.Exit (exitFailure)", "main :: IO ()", "main = unless (not (eligible 17 18) && eligible 18 18 && eligible 19 18) exitFailure"])
                 checkCampaign ExitSuccess "killed"
+            , testCase "a separate Cabal package imports both public libraries" $ do
+                let consumer = scratch </> "library-consumer"
+                createDirectory consumer
+                writeFile (consumer </> "cabal.project") (unlines ("packages: ." : ["  ../archives/" <> archive | archive <- tarballs]))
+                writeFile (consumer </> "infector-consumer.cabal") $
+                    unlines
+                        [ "cabal-version: 3.0"
+                        , "name: infector-consumer"
+                        , "version: 0"
+                        , "test-suite verdicts"
+                        , "  type: exitcode-stdio-1.0"
+                        , "  main-is: Main.hs"
+                        , "  default-language: Haskell2010"
+                        , "  build-depends: base, containers, infector, infector-plugin"
+                        ]
+                writeFile (consumer </> "Main.hs") $
+                    unlines
+                        [ "module Main (main) where"
+                        , "import Control.Monad (unless)"
+                        , "import qualified Data.Map.Strict as Map"
+                        , "import Infector.Core.Result"
+                        , "import Infector.Plugin (plugin)"
+                        , "main :: IO ()"
+                        , "main = plugin `seq` mapM_ check [(Failed, Witnessed, Killed), (Passed, Witnessed, Survived), (Failed, Unwitnessed, NotActivated)]"
+                        , "  where check (ending, witness, expected) = do"
+                        , "          let observed = Map.singleton \"suite\" (Just (RunObservation ending witness))"
+                        , "          unless (classifyMutant observed == Decided expected) (fail (show expected))"
+                        ]
+                cabalAt consumer ["test", "infector-consumer:test:verdicts", "--test-show-details=failures"]
             , testCase "the shipped CLI and plugin pass their Cabal test suites" $ do
                 let options = ["--enable-tests", "--builddir=" <> (scratch </> "tests-build")]
                 cabalAt sources (["build", "all"] <> options)
