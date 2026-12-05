@@ -66,7 +66,7 @@ siblingInterface output interface = do
         url = escapeURIString (\c -> c == '/' || isUnreserved c) (relative here there)
     pure (url <> ",,hidden," <> interface)
 
--- | Resolve a relocatable HTML location against the compiler installation before Haddock emits URLs.
+-- | Use the compiler installation to resolve a relocatable HTML path before Haddock emits URLs.
 installedLinks :: [FilePath] -> String -> IO String
 installedLinks roots flag
     | Just value <- Text.stripPrefix "--read-interface=" (Text.pack flag)

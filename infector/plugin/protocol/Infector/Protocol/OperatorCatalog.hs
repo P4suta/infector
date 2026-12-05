@@ -27,7 +27,7 @@ familyName family = case family of
     BooleanConstant -> "boolean-constant"
     Extremum -> "extremum"
 
--- | Both comparison families can demonstrate their edit at a verified source literal.
+-- | Both comparison families can show their edit at a verified source literal.
 usesComparisonOperand :: Text -> Bool
 usesComparisonOperand operator = operator == familyName ComparisonBoundary || operator == familyName ComparisonNegation
 
