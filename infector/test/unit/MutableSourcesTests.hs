@@ -70,23 +70,32 @@ standaloneLibraryTests =
                 Left reason -> assertFailure (show reason)
                 Right _ -> testsBuildLibrary bytes @?= expected
         | (label, libraryFields, suites, expected) <-
-            [ ("accepts one dependent suite among independent suites", [], [independent, linked], True)
-            , ("accepts a dependent suite before an independent suite", [], [linked, independent], True)
-            , ("requires a plan without any suite", [], [], False)
-            , ("requires a plan when no suite depends on the library", [], [independent], False)
-            , ("requires a plan when the only dependent suite is disabled", [], [linked <> ["  buildable: False"], independent], False)
-            , ("requires a plan when the dependent suite is conditional", [], [linked <> conditional], False)
-            , ("requires a plan when only a conditional branch adds the dependency", [], [independent <> ["  if os(windows)", "    build-depends: sample"]], False)
-            , ("requires a plan when the library is conditional", conditional, [linked], False)
+            [ ("accepts one dependent suite among independent suites", mainLibrary, [independent, linked], True)
+            , ("accepts a dependent suite before an independent suite", mainLibrary, [linked, independent], True)
+            , ("requires a plan without any suite", mainLibrary, [], False)
+            , ("requires a plan when no suite depends on the library", mainLibrary, [independent], False)
+            , ("requires a plan when the only dependent suite is disabled", mainLibrary, [linked <> ["  buildable: False"], independent], False)
+            , ("requires a plan when the dependent suite is conditional", mainLibrary, [linked <> conditional], False)
+            , ("requires a plan when only a conditional branch adds the dependency", mainLibrary, [independent <> ["  if os(windows)", "    build-depends: sample"]], False)
+            , ("requires a plan when the library is conditional", mainLibrary <> conditional, [linked], False)
+            , ("requires a buildable main library", mainLibrary <> ["  buildable: False"], [linked], False)
+            , ("finds no main library in a package containing only a sublibrary", helper, [dependency "sample:helper"], False)
+            , ("distinguishes a dependency on a sublibrary from the main library", mainLibrary <> helper, [dependency "sample:helper"], False)
+            , ("recognizes an explicitly named main library", mainLibrary, [dependency "sample:sample"], True)
+            , ("recognizes the main library beside a sublibrary in one dependency", mainLibrary <> helper, [dependency "sample:{helper,sample}"], True)
             ]
         ]
   where
-    header, conditional, linked, independent :: [ByteString]
-    header = ["cabal-version: 3.0", "name: sample", "version: 1", "library", "  exposed-modules: Sample"]
+    header, mainLibrary, helper, conditional, linked, independent :: [ByteString]
+    header = ["cabal-version: 3.4", "name: sample", "version: 1"]
+    mainLibrary = ["library", "  exposed-modules: Sample"]
+    helper = ["library helper", "  exposed-modules: Helper"]
     conditional = ["  if os(windows)", "    buildable: False"]
     suite :: ByteString -> [ByteString]
     suite name = ["test-suite " <> name, "  type: exitcode-stdio-1.0", "  main-is: Main.hs"]
-    linked = suite "linked" <> ["  build-depends: base, sample"]
+    dependency :: ByteString -> [ByteString]
+    dependency libraries = suite "linked" <> ["  build-depends: base, " <> libraries]
+    linked = dependency "sample"
     independent = suite "independent" <> ["  build-depends: base"]
 
 -- | The paths that the decision may ask about, which the campaign asks the interpreter about once.
