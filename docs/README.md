@@ -1,5 +1,20 @@
 # Reproduce mutation reports
 
+Run `infector run` in the directory containing your Cabal project or standalone package.
+The command runs each test suite twice with tracing before activating any mutation.
+Status 0 covers an empty selection or a report containing only `killed` and `ignored` results.
+Exit status 1 means at least one mutation survived or no suite reached it.
+Exit status 2 means a result was inconclusive and the run found no undetected mutation.
+A failing baseline exits with status 3, a failing build with status 4, and an infrastructure error with status 5.
+Use `infector run --mutant ID` to rerun one change after adding an assertion.
+
+## Verify the source distributions
+
+From the checkout, run `mise run test:distribution` to build both archives and test them outside the source tree.
+The check installs the CLI from its own archive and exercises a surviving mutation before and after adding a boundary assertion.
+
+## Verify upstream suites
+
 From the Infector checkout, run `mise run test:upstream` to fetch the pinned Parsec and containers revisions with the authenticated GitHub CLI.
 The task runs the public suites before checking each mutation and Infector's regression cases.
 Use the commands below to replay a single change in the corresponding repository.

@@ -14,12 +14,14 @@ cabal install infector:exe:infector --installdir="$infector_bin" --install-metho
 export PATH="$infector_bin:$PATH"
 '''
 usage = '''
-# Run infector run at the root of your Cabal project, or try the example from the Infector checkout.
+# Run infector run at the root of your Cabal project, or try the example below.
 sample=$(mktemp -d)
-cp -R infector/fixtures/e2e/eligibility "$sample/eligibility"
+fixture=fixtures/e2e/eligibility
+[ -d "$fixture" ] || fixture="infector/$fixture"
+cp -R "$fixture" "$sample/eligibility"
 cd "$sample/eligibility"
 
-# The suite checks ages 17 and 19 and misses the change at age 18.
+# The suite checks ages 17 and 19 and misses the change at age 18, so the command exits with status 1.
 infector run
 # src/Eligibility.hs:4:31  survived 3675ea67442a428a
 # - eligible age minimumAge = age >= minimumAge
@@ -34,7 +36,9 @@ infector run --mutant 45ce868d8289a320
 ghc -ignore-dot-ghci -e '((18 :: Int) >= 18, (18 :: Int) > 18)'
 # (True,False)
 
-# Add eligible 18 18 to the conjunction in test/Main.hs and replay the survivor.
+# Add the missing assertion to the sample and replay the survivor.
+sed 's/eligible 19 18/and [eligible 18 18, eligible 19 18]/' test/Main.hs > "$sample/Main.hs"
+mv "$sample/Main.hs" test/Main.hs
 infector run --mutant 3675ea67442a428a --report json=report.json
 # Killed by: eligibility:test:ages
 '''
