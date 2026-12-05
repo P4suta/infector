@@ -39,6 +39,7 @@ import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Distribution.Compat.NonEmptySet qualified as NonEmptySet
 import Distribution.Compiler (AbiTag (NoAbiTag), unknownCompilerInfo)
 import Distribution.ModuleName (ModuleName, components)
 import Distribution.PackageDescription (
@@ -89,7 +90,7 @@ import Distribution.PackageDescription.Configuration (finalizePD, flattenPackage
 import Distribution.PackageDescription.Parsec (parseGenericPackageDescription, runParseResult)
 import Distribution.Parsec (PError (PError), Position (Position), simpleParsec)
 import Distribution.Types.ComponentRequestedSpec (ComponentRequestedSpec (ComponentRequestedSpec))
-import Distribution.Types.Dependency (depPkgName)
+import Distribution.Types.Dependency (Dependency, depLibraries, depPkgName)
 import Distribution.Types.DependencySatisfaction (DependencySatisfaction (Satisfied))
 import Distribution.Types.PackageId (pkgName)
 import Distribution.Utils.Path (getSymbolicPath)
@@ -156,17 +157,21 @@ The names are what 'testSuiteNames' gives, and the sources are what 'componentSo
 packageContents :: ByteString -> Either PackageDescriptionFailure ([Text], [ComponentSources])
 packageContents bytes = (\description -> (map (nameText . fst) (condTestSuites description), packageSources description)) <$> readDescription bytes
 
--- | An unconditional dependency lets a single-library project skip a planning invocation.
+-- | Whether the main library and a test suite depending on it are both buildable and free of conditional branches.
 testsBuildLibrary :: ByteString -> Bool
 testsBuildLibrary bytes = case readDescription bytes of
     Left _ -> False
     Right description ->
         let name = pkgName (package (packageDescription description))
+            dependsOnMain :: Dependency -> Bool
+            dependsOnMain dependency = depPkgName dependency == name && NonEmptySet.member LMainLibName (depLibraries dependency)
             usesLibrary :: CondTree variable constraint TestSuite -> Bool
             usesLibrary tree =
-                let info = testBuildInfo (condTreeData tree)
-                 in null (condTreeComponents tree) && buildable info && name `elem` map depPkgName (targetBuildDepends info)
-         in all (null . condTreeComponents) (condLibrary description) && any (usesLibrary . snd) (condTestSuites description)
+                unconditional testBuildInfo tree && any dependsOnMain (targetBuildDepends (testBuildInfo (condTreeData tree)))
+         in maybe False (unconditional libBuildInfo) (condLibrary description) && any (usesLibrary . snd) (condTestSuites description)
+  where
+    unconditional :: (component -> BuildInfo) -> CondTree variable constraint component -> Bool
+    unconditional info tree = null (condTreeComponents tree) && buildable (info (condTreeData tree))
 
 -- | Reads the bytes of a package description with Cabal-syntax, whose errors carry their lines and columns.
 readDescription :: ByteString -> Either PackageDescriptionFailure GenericPackageDescription
