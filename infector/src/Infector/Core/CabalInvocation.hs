@@ -7,11 +7,12 @@ module Infector.Core.CabalInvocation (
     CabalTestRequest (..),
     cabalTestArguments,
     cabalBuildTestsArguments,
+    cabalTestCommands,
 ) where
 
 import Data.Char (isSpace)
 import Data.Kind (Type)
-import Data.List (unsnoc)
+import Data.List (intercalate, unsnoc)
 import Data.Text qualified as Text
 import Infector.Core.BuildPlan (UnitId (UnitId))
 
@@ -39,26 +40,26 @@ The extra arguments come last, in their order.
 Each argument stays one element, whatever spaces or characters beyond ASCII its path holds, because no shell reads the vector.
 -}
 cabalTestArguments :: CabalTestRequest -> [String]
-cabalTestArguments request =
-    ["test", "all"]
-        <> instrumentationFlags request
-        <> ["--test-wrapper=" <> requestTestWrapper request, "--test-show-details=direct"]
-        <> requestExtraArguments request
+cabalTestArguments = snd . cabalTestCommands Nothing
 
 -- | Finish local library registrations before Cabal prepares any test environment.
 cabalBuildTestsArguments :: CabalTestRequest -> [String]
-cabalBuildTestsArguments request = ["build", "all:tests"] <> instrumentationFlags request <> requestExtraArguments request
+cabalBuildTestsArguments = fst . cabalTestCommands Nothing
 
-instrumentationFlags :: CabalTestRequest -> [String]
-instrumentationFlags request =
-    [ "--builddir=" <> requestBuildDirectory request
-    , ghcOption ("-package-db=" <> databaseArgument)
-    , ghcOption ("-plugin-package-id=" <> unitIdString (requestPluginUnitId request))
-    , ghcOption ("-fplugin=" <> pluginModule)
-    , ghcOption ("-fplugin-opt=" <> pluginModule <> ":" <> requestSessionFile request)
-    , ghcOption "-fplugin-trustworthy"
-    ]
+-- | Use the same plugin and session for the build and capture invocations.
+cabalTestCommands :: Maybe FilePath -> CabalTestRequest -> ([String], [String])
+cabalTestCommands library request =
+    ( ["build", "all:tests"] <> flags <> extra
+    , ["test", "all"] <> flags <> ["--test-wrapper=" <> requestTestWrapper request, "--test-show-details=direct"] <> extra
+    )
   where
+    extra = requestExtraArguments request
+    flags = ["--builddir=" <> requestBuildDirectory request] <> map ghcOption (["-package-db=" <> databaseArgument] <> loader <> ["-fplugin-trustworthy"])
+    unit = unitIdString (requestPluginUnitId request)
+    session = requestSessionFile request
+    loader = case library of
+        Nothing -> ["-plugin-package-id=" <> unit, "-fplugin=" <> pluginModule, "-fplugin-opt=" <> pluginModule <> ":" <> session]
+        Just path -> ["-fplugin-library=" <> intercalate ";" [path, unit, pluginModule, show [session]]]
     -- GHC trims trailing whitespace from an attached option value.
     database = requestPluginPackageDb request
     databaseArgument = case unsnoc database of

@@ -47,7 +47,7 @@ import GHC.Clock (getMonotonicTimeNSec)
 import GHC.IO.Exception (IOException (ioe_errno))
 import GHC.IO.Handle (hDuplicate)
 import Infector.Adapter.GitDiff (changedLines, resolveCommit)
-import Infector.Adapter.PluginBuild (provisionPlugin)
+import Infector.Adapter.PluginBuild (provisionPlugin, registeredPluginLibrary)
 import Infector.Core.BuildPlan (UnitId (UnitId))
 import Infector.Core.CampaignProgram (
     Program (Finish, Perform),
@@ -66,6 +66,7 @@ import Infector.Core.CampaignProgram (
         ReadChangedLines,
         ReadFileBytes,
         RefreshCabalRegistration,
+        RegisteredPluginLibrary,
         RegularFilesBelow,
         RegularFilesIn,
         RegularFilesInSubtrees,
@@ -114,6 +115,7 @@ perform step = case step of
     RemoveRuns directory runs next -> answered (next <$ removeRuns directory runs)
     WriteFileAtomically path bytes continue -> answered (continue <$> writeAtomically path bytes)
     ProvisionPlugin root continue -> answered (continue <$> provisionPlugin root)
+    RegisteredPluginLibrary root location continue -> answered (continue <$> registeredPluginLibrary root location)
     RunCabal arguments environment directory continue -> answered (continue <$> runCabal arguments environment directory)
     DirectoryEntries directory continue -> answered (continue <$> listDirectory directory)
     RegularFilesBelow directory continue -> answered (continue <$> regularFilesBelow directory)

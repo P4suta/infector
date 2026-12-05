@@ -18,7 +18,7 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Infector.Core.BuildPlan (BuildPlan (planCompilerId, planPlatform), ComponentName (ExecutableComponent, ForeignLibraryComponent, LibraryComponent, SubLibraryComponent), LocalTestSuite (suiteExecutable, suiteId), LocalUnit (localPackageName), PlanComponent (componentName), PlanUnit (unitComponents, unitDistDir, unitId), localTestSuites, localUnits, testBuildComponents, testBuildComponentsFor, testBuildUnits)
-import Infector.Core.CabalInvocation (cabalBuildTestsArguments, cabalTestArguments)
+import Infector.Core.CabalInvocation (cabalTestCommands)
 import Infector.Core.Campaign (
     BaselineRun (BaselineRun),
     CampaignInventory (CampaignInventory),
@@ -51,6 +51,7 @@ import Infector.Core.CampaignProgram (
         ReadChangedLines,
         ReadFileBytes,
         RefreshCabalRegistration,
+        RegisteredPluginLibrary,
         RegularFilesIn,
         RegularFilesInSubtrees,
         RemoveRuns,
@@ -65,7 +66,7 @@ import Infector.Core.CampaignProgram (
 import Infector.Core.CaptureFile (CaptureFile (captureExecutable), CaptureFileFailure, decodeCaptureFile)
 import Infector.Core.CaptureProtocol (runIdOf, saltLength, snapshotOf, snapshotVariables)
 import Infector.Core.CommandLine (Command (RunCommand, ShowHelp), RunOptions (optionMutant, optionMutatePackage, optionPlugin, optionReports, optionSince), parseCommandLine)
-import Infector.Core.MutableSources (ComponentSources (sourcesComponent), MutableSources (mutablePaths), SourceComponent (Executable, ForeignLibrary, PublicLibrary, SubLibrary), candidatePaths, configuredSources, mutableSources, testsBuildLibrary)
+import Infector.Core.MutableSources (ComponentSources (sourcesComponent), MutableSources (mutablePaths), SourceComponent (Executable, ForeignLibrary, PublicLibrary, SubLibrary), candidatePaths, configuredPackageSources, mayDefinePluginModule, mutableSources, testsBuildLibrary)
 import Infector.Core.MutantPhase (MutantPhase (PhaseComplete, RunNext), startMutantPhase)
 import Infector.Core.Pipeline (
     CaptureEntries (captureFileNames, failureMarkerNames),
@@ -190,15 +191,16 @@ campaign separator options = do
         if "cabal.project" `elem` entriesAtRoot || isJust (optionMutatePackage options)
             then pure True
             else not . Set.null <$> ask (ExistingRegularFiles root [planPath "."] id)
-    (canonical, needsBuild) <-
+    (canonical, needsBuild, shadowsPlugin) <-
         if needsPlan
             then projectSourceFiles root (optionMutatePackage options)
             else do
                 description <- pathIn root <$> decided (packageDescriptionFile entriesAtRoot)
                 bytes <- readBytes description
                 components <- decided (snd <$> packageShape description bytes)
+                definesPlugin <- decided (first (UnreadablePackage description) (mayDefinePluginModule bytes))
                 if null components || (all ((== PublicLibrary) . sourcesComponent) components && testsBuildLibrary bytes)
-                    then (,False) <$> sourceFiles root components
+                    then (,False,definesPlugin) <$> sourceFiles root components
                     else projectSourceFiles root Nothing
     rootPath <- decided (protocolPath root)
     files <- decided (Map.fromList <$> traverse (\path -> (,path) <$> protocolPath path) canonical)
@@ -227,11 +229,12 @@ campaign separator options = do
     plugin <- case optionPlugin options of
         Just location -> pure location
         Nothing -> decided . either (Left . PluginProvisionFailed) Right =<< ask (ProvisionPlugin root id)
-    let requestArgs = cabalRequest plugin root digest executable
+    library <- if shadowsPlugin then Just <$> (decided . either (Left . PluginProvisionFailed) Right =<< ask (RegisteredPluginLibrary root plugin id)) else pure Nothing
+    let (buildArgs, testArgs) = cabalTestCommands library (cabalRequest plugin root digest executable)
     when needsBuild $ do
-        built <- ask (RunCabal (cabalBuildTestsArguments requestArgs) environment root id)
+        built <- ask (RunCabal buildArgs environment root id)
         decided (buildOutcome built [])
-    ending <- ask (RunCabal (cabalTestArguments requestArgs) environment root id)
+    ending <- ask (RunCabal testArgs environment root id)
     entries <- decided . captureEntries =<< ask (DirectoryEntries captures id)
     markerLines <- traverse (fmap markerLine . readBytes . pathIn captures) (failureMarkerNames entries)
     decided (buildOutcome ending markerLines)
@@ -293,7 +296,7 @@ readPlan :: FilePath -> Campaign BuildPlan
 readPlan root = decided . campaignBuildPlan (planPath root) =<< readBytes (planPath root)
 
 -- | Cabal resolves project imports, globs, flags, and local package directories in its dry run.
-projectSourceFiles :: FilePath -> Maybe Text -> Campaign ([FilePath], Bool)
+projectSourceFiles :: FilePath -> Maybe Text -> Campaign ([FilePath], Bool, Bool)
 projectSourceFiles root selected = do
     environment <- snapshotVariables . snapshotOf <$> ask (EnvironmentEntries id)
     ending <- ask (RunCabal ["test", "all:tests", "--dry-run", "--builddir=" <> buildDirectory root] environment root id)
@@ -309,18 +312,23 @@ projectSourceFiles root selected = do
                 when (any (isLibrary . componentName) (unitComponents unit)) $
                     for_ (unitDistDir unit) $ \directory ->
                         ask (RefreshCabalRegistration (buildDirectory root) (planCompilerId plan) (unitId unit) (reportPath root directory) ())
-            paths <- concat <$> traverse (packageFiles plan) (Map.toAscList (testBuildComponentsFor selected plan))
-            pure (paths, any (any isInternalLibrary) (testBuildComponents plan))
+            let built = testBuildComponents plan
+                mutable = testBuildComponentsFor selected plan
+            packages <- traverse (packageFiles plan mutable) (Map.keys built)
+            pure (concatMap fst packages, any (any isInternalLibrary) built, any snd packages)
   where
     isLibrary LibraryComponent = True
     isLibrary kind = isInternalLibrary kind
     isInternalLibrary SubLibraryComponent{} = True
     isInternalLibrary _ = False
-    packageFiles plan ((path, flags), built) = do
+    packageFiles plan mutable key@(path, flags) = do
         let directory = reportPath root path
         description <- pathIn directory <$> (decided . packageDescriptionFile =<< ask (RegularFilesIn directory id))
-        components <- decided . first (UnreadablePackage description) . configuredSources (planPlatform plan) (planCompilerId plan) flags =<< readBytes description
-        sourceFiles directory [component | component <- components, Set.member (componentNameOf (sourcesComponent component)) built]
+        (components, definesPlugin) <- decided . first (UnreadablePackage description) . configuredPackageSources (planPlatform plan) (planCompilerId plan) flags =<< readBytes description
+        paths <- case Map.lookup key mutable of
+            Nothing -> pure []
+            Just built -> sourceFiles directory [component | component <- components, Set.member (componentNameOf (sourcesComponent component)) built]
+        pure (paths, definesPlugin)
 
     componentNameOf kind = case kind of
         PublicLibrary -> LibraryComponent

@@ -192,7 +192,7 @@ renderCampaignFailure failure = case failure of
     UnreadablePackage path IncompletePackageConfiguration -> line ("the build plan cannot resolve the configuration of " <> inert path)
     UnreadablePackage path (UnreadablePackageDescription (DescriptionError row column message :| _)) ->
         line ("Cabal-syntax can't read " <> inert path <> " at line " <> number row <> ", column " <> number column <> ": " <> detail message)
-    PluginProvisionFailed reason -> line ("can't provision the bundled plugin: " <> inert (Text.unpack reason))
+    PluginProvisionFailed reason -> line ("can't load the compiler plugin: " <> inert (Text.unpack reason))
     PackageWithoutTestSuite path -> line (inert path <> " declares no test suite")
     CaptureFailed markerLines -> line ("a capture failed: " <> Text.intercalate ", " (map inertOf markerLines))
     CabalDidNotStart -> line "cabal didn't start"

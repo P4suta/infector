@@ -8,6 +8,8 @@ Paths are relative to the package directory, with @/@ between their components.
 module Infector.Core.MutableSources (
     componentSources,
     configuredSources,
+    configuredPackageSources,
+    mayDefinePluginModule,
     testSuiteNames,
     testsBuildLibrary,
     packageContents,
@@ -46,8 +48,10 @@ import Distribution.PackageDescription (
     GenericPackageDescription,
     Library,
     LibraryName (LMainLibName, LSubLibName),
+    PackageDescription,
     TestSuite,
     UnqualComponentName,
+    allBuildInfo,
     allLibraries,
     autogenModules,
     buildInfo,
@@ -81,7 +85,7 @@ import Distribution.PackageDescription (
     testBuildInfo,
     unUnqualComponentName,
  )
-import Distribution.PackageDescription.Configuration (finalizePD)
+import Distribution.PackageDescription.Configuration (finalizePD, flattenPackageDescription)
 import Distribution.PackageDescription.Parsec (parseGenericPackageDescription, runParseResult)
 import Distribution.Parsec (PError (PError), Position (Position), simpleParsec)
 import Distribution.Types.ComponentRequestedSpec (ComponentRequestedSpec (ComponentRequestedSpec))
@@ -108,7 +112,18 @@ componentSources bytes = snd <$> packageContents bytes
 
 -- | Resolve source directories, modules, and main files under the configuration Cabal actually built.
 configuredSources :: Maybe Text -> Text -> Map Text Bool -> ByteString -> Either PackageDescriptionFailure [ComponentSources]
-configuredSources target compiler flags bytes = do
+configuredSources target compiler flags bytes = fst <$> configuredPackageSources target compiler flags bytes
+
+-- | Whether the package can introduce the same home module that GHC searches for a named plugin.
+mayDefinePluginModule :: ByteString -> Either PackageDescriptionFailure Bool
+mayDefinePluginModule = fmap (definesPluginModule . flattenPackageDescription) . readDescription
+
+definesPluginModule :: PackageDescription -> Bool
+definesPluginModule description =
+    any ((== "Infector.Plugin") . moduleText) (concatMap exposedModules (allLibraries description) <> concatMap otherModules (allBuildInfo description))
+
+configuredPackageSources :: Maybe Text -> Text -> Map Text Bool -> ByteString -> Either PackageDescriptionFailure ([ComponentSources], Bool)
+configuredPackageSources target compiler flags bytes = do
     description <- readDescription bytes
     platform <- maybe (Left IncompletePackageConfiguration) Right (target >>= simpleParsec . Text.unpack)
     compilerId <- maybe (Left IncompletePackageConfiguration) Right (simpleParsec (Text.unpack compiler))
@@ -119,10 +134,11 @@ configuredSources target compiler flags bytes = do
     (resolved, _) <-
         first (const IncompletePackageConfiguration) $
             finalizePD (mkFlagAssignment assignments) (ComponentRequestedSpec True False) (const Satisfied) platform (unknownCompilerInfo compilerId NoAbiTag) [] description
-    pure $
-        [componentFrom (libraryComponent (libName lib)) librarySources [lib] | lib <- allLibraries resolved]
-            <> [componentFrom (ForeignLibrary (nameText (foreignLibName lib))) (buildInfoSources . foreignLibBuildInfo) [lib] | lib <- foreignLibs resolved]
-            <> [executableSources (exeName exe) [exe] | exe <- executables resolved]
+    let sources =
+            [componentFrom (libraryComponent (libName lib)) librarySources [lib] | lib <- allLibraries resolved]
+                <> [componentFrom (ForeignLibrary (nameText (foreignLibName lib))) (buildInfoSources . foreignLibBuildInfo) [lib] | lib <- foreignLibs resolved]
+                <> [executableSources (exeName exe) [exe] | exe <- executables resolved]
+    pure (sources, definesPluginModule resolved)
   where
     libraryComponent LMainLibName = PublicLibrary
     libraryComponent (LSubLibName name) = SubLibrary (nameText name)

@@ -100,6 +100,7 @@ data Step next
       -}
       EnvironmentEntries ([(String, String)] -> next)
     | ProvisionPlugin FilePath (Either Text PluginLocation -> next)
+    | RegisteredPluginLibrary FilePath PluginLocation (Either Text FilePath -> next)
     | {- | This many random bytes from the operating system's source of randomness.
       A negative count is a failure, and a failure ends the run.
       -}
@@ -204,6 +205,7 @@ abortLine step = case step of
     RemoveRuns directory _ _ -> line ("can't remove the earlier runs in " <> inert directory)
     WriteFileAtomically path _ _ -> line ("can't write the file " <> inert path)
     ProvisionPlugin{} -> line "can't provision the bundled plugin"
+    RegisteredPluginLibrary{} -> line "can't locate the registered plugin library"
     RunCabal{} -> line "can't run cabal"
     DirectoryEntries directory _ -> line ("can't list " <> inert directory)
     RegularFilesBelow directory _ -> line ("can't walk " <> inert directory)

@@ -57,6 +57,7 @@ import Infector.Core.CampaignProgram (
         ReadChangedLines,
         ReadFileBytes,
         RefreshCabalRegistration,
+        RegisteredPluginLibrary,
         RegularFilesBelow,
         RegularFilesIn,
         RegularFilesInSubtrees,
@@ -218,6 +219,7 @@ answer world step = case step of
             then pure (continue False, logged (Wrote path bytes False) world)
             else pure (continue True, logged (Wrote path bytes True) (insert path (RegularFile bytes) world))
     ProvisionPlugin{} -> Left "the scenario expected an explicit plugin registration"
+    RegisteredPluginLibrary{} -> Left "the scenario has no project module named Infector.Plugin"
     RunCabal arguments environment directory continue -> do
         let event = RanCabal arguments (Map.toList environment) directory
         later <- runCabal world arguments environment directory

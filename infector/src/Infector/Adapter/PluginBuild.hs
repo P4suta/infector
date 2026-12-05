@@ -1,10 +1,10 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE TemplateHaskell #-}
 
-module Infector.Adapter.PluginBuild (provisionPlugin) where
+module Infector.Adapter.PluginBuild (provisionPlugin, registeredPluginLibrary) where
 
 import Control.Exception (mask, onException, tryJust)
-import Control.Monad (forM_, guard)
+import Control.Monad (filterM, forM_, guard)
 import Data.Aeson (eitherDecodeStrict, withObject, (.:))
 import Data.Aeson.Types (Parser, Value, parseEither)
 import Data.ByteString (ByteString)
@@ -13,6 +13,9 @@ import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
+import Data.Version (showVersion)
+import Distribution.InstalledPackageInfo (hsLibraries, installedUnitId, libraryDynDirs, parseInstalledPackageInfo)
+import Distribution.Types.UnitId (unUnitId)
 import GHC.IO.Handle.Lock (LockMode (ExclusiveLock), hLock)
 import Infector.Adapter.PluginSources (embedPluginSources)
 import Infector.Core.BuildPlan (BuildPlan (planCompilerId, planUnits), ComponentName (LibraryComponent), PlanComponent (componentName), PlanUnit (unitComponents, unitId, unitPackageName, unitStyle), UnitId (UnitId), decodeBuildPlan)
@@ -25,11 +28,27 @@ import System.Exit (ExitCode (ExitSuccess))
 import System.FilePath (takeDirectory, (<.>), (</>))
 import System.IO (IOMode (ReadWriteMode), withFile)
 import System.IO.Error (isDoesNotExistError)
+import System.Info (fullCompilerVersion, os)
 import System.Posix.Temp (mkdtemp)
 import System.Process (CreateProcess (cwd), proc, readCreateProcessWithExitCode)
 
 pluginSources :: [(FilePath, ByteString)]
 pluginSources = $(embedPluginSources)
+
+-- | Locate the shared object of the exact registered unit, expanding any package database variables.
+registeredPluginLibrary :: FilePath -> PluginLocation -> IO (Either Text FilePath)
+registeredPluginLibrary root (PluginLocation database (UnitId unit)) = do
+    (status, output, _) <- readCreateProcessWithExitCode (proc "ghc-pkg" ["--no-user-package-db", "--package-db=" <> database, "--ipid", "--expand-pkgroot", "describe", Text.unpack unit]){cwd = Just root} ""
+    case (status, parseInstalledPackageInfo (encodeUtf8 (Text.pack output))) of
+        (ExitSuccess, Right (_, info)) | unUnitId (installedUnitId info) == Text.unpack unit -> do
+            let extension :: String
+                extension = if os == "darwin" then "dylib" else "so"
+                candidates = [directory </> ("lib" <> name <> "-ghc" <> showVersion fullCompilerVersion) <.> extension | directory <- libraryDynDirs info, name <- hsLibraries info]
+            found <- filterM doesFileExist candidates
+            pure $ case found of
+                path : _ -> Right path
+                [] -> Left ("no shared library for registered unit " <> unit)
+        _ -> pure (Left ("cannot read the registration for unit " <> unit))
 
 provisionPlugin :: FilePath -> IO (Either Text PluginLocation)
 provisionPlugin root = do
