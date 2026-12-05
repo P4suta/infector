@@ -57,13 +57,15 @@ main = withSystemTempDirectory "infector-distribution" $ \temporary -> do
                         expected <- Bytes.readFile (directory </> file)
                         actual <- Bytes.readFile (sources </> archive </> file)
                         assertEqual file expected actual
-            , testCase "the installed CLI detects the missing boundary assertion" $ do
+            , testCase "the CLI archive alone detects the missing boundary assertion" $ do
                 let bin = scratch </> "archive-bin"
                     project = scratch </> "consumer"
                     cache = scratch </> "cache"
+                    standalone = scratch </> cliPackage
                     mutant = "3675ea67442a428a"
-                installCli sources bin
-                callProcess "cp" ["-R", sources </> cliPackage </> "fixtures/e2e/eligibility", project]
+                callProcess "tar" ["-xzf", archives </> cliPackage <> ".tar.gz", "-C", scratch]
+                installCli standalone bin
+                callProcess "cp" ["-R", standalone </> "fixtures/e2e/eligibility", project]
                 createDirectory cache
                 inherited <- getEnvironment
                 let environment = ("XDG_CACHE_HOME", cache) : [(key, value) | (key, value) <- inherited, key /= "XDG_CACHE_HOME", not ("INFECTOR_" `isPrefixOf` key)]
