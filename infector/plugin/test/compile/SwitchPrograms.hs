@@ -211,7 +211,7 @@ enumerations =
     Program
         "fixtures/switch/enumerations"
         ["Backwards.hs", "Main.hs"]
-        ["[5,6]", "[3,5]", "[3,4,5]", "[7,5,3]", "Backwards [4,3]", "(North,South)", "Tagged"]
+        ["[5,6]", "[3,5]", "[3,4,5]", "[7,5,3]", "Backwards [4,3]", "(North,South)", "(Tagged,(Named,(:!)))"]
 
 enumerationSites :: [Site]
 enumerationSites =

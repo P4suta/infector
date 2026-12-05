@@ -20,7 +20,7 @@ main = do
     print (descending 4)
     print (backwards 4)
     print choices
-    print tagged
+    print (tagged, mixed)
 
 data Direction = North | South deriving (Show)
 
@@ -31,3 +31,8 @@ data Tag a = Untagged | Tagged deriving (Show)
 
 tagged :: Tag ()
 tagged = Tagged
+
+data Signal = Named | (:!) deriving (Show)
+
+mixed :: (Signal, Signal)
+mixed = (Named, (:!))
