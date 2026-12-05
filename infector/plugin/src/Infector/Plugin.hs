@@ -1,12 +1,16 @@
 {-# LANGUAGE TemplateHaskell #-}
 
 {- | The compiler plugin that GHC loads into every module of an instrumented build.
+Read 'pluginVersion' and 'pluginBuild' from 'identity' to identify the linked plugin.
+'renderDigest' writes the build fingerprint as 16 lowercase hexadecimal digits.
 This library doesn't depend on the @ghc@ library, because the internal library @ghc-api@ re-exports the 'Plugin' type.
 -}
 module Infector.Plugin (
     plugin,
     identity,
-    PluginIdentity (pluginVersion, pluginBuild),
+    PluginIdentity,
+    pluginVersion,
+    pluginBuild,
     Digest,
     renderDigest,
 ) where
