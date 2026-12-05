@@ -290,6 +290,7 @@ prepare infector project scenario = do
         , "--ghc-option=-fplugin-trustworthy"
         , "--test-wrapper=" <> wrapper
         , "--test-show-details=direct"
+        , "--project-dir=."
         ]
     ByteString.writeFile (projectExpect project </> "session") sessionBytes
     writeExpectation project "environment" (intercalate "\n" (sort [name <> "=" <> value | (name, value) <- snapshot, name `notElem` ["PWD", "SHLVL", "_"]]))
@@ -421,7 +422,7 @@ cabalStandIn project =
     , "( yes; echo \"$?\" > \"$probe\" ) | head -c 1 > /dev/null"
     , "[ \"$(cat \"$probe\")\" = 141 ] || exit 211"
     , "[ \"$(pwd -P)\" = \"$(cat \"$e/root\")\" ] || exit 202"
-    , "if [ \"$#\" -eq 4 ] && [ \"$1\" = test ] && [ \"$2\" = all:tests ] && [ \"$3\" = --dry-run ]; then"
+    , "if [ \"$#\" -eq 5 ] && [ \"$1\" = test ] && [ \"$2\" = all:tests ] && [ \"$3\" = --dry-run ] && [ \"$5\" = --project-dir=. ]; then"
     , "  [ \"$4\" = \"--builddir=$(cat \"$e/root\")/dist-infector\" ] || exit 203"
     , "  mkdir -p \"${4#--builddir=}/cache\" || exit 203"
     , "  cp " <> quoted (projectPrepared project </> "cache/plan.json") <> " \"${4#--builddir=}/cache/plan.json\" || exit 203"

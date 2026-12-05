@@ -329,7 +329,7 @@ mixedCampaign = do
     snd (outcomeExit outcome) @?= UndetectedMutants
     Map.lookup "/work/report.json" (worldEntries world) @?= Just (RegularFile (expectedReport values))
     [cabalArguments | RanCabal cabalArguments _ _ <- reverse (worldLog world)]
-        @?= [cabalTestArguments (CabalTestRequest (root </> "dist-infector") "/work/db" (UnitId "infector-plugin-0-inplace") (sessionFile values) "/work/bin/infector" [])]
+        @?= [cabalTestArguments (CabalTestRequest (root </> "dist-infector") "/work/db" (UnitId "infector-plugin-0-inplace") (sessionFile values) "/work/bin/infector" ["--project-dir=."])]
     [Map.lookup path (worldEntries world) | path <- [root </> "dist-infector/.gitignore", sessionFile values]]
         @?= [Just (RegularFile gitignoreContent), Just (RegularFile (fixtureSession values))]
     length [() | RanSuite{} <- worldLog world] @?= 5
