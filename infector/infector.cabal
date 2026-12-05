@@ -14,6 +14,17 @@ common language
   default-language: GHC2021
   build-depends: base ^>=4.22
 
+flag maintainer-tools
+  description: Build the upstream acceptance and compile budget executables
+  default: False
+  manual: True
+
+common maintainer-tool
+  import: language
+
+  if !flag(maintainer-tools)
+    buildable: False
+
 library
   import: language
   hs-source-dirs: src
@@ -224,7 +235,7 @@ test-suite infector-e2e
   build-tool-depends: infector:infector
 
 executable compile-budget
-  import: language
+  import: maintainer-tool
   scope: private
   hs-source-dirs: test/compile-budget
   main-is: Main.hs
@@ -240,7 +251,7 @@ executable compile-budget
     text ^>=2.1,
 
 executable upstream-acceptance
-  import: language
+  import: maintainer-tool
   scope: private
   hs-source-dirs:
     test/upstream

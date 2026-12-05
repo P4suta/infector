@@ -52,7 +52,7 @@ run = "cabal run -v0 infector-policy:exe:repository-gates -- advisories"
 
 [tasks."test:upstream"]
 description = "Check mutation reports against pinned Parsec and containers test suites"
-run = 'cabal run infector:exe:upstream-acceptance -- "$(cabal list-bin infector:exe:infector)"'
+run = 'cabal run -fmaintainer-tools infector:exe:upstream-acceptance -- "$(cabal list-bin -fmaintainer-tools infector:exe:infector)"'
 
 [tasks."test:distribution"]
 description = "Install the CLI and test the two source distributions outside the checkout"
@@ -61,6 +61,6 @@ run = "cabal run infector-policy:exe:check-distribution --"
 [tasks."bench:compile"]
 description = "Check optimized compile time for 5,000 mutation sites"
 run = [
-  "cabal build infector-plugin:lib:infector-plugin infector:exe:compile-budget",
-  'cabal exec -- "$(cabal list-bin infector:exe:compile-budget)"',
+  "cabal build -fmaintainer-tools infector-plugin:lib:infector-plugin infector:exe:compile-budget",
+  'cabal exec -fmaintainer-tools -- "$(cabal list-bin -fmaintainer-tools infector:exe:compile-budget)"',
 ]
