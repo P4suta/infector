@@ -131,6 +131,13 @@ checkHackageDocs sources scratch cliPackage pluginPackage = do
             assertEqual (package </> name) shipped linked
     pageContains cliPackage "Infector-Core-BuildPlan.html" ">cache/plan.json</code>"
     pageContains cliPackage "Infector-Protocol-Session.html" ">session-0123456789abcdef.txt</code>"
+    forM_
+        [ ("Infector-Protocol-Path.html", "../other/src/Foo.hs")
+        , ("Infector-Core-MutableSources.html", "./src/A.hs")
+        , ("Infector-Core-Workspace.html", "dist-infector/infector/sessions")
+        , ("Infector-Core-Workspace.html", "dist-infector/infector/runs")
+        ]
+        $ \(page, path) -> pageContains cliPackage page (">" <> path <> "</code>")
     pageContains cliPackage "Infector-Core-CommandLine.html" "href=\"Infector-Protocol-MutantIdentity.html#t:MutantId\""
     forM_
         [ ("Digest", "t:DigestRejection")

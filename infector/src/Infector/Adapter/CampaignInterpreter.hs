@@ -203,7 +203,7 @@ A canonical path alone doesn't show that, so the check of the resolved path's st
 existingCanonicalPath :: FilePath -> IO FilePath
 existingCanonicalPath path = canonicalizePath path >>= \canonical -> canonical <$ getFileStatus canonical
 
-{- | This many bytes from @/dev/urandom@, the operating system's source of randomness.
+{- | Read the requested bytes from @\/dev\/urandom@, the operating system's source of randomness.
 A negative count fails as the read of a negative count fails.
 -}
 randomBytes :: Int -> IO ByteString
@@ -360,7 +360,8 @@ reapedEnding :: ProcessHandle -> IO ProcessEnding
 reapedEnding process = endingOfCode . exitCodeNumber <$> (waitForProcess process `onException` (terminateProcess process >> waitForProcess process))
 
 {- | Starts a child process with these two handles as its standard output and standard error.
-Its standard input is @/dev/null@, at its end from the start, and it gets no descriptor of infector apart from its three standard streams.
+Its standard input is @\/dev\/null@ and immediately reaches end of file.
+The child inherits only the three standard streams.
 -}
 startChild :: CreateProcess -> Handle -> Handle -> IO ProcessHandle
 startChild child output errors =

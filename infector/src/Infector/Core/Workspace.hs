@@ -92,7 +92,7 @@ isManifestFile = isSuffixOf ".infector.json"
 sessionFilePath :: FilePath -> SessionDigest -> FilePath
 sessionFilePath root digest = sessionsDirectory root </> sessionFileName digest
 
--- | The directory @dist-infector/infector/sessions@, which holds the session files.
+-- | The session files live in @dist-infector\/infector\/sessions@.
 sessionsDirectory :: FilePath -> FilePath
 sessionsDirectory root = infectorDirectory root </> "sessions"
 
@@ -100,7 +100,7 @@ sessionsDirectory root = infectorDirectory root </> "sessions"
 infectorDirectory :: FilePath -> FilePath
 infectorDirectory root = buildDirectory root </> "infector"
 
--- | The directory @dist-infector/infector/runs@, which holds one directory for each run.
+-- | Each run has a directory under @dist-infector\/infector\/runs@.
 runsDirectory :: FilePath -> FilePath
 runsDirectory root = infectorDirectory root </> "runs"
 
@@ -160,7 +160,7 @@ data MutantRunPaths = MutantRunPaths
     deriving stock (Eq, Show)
 
 {- | The paths of the run of this mutant in the suite with this number, in a run's directory.
-They're @trace@, @stdout@, and @stderr@ in @mutants/\<mutant id\>/\<number\>@.
+The files are @trace@, @stdout@ and @stderr@ in @mutants\/\<mutant id\>\/\<number\>@.
 -}
 mutantRunPaths :: FilePath -> MutantId -> Int -> MutantRunPaths
 mutantRunPaths run mutant number =
