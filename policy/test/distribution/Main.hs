@@ -7,7 +7,7 @@ import Control.Monad (filterM, forM_)
 import Data.ByteString qualified as Bytes
 import Data.List (isInfixOf, isPrefixOf)
 import Data.Text qualified as Text
-import System.Directory (canonicalizePath, createDirectory, doesFileExist, getCurrentDirectory, getPermissions, listDirectory, setOwnerExecutable, setPermissions)
+import System.Directory (canonicalizePath, createDirectory, doesFileExist, getCurrentDirectory, getPermissions, listDirectory, removeFile, setOwnerExecutable, setPermissions)
 import System.Environment (getEnv, getEnvironment)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath (dropExtension, searchPathSeparator, takeDirectory, (</>))
@@ -79,11 +79,15 @@ main = withSystemTempDirectory "infector-distribution" $ \temporary -> do
                 checkCampaign (ExitFailure 1) "survived"
                 writeFile (project </> "test/Main.hs") (unlines ["module Main (main) where", "import Control.Monad (unless)", "import Eligibility (eligible)", "import System.Exit (exitFailure)", "main :: IO ()", "main = unless (not (eligible 17 18) && eligible 18 18 && eligible 19 18) exitFailure"])
                 checkCampaign ExitSuccess "killed"
-            , testCase "a separate Cabal package imports both libraries and runs a campaign" $ do
+            , testCase "a separate Cabal package imports both libraries and tests a standalone package with an unused executable" $ do
                 let consumer = scratch </> "library-consumer"
                     target = scratch </> "library-target"
                 createDirectory consumer
                 callProcess "cp" ["-R", sources </> cliPackage </> "fixtures/e2e/eligibility", target]
+                removeFile (target </> "cabal.project")
+                appendFile (target </> "eligibility.cabal") $
+                    unlines ["", "executable unused", "  main-is: Unused.hs", "  default-language: Haskell2010", "  build-depends: base"]
+                writeFile (target </> "Unused.hs") (unlines ["module Main (main) where", "main :: IO ()", "main = print (1 + (2 :: Int))"])
                 writeFile (consumer </> "cabal.project") (unlines ("packages: ." : ["  ../archives/" <> archive | archive <- tarballs]))
                 writeFile (consumer </> "infector-consumer.cabal") $
                     unlines
