@@ -44,7 +44,7 @@ main = withSystemTempDirectory "infector-distribution" $ \temporary -> do
                 installCli root (scratch </> "checkout-bin")
             , testCase "both archives carry the license texts and instructions" $
                 forM_ packages $ \packageDir ->
-                    forM_ ["LICENSE-APACHE", "LICENSE-MIT", "README.md", "docs/README.md", "docs/haddock-links.hs"] $ \file -> do
+                    forM_ ["LICENSE-APACHE", "LICENSE-MIT", "README.md", "docs/README.md", "docs/haddock-driver.hs", "docs/haddock-links.hs"] $ \file -> do
                         expected <- Bytes.readFile (root </> file)
                         actual <- Bytes.readFile (sources </> packageDir </> file)
                         assertEqual (packageDir </> file) expected actual
@@ -107,6 +107,19 @@ main = withSystemTempDirectory "infector-distribution" $ \temporary -> do
                 cabalAt consumer (["test", "infector-consumer:test:verdicts", "--enable-tests", "--test-show-details=failures"] <> map ("--test-option=" <>) [target, sources </> cliPackage, pluginPackage])
             , testCase "the Hackage documentation archives link the public campaign and plugin types" $
                 checkHackageDocs sources scratch cliPackage pluginPackage
+            , testCase "the checkout reports the native Haddock version for Hackage before Cabal can build the driver" $ do
+                project <- readFile (root </> "cabal.project")
+                let programs = [path | ["haddock-location:", path] <- map words (lines project)]
+                    unavailable = scratch </> "unavailable-cabal-home"
+                assertEqual "configured Haddock programs" 2 (length programs)
+                writeFile unavailable ""
+                inherited <- getEnvironment
+                let isolated = ("CABAL_DIR", unavailable) : filter ((/= "CABAL_DIR") . fst) inherited
+                native <- readProcess "haddock" ["--version"] ""
+                forM_ (zip ["infector", "infector/plugin"] programs) $ \(package, program) -> do
+                    let directory = root </> package
+                    (status, output, errors) <- readCreateProcessWithExitCode (proc (directory </> program) ["--version"]){cwd = Just directory, env = Just isolated} ""
+                    assertEqual errors (ExitSuccess, native) (status, output)
             , testCase "Hackage module coverage includes exposed modules missing from the index" $ do
                 let directory = scratch </> "missing-module"
                 createDirectory directory

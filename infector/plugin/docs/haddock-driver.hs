@@ -1,0 +1,1 @@
+../../../docs/haddock-driver.hs

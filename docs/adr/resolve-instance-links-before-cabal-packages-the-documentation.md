@@ -13,6 +13,7 @@ It also links to private modules whose API pages Cabal omits.
 ## Decision
 
 Select the driver through Cabal and repair Haddock's generated pages before archiving.
+Answer Cabal's version query with the installed Haddock before building the renderer.
 Use the class declaration for a method and the shipped source for a private module.
 Read the private protocol interface to document the plugin's reexports.
 Use the compiler's installation path for local dependency links.
