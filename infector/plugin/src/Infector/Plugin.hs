@@ -3,13 +3,20 @@
 {- | The compiler plugin that GHC loads into every module of an instrumented build.
 This library doesn't depend on the @ghc@ library, because the internal library @ghc-api@ re-exports the 'Plugin' type.
 -}
-module Infector.Plugin (plugin, identity) where
+module Infector.Plugin (
+    plugin,
+    identity,
+    PluginIdentity (pluginVersion, pluginBuild),
+    Digest,
+    renderDigest,
+) where
 
 import Data.Text qualified as Text
 import Data.Version (showVersion)
 import Infector.Ghc.Catalog (productCatalog)
 import Infector.Ghc.Plugin (Plugin, mkModulePlugin)
 import Infector.Plugin.BuildFingerprint (buildFingerprint)
+import Infector.Protocol.Digest (Digest, renderDigest)
 import Infector.Protocol.Manifest (PluginIdentity (PluginIdentity, pluginBuild, pluginVersion))
 import PackageInfo_infector_plugin (version)
 
