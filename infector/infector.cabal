@@ -16,11 +16,13 @@ license-files:
 build-type: Simple
 extra-doc-files:
   docs/README.md
+  docs/source/*.hs
   LICENSE-APACHE
   LICENSE-MIT
   README.md
 
 extra-source-files:
+  docs/haddock-links.hs
   fixtures/build-plans/*.json
   fixtures/capture-files/*.json
   fixtures/e2e/eligibility/cabal.project

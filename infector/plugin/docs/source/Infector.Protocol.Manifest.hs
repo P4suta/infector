@@ -1,0 +1,1 @@
+../../protocol/Infector/Protocol/Manifest.hs
