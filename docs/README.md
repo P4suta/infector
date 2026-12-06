@@ -144,7 +144,7 @@ Read its build fingerprint with `Plugin.renderDigest (Plugin.pluginBuild Plugin.
 
 ## Verify upstream suites
 
-From the Infector checkout, run `mise run test:upstream` to fetch the pinned Parsec and containers revisions with the authenticated GitHub CLI.
+From the Infector checkout, run `mise run test:upstream` to fetch the pinned Parsec and containers commits over HTTPS with Git.
 The task runs the public suites before checking each mutation and Infector's regression cases.
 The checker uses QuickCheck replay seed `42` for plain builds, instrumented builds, and builds with a source patch.
 On failure, the checker prints the path to the temporary workspace and keeps the test output.
