@@ -64,6 +64,7 @@ library ghc-api
 
   other-modules:
     Infector.Ghc.Ast
+    Infector.Ghc.BooleanRegion
     Infector.Ghc.CandidateDecision
     Infector.Ghc.MethodDeclarations
     Infector.Ghc.ModuleAction

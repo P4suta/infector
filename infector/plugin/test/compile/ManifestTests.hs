@@ -8,7 +8,7 @@ import Data.ByteString qualified as ByteString
 import Data.ByteString.Char8 qualified as Char8
 import Data.List (sort)
 import Harness.Session (CompileRequest (requestPlugin), Harness, Optimisation (O0), PluginUse (WithoutPlugin), compile)
-import Harness.Workspace (Workspace (workspaceOutput, workspaceUnitId), withWorkspace)
+import Harness.Workspace (Workspace (workspaceOutput, workspaceRoot, workspaceUnitId), withWorkspace)
 import Outcomes (assertCompiled)
 import PluginSessions (
     assertOnlyManifest,
@@ -20,11 +20,12 @@ import PluginSessions (
     sessionPath,
     withPlugin,
     writeSession,
+    writeSessionFile,
  )
 import SwitchBuilds (buildInstrumented)
 import SwitchPrograms (activation, activationSites)
 import System.Directory (doesFileExist)
-import System.FilePath (makeRelative)
+import System.FilePath (makeRelative, (</>))
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, testCase, (@?=))
 
@@ -32,7 +33,20 @@ manifestTests :: Harness -> TestTree
 manifestTests harness =
     testGroup
         "manifest"
-        ([mutableModuleTest harness optimisation | optimisation <- [minBound .. maxBound]] <> [atomicWriteTest harness, unitIndependenceTest harness])
+        ([mutableModuleTest harness optimisation | optimisation <- [minBound .. maxBound]] <> [atomicWriteTest harness, unitIndependenceTest harness] <> [booleanEvidenceTest harness optimisation | optimisation <- [minBound .. maxBound]])
+
+booleanEvidenceTest :: Harness -> Optimisation -> TestTree
+booleanEvidenceTest harness optimisation =
+    testCase ("records simultaneous Boolean demand evidence at " <> show optimisation) . withWorkspace $ \workspace -> do
+        let path = workspaceRoot workspace </> "Logic.hs"
+        Char8.writeFile path "module Logic where\nsame, strict :: Bool -> Bool\nsame p = p && p\nstrict p = False && (p && False)\n"
+        session <- writeSessionFile workspace (workspaceRoot workspace) [path]
+        result <- compile harness (withPlugin workspace optimisation [sessionPath session] [path])
+        assertCompiled result
+        interface <- interfaceOf result "Logic"
+        bytes <- Char8.readFile (interface <> manifestSuffix)
+        assertBool "retains the two occurrences of the same bound variable" (Char8.isInfixOf "\"original\": \"&00\"" bytes && Char8.isInfixOf "\"replacement\": \"|00\"" bytes)
+        assertBool "refuses a short-circuit change that can force bottom" (not (Char8.isInfixOf "\"replacement\": \"|f&0f\"" bytes))
 
 {- | Two modules compile, and only the one in the session's mutable set gets a manifest.
 The other module's interface file proves that the session compiled it.

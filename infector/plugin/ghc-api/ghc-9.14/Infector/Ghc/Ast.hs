@@ -166,6 +166,7 @@ data Occurrence = Occurrence
 type Visitor :: Type
 data Visitor = Visitor
     { visitIdentifier :: Occurrence -> TcM (LHsExpr GhcTc)
+    , visitRegion :: LHsExpr GhcTc -> Maybe (LHsExpr GhcTc -> TcM ())
     , operandAt :: SrcSpan -> Maybe ConditionPosition
     , visitCondition :: NonEmpty Text -> Bool -> ConditionPosition -> LHsExpr GhcTc -> LHsExpr GhcTc -> TcM (LHsExpr GhcTc)
     }
@@ -329,7 +330,15 @@ mapLocalBinds rewrite binds = case binds of
     EmptyLocalBinds{} -> pure binds
 
 expression :: Visitor -> Context -> LHsExpr GhcTc -> TcM (LHsExpr GhcTc)
-expression visit context node
+expression visit context node = case visitRegion visit node of
+    Nothing -> expressionAt visit context node
+    Just record -> do
+        rewritten <- expressionAt visit{visitRegion = const Nothing} context node
+        record rewritten
+        pure rewritten
+
+expressionAt :: Visitor -> Context -> LHsExpr GhcTc -> TcM (LHsExpr GhcTc)
+expressionAt visit context node
     | Just form <- operandAt visit here = do
         let inner position = if position == here then Nothing else operandAt visit position
         rewritten <- expressionBody visit{operandAt = inner} context node

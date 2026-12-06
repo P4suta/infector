@@ -74,6 +74,7 @@ import GHC.Utils.Error (pprMsgEnvelopeBagWithLocDefault)
 import GHC.Utils.Outputable (Depth (AllTheWay), defaultSDocContext, mkUserStyle, renderWithContext)
 import GHC.Utils.Panic (GhcException (ProgramError), throwGhcExceptionIO)
 import Infector.Ghc.Ast (ConditionPosition (FunctionArgument), Occurrence (occurrenceBooleanFixityConflict, occurrenceDeclarations, occurrenceName, occurrenceNameSpan, occurrenceNode, occurrencePatternInput, occurrenceRightSectionOperator), Visitor (Visitor), booleanOperands, boundaryOperand, rewriteOccurrences)
+import Infector.Ghc.BooleanRegion (booleanRegion, proofEnvironment, regionInputs)
 import Infector.Ghc.CandidateDecision (
     CandidateDecision (Reject, Switch),
     CandidateFacts (
@@ -123,14 +124,19 @@ import Infector.Ghc.ModuleAction (
 import Infector.Ghc.Preprocessed (SourceBuffer, confirmsReplacement, positionFailure, sourceBuffer, sourceFileAt)
 import Infector.Ghc.Switch (guardBindings, negateCondition, newGuard, replacementUse, switchCondition, switchOccurrence)
 import Infector.Ghc.WrittenName (opensLayout)
+import Infector.Protocol.BooleanProof (certifies)
 import Infector.Protocol.Digest (fingerprintDigest)
 import Infector.Protocol.Manifest (
-    ModuleOutcome (Instrumented, InternalError),
+    Instrumentation (instrumentationMutants),
+    ModuleOutcome (InternalError),
+    MutantRecord (mutantOccurrences),
     PluginIdentity,
     RejectedCandidate (RejectedCandidate),
     RejectionReason (CoreLint, DesugarDiagnostic, OtherFile, PatternMatchCoverage, ReplacementNotInScope, ReplacementShadowed, SpanTextMismatch, TypeMismatch),
     SourceFile (sourceFilePath),
     encodeManifest,
+    mutantRecordId,
+    withProofInputs,
  )
 import Infector.Protocol.MutantIdentity (MutantId, MutantKey (MutantKey, keyOperator, keyOriginal, keyReplacement, keySpan, keyVariant), OperatorId, SourceSpan, SpanRejection, mutantIdOf, parseOperatorId, renderOperatorId, sourceSpan, spanEndColumn, spanEndLine, spanStartColumn, spanStartLine)
 import Infector.Protocol.OperatorCatalog (usesComparisonOperand)
@@ -236,6 +242,8 @@ inspect catalog target summary env = do
     files <- newTcRef Map.empty
     decisions <- newTcRef []
     guards <- newTcRef Map.empty
+    guardNames <- newTcRef Map.empty
+    proofInputs <- newTcRef Map.empty
     let byOriginal = foldr (\variant -> Map.insertWith (++) (resolvedOriginal variant) [variant]) Map.empty variants
         alternativeKey variant = (resolvedOperator variant, variantName (resolvedDecision variant), resolvedReplacement variant)
         inspection =
@@ -250,6 +258,7 @@ inspect catalog target summary env = do
                 , inspectionVariants = Map.map (nubOrdOn alternativeKey) byOriginal
                 , inspectionFiles = files
                 , inspectionDecisions = decisions
+                , inspectionGuardNames = guardNames
                 , inspectionGuards = guards
                 }
     names <- getNamePprCtx
@@ -258,12 +267,22 @@ inspect catalog target summary env = do
         patterns = foldMap renamedPatternBindings (tcg_rn_decls env)
     condition <- if any ((== "condition-negation") . catalogOperator) catalog then Just <$> conditionNames env else pure Nothing
     let operands = maybe (const Nothing) booleanOperands (tcg_rn_decls env)
+        canProve = proofEnvironment (ms_hspp_opts summary) (hsc_plugins compiler) env
+        proofRegion :: LHsExpr GhcTc -> Maybe (LHsExpr GhcTc -> TcM ())
+        proofRegion node
+            | canProve = do
+                original <- booleanRegion node
+                pure $ \rewritten -> do
+                    switches <- readTcRef guardNames
+                    let entries = Map.fromListWith (<>) [(key, [term]) | (key, term) <- regionInputs switches original rewritten]
+                    updTcRef proofInputs (Map.unionWith (<>) entries)
+            | otherwise = Nothing
         rewrite declaration =
             let bound = declarationSpellings patterns declaration
                 predicate = case condition of
                     Nothing -> \_ _ _ _ rewritten -> pure rewritten
                     Just names' -> visitPredicate inspection names' bound
-             in rewriteOccurrences methods (Visitor (visitOccurrence inspection bound) (maybe (const Nothing) (const operands) condition) predicate) declaration
+             in rewriteOccurrences methods (Visitor (visitOccurrence inspection bound) proofRegion (maybe (const Nothing) (const operands) condition) predicate) declaration
     rewritten <- traverse rewrite (tcg_binds env)
     switched <- Map.toList <$> readTcRef guards
     result <-
@@ -271,7 +290,11 @@ inspect catalog target summary env = do
             then pure env
             else (\added -> env{tcg_binds = rewritten <> added}) <$!> guardBindings (tcg_mod env) switched
     decided <- reverse <$> readTcRef decisions
-    manifest <- liftIO (evaluate (encodeManifest (mutableManifest target (Instrumented (instrumentation decided)))))
+    evidence <- readTcRef proofInputs
+    let records = instrumentation decided
+        file = sourceFilePath (mutableSourceFile target)
+        proofs = Map.fromList [(key, inputs) | record <- instrumentationMutants records, let key = mutantRecordId file record, Just inputs <- [Map.lookup key evidence], certifies (mutantOccurrences record) inputs]
+    manifest <- liftIO (evaluate (encodeManifest (mutableManifest target (withProofInputs records proofs))))
     pure (result, manifest)
 
 -- | What the visit of each use of an identifier needs and collects while the plugin inspects a module.
@@ -293,6 +316,7 @@ data Inspection = Inspection
     -- ^ Whether each path that a candidate's span held names the module's own source file.
     , inspectionDecisions :: TcRef [CandidateDecision]
     -- ^ The decisions about the candidates so far in reverse order, each recorded after the plugin carried it out.
+    , inspectionGuardNames :: TcRef (Map Name MutantId)
     , inspectionGuards :: TcRef (Map MutantId Id)
     -- ^ The guard of each mutant that the plugin switched so far.
     }
@@ -591,6 +615,7 @@ guardOf inspection mutant = do
         Just guard -> pure guard
         Nothing -> do
             guard <- newGuard (inspectionOwner inspection) mutant
+            updTcRef (inspectionGuardNames inspection) (Map.insert (varName guard) mutant)
             updTcRef (inspectionGuards inspection) (Map.insert mutant guard)
             pure guard
 
