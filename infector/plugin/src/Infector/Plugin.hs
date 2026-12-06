@@ -30,7 +30,7 @@ plugin = mkModulePlugin productCatalog identity
 
 {- | The plugin's identity, which every manifest carries.
 Its version equals the version in the package description.
-Its build fingerprint is the digest of the package description and of every file with the extension @.hs@ below @src@, @protocol@, and @ghc-api@.
+Its build fingerprint is the digest of the package description and of every file with an extension of @.hs@ or @.inc@ below @src@, @protocol@, and @ghc-api@.
 A Template Haskell splice computes that digest while this module compiles.
 -}
 identity :: PluginIdentity

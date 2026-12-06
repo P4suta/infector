@@ -1,0 +1,177 @@
+From Stdlib Require Import List Bool Arith PeanoNat.
+Import ListNotations.
+
+Inductive slot := A | B | C | D | E | F | G | H.
+
+Definition slot_eq (x y : slot) : {x = y} + {x <> y}.
+Proof. decide equality. Defined.
+
+Record inputs (T : Type) := Inputs
+  { a : T; b : T; c : T; d : T; e : T; f : T; g : T; h : T }.
+Arguments Inputs {T}.
+
+Definition fetch {T} (rho : inputs T) (i : slot) : T :=
+  match rho with
+  | Inputs va vb vc vd ve vf vg vh =>
+    match i with A => va | B => vb | C => vc | D => vd
+               | E => ve | F => vf | G => vg | H => vh end
+  end.
+
+Definition map_inputs {T U} (m : T -> U) (rho : inputs T) :=
+  match rho with Inputs va vb vc vd ve vf vg vh =>
+    Inputs (m va) (m vb) (m vc) (m vd) (m ve) (m vf) (m vg) (m vh) end.
+
+Lemma fetch_map {T U} (m : T -> U) rho i :
+  fetch (map_inputs m rho) i = m (fetch rho i).
+Proof. destruct rho, i; reflexivity. Qed.
+
+Inductive expr :=
+| Literal (v : bool) | InputVar (i : slot) | Negate (x : expr)
+| Conjoin (x y : expr) | Disjoin (x y : expr) | Branch (p x y : expr).
+
+Fixpoint nodes (x : expr) :=
+  match x with
+  | Literal _ | InputVar _ => 1
+  | Negate t => S (nodes t)
+  | Conjoin l r | Disjoin l r => S (nodes l + nodes r)
+  | Branch p l r => S (nodes p + nodes l + nodes r)
+  end.
+
+(* The exception parameter retains the identity and complete payload of a throw. *)
+Inductive outcome (X : Type) := Value (v : bool) | Raised (error : X) | Diverges.
+Arguments Value {X}.
+Arguments Raised {X}.
+Arguments Diverges {X}.
+
+Definition demand {X} (o : outcome X) (k : bool -> outcome X) :=
+  match o with Value v => k v | Raised err => Raised err | Diverges => Diverges end.
+
+Fixpoint evaluate {X} (rho : inputs (outcome X)) (x : expr) : outcome X :=
+  match x with
+  | Literal v => Value v
+  | InputVar i => fetch rho i
+  | Negate t => demand (evaluate rho t) (fun v => Value (negb v))
+  | Conjoin l r => demand (evaluate rho l) (fun v => if v then evaluate rho r else Value false)
+  | Disjoin l r => demand (evaluate rho l) (fun v => if v then Value true else evaluate rho r)
+  | Branch p l r => demand (evaluate rho p) (fun v => if v then evaluate rho l else evaluate rho r)
+  end.
+
+Inductive tree := Return (v : bool) | Ask (i : slot) (next : bool -> tree).
+
+Fixpoint bind (t : tree) (k : bool -> tree) :=
+  match t with Return v => k v | Ask i next => Ask i (fun v => bind (next v) k) end.
+
+Fixpoint compile (x : expr) :=
+  match x with
+  | Literal v => Return v
+  | InputVar i => Ask i Return
+  | Negate t => bind (compile t) (fun v => Return (negb v))
+  | Conjoin l r => bind (compile l) (fun v => if v then compile r else Return false)
+  | Disjoin l r => bind (compile l) (fun v => if v then Return true else compile r)
+  | Branch p l r => bind (compile p) (fun v => if v then compile l else compile r)
+  end.
+
+Fixpoint walk {X} (rho : inputs (outcome X)) (t : tree) :=
+  match t with Return v => Value v | Ask i next => demand (fetch rho i) (fun v => walk rho (next v)) end.
+
+Lemma walk_bind {X} (rho : inputs (outcome X)) t k :
+  walk rho (bind t k) = demand (walk rho t) (fun v => walk rho (k v)).
+Proof.
+  induction t as [v | i next IH]; simpl; auto.
+  destruct (fetch rho i); simpl; auto.
+Qed.
+
+Lemma compile_correct {X} (rho : inputs (outcome X)) x :
+  walk rho (compile x) = evaluate rho x.
+Proof.
+  induction x; simpl; try reflexivity.
+  - destruct (fetch rho i); reflexivity.
+  - rewrite walk_bind, IHx. destruct (evaluate rho x); reflexivity.
+  - rewrite walk_bind, IHx1. destruct (evaluate rho x1) as [[]| |]; simpl; auto.
+  - rewrite walk_bind, IHx1. destruct (evaluate rho x1) as [[]| |]; simpl; auto.
+  - rewrite walk_bind, IHx1. destruct (evaluate rho x1) as [[]| |]; simpl; auto.
+Qed.
+
+Fixpoint trace (rho : inputs bool) (seen : list slot) (t : tree) : list slot * bool :=
+  match t with
+  | Return v => ([], v)
+  | Ask i next =>
+    let k := next (fetch rho i) in
+    if in_dec slot_eq i seen then trace rho seen k else
+    let '(tail, v) := trace rho (i :: seen) k in (i :: tail, v)
+  end.
+
+Definition total {X} (o : outcome X) := match o with Value v => v | _ => false end.
+
+Fixpoint replay {X} (rho : inputs (outcome X)) (ds : list slot) (v : bool) :=
+  match ds with [] => Value v | i :: tail => demand (fetch rho i) (fun _ => replay rho tail v) end.
+
+Lemma replay_trace {X} (rho : inputs (outcome X)) t seen :
+  (forall i, In i seen -> exists v, fetch rho i = Value v) ->
+  let '(ds, v) := trace (map_inputs total rho) seen t in replay rho ds v = walk rho t.
+Proof.
+  revert seen. induction t as [v | i next IH]; intros seen known; simpl; auto.
+  rewrite fetch_map. destruct (in_dec slot_eq i seen) as [already | fresh].
+  - destruct (known i already) as [v found]. rewrite found. apply IH. exact known.
+  - destruct (fetch rho i) as [v|err|] eqn:found; simpl.
+    + specialize (IH v (i :: seen)). destruct (trace _ _ (next v)) as [ds result].
+      simpl. rewrite found. apply IH. intros j [same | old].
+      * subst. now exists v.
+      * now apply known.
+    + destruct (trace _ _ (next false)); simpl. now rewrite found.
+    + destruct (trace _ _ (next false)); simpl. now rewrite found.
+Qed.
+
+Definition same (x y : list slot * bool) : bool :=
+  if list_eq_dec slot_eq (fst x) (fst y) then Bool.eqb (snd x) (snd y) else false.
+
+Lemma same_sound x y : same x y = true -> x = y.
+Proof.
+  destruct x as [l v], y as [r w]. unfold same; simpl.
+  destruct (list_eq_dec slot_eq l r); try discriminate.
+  subst. destruct v,w; simpl; congruence.
+Qed.
+
+Definition both (k : bool -> bool) := k false && k true.
+Lemma both_sound k v : both k = true -> k v = true.
+Proof. unfold both. rewrite andb_true_iff. destruct v; tauto. Qed.
+
+Definition assignments (k : inputs bool -> bool) :=
+  both (fun va => both (fun vb => both (fun vc => both (fun vd =>
+  both (fun ve => both (fun vf => both (fun vg => both (fun vh =>
+    k (Inputs va vb vc vd ve vf vg vh))))))))).
+
+Lemma assignments_sound k rho : assignments k = true -> k rho = true.
+Proof.
+  destruct rho as [va vb vc vd ve vf vg vh]. unfold assignments.
+  intro good. do 8 (eapply both_sound in good; cbn beta in good).
+  exact good.
+Qed.
+
+Definition equivalent (l r : expr) :=
+  (nodes l <=? 64) && (nodes r <=? 64) &&
+  assignments (fun rho => same (trace rho [] (compile l)) (trace rho [] (compile r))).
+
+Theorem equivalent_sound l r :
+  equivalent l r = true -> forall X (rho : inputs (outcome X)), evaluate rho l = evaluate rho r.
+Proof.
+  unfold equivalent. rewrite andb_true_iff. intros [_ checked] X rho.
+  pose proof (assignments_sound _ (map_inputs total rho) checked) as traces.
+  apply same_sound in traces.
+  assert (empty : forall i : slot, In i [] -> exists v, fetch rho i = Value v) by contradiction.
+  pose proof (replay_trace rho (compile l) [] empty) as left.
+  pose proof (replay_trace rho (compile r) [] empty) as right.
+  rewrite traces in left. destruct (trace _ _ (compile r)).
+  rewrite <- !compile_correct. congruence.
+Qed.
+
+Inductive mode := Measure | ProveOnly.
+Inductive action := Equivalent | RequiresRun | RunTests.
+Definition schedule (m : mode) (certified : bool) :=
+  if certified then Equivalent else match m with Measure => RunTests | ProveOnly => RequiresRun end.
+
+Theorem unproved_measured : schedule Measure false = RunTests.
+Proof. reflexivity. Qed.
+
+Theorem proof_only_never_launches certified : schedule ProveOnly certified <> RunTests.
+Proof. destruct certified; discriminate. Qed.

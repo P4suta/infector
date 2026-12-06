@@ -26,4 +26,4 @@ embedPluginSources = do
         visit entry = do
             let path = directory </> entry
             branch <- doesDirectoryExist ("plugin" </> path)
-            if branch then sources path else pure [path | takeExtension path == ".hs"]
+            if branch then sources path else pure [path | takeExtension path `elem` [".hs", ".inc"]]

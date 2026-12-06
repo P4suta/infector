@@ -30,6 +30,7 @@ extra-source-files:
   fixtures/contract/*.txt
   fixtures/switch/negation/.gitattributes
   fixtures/switch/positions/.gitattributes
+  protocol/**/*.inc
 
 common language
   default-language: GHC2021
@@ -94,7 +95,10 @@ library protocol
     Infector.Protocol.SourceText
     Infector.Protocol.SourceTree
 
-  other-modules: Infector.Protocol.Netstring
+  other-modules:
+    Infector.Protocol.BooleanKernel
+    Infector.Protocol.Netstring
+
   build-depends:
     bytestring ^>=0.12.2,
     containers ^>=0.8,

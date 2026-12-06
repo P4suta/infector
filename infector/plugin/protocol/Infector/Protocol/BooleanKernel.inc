@@ -1,0 +1,277 @@
+
+import qualified Prelude
+
+__ :: any
+__ = Prelude.error "Logical or arity value used"
+
+fst :: ((,) a1 a2) -> a1
+fst p =
+  case p of {
+   (,) x _ -> x}
+
+snd :: ((,) a1 a2) -> a2
+snd p =
+  case p of {
+   (,) _ y -> y}
+
+list_rect :: a2 -> (a1 -> (([]) a1) -> a2 -> a2) -> (([]) a1) -> a2
+list_rect f f0 l =
+  case l of {
+   ([]) -> f;
+   (:) y l0 -> f0 y l0 (list_rect f f0 l0)}
+
+list_rec :: a2 -> (a1 -> (([]) a1) -> a2 -> a2) -> (([]) a1) -> a2
+list_rec =
+  list_rect
+
+sumbool_rect :: (() -> a1) -> (() -> a1) -> Prelude.Bool -> a1
+sumbool_rect f f0 s =
+  case s of {
+   Prelude.True -> f __;
+   Prelude.False -> f0 __}
+
+sumbool_rec :: (() -> a1) -> (() -> a1) -> Prelude.Bool -> a1
+sumbool_rec =
+  sumbool_rect
+
+eqb :: Prelude.Bool -> Prelude.Bool -> Prelude.Bool
+eqb b1 b2 =
+  case b1 of {
+   Prelude.True -> b2;
+   Prelude.False ->
+    case b2 of {
+     Prelude.True -> Prelude.False;
+     Prelude.False -> Prelude.True}}
+
+in_dec :: (a1 -> a1 -> Prelude.Bool) -> a1 -> (([]) a1) -> Prelude.Bool
+in_dec h a l =
+  list_rec Prelude.False (\a0 _ iHl ->
+    let {s = h a0 a} in
+    case s of {
+     Prelude.True -> Prelude.True;
+     Prelude.False -> iHl}) l
+
+list_eq_dec :: (a1 -> a1 -> Prelude.Bool) -> (([]) a1) -> (([]) a1) ->
+               Prelude.Bool
+list_eq_dec eq_dec l l' =
+  list_rect (\x ->
+    case x of {
+     ([]) -> Prelude.True;
+     (:) _ _ -> Prelude.False}) (\a _ x x0 ->
+    case x0 of {
+     ([]) -> Prelude.False;
+     (:) a0 l0 ->
+      sumbool_rec (\_ ->
+        sumbool_rec (\_ -> Prelude.True) (\_ -> Prelude.False) (x l0)) (\_ ->
+        Prelude.False) (eq_dec a a0)})
+    l l'
+
+data Slot =
+   A
+ | B
+ | C
+ | D
+ | E
+ | F
+ | G
+ | H
+
+slot_rect :: a1 -> a1 -> a1 -> a1 -> a1 -> a1 -> a1 -> a1 -> Slot -> a1
+slot_rect f f0 f1 f2 f3 f4 f5 f6 s =
+  case s of {
+   A -> f;
+   B -> f0;
+   C -> f1;
+   D -> f2;
+   E -> f3;
+   F -> f4;
+   G -> f5;
+   H -> f6}
+
+slot_rec :: a1 -> a1 -> a1 -> a1 -> a1 -> a1 -> a1 -> a1 -> Slot -> a1
+slot_rec =
+  slot_rect
+
+slot_eq :: Slot -> Slot -> Prelude.Bool
+slot_eq x y =
+  slot_rec (\x0 -> case x0 of {
+                    A -> Prelude.True;
+                    _ -> Prelude.False})
+    (\x0 -> case x0 of {
+             B -> Prelude.True;
+             _ -> Prelude.False})
+    (\x0 -> case x0 of {
+             C -> Prelude.True;
+             _ -> Prelude.False})
+    (\x0 -> case x0 of {
+             D -> Prelude.True;
+             _ -> Prelude.False})
+    (\x0 -> case x0 of {
+             E -> Prelude.True;
+             _ -> Prelude.False})
+    (\x0 -> case x0 of {
+             F -> Prelude.True;
+             _ -> Prelude.False})
+    (\x0 -> case x0 of {
+             G -> Prelude.True;
+             _ -> Prelude.False})
+    (\x0 -> case x0 of {
+             H -> Prelude.True;
+             _ -> Prelude.False})
+    x y
+
+data Inputs0 t =
+   Inputs t t t t t t t t
+
+fetch :: (Inputs0 a1) -> Slot -> a1
+fetch rho i =
+  case rho of {
+   Inputs va vb vc vd ve vf vg vh ->
+    case i of {
+     A -> va;
+     B -> vb;
+     C -> vc;
+     D -> vd;
+     E -> ve;
+     F -> vf;
+     G -> vg;
+     H -> vh}}
+
+data Expr =
+   Literal Prelude.Bool
+ | InputVar Slot
+ | Negate Expr
+ | Conjoin Expr Expr
+ | Disjoin Expr Expr
+ | Branch Expr Expr Expr
+
+nodes :: Expr -> Prelude.Integer
+nodes x =
+  case x of {
+   Negate t -> Prelude.succ (nodes t);
+   Conjoin l r -> Prelude.succ ((Prelude.+) (nodes l) (nodes r));
+   Disjoin l r -> Prelude.succ ((Prelude.+) (nodes l) (nodes r));
+   Branch p l r -> Prelude.succ
+    ((Prelude.+) ((Prelude.+) (nodes p) (nodes l)) (nodes r));
+   _ -> Prelude.succ 0}
+
+data Tree =
+   Return Prelude.Bool
+ | Ask Slot (Prelude.Bool -> Tree)
+
+bind :: Tree -> (Prelude.Bool -> Tree) -> Tree
+bind t k =
+  case t of {
+   Return v -> k v;
+   Ask i next -> Ask i (\v -> bind (next v) k)}
+
+compile :: Expr -> Tree
+compile x =
+  case x of {
+   Literal v -> Return v;
+   InputVar i -> Ask i (\x0 -> Return x0);
+   Negate t -> bind (compile t) (\v -> Return (Prelude.not v));
+   Conjoin l r ->
+    bind (compile l) (\v ->
+      case v of {
+       Prelude.True -> compile r;
+       Prelude.False -> Return Prelude.False});
+   Disjoin l r ->
+    bind (compile l) (\v ->
+      case v of {
+       Prelude.True -> Return Prelude.True;
+       Prelude.False -> compile r});
+   Branch p l r ->
+    bind (compile p) (\v ->
+      case v of {
+       Prelude.True -> compile l;
+       Prelude.False -> compile r})}
+
+trace :: (Inputs0 Prelude.Bool) -> (([]) Slot) -> Tree -> (,) (([]) Slot)
+         Prelude.Bool
+trace rho seen t =
+  case t of {
+   Return v -> (,) ([]) v;
+   Ask i next ->
+    let {k = next (fetch rho i)} in
+    case in_dec slot_eq i seen of {
+     Prelude.True -> trace rho seen k;
+     Prelude.False ->
+      case trace rho ((:) i seen) k of {
+       (,) tail v -> (,) ((:) i tail) v}}}
+
+same :: ((,) (([]) Slot) Prelude.Bool) -> ((,) (([]) Slot) Prelude.Bool) ->
+        Prelude.Bool
+same x y =
+  case list_eq_dec slot_eq (fst x) (fst y) of {
+   Prelude.True -> eqb (snd x) (snd y);
+   Prelude.False -> Prelude.False}
+
+both :: (Prelude.Bool -> Prelude.Bool) -> Prelude.Bool
+both k =
+  (Prelude.&&) (k Prelude.False) (k Prelude.True)
+
+assignments :: ((Inputs0 Prelude.Bool) -> Prelude.Bool) -> Prelude.Bool
+assignments k =
+  both (\va ->
+    both (\vb ->
+      both (\vc ->
+        both (\vd ->
+          both (\ve ->
+            both (\vf ->
+              both (\vg -> both (\vh -> k (Inputs va vb vc vd ve vf vg vh)))))))))
+
+equivalent :: Expr -> Expr -> Prelude.Bool
+equivalent l r =
+  (Prelude.&&)
+    ((Prelude.&&)
+      ((Prelude.<=) (nodes l) (Prelude.succ (Prelude.succ (Prelude.succ
+        (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ
+        (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ
+        (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ
+        (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ
+        (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ
+        (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ
+        (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ
+        (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ
+        (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ
+        (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ
+        (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ
+        (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ
+        (Prelude.succ
+        0)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+      ((Prelude.<=) (nodes r) (Prelude.succ (Prelude.succ (Prelude.succ
+        (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ
+        (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ
+        (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ
+        (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ
+        (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ
+        (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ
+        (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ
+        (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ
+        (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ
+        (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ
+        (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ
+        (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ (Prelude.succ
+        (Prelude.succ
+        0))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+    (assignments (\rho ->
+      same (trace rho ([]) (compile l)) (trace rho ([]) (compile r))))
+
+data Mode =
+   Measure
+ | ProveOnly
+
+data Action =
+   Equivalent
+ | RequiresRun
+ | RunTests
+
+schedule :: Mode -> Prelude.Bool -> Action
+schedule m certified =
+  case certified of {
+   Prelude.True -> Equivalent;
+   Prelude.False ->
+    case m of {
+     Measure -> RunTests;
+     ProveOnly -> RequiresRun}}

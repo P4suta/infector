@@ -25,9 +25,14 @@ ghc = "asdf:mise-plugins/mise-ghcup"
 description = "Run every repository gate, then the fast policy test suites"
 run = [
   "cabal run -v0 infector-policy:exe:repository-gates -- check",
+  { task = "proof" },
   { task = "test" },
   { task = "test:report-schema" },
 ]
+
+[tasks.proof]
+description = "Check the lazy Boolean proofs and reproduce the shipped Haskell kernel"
+run = "runghc proof/Check.hs"
 
 [tasks."test:report-schema"]
 description = "Validate the encoded Stryker fixture against the published schema"

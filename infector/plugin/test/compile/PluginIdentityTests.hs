@@ -41,12 +41,12 @@ versionField = do
         [version] -> pure version
         found -> assertFailure ("expected one top-level version field in " <> packageDescription <> ", but found " <> show found)
 
-{- | The package description and every file with the extension @.hs@ below @src@, @protocol@, and @ghc-api@, with its bytes.
+{- | The package description and every file with an extension of @.hs@ or @.inc@ below @src@, @protocol@, and @ghc-api@, with its bytes.
 Each file's name is its path relative to the package directory with @/@ between its directories.
 -}
 sourceTree :: IO (Map Text ByteString.ByteString)
 sourceTree = do
-    sources <- concatMap (filter ((== ".hs") . takeExtension)) <$> traverse filesBelow ["src", "protocol", "ghc-api"]
+    sources <- concatMap (filter ((`elem` [".hs", ".inc"]) . takeExtension)) <$> traverse filesBelow ["src", "protocol", "ghc-api"]
     Map.fromList <$> traverse (\path -> (,) (Text.pack path) <$> ByteString.readFile path) (packageDescription : sources)
 
 packageDescription :: FilePath

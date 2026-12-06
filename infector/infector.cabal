@@ -43,6 +43,7 @@ extra-source-files:
   plugin/ghc-api/**/*.hs
   plugin/infector-plugin.cabal
   plugin/protocol/**/*.hs
+  plugin/protocol/**/*.inc
   plugin/src/**/*.hs
 
 common language
@@ -104,6 +105,7 @@ library
     Infector.Adapter.PluginBuild
     Infector.Adapter.PluginSources
     Infector.Core.JsonMembers
+    Infector.Protocol.BooleanKernel
     Infector.Protocol.Netstring
     Infector.Protocol.OperatorCatalog
     Infector.Protocol.SourceTree

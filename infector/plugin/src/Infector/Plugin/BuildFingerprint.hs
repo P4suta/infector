@@ -16,7 +16,7 @@ import Numeric (readHex)
 import System.Directory (doesDirectoryExist, listDirectory, makeAbsolute)
 import System.FilePath (takeExtension)
 
-{- | An expression of type 'Digest' that holds 'sourceTreeDigest' of @infector-plugin.cabal@ and of every file with the extension @.hs@ below @src@, @protocol@, and @ghc-api@.
+{- | An expression of type 'Digest' that holds 'sourceTreeDigest' of @infector-plugin.cabal@ and of every file with an extension of @.hs@ or @.inc@ below @src@, @protocol@, and @ghc-api@.
 The splice reads each file by its path relative to GHC's working directory, which cabal sets to the package directory.
 It registers each file as a dependency, so GHC compiles the splicing module again after any of them changes.
 -}
@@ -28,7 +28,7 @@ buildFingerprint = do
     word <- fingerprintWord (sourceTreeDigest (Map.fromList files))
     [|fingerprintDigest (Fingerprint $(lift word) 0)|]
 
--- | Every file with the extension @.hs@ below the directory, each named by its path with @/@ between its directories.
+-- | Every file with an extension of @.hs@ or @.inc@ below the directory, each named by its path with @/@ between its directories.
 sourcesBelow :: FilePath -> IO [FilePath]
 sourcesBelow directory = concat <$> (traverse visit =<< listDirectory directory)
   where
@@ -36,7 +36,7 @@ sourcesBelow directory = concat <$> (traverse visit =<< listDirectory directory)
     visit entry = do
         let path = directory <> "/" <> entry
         isDirectory <- doesDirectoryExist path
-        if isDirectory then sourcesBelow path else pure [path | takeExtension entry == ".hs"]
+        if isDirectory then sourcesBelow path else pure [path | takeExtension entry `elem` [".hs", ".inc"]]
 
 -- | The first word of the fingerprints whose digest is this digest, which the splice writes as a literal because a 'Digest' has no literal of its own.
 fingerprintWord :: Digest -> Q Word64
