@@ -74,7 +74,7 @@ import GHC.Utils.Error (pprMsgEnvelopeBagWithLocDefault)
 import GHC.Utils.Outputable (Depth (AllTheWay), defaultSDocContext, mkUserStyle, renderWithContext)
 import GHC.Utils.Panic (GhcException (ProgramError), throwGhcExceptionIO)
 import Infector.Ghc.Ast (ConditionPosition (FunctionArgument), Occurrence (occurrenceBooleanFixityConflict, occurrenceDeclarations, occurrenceName, occurrenceNameSpan, occurrenceNode, occurrencePatternInput, occurrenceRightSectionOperator), Visitor (Visitor), booleanOperands, boundaryOperand, rewriteOccurrences)
-import Infector.Ghc.BooleanRegion (booleanRegion, proofEnvironment, regionInputs)
+import Infector.Ghc.BooleanRegion (proofEnvironment, regionInputs, sourceRegion)
 import Infector.Ghc.CandidateDecision (
     CandidateDecision (Reject, Switch),
     CandidateFacts (
@@ -268,10 +268,11 @@ inspect catalog target summary env = do
     condition <- if any ((== "condition-negation") . catalogOperator) catalog then Just <$> conditionNames env else pure Nothing
     let operands = maybe (const Nothing) booleanOperands (tcg_rn_decls env)
         canProve = proofEnvironment (ms_hspp_opts summary) compiler env
+        recognize = sourceRegion env
         proofRegion :: LHsExpr GhcTc -> Maybe (LHsExpr GhcTc -> TcM ())
         proofRegion node
             | canProve = do
-                original <- booleanRegion node
+                original <- recognize node
                 pure $ \rewritten -> do
                     switches <- readTcRef guardNames
                     let entries = Map.fromListWith (<>) [(key, [term]) | (key, term) <- regionInputs switches original rewritten]

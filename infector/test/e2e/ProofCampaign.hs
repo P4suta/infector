@@ -9,7 +9,7 @@ import Data.List (sort)
 import Data.Map.Strict qualified as Map
 import Data.Text qualified as Text
 import FixtureTree (digestTree)
-import NativeReport (Mutant (mutantId, mutantRuns, mutantStatus), MutantStatus (Equivalent, Killed))
+import NativeReport (Mutant (mutantId, mutantOperator, mutantRuns, mutantSpan, mutantStatus), MutantStatus (Equivalent, Killed, NotReached), SourceSpan (spanStartLine))
 import System.Directory (createDirectory, doesFileExist)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath (takeDirectory, takeFileName, (</>))
@@ -20,7 +20,46 @@ proofCampaignTests :: TestTree
 proofCampaignTests =
     testGroup
         "Boolean campaign"
-        [ testCase "replays a proven mutant without starting a failing suite" $
+        [ testCase "skips unreachable and affine edits in the installed CLI" $
+            withEligibility $ \project run -> do
+                let source =
+                        Bytes.unlines
+                            [ "module Eligibility where"
+                            , "offset :: Integer -> Integer"
+                            , "offset x = x + 0"
+                            , "boundary :: Integer -> Bool"
+                            , "boundary x = x + x < 1"
+                            , "hidden :: Bool -> Int -> Int"
+                            , "hidden p x = if p then x else if p then x + 1 else x"
+                            , "hiddenCase :: Bool -> Int -> Int"
+                            , "hiddenCase p x = case p of { True -> x; False -> case p of { True -> x + 1; False -> x } }"
+                            , "signed :: Double -> Double"
+                            , "signed x = x + 0"
+                            , "crosses :: Integer -> Bool"
+                            , "crosses x = x < 0"
+                            ]
+                    install = Bytes.writeFile (project </> "src/Eligibility.hs") source
+                counter <- countingSuite project "pure ()"
+                install
+                (discovery, mutants) <- run []
+                let matching line op = [m | m <- mutants, spanStartLine (mutantSpan m) == line, mutantOperator m == op]
+                    proven = concat [matching 3 "arithmetic-operator", matching 5 "comparison-boundary", matching 7 "arithmetic-operator", matching 9 "arithmetic-operator"]
+                    measured = matching 11 "arithmetic-operator" <> matching 13 "comparison-boundary"
+                assertEqual (describeRun discovery) 4 (length proven)
+                assertEqual "distinct signed-zero and boundary controls" 2 (length measured)
+                map mutantStatus measured @?= replicate 2 NotReached
+                _ <- countingSuite project "exitFailure"
+                install
+                Bytes.writeFile counter ""
+                mapM_
+                    ( \m -> do
+                        (result, selected) <- run ["--mutant", Text.unpack (mutantId m)]
+                        assertEqual (describeRun result) (ExitSuccess, [(Equivalent, Map.empty)]) (runExitCode result, [(mutantStatus s, mutantRuns s) | s <- selected])
+                        assertBaseline project "not-run"
+                    )
+                    proven
+                Bytes.readFile counter >>= (@?= "")
+        , testCase "replays a proven mutant without starting a failing suite" $
             withEligibility $ \project run -> do
                 counter <- countingSuite project "exitFailure"
                 (result, mutants) <- run ["--mutant=664ee28747796908"]
