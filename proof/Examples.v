@@ -46,3 +46,10 @@ Proof. reflexivity. Qed.
 Example mixed_selection :
   schedule negb (true :: false :: nil) = RunBaselines (false :: nil) true nil.
 Proof. reflexivity. Qed.
+
+Example complete_switch_positions :
+  exact_positions 2 (1 :: 2 :: nil) = true /\
+  exact_positions 2 (1 :: 1 :: nil) = false /\
+  exact_positions 2 (2 :: nil) = false /\
+  exact_positions 1 (0 :: nil) = false.
+Proof. repeat split; reflexivity. Qed.

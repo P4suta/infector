@@ -8,7 +8,7 @@
 {- HLINT ignore "Use lambda-case" -}
 
 -- | Rocq generates the Boolean equivalence checker and campaign scheduler.
-module Infector.Protocol.BooleanKernel (Slot (..), Expr (..), Plan (..), equivalent, schedule) where
+module Infector.Protocol.BooleanKernel (Slot (..), Expr (..), Plan (..), equivalent, schedule, exact_positions) where
 
 import Prelude qualified
 
@@ -35,6 +35,12 @@ list_rec :: a2 -> (a1 -> (([]) a1) -> a2 -> a2) -> (([]) a1) -> a2
 list_rec =
     list_rect
 
+length :: (([]) a1) -> Prelude.Integer
+length l =
+    case l of
+        ([]) -> 0
+        (:) _ l' -> Prelude.succ (length l')
+
 sumbool_rect :: (() -> a1) -> (() -> a1) -> Prelude.Bool -> a1
 sumbool_rect f f0 s =
     case s of
@@ -53,6 +59,13 @@ eqb b1 b2 =
             case b2 of
                 Prelude.True -> Prelude.False
                 Prelude.False -> Prelude.True
+
+seq :: Prelude.Integer -> Prelude.Integer -> ([]) Prelude.Integer
+seq start len =
+    (\fO fS n -> if n Prelude.== 0 then fO () else fS (n Prelude.- 1))
+        (\_ -> ([]))
+        (\len0 -> (:) start (seq (Prelude.succ start) len0))
+        len
 
 in_dec :: (a1 -> a1 -> Prelude.Bool) -> a1 -> (([]) a1) -> Prelude.Bool
 in_dec h a l =
@@ -585,3 +598,18 @@ schedule certified selected =
             case measured of
                 ([]) -> SkipSuites proven
                 (:) first remaining -> RunBaselines proven first remaining
+
+exact_positions :: Prelude.Integer -> (([]) Prelude.Integer) -> Prelude.Bool
+exact_positions count positions =
+    (Prelude.&&)
+        ( (Prelude.&&)
+            (Prelude.not ((Prelude.==) count 0))
+            ((Prelude.==) (length positions) count)
+        )
+        ( case list_eq_dec
+            (Prelude.==)
+            positions
+            (seq (Prelude.succ 0) (length positions)) of
+            Prelude.True -> Prelude.True
+            Prelude.False -> Prelude.False
+        )

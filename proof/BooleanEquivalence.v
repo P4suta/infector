@@ -225,3 +225,28 @@ Theorem no_measurements_skip_suites selected :
   schedule selected = SkipSuites (fst (groups (schedule selected))).
 Proof. destruct (schedule selected); cbn; congruence. Qed.
 End Campaign.
+
+(* The compiler numbers each insertion independently of proof collection. *)
+Definition exact_positions (count : nat) (positions : list nat) :=
+  negb (count =? 0) && (length positions =? count) &&
+  if list_eq_dec Nat.eq_dec positions (seq 1 (length positions)) then true else false.
+
+Theorem exact_positions_spec count positions :
+  exact_positions count positions = true <-> count <> 0 /\ positions = seq 1 count.
+Proof.
+  unfold exact_positions. rewrite !andb_true_iff, negb_true_iff, Nat.eqb_neq, Nat.eqb_eq.
+  split.
+  - intros [[positive len] checked]. rewrite len in checked.
+    destruct (list_eq_dec _ _ _); intuition discriminate.
+  - intros [positive ->]. rewrite length_seq.
+    destruct (list_eq_dec _ _ _); intuition.
+Qed.
+
+Theorem each_position_once count positions :
+  exact_positions count positions = true ->
+  NoDup positions /\ forall p, In p positions <-> 1 <= p < 1 + count.
+Proof.
+  rewrite exact_positions_spec. intros [_ ->]. split.
+  - apply seq_NoDup.
+  - intro p. apply in_seq.
+Qed.

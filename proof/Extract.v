@@ -4,9 +4,11 @@ Require Import BooleanEquivalence.
 
 Extraction Language Haskell.
 Set Extraction Output Directory ".".
-Extraction "BooleanKernel.hs" equivalent schedule.
+Extraction "BooleanKernel.hs" equivalent schedule exact_positions.
 
 Print Assumptions equivalent_sound.
 Print Assumptions classified_selection.
 Print Assumptions classified_once.
 Print Assumptions no_measurements_skip_suites.
+Print Assumptions exact_positions_spec.
+Print Assumptions each_position_once.
