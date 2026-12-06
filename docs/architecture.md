@@ -2251,7 +2251,8 @@ On macOS arm64 with GHC 9.14.1, the median fell from 3.44 to 2.86 when guards sh
 For primitive `Int` and `Word` arithmetic with a constant, an optimized build can select a signed offset before evaluating the operand.
 GHC emits one arithmetic operation for both alternatives, as described in [Select machine offsets after GHC simplifies arithmetic](adr/select-machine-offsets-after-ghc-simplifies-arithmetic.md).
 The benchmark compiles a separate caller using the timed interface and checks that growing from 10,000 to 1,000,000 calls adds at most 64 KiB of heap allocation.
-With GHC 9.14.1 on macOS arm64, skipping proof checks on standalone literals and selecting signed offsets reduced the median ratio from 2.997 to 2.475.
+With GHC 9.14.1 on macOS arm64, the median ratio was 2.997 before skipping proof checks on standalone literals and selecting signed offsets.
+Across three benchmark runs with both optimizations, the median ratios were 2.633, 2.475, and 2.562.
 The caller allocated 5,056 bytes at each iteration count.
 Experiment 2 measured such a module at 2.2 times the plain compile time at `-O1` and 4.5 times at `-O0`, with an object file about four times as large.
 The design accepts the cost at `-O0` as known and records it.
