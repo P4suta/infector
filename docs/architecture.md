@@ -849,6 +849,7 @@ infector/fixtures/e2e/plain/
 Fixture projects live under the `fixtures` directory of their package and never under a `test` directory, so the source targets of the repository gates never contain them.
 
 The record [support one compiler release behind a compatibility library](adr/support-one-compiler-release-behind-a-compatibility-library.md) explains the single-series start.
+The CLI [resolves the plugin library with the project compiler](adr/resolve-the-plugin-library-with-the-project-compiler.md) so the CLI and project can use different supported patch releases.
 
 ### Planned operator extensions
 
@@ -2285,7 +2286,8 @@ They also cover a test that starts its own package's executable, a mutant that n
 A project whose `cabal.project` turns the plugin off in a `package` stanza expects an infrastructure error that names the stanza.
 A package with coverage turned on and a suite that clears `INFECTOR_ACTIVE` before the mutation site complete the set.
 That last fixture expects `not activated` and exit status 2.
-Each fixture pins an `index-state` and carries a freeze file, and the tests share the store and the plugin cache to run offline.
+The plain fixture uses only the libraries supplied by its compiler and disables package repositories.
+The suites share the store and the plugin cache.
 As an acceptance demonstration, infector runs on a small published package without modifying it.
 
 The release gate adds the other supported GHC versions, end-to-end runs on Linux and macOS, and a self-mutation campaign.
