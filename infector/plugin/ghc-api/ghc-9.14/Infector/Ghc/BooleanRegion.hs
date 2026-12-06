@@ -22,13 +22,14 @@ import GHC.Driver.Env (HscEnv (hsc_plugins), hsc_units)
 import GHC.Driver.Plugins (Plugins (externalPlugins, loadedPlugins, staticPlugins))
 import GHC.Driver.Session (GeneralFlag (Opt_EnableRewriteRules, Opt_Hpc, Opt_InsertBreakpoints), gopt)
 import GHC.Hs (GhcTc, HsExpr (HsApp, HsIf, HsPar, HsVar, OpApp, XExpr), HsThingRn (OrigExpr), LHsExpr, XXExprGhcTc (ConLikeTc, ExpandedThingTc, WrapExpr))
+import GHC.Parser.Annotation (getLocA)
 import GHC.Platform.Ways (Way (WayProf), hasWay)
 import GHC.Tc.Types (TcGblEnv (tcg_imports, tcg_rules))
 import GHC.Tc.Types.Evidence (HsWrapper (WpTyApp))
 import GHC.Types.Id (idType)
 import GHC.Types.Name (Name, getOccName, isInternalName, nameModule_maybe)
 import GHC.Types.Name.Occurrence (occNameString)
-import GHC.Types.SrcLoc (unLoc)
+import GHC.Types.SrcLoc (generatedSrcSpan, unLoc)
 import GHC.Types.Var (varName)
 import GHC.Unit.Info (PackageName (PackageName))
 import GHC.Unit.Module.Deps (ImportAvails (imp_mods, imp_orphs))
@@ -107,7 +108,7 @@ project guards active = spine [] . unLoc
                 Switch key : spine args (unLoc (if Just key == active then yes else no))
             | null args -> Symbol '?' : concatMap argument [predicate, yes, no]
         XExpr (WrapExpr (WpTyApp ty) (HsVar _ binder))
-            | [arg] <- args, eqType ty boolTy, standard gHC_INTERNAL_BASE "id" (varName (unLoc binder)) -> argument arg
+            | [arg] <- args, getLocA binder == generatedSrcSpan, eqType ty boolTy, standard gHC_INTERNAL_BASE "id" (varName (unLoc binder)) -> argument arg
         HsVar _ binder ->
             let identifier = unLoc binder
                 name = varName identifier

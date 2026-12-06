@@ -33,7 +33,7 @@ manifestTests :: Harness -> TestTree
 manifestTests harness =
     testGroup
         "manifest"
-        ([mutableModuleTest harness optimisation | optimisation <- [minBound .. maxBound]] <> [atomicWriteTest harness, unitIndependenceTest harness, excludedEvidenceTest harness] <> [booleanEvidenceTest harness optimisation | optimisation <- [minBound .. maxBound]])
+        ([mutableModuleTest harness optimisation | optimisation <- [minBound .. maxBound]] <> [atomicWriteTest harness, unitIndependenceTest harness, excludedEvidenceTest harness, writtenIdentityTest harness] <> [booleanEvidenceTest harness optimisation | optimisation <- [minBound .. maxBound]])
 
 booleanEvidenceTest :: Harness -> Optimisation -> TestTree
 booleanEvidenceTest harness optimisation =
@@ -47,6 +47,18 @@ booleanEvidenceTest harness optimisation =
         bytes <- Char8.readFile (interface <> manifestSuffix)
         assertBool "retains the two occurrences of the same bound variable" (Char8.isInfixOf "\"original\": \"&00\"" bytes && Char8.isInfixOf "\"replacement\": \"|00\"" bytes)
         assertBool "refuses a short-circuit change that can force bottom" (not (Char8.isInfixOf "\"replacement\": \"|f&0f\"" bytes))
+
+writtenIdentityTest :: Harness -> TestTree
+writtenIdentityTest harness = testCase "keeps source calls to id outside the Boolean proof fragment" . withWorkspace $ \workspace -> do
+    let path = workspaceRoot workspace </> "Logic.hs"
+    Char8.writeFile path "module Logic where\nsame :: Bool -> Bool\nsame p = id p && p\n"
+    session <- writeSessionFile workspace (workspaceRoot workspace) [path]
+    result <- compile harness (withPlugin workspace O1 [sessionPath session] [path])
+    assertCompiled result
+    interface <- interfaceOf result "Logic"
+    bytes <- Char8.readFile (interface <> manifestSuffix)
+    assertBool "installs the connective mutation" (Char8.isInfixOf "and-to-or" bytes)
+    assertBool "requires measurement for the written call" (not (Char8.isInfixOf "\"replacement\": \"|00\"" bytes))
 
 excludedEvidenceTest :: Harness -> TestTree
 excludedEvidenceTest harness =
