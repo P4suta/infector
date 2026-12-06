@@ -25,8 +25,14 @@ An absent `--mutant ID` exits with status 64 and identifies the missing ID.
 The checker compares the Boolean result and the order of first demands on local variables.
 For example, replacing `p && p` with `p || p` preserves both, including when evaluating `p` throws or diverges.
 The fragment includes Boolean literals, local variables, Prelude negation and connectives, and conditionals within 64 nodes and eight variables per expression.
-Each build unit must supply evidence for every occurrence of the selected edit.
 An edit that changes short-circuit demand requires measurement even when its truth table stays the same.
+
+The checker can also prove that an edit lies in an unreachable branch of an `if` or an exhaustive `case` on `Bool`.
+In `if p then x else if p then x + 1 else x`, the edit to `x + 1` can never affect the result.
+For standard `Integer` arithmetic, the checker compares sums and differences of constants and one local variable.
+For example, `x + 0` and `x - 0` agree, and `x + x < 1` and `x + x <= 1` agree because twice an integer can never equal one.
+Floating-point arithmetic, fixed-width integers, and nonstandard dictionaries require measurement.
+Each build unit must supply evidence covering every numbered switch exactly once.
 
 Native format 2 records `baseline` as `not-run` when no suite ran and counts certified mutants as `equivalent`.
 Its score divides kills by the total number of killed, surviving, and unreached mutants.

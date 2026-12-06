@@ -31,7 +31,7 @@ run = [
 ]
 
 [tasks.proof]
-description = "Check the lazy Boolean proofs and reproduce the shipped Haskell kernel"
+description = "Check the equivalence and scheduling proofs and reproduce the shipped Haskell kernel"
 run = "runghc proof/Check.hs"
 
 [tasks."test:report-schema"]

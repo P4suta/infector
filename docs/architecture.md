@@ -611,13 +611,25 @@ In that experiment, the first word of the fingerprint in 16 lowercase hexadecima
 The source hash thus equals the digest of the source file's exact bytes.
 The manifest writes the build fingerprint and the source hash as 16 lowercase hexadecimal digits each, like a mutant id.
 
-Manifest format 2 adds `proofs` to the instrumented outcome.
-Each entry binds one mutant ID to pairs of bounded Boolean expressions and their simultaneous occurrence counts.
+Manifest format 3 records the numbered switch positions for each proof region in `proofs`.
+GHC assigns positions starting at one for each mutant when it inserts the guards.
+The adapter projects the original source and specializes every guard for one ID together in the rewritten expression.
+The inactive projection must match the original.
+The checker requires the positions across successful regions to cover the complete range exactly once.
 The CLI checks the source hash, the session, the bundled compiler adapter's fingerprint, and GHC's interface dependency on the complete manifest before using the inputs.
 Each GHC interface for the source must attest a verified manifest, including interfaces from other compilation ways.
 A compiled copy without a matching manifest sends its source to measurement.
-Format 1 supplies measurement candidates without proof inputs.
-The [Boolean equivalence decision](adr/prove-boolean-equivalence-before-running-a-mutant.md) describes the semantic boundary.
+Formats 1 and 2 still supply measurement candidates.
+Format 2 records only occurrence counts.
+
+Boolean terms preserve the result and the sequence of first demands on up to eight local variables.
+Branch terms combine Boolean predicates with opaque result expressions identified by their branch paths.
+A changed opaque result receives a distinct label, so both versions must reach the same unchanged leaf or stop on the same predicate.
+Integer terms use standard addition, subtraction, and order on constants and at most one local `Integer`.
+The adapter checks GHC's dictionary bindings and literal conversions.
+The checker compares affine coefficients and demand on the input, and tests divisibility when a comparison changes at equality.
+Each term has at most 64 nodes, and the absolute value of each integer literal fits in 256 bits.
+The [switch coverage decision](adr/check-every-switch-before-skipping-tests.md) extends the [Boolean equivalence decision](adr/prove-boolean-equivalence-before-running-a-mutant.md).
 
 A mutable module ends with the status `instrumented` or `internal-error`.
 The manifest of an instrumented module lists `mutants`, `rejected`, and `skipped-regions`.
