@@ -39,9 +39,9 @@ import Infector.Core.Result (MutantStatus (Ignored, Killed, NotActivated, NotRea
 import Infector.Core.Workspace (MutantRunPaths (mutantRunStandardError, mutantRunStandardOutput))
 import Infector.Protocol.Json (Json (JsonArray, JsonNumber, JsonObject, JsonString), renderJson)
 import Infector.Protocol.Manifest (MutantRecord (mutantBoundaryOperand, mutantOperator, mutantOriginal, mutantReplacement, mutantSpan, mutantVariant), RejectedCandidate, mutantKeyMembers, mutantOrder, mutantRecordId, reportedCandidateJson)
-import Infector.Protocol.MutantIdentity (MutantId, SourcePath, renderMutantId, renderOperatorId, renderSourcePath, spanEndColumn, spanEndLine, spanStartColumn, spanStartLine)
+import Infector.Protocol.MutantIdentity (MutantId, SourcePath, renderMutantId, renderOperatorId, renderSourcePath, spanEndLine, spanStartColumn, spanStartLine)
 import Infector.Protocol.OperatorCatalog (OperatorSwap (swapExample, swapOriginal, swapReplacement), swapForPatch, usesComparisonOperand)
-import Infector.Protocol.SourceText (SourceText, sourceContents, spanContext, spanText)
+import Infector.Protocol.SourceText (SourceText, sourceContents, spanContext, spanText, spanUtf16Columns)
 
 -- | The suites of a campaign and the mutants of each mutable file.
 type Report :: Type
@@ -244,12 +244,13 @@ encodeStrykerReport sources report = do
         entries <- traverse (entry path source) (sortOn (mutantOrder . reportedRecord) mutants)
         pure (renderSourcePath path, JsonObject [("language", JsonString "haskell"), ("source", JsonString (sourceContents source)), ("mutants", JsonArray entries)])
     entry path source (ReportedMutant record status)
-        | spanText source site == Just (mutantOriginal record) =
+        | spanText source site == Just (mutantOriginal record)
+        , Just (start, end) <- spanUtf16Columns source site =
             Right . JsonObject $
                 [ ("id", JsonString (renderMutantId (mutantRecordId path record)))
                 , ("mutatorName", JsonString (renderOperatorId (mutantOperator record)))
                 , ("replacement", JsonString (mutantReplacement record))
-                , ("location", JsonObject [("start", position (spanStartLine site) (spanStartColumn site)), ("end", position (spanEndLine site) (spanEndColumn site))])
+                , ("location", JsonObject [("start", position (spanStartLine site) start), ("end", position (spanEndLine site) end)])
                 , ("status", JsonString label)
                 ]
                     <> [("statusReason", JsonString (renderMutantStatus status)) | label == "RuntimeError"]

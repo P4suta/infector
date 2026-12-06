@@ -1422,7 +1422,8 @@ A test keeps that file equal to the encoder's output for the example report that
 
 The Stryker report follows `mutation-testing-report-schema` with schema version `"2"`.
 That schema defines the statuses `Killed`, `Survived`, `NoCoverage`, `CompileError`, `RuntimeError`, `Timeout`, `Ignored`, and `Pending`.
-Its positions start at 1 and have an exclusive end.
+Its lines and UTF-16 columns start at 1 and have an exclusive end.
+The native report uses GHC columns, which count code points and expand tabs to eight-column stops.
 The viewer's display thresholds are 60 and 80.
 infector maps `killed` to `Killed`, `survived` to `Survived`, `not reached` to `NoCoverage`, and `ignored` to `Ignored`.
 The three inconclusive results map to `RuntimeError` with the reason in `statusReason`.

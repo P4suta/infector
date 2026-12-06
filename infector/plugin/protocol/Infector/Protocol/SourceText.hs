@@ -12,6 +12,7 @@ module Infector.Protocol.SourceText (
     sourceContents,
     spanText,
     spanOffsets,
+    spanUtf16Columns,
     characterAfter,
     spanContext,
     PatchRefusal (..),
@@ -83,6 +84,15 @@ spanOffsets (SourceText textLines lineStarts) site = do
     startOffset <- Seq.lookup (spanStartLine site - 1) lineStarts
     endOffset <- Seq.lookup (spanEndLine site - 1) lineStarts
     pure (startOffset + start, endOffset + end)
+
+-- | The one-based UTF-16 columns of both endpoints, as used by Stryker's report viewer.
+spanUtf16Columns :: SourceText -> SourceSpan -> Maybe (Int, Int)
+spanUtf16Columns (SourceText textLines _) site = do
+    (first, start, final, end) <- spanBounds textLines site
+    pure (column (Text.take start first), column (Text.take end final))
+  where
+    column :: Text -> Int
+    column = Text.foldl' (\before ch -> before + if ch > '\xFFFF' then 2 else 1) 1
 
 -- | The text before the span on its first line and after it on its last line.
 spanContext :: SourceText -> SourceSpan -> Maybe (Text, Text)

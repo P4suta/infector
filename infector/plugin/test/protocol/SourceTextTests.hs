@@ -17,14 +17,21 @@ import Hedgehog (Gen, Property, PropertyT, cover, evalEither, evalMaybe, forAll,
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
 import Infector.Protocol.MutantIdentity (SourceSpan, sourceSpan)
-import Infector.Protocol.SourceText (PatchRefusal (OriginalDiffers, SpanOutsideSource), characterAfter, patchLine, patchSpan, sourceText, spanOffsets, spanText)
+import Infector.Protocol.SourceText (PatchRefusal (OriginalDiffers, SpanOutsideSource), characterAfter, patchLine, patchSpan, sourceText, spanOffsets, spanText, spanUtf16Columns)
 import SourcePositionModel (Position, modelSpanText, modelText, positionAfter, positions)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
 
 sourceTextTests :: TestTree
-sourceTextTests = testGroup "source text" [testGroup "spanText" [measuredTests, edgeTests, modelProperties], patchTests, offsetTests, followingCharacterTest, patchLineTest]
+sourceTextTests = testGroup "source text" [testGroup "spanText" [measuredTests, edgeTests, modelProperties], patchTests, utf16ColumnTest, offsetTests, followingCharacterTest, patchLineTest]
+
+utf16ColumnTest :: TestTree
+utf16ColumnTest =
+    testCase "viewer columns count UTF-16 code units independently on both lines" $ do
+        source <- maybe (assertFailure "invalid UTF-8") pure (sourceText (encodeUtf8 "😀\tx\n\t😀y\r\n"))
+        sites <- traverse spanFrom [(1, 9, 2, 11), (1, 1, 1, 2), (1, 3, 2, 1), (2, 12, 3, 1)]
+        map (spanUtf16Columns source) sites @?= [Just (4, 5), Just (1, 3), Nothing, Just (6, 1)]
 
 followingCharacterTest :: TestTree
 followingCharacterTest =
