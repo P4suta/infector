@@ -43,6 +43,7 @@ import Infector.Protocol.Manifest (
     mutantRecordId,
  )
 import Infector.Protocol.MutantIdentity (parseOperatorId, parseSourcePath, renderMutantId, sourceSpan)
+import Infector.Protocol.SourceText (sourceText)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertEqual, assertFailure, testCase, (@?=))
 import ToolFixtures (readToolFixture)
@@ -55,6 +56,15 @@ reportTests =
             golden <- readToolFixture "reports/example.json"
             report <- exampleReport
             encodeReport report @?= golden
+        , testCase "renders complete lines on each side of a multiline edit" $ do
+            path <- valid (parseSourcePath "Example.hs")
+            let before :: Text
+                before = "p &&\n\t  q"
+                after = "not (" <> before <> ")"
+            record <- mutant (1, 20, 2, 12) "" before after
+            source <- maybe (assertFailure "invalid source") pure (sourceText (encodeUtf8 ("choose 😀 p q = if  " <> before <> " then x else y\n")))
+            let output = terminalReport Nothing (Map.singleton path source) Map.empty (Report Map.empty (Map.singleton path [ReportedMutant record Survived]))
+            take 4 (drop 1 output) @?= ["- choose 😀 p q = if  p &&", "- <U+0009>  q then x else y", "+ choose 😀 p q = if  not (p &&", "+ <U+0009>  q) then x else y"]
         , testCase "prints a replay command for every undetected or inconclusive status" $ do
             path <- valid (parseSourcePath "src/Layout.hs")
             record <- mutant (5, 14, 5, 15) "plus-to-minus" "+" "-"

@@ -39,7 +39,7 @@ import Infector.Protocol.Json (Json (JsonArray, JsonNumber, JsonObject, JsonStri
 import Infector.Protocol.Manifest (MutantRecord (mutantBoundaryOperand, mutantOperator, mutantOriginal, mutantReplacement, mutantSpan, mutantVariant), RejectedCandidate, mutantKeyMembers, mutantOrder, mutantRecordId, reportedCandidateJson)
 import Infector.Protocol.MutantIdentity (MutantId, SourcePath, renderMutantId, renderOperatorId, renderSourcePath, spanStartColumn, spanStartLine)
 import Infector.Protocol.OperatorCatalog (OperatorSwap (swapExample, swapOriginal, swapReplacement), swapForPatch, usesComparisonOperand)
-import Infector.Protocol.SourceText (SourceText, patchLine)
+import Infector.Protocol.SourceText (SourceText, spanContext, spanText)
 
 -- | The suites of a campaign and the mutants of each mutable file.
 type Report :: Type
@@ -105,10 +105,10 @@ terminalReportForRun options executions sources reach report =
     safe = inertText EscapeLineFeeds . Text.unpack
     details path record status =
         [ safe (renderSourcePath path) <> ":" <> number (spanStartLine site) <> ":" <> number (spanStartColumn site) <> "  " <> renderMutantStatus status <> " " <> identifier
-        , "- " <> safe before
-        , "+ " <> safe after
-        , "Reached by: " <> if null suites then "none" else Text.intercalate ", " (map safe suites)
         ]
+            <> map (("- " <>) . safe) (Text.splitOn "\n" before)
+            <> map (("+ " <>) . safe) (Text.splitOn "\n" after)
+            <> ["Reached by: " <> if null suites then "none" else Text.intercalate ", " (map safe suites)]
             <> concat
                 [ [label <> safe suite, "Test stdout: " <> pathText (mutantRunStandardOutput paths), "Test stderr: " <> pathText (mutantRunStandardError paths)]
                 | Just label <- [diagnosticLabel status]
@@ -131,7 +131,11 @@ terminalReportForRun options executions sources reach report =
             _ -> ["Generic GHCi operator example (original, mutant):", swapExample swap]
         original = mutantOriginal record
         replacement = mutantReplacement record
-        (before, after) = fromMaybe (original, replacement) (Map.lookup path sources >>= \source -> patchLine source site original replacement)
+        (before, after) = fromMaybe (original, replacement) $ do
+            source <- Map.lookup path sources
+            (prefix, suffix) <- spanContext source site
+            covered <- spanText source site
+            if covered == original then Just (prefix <> original <> suffix, prefix <> replacement <> suffix) else Nothing
 
 diagnosticLabel :: MutantStatus -> Maybe Text
 diagnosticLabel status = case status of
