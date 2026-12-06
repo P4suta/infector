@@ -1,6 +1,6 @@
 From Corelib Require Import Extraction.
 From Stdlib Require Import ExtrHaskellBasic ExtrHaskellNatInteger.
-Require Import BooleanEquivalence.
+Require Import ReachableDecisions BooleanEquivalence.
 Require Import BranchEquivalence.
 Require Import IntegerEquivalence GuardPaths GroupDuplicates.
 
@@ -11,6 +11,7 @@ Set Extraction Output Directory ".".
 Extraction "BooleanKernel.hs" equivalent equivalent_branches integer_equivalent schedule exact_positions
   guarded_equivalent scalar_equivalent representative.
 
+Print Assumptions compare_paths_spec.
 Print Assumptions equivalent_sound.
 Print Assumptions classified_selection.
 Print Assumptions classified_once.

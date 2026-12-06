@@ -14,7 +14,8 @@ main :: IO ()
 main = do
     arguments <- getArgs
     root <- getCurrentDirectory
-    let sources = ["BooleanEquivalence.v", "BranchEquivalence.v", "IntegerEquivalence.v", "GuardPaths.v", "GroupDuplicates.v", "Examples.v", "Extract.v"]
+    let units = ["ReachableDecisions", "BooleanEquivalence", "BranchEquivalence", "IntegerEquivalence", "GuardPaths", "GroupDuplicates", "Examples", "Extract"]
+        sources = map (<> ".v") units
         productFile = "infector/plugin/protocol/Infector/Protocol/BooleanKernel.hs"
         proofImage = "rocq/rocq-prover:9.1.1@sha256:9a1e969649a3cc3c6f310d5be5a842e2187384560337c6c0807aba9f8565efba"
     mapM_ (checkSource . (root </>) . ("proof" </>)) sources
@@ -38,23 +39,15 @@ main = do
             , proofImage
             , "sh"
             , "-ec"
-            , unlines
-                [ "cp /sources/*.v ."
-                , "rocq compile BooleanEquivalence.v"
-                , "rocq compile BranchEquivalence.v"
-                , "rocq compile IntegerEquivalence.v"
-                , "rocq compile GuardPaths.v"
-                , "rocq compile GroupDuplicates.v"
-                , "rocq compile Examples.v"
-                , "rocq compile Extract.v"
-                , "rocq check -silent -o BooleanEquivalence BranchEquivalence IntegerEquivalence GuardPaths GroupDuplicates Examples Extract 2>&1"
-                , "cat BooleanKernel.hs"
-                ]
+            , unlines $
+                ["cp /sources/*.v ."]
+                    <> map ("rocq compile " <>) sources
+                    <> ["rocq check -silent -o " <> unwords units <> " 2>&1", "cat BooleanKernel.hs"]
             ]
             ""
     let (audit, generated) = break ("module BooleanKernel where" `isPrefixOf`) (lines output)
         (theorems, context) = span (== "Closed under the global context") audit
-    unless (length theorems == 21 && "* Axioms: <none>" `elem` context) (die ("Unexpected proof assumptions: " <> unlines audit))
+    unless (length theorems == 22 && "* Axioms: <none>" `elem` context) (die ("Unexpected proof assumptions: " <> unlines audit))
     body <- case generated of
         _ : rest -> pure (unlines (dropWhileEnd null rest))
         [] -> die "Rocq did not produce the Haskell module."
