@@ -30,7 +30,7 @@ data ProofInput
 -- | Every switched occurrence must belong to a region whose before and after terms agree.
 certifies :: Int -> [ProofInput] -> Bool
 certifies 1 [ProofInput 1 before after] =
-    termsAgree before after
+    compareWith (bounded boolean) equivalent before after
 certifies count inputs = certifiesPositions count inputs
 
 -- | Check every insertion independently before authorizing a campaign to skip tests.
@@ -50,9 +50,9 @@ termsAgree before after
     | Just l <- Text.stripPrefix "@" before, Just r <- Text.stripPrefix "@" after = compareWith (bounded (choice 1)) Kernel.equivalent_branches l r
     | Just l <- Text.stripPrefix "#" before, Just r <- Text.stripPrefix "#" after = compareWith calculation Kernel.integer_equivalent l r
     | otherwise = compareWith (bounded boolean) equivalent before after
-  where
-    compareWith :: (Text -> Maybe a) -> (a -> a -> Bool) -> Text -> Text -> Bool
-    compareWith decode check l r = liftA2 check (decode l) (decode r) == Just True
+
+compareWith :: (Text -> Maybe a) -> (a -> a -> Bool) -> Text -> Text -> Bool
+compareWith decode check l r = liftA2 check (decode l) (decode r) == Just True
 
 bounded :: (String -> Maybe (a, String)) -> Text -> Maybe a
 bounded parse source = do

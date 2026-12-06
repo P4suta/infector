@@ -124,6 +124,8 @@ acceptedTests =
             certifies 1 [ProofInput 1 "0t" "0"] @?= False
         , testCase "checks opaque branches and bounded affine terms at the protocol boundary" $ do
             let agrees x y = certifies 1 [LocatedProof [1] x y]
+            certifies 1 [ProofInput 1 "@?0u?0uu" "@?0u?0vu"] @?= False
+            certifies 1 [ProofInput 1 "#+x[0]" "#-x[0]"] @?= False
             agrees "@?0u?0uu" "@?0u?0vu" @?= True
             agrees "@?0u?0uu" "@?0v?0uu" @?= False
             agrees "#+x[0]" "#-x[0]" @?= True
