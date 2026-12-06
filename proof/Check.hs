@@ -47,7 +47,7 @@ main = do
             ""
     let (audit, generated) = break ("module BooleanKernel where" `isPrefixOf`) (lines output)
         (theorems, context) = span (== "Closed under the global context") audit
-    unless (length theorems == 23 && "* Axioms: <none>" `elem` context) (die ("Unexpected proof assumptions: " <> unlines audit))
+    unless (length theorems == 24 && "* Axioms: <none>" `elem` context) (die ("Unexpected proof assumptions: " <> unlines audit))
     body <- case generated of
         _ : rest -> pure (unlines (dropWhileEnd null rest))
         [] -> die "Rocq did not produce the Haskell module."

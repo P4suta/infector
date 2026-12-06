@@ -459,12 +459,6 @@ fold_right f a0 l =
         ([]) -> a0
         (:) b l0 -> f b (fold_right f a0 l0)
 
-forallb :: (a1 -> Prelude.Bool) -> (([]) a1) -> Prelude.Bool
-forallb f l =
-    case l of
-        ([]) -> Prelude.True
-        (:) a l0 -> (Prelude.&&) (f a) (forallb f l0)
-
 filter :: (a1 -> Prelude.Bool) -> (([]) a1) -> ([]) a1
 filter f l =
     case l of
@@ -1315,21 +1309,38 @@ data Choice
     = Opaque Prelude.Integer
     | Decide Expr Choice Choice
 
-labels :: Choice -> ([]) Prelude.Integer
-labels c =
+choice_decisions :: Choice -> Decision Slot Prelude.Bool Slot Prelude.Integer
+choice_decisions c =
     case c of
-        Opaque n -> (:) n ([])
-        Decide _ l r -> app (labels l) (labels r)
+        Opaque n -> Finish n
+        Decide test yes no ->
+            boolean_with
+                (compile test)
+                ( \b ->
+                    case b of
+                        Prelude.True -> choice_decisions yes
+                        Prelude.False -> choice_decisions no
+                )
 
-probe :: Prelude.Integer -> Choice -> Expr
-probe key c =
+choice_nodes :: Choice -> Prelude.Integer
+choice_nodes c =
     case c of
-        Opaque n -> Literal ((Prelude.==) n key)
-        Decide test yes no -> Branch test (probe key yes) (probe key no)
+        Opaque _ -> Prelude.succ 0
+        Decide test yes no ->
+            Prelude.succ
+                ( (Prelude.+)
+                    ((Prelude.+) (nodes test) (choice_nodes yes))
+                    (choice_nodes no)
+                )
 
 equivalent_branches :: Choice -> Choice -> Prelude.Bool
 equivalent_branches l r =
-    forallb (\key -> equivalent (probe key l) (probe key r)) ((:) 0 (labels l))
+    (Prelude.&&)
+        ( (Prelude.&&)
+            (within_node_limit (choice_nodes l))
+            (within_node_limit (choice_nodes r))
+        )
+        (boolean_paths (Prelude.==) (choice_decisions l) (choice_decisions r))
 
 data Number
     = Argument

@@ -44,6 +44,13 @@ Example opaque_branch :
   equivalent_branches before (Decide p (Opaque 3) (Decide p (Opaque 1) (Opaque 2))) = false.
 Proof. repeat split; reflexivity. Qed.
 
+Example opaque_repeated_label :
+  let same_leaves t := Decide t (Opaque 7) (Opaque 7) in
+  equivalent_branches (same_leaves p) (Opaque 7) = false /\
+  equivalent_branches (same_leaves (negations 60)) (same_leaves (negations 60)) = true /\
+  equivalent_branches (same_leaves (negations 61)) (same_leaves (negations 61)) = false.
+Proof. vm_compute. auto. Qed.
+
 Example empty_selection : schedule negb nil = SkipSuites nil.
 Proof. reflexivity. Qed.
 

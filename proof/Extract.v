@@ -19,6 +19,7 @@ Print Assumptions classified_once.
 Print Assumptions no_measurements_skip_suites.
 Print Assumptions exact_positions_spec.
 Print Assumptions each_position_once.
+Print Assumptions branch_search_decision.
 Print Assumptions equivalent_branches_sound.
 Print Assumptions integer_equivalent_sound.
 Print Assumptions skip_suites_iff_all_proven.
