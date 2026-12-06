@@ -182,14 +182,79 @@ Definition agrees_on_path l r env :=
   let '(ys,j) := path_trace (lookup_order env) r in
   if list_eq_dec slot_eq (first_demands [] xs) (first_demands [] ys) then Nat.eqb i j else false.
 
+Definition complement_relation op := match op with
+  | Below => From | Through => Above | Above => Through | From => Below
+  | EqualTo => Different | Different => EqualTo end.
+
+Fixpoint normalize_test (negated : bool) p := match p with
+  | Truth b => Truth (if negated then negb b else b)
+  | Relation op l r => Relation (if negated then complement_relation op else op) l r
+  | Complement q => normalize_test (negb negated) q
+  | BothOf l r => if negated then EitherOf (normalize_test true l) (normalize_test true r)
+      else BothOf (normalize_test false l) (normalize_test false r)
+  | EitherOf l r => if negated then BothOf (normalize_test true l) (normalize_test true r)
+      else EitherOf (normalize_test false l) (normalize_test false r) end.
+
+Lemma normalize_test_trace order p : forall negated,
+  test_trace order (normalize_test negated p) =
+  let '(ds,b) := test_trace order p in (ds, if negated then negb b else b).
+Proof.
+  induction p as [b|op l r|q IH|l IH r JH|l IH r JH]; intros negated.
+  - now destruct negated.
+  - destruct negated, op, (order (tested l r)) eqn:observed; simpl; now rewrite ?observed.
+  - simpl. rewrite IH. destruct (test_trace order q) as [ds []], negated; reflexivity.
+  - destruct negated; simpl; rewrite IH; destruct (test_trace order l) as [ds []];
+      simpl; rewrite ?JH; destruct (test_trace order r) as [more []]; reflexivity.
+  - destruct negated; simpl; rewrite IH; destruct (test_trace order l) as [ds []];
+      simpl; rewrite ?JH; destruct (test_trace order r) as [more []]; reflexivity.
+Qed.
+
+Fixpoint normalize_path t := match t with
+  | Destination n => Destination n
+  | Guard p yes no => Guard (normalize_test false p) (normalize_path yes) (normalize_path no) end.
+
+Lemma normalize_path_trace order t : path_trace order (normalize_path t) = path_trace order t.
+Proof.
+  induction t; simpl; auto. rewrite normalize_test_trace.
+  destruct (test_trace order p) as [ds []]; simpl; now rewrite ?IHt1, ?IHt2.
+Qed.
+
+Definition scalar_eq (x y : scalar) : {x=y}+{x<>y}.
+Proof. decide equality; auto using slot_eq, Z.eq_dec. Defined.
+Definition predicate_eq (x y : predicate) : {x=y}+{x<>y}.
+Proof. decide equality; auto using scalar_eq, Bool.bool_dec; decide equality. Defined.
+Definition label_eq (x y : nat) : {x=y}+{x<>y}.
+Proof. destruct (Nat.eqb x y) eqn:E; [left; now apply Nat.eqb_eq|right; now apply Nat.eqb_neq]. Defined.
+Definition path_eq (x y : path) : {x=y}+{x<>y}.
+Proof. decide equality; auto using predicate_eq, label_eq. Defined.
+
 Definition guarded_equivalent l r :=
+  if path_eq (normalize_path l) (normalize_path r) then true else
   all_orders (nodup form_eq (path_keys l ++ path_keys r)) (agrees_on_path l r).
+
+Lemma all_orders_true keys : forall check, (forall env, check env = true) ->
+  all_orders keys check = true.
+Proof.
+  induction keys as [|k keys IH]; simpl; intros check verified; auto.
+  apply IH. intro env. now rewrite !verified, Bool.orb_true_r.
+Qed.
+
+Theorem guarded_normalization_decision l r : guarded_equivalent l r =
+  all_orders (nodup form_eq (path_keys l ++ path_keys r)) (agrees_on_path l r).
+Proof.
+  unfold guarded_equivalent. destruct (path_eq (normalize_path l) (normalize_path r)) as [same|]; auto.
+  symmetry. apply all_orders_true. intro env. unfold agrees_on_path.
+  rewrite <- (normalize_path_trace _ l), <- (normalize_path_trace _ r), same.
+  destruct (path_trace _ (normalize_path r)) as [ds label].
+  destruct (list_eq_dec slot_eq (first_demands [] ds) (first_demands [] ds)); try congruence.
+  apply Nat.eqb_refl.
+Qed.
 
 Theorem guarded_equivalent_sound l r : guarded_equivalent l r = true ->
   forall X R (rho : slot -> partial X Z) (leaf : nat -> R),
   observe_path rho leaf l = observe_path rho leaf r.
 Proof.
-  intros good X R rho leaf. unfold guarded_equivalent in good.
+  intros good X R rho leaf. rewrite guarded_normalization_decision in good.
   set (keys := nodup form_eq (path_keys l ++ path_keys r)) in *.
   apply (all_actual _ _ (valuation rho)) in good.
   unfold agrees_on_path in good.

@@ -42,7 +42,7 @@ import Infector.Protocol.Manifest (
 import Infector.Protocol.MutantIdentity (parseMutantId, parseOperatorId, parseSourcePath, sourceSpan)
 import Infector.Protocol.Session (parseSessionDigest, sessionDigest)
 import ManifestFileProperties (manifestFileProperties)
-import Test.Tasty (TestTree, testGroup)
+import Test.Tasty (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, assertBool, assertFailure, testCase, (@?=))
 
 manifestFileTests :: TestTree
@@ -133,6 +133,8 @@ acceptedTests =
             agrees "%?=01uu" "%?=10uu" @?= False
             agrees "%?&t=01uu" "%?=01uu" @?= True
             agrees "%?|t=01uu" "%?=01uu" @?= False
+            agrees "%?!&=01>23uu" "%?|/01l23uu" @?= True
+            agrees "%?!&=01>23uu" "%?|l23/01uu" @?= False
             agrees "%Cc01P<01uu" "%Cc01Pl01uu" @?= True
             agrees "%Cc01uP<01u" "%Cc01uPl01u" @?= False
             agrees "%?=01uv" "%?=01uu" @?= False
@@ -142,6 +144,9 @@ acceptedTests =
             agrees "~+08" "~+08" @?= False
             let nested = "%?" <> Text.replicate 64 "!" <> "tuu"
             agrees nested nested @?= False
+        , localOption (mkTimeout 5000000) . testCase "checks a negated comparison behind fourteen short-circuit tests" $ do
+            let prefix = "%?" <> foldMap (\n -> "|=0[" <> Text.pack (show n) <> "]") [1 .. 14 :: Int]
+            certifies 1 [LocatedProof [1] (prefix <> "!>0[15]uu") (prefix <> "l0[15]uu")] @?= True
         , testCase "checks opaque branches and bounded affine terms at the protocol boundary" $ do
             let agrees x y = certifies 1 [LocatedProof [1] x y]
             certifies 1 [ProofInput 1 "@?0u?0uu" "@?0u?0vu"] @?= False

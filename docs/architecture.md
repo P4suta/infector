@@ -626,6 +626,8 @@ Boolean terms preserve the result and the sequence of first demands on up to eig
 Branch terms combine Boolean predicates with opaque result expressions identified by their branch paths.
 A changed opaque result receives a distinct label, so both versions must reach the same unchanged leaf or stop on the same predicate.
 Guarded paths follow ordered clauses, `if`, `case compare`, and short-circuit predicates over standard `Int`, `Word`, `Char`, and `Integer` values.
+The checker first pushes negations into comparisons and Boolean literals while preserving the order of the operands.
+When the normalized paths match, the result agrees with checking every possible comparison order.
 Integer terms use standard addition and subtraction on constants and up to eight local `Integer` variables.
 The adapter checks GHC's dictionary bindings and literal conversions.
 The checker compares first demands and affine coefficients and tests whether the greatest common divisor of the coefficients divides the constant difference.

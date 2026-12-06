@@ -1,7 +1,7 @@
 -- | Recheck the theorems and reproduce the Haskell module shipped by both packages.
 module Main (main) where
 
-import Control.Monad (unless)
+import Control.Monad (unless, when)
 import Data.Char (isAlphaNum)
 import Data.List (dropWhileEnd, isPrefixOf)
 import System.Directory (getCurrentDirectory)
@@ -54,7 +54,7 @@ main = do
             ""
     let (audit, generated) = break ("module BooleanKernel where" `isPrefixOf`) (lines output)
         (theorems, context) = span (== "Closed under the global context") audit
-    unless (length theorems == 20 && "* Axioms: <none>" `elem` context) (die ("Unexpected proof assumptions: " <> unlines audit))
+    unless (length theorems == 21 && "* Axioms: <none>" `elem` context) (die ("Unexpected proof assumptions: " <> unlines audit))
     body <- case generated of
         _ : rest -> pure (unlines (dropWhileEnd null rest))
         [] -> die "Rocq did not produce the Haskell module."
@@ -88,4 +88,4 @@ checkSource path = do
     source <- readFile path
     let tokens = words [if isAlphaNum c || c == '_' then c else ' ' | c <- source]
         forbidden = ["Admitted", "admit", "Abort", "Axiom", "Axioms", "Conjecture", "Parameter", "Parameters", "bypass_check"]
-    unless (null (filter (`elem` forbidden) tokens)) (die ("Unfinished proof or unchecked assumption in " <> path))
+    when (any (`elem` forbidden) tokens) (die ("Unfinished proof or unchecked assumption in " <> path))
