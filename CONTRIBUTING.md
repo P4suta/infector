@@ -1,0 +1,23 @@
+# Contributing to Infector
+
+## Report a bug
+
+Open a [bug report](https://github.com/P4suta/infector/issues/new?template=bug_report.md) with a small Cabal project or a test that reproduces the problem.
+For an unexpected mutation result, include the mutant ID or source location and the status you expected.
+For a security concern, follow the [private reporting instructions](SECURITY.md).
+
+## Test a change
+
+Install the pinned tools using the [checkout instructions](README.md#installation).
+Start Docker and run `mise run check` from the checkout.
+The command checks the Haskell packages, verifies the Rocq proofs, and compares the extracted checker with the version that Infector ships.
+
+Run `mise run e2e` when a change affects builds, suite execution, or report output.
+For a packaging change, run `mise run test:distribution` to check both source archives outside the checkout.
+In a pull request, link the issue and include the command and result that verify the change.
+
+## Prepare a GitHub release
+
+Verify the release candidate using the [project's verification strategy](docs/architecture.md#verification-strategy).
+Create a draft for the version tag, attach the finished assets, and publish the draft once.
+Use a new version tag when a published asset needs a correction.
