@@ -29,6 +29,7 @@ module Infector.Core.Pipeline (
     campaignBuildPlan,
     usableManifest,
     reportTargets,
+    reportRequests,
 ) where
 
 import Data.Bifunctor (first)
@@ -77,7 +78,7 @@ import Infector.Core.CampaignFailure (
  )
 import Infector.Core.CaptureProtocol (CabalEnvironmentFailure (SnapshotWithoutVariables), Salt, Snapshot, cabalEnvironment, saltFromBytes)
 import Infector.Core.CaptureWrapper (unnamedFailureMarker)
-import Infector.Core.CommandLine (PluginLocation (PluginLocation), ReportRequest (JsonReport), UsageError, renderUsageError, usageText)
+import Infector.Core.CommandLine (PluginLocation (PluginLocation), ReportRequest (reportDestination), UsageError, renderUsageError, usageText)
 import Infector.Core.EnvironmentChange (unicodeText)
 import Infector.Core.ExitStatus (ExitStatus (GatePassed, InfrastructureError, UsageError), completedExitStatus)
 import Infector.Core.InertText (LineFeeds (EscapeLineFeeds), inertText)
@@ -278,4 +279,8 @@ Two targets that are one path after the join with the root give one write, such 
 The rule compares paths and not files: @./a.json@ and @a.json@ stay two writes of the same bytes, and so do two paths through a symbolic link.
 -}
 reportTargets :: FilePath -> [ReportRequest] -> [FilePath]
-reportTargets root reports = nubOrd [reportPath root target | JsonReport target <- reports]
+reportTargets root reports = nubOrd (map reportDestination (reportRequests root reports))
+
+-- | Resolve relative report paths against the project root and retain the requested formats.
+reportRequests :: FilePath -> [ReportRequest] -> [ReportRequest]
+reportRequests root reports = nubOrd [entry{reportDestination = reportPath root (reportDestination entry)} | entry <- reports]

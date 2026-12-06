@@ -94,6 +94,7 @@ data CampaignFailure
       UnexpectedCaptureEntry FilePath
     | -- | The mutant phase gave this mutant of the campaign no status.
       MutantWithoutStatus MutantId
+    | InvalidReportSource SourcePath
     | MissingRequestedMutant MutantId
     | RejectedRequestedMutant MutantId Text Text
     | UnknownLocalPackage Text
@@ -161,6 +162,7 @@ campaignExitStatus failure = case failure of
     MissingRequestedMutant _ -> UsageError
     RejectedRequestedMutant{} -> UsageError
     UnknownLocalPackage _ -> UsageError
+    InvalidReportSource _ -> InfrastructureError
     MutantWithoutStatus _ -> InfrastructureError
     SharedSuiteExecutable _ _ -> InfrastructureError
     PlanWithoutLocalTestSuite -> InfrastructureError
@@ -223,6 +225,7 @@ renderCampaignFailure failure = case failure of
     UnknownLocalPackage name -> line ("unknown local package: " <> inert (Text.unpack name))
     RejectedRequestedMutant mutant reason explanation -> line ("mutant " <> renderMutantId mutant <> " was rejected: " <> inertOf reason <> if Text.null explanation then "" else " (" <> inertOf explanation <> ")")
     MissingRequestedMutant mutant -> line ("mutant " <> renderMutantId mutant <> " is absent from the current sources")
+    InvalidReportSource path -> line ("can't locate the source text for the report in " <> source path)
     MutantWithoutStatus mutant -> line ("the mutant phase gave the mutant " <> renderMutantId mutant <> " no status")
     SharedSuiteExecutable executable suites -> line ("more than one suite has the executable " <> inert executable <> ": " <> Text.intercalate ", " (map inertOf suites))
     PlanWithoutLocalTestSuite -> line "the build plan holds no local test suite"

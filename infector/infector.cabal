@@ -255,6 +255,7 @@ test-suite infector-e2e
     NativeReport
     PluginBuild
     ProjectCampaign
+    StrykerCampaign
 
   build-depends:
     aeson ^>=2.3.3,

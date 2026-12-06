@@ -99,7 +99,11 @@ The task runs the public suites before checking each mutation and Infector's reg
 The checker uses QuickCheck replay seed `42` for plain builds, instrumented builds, and builds with a source patch.
 On failure, the checker prints the path to the temporary workspace and keeps the test output.
 Use the commands below to replay a single change in the corresponding repository.
-A native JSON report records the outcome of each suite under the mutant's `runs` field.
+Run `infector run --report json=native.json --report stryker=stryker.json` to capture both formats from one campaign.
+Each format includes the source used to check the manifest and the same mutant IDs.
+The native report records each suite's outcome under the mutant's `runs` field.
+Stryker reports use schema version `"2"` and display thresholds of 60 and 80.
+The campaign exit code depends on the native results.
 For a failing QuickCheck property, inspect its counterexample in the reported output before starting another campaign.
 
 ## Replay the containers tests

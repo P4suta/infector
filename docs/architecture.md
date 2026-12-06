@@ -4,7 +4,8 @@ Infector instruments Haskell packages and runs their Cabal test suites to identi
 `infector run` builds the bundled plugin, captures each suite's invocation, and runs two baselines before activating mutations.
 The terminal identifies missed changes and prints their replay commands.
 The native JSON report records each mutant's result and the campaign exit code.
-The design proposes parallel scheduling, journal recovery, and Stryker and GitHub reports.
+The CLI can also write a Stryker report from the same campaign.
+The design proposes parallel scheduling, journal recovery, and GitHub reports.
 The design draws on the GHC 9.14.1 and cabal-install 3.16 sources and their official documentation.
 
 Ten throwaway experiments outside the repository then tested that reading on 2026-11-30, on macOS arm64 with GHC 9.14.1 and cabal-install 3.16.1.0.
@@ -1419,9 +1420,10 @@ The `status` names one of the seven results as `killed`, `survived`, `not-reache
 The file [`infector/fixtures/reports/example.json`](../infector/fixtures/reports/example.json) shows a whole report with two suites and three files.
 A test keeps that file equal to the encoder's output for the example report that the test builds.
 
-The proposed Stryker report follows `mutation-testing-report-schema` with schema version `"2"`.
+The Stryker report follows `mutation-testing-report-schema` with schema version `"2"`.
 That schema defines the statuses `Killed`, `Survived`, `NoCoverage`, `CompileError`, `RuntimeError`, `Timeout`, `Ignored`, and `Pending`.
 Its positions start at 1 and have an exclusive end.
+The viewer's display thresholds are 60 and 80.
 infector maps `killed` to `Killed`, `survived` to `Survived`, `not reached` to `NoCoverage`, and `ignored` to `Ignored`.
 The three inconclusive results map to `RuntimeError` with the reason in `statusReason`.
 Stryker counts its own `Timeout` as detected, so this mapping keeps the schema-side score equal to the native score.
@@ -1431,15 +1433,19 @@ The proposed GitHub report would write escaped GitHub Actions annotations with a
 
 ## Command-line surface
 
-The supported command is `infector run [--mutate-package PACKAGE] [--mutant ID] [--since REF] [--report json=PATH]...`, with an optional pair of plugin overrides.
+The supported command is `infector run [--mutate-package PACKAGE] [--mutant ID] [--since REF] [--report FORMAT=PATH]...`, with an optional pair of plugin overrides.
 `infector --help`, `infector run -h`, and `infector help run` show the available options without opening a project.
+
+`--report` accepts `json=PATH` for native JSON and `stryker=PATH` for a Stryker viewer.
+Both formats record the source used to validate the manifest and the same mutant IDs.
+When the two formats resolve to the same path, the CLI exits with status 64 before the build.
 
 `--mutate-package PACKAGE` limits mutable files to the chosen local Cabal package while running all local test suites.
 A second component compiling a selected file uses its canonical project-relative path and the same mutant ID.
 `--mutant` selects an ID in the current sources and runs the current test suites.
 The printed replay command keeps the selected Cabal package and any explicit plugin registration.
 It runs the ID independently of the earlier Git comparison and accepts a fresh report destination.
-Replaying a rejected ID writes the selected rejection to each JSON report and returns exit code 64 with the compiler's reason.
+Replaying a rejected ID writes the selected rejection to each native JSON report and returns exit code 64 with the compiler's reason.
 `--since` compares the working tree with a Git commit and selects source spans that overlap added or modified lines.
 The command resolves the revision before starting Cabal or removing a previous run.
 New, untracked source files count as additions unless Git ignores them.

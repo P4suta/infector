@@ -105,6 +105,8 @@ data Step next
       A path that doesn't exist and a dangling symbolic link are thus failures, and a failure ends the run.
       -}
       CanonicalPath FilePath (FilePath -> next)
+    | -- | Resolve aliases in a report path whose output file may not exist yet.
+      ResolveReportDestination FilePath (FilePath -> next)
     | {- | The entries of the process's environment, in the order that the operating system lists them, with every repeated name kept.
       A failure ends the run.
       -}
@@ -208,6 +210,7 @@ abortLine step = case step of
     ReadFileBytes path _ -> line ("can't read the file " <> inert path)
     InterfaceUsesManifest _ path _ _ -> line ("can't verify the compiler interface for " <> inert path)
     ExistingRegularFiles directory _ _ -> line ("can't check which source files exist below " <> inert directory)
+    ResolveReportDestination path _ -> line ("can't resolve the report destination " <> inert path)
     CanonicalPath path _ -> line ("can't resolve the canonical path of " <> inert path)
     EnvironmentEntries _ -> line "can't read the environment"
     RandomBytes _ _ -> line "can't get random bytes"

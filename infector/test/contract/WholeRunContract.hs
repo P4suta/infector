@@ -43,7 +43,7 @@ import Infector.Core.EnvironmentChange (SearchPathItem (AddedSegment, InheritedV
 import Infector.Core.InertText (steersTerminal)
 import Infector.Core.Pipeline (RunOutcome (CampaignStopped, UsageFailed), outcomeExit, standardErrorBytes)
 import Infector.Core.ProcessEnding (ProcessEnding (ExitedWith))
-import Infector.Core.Report (Report (Report), ReportedMutant (ReportedMutant), SuiteRecord (SuiteRecord), encodeReportWithRuns)
+import Infector.Core.Report (Report (Report), ReportedMutant (ReportedMutant), SuiteRecord (SuiteRecord), encodeReportWithSources)
 import Infector.Core.Result (MutantStatus (Killed, NotActivated, NotReached, Survived))
 import Infector.Protocol.Digest (digestOf, fingerprintOf)
 import Infector.Protocol.Manifest (
@@ -59,6 +59,7 @@ import Infector.Protocol.Manifest (
 import Infector.Protocol.MutantIdentity (SourcePath, parseMutantId, parseOperatorId, parseSourcePath, renderMutantId, sourceSpan)
 import Infector.Protocol.Path (parseAbsolutePath)
 import Infector.Protocol.Session (encodeSession, requireModuleOption, session, sessionDigest, sessionFileName)
+import Infector.Protocol.SourceText (sourceText)
 import InfectorRun (deepEnough, runInfector, runInfectorWithBrokenError)
 import InterpreterTree (expectedBytes)
 import System.Directory (canonicalizePath, createDirectoryIfMissing, createDirectoryLink, createFileLink, doesDirectoryExist, doesFileExist, doesPathExist, getPermissions, listDirectory, pathIsSymbolicLink, setOwnerExecutable, setPermissions)
@@ -598,7 +599,7 @@ reportIs project names statuses = do
     records <- traverse (\name -> (,) ("layout:test:" <> name) <$> suiteRecord project name) names
     report <- expectedBytes (projectReport project)
     let runs = Map.fromList [(mutantRecordId path mutant, Map.fromList [("layout:test:" <> name, verdict) | (name, verdict) <- suites]) | (mutant, _, suites) <- statuses]
-    report @?= encodeReportWithRuns runs (Report (Map.fromList records) (Map.singleton path [ReportedMutant mutant status | (mutant, status, _) <- statuses]))
+    report @?= encodeReportWithSources (Map.mapMaybe sourceText (Map.singleton path layoutSource)) Nothing Map.empty runs (Report (Map.fromList records) (Map.singleton path [ReportedMutant mutant status | (mutant, status, _) <- statuses]))
 
 -- | The standard error of a run that ends with this campaign failure.
 failureBytes :: CampaignFailure -> ByteString

@@ -4,8 +4,9 @@
 module ReportTests (reportTests) where
 
 import CompositionExamples (composedOf)
-import Data.Aeson (Key, Value (Array, Object, String), eitherDecodeStrict)
+import Data.Aeson (Key, Value (Array, Object, String), eitherDecodeStrict, withObject, (.:), (.:?))
 import Data.Aeson.KeyMap qualified as KeyMap
+import Data.Aeson.Types (Parser, parseEither)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Foldable (toList)
@@ -23,6 +24,7 @@ import Infector.Core.Report (
     SuiteExecution (SuiteExecution),
     SuiteRecord (SuiteRecord, suiteEnvironment, suiteExecutable, suiteWorkingDirectory),
     encodeReport,
+    encodeStrykerReport,
     terminalReport,
     terminalReportWithRuns,
  )
@@ -56,6 +58,31 @@ reportTests =
             golden <- readToolFixture "reports/example.json"
             report <- exampleReport
             encodeReport report @?= golden
+        , testCase "maps every native outcome to a Stryker status and preserves inconclusive reasons" $ do
+            path <- valid (parseSourcePath "src/Eligibility.hs")
+            source <- readToolFixture "e2e/eligibility/src/Eligibility.hs" >>= maybe (assertFailure "invalid fixture source") pure . sourceText
+            record <- mutantOf "comparison-boundary" (4, 31, 4, 33) "greater-equal-to-greater" ">=" ">"
+            let encoded status = encodeStrykerReport (Map.singleton path source) (Report Map.empty (Map.singleton path [ReportedMutant record status]))
+                outcomes :: [(MutantStatus, Text)]
+                outcomes = [(Killed, "Killed"), (Survived, "Survived"), (NotReached, "NoCoverage"), (Ignored, "Ignored"), (NotActivated, "RuntimeError"), (Timeout, "RuntimeError"), (OutputLimit, "RuntimeError")]
+                verdict :: Value -> Parser (Text, Maybe Text)
+                verdict = withObject "report" $ \report -> do
+                    files <- report .: "files"
+                    file <- files .: "src/Eligibility.hs"
+                    mutants <- file .: "mutants"
+                    case mutants of
+                        [entry] -> (,) <$> entry .: "status" <*> entry .:? "statusReason"
+                        _ -> fail "expected one mutant"
+            mapM_
+                ( \(status, expected) -> do
+                    bytes <- valid (encoded status)
+                    value <- valid (eitherDecodeStrict bytes)
+                    parseEither verdict value @?= Right (expected :: Text, if expected == "RuntimeError" then Just (renderMutantStatus status) else Nothing)
+                )
+                outcomes
+            survived <- valid (encoded Survived) >>= valid . eitherDecodeStrict
+            golden <- readToolFixture "reports/stryker.json" >>= valid . eitherDecodeStrict
+            (survived :: Value) @?= golden
         , testCase "renders complete lines on each side of a multiline edit" $ do
             path <- valid (parseSourcePath "Example.hs")
             let before :: Text

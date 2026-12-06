@@ -46,7 +46,7 @@ import Data.Text.Encoding (encodeUtf8)
 import Infector.Core.CaptureProtocol (RunId, runIdOf, saltFromBytes)
 import Infector.Core.EnvironmentChange (SearchPathItem (AddedSegment, InheritedValue), VariableChange (Removed, SetTo))
 import Infector.Core.ProcessEnding (ProcessEnding (ExitedWith))
-import Infector.Core.Report (Report (Report), ReportedMutant (ReportedMutant), SuiteRecord (SuiteRecord), encodeReportWithRuns)
+import Infector.Core.Report (Report (Report), ReportedMutant (ReportedMutant), SuiteRecord (SuiteRecord), encodeReportWithSources)
 import Infector.Core.Result (MutantStatus (Killed, NotActivated, NotReached, Survived))
 import Infector.Core.Workspace (runDirectory, sessionFilePath)
 import Infector.Protocol.Digest (digestOf)
@@ -63,6 +63,7 @@ import Infector.Protocol.Manifest (
 import Infector.Protocol.MutantIdentity (MutantId, SourcePath, parseOperatorId, parseSourcePath, renderMutantId, sourceSpan)
 import Infector.Protocol.Path (parseAbsolutePath)
 import Infector.Protocol.Session (SessionDigest, encodeSession, session, sessionDigest)
+import Infector.Protocol.SourceText (sourceText)
 
 -- | The project's values that scenarios compare with.
 type Fixture :: Type
@@ -281,7 +282,10 @@ expectedReport values =
 
 expectedReportWithRuns :: Fixture -> [(Text, FilePath)] -> [[(Text, MutantStatus)]] -> ByteString
 expectedReportWithRuns values suites runs =
-    encodeReportWithRuns
+    encodeReportWithSources
+        (Map.mapMaybe sourceText (Map.fromList [(fixtureLayout values, layoutSource), (fixtureOther values, otherSource)]))
+        Nothing
+        Map.empty
         (Map.fromList (zip (fixtureIds values) (map Map.fromList runs)))
         ( Report
             ( Map.fromList

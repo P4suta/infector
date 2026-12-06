@@ -76,6 +76,7 @@ import Infector.Core.CampaignProgram (
         RegularFilesInSubtrees,
         RemoveRuns,
         ResolveGitCommit,
+        ResolveReportDestination,
         RunCabal,
         RunSuite,
         RunWithDeadline,
@@ -112,6 +113,7 @@ perform step = case step of
     ReadFileBytes path continue -> answered (continue <$> fileBytes path)
     InterfaceUsesManifest compiler path bytes continue -> answered (continue <$> interfaceUsesManifest compiler path bytes)
     ExistingRegularFiles directory candidates continue -> answered (continue <$> existingRegularFiles directory candidates)
+    ResolveReportDestination path continue -> answered (continue <$> canonicalizePath path)
     CanonicalPath path continue -> answered (continue <$> existingCanonicalPath path)
     EnvironmentEntries continue -> answered (continue <$> getEnvironment)
     RandomBytes count continue -> answered (continue <$> randomBytes count)

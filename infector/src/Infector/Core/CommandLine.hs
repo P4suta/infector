@@ -55,10 +55,12 @@ data PluginLocation = PluginLocation FilePath UnitId
 
 -- | A report that @run@ writes.
 type ReportRequest :: Type
-newtype ReportRequest
+data ReportRequest
     = -- | The native report in JSON at this path, from @--report json=PATH@.
-      JsonReport FilePath
-    deriving stock (Eq, Show)
+      JsonReport {reportDestination :: FilePath}
+    | -- | The Stryker mutation testing report from @--report stryker=PATH@.
+      StrykerReport {reportDestination :: FilePath}
+    deriving stock (Eq, Ord, Show)
 
 {- | The command of these arguments, or the usage error.
 
@@ -66,7 +68,7 @@ The first argument selects a campaign or requests help.
 An explicit help flag at an option boundary takes precedence over campaign validation.
 An option takes its value after @=@ in the same argument, or else as the next argument, whatever that argument looks like.
 The two plugin options may be supplied together to override the bundled plugin.
-@--report@ may appear any number of times, and its value is a format, @=@, and a path, where the one format is @json@.
+@--report@ may appear any number of times, and its value is a format, @=@, and a path, where the format is @json@ or @stryker@.
 An empty value fails with 'EmptyValue' before any other rule for that value, and an unknown option fails with 'UnknownOption' whether a value follows it or not.
 A bare @--@ is an unknown option too, since @run@ takes no argument that isn't an option.
 A value of @--plugin-unit-id@ with a lone surrogate, which GHC gives for bytes that aren't UTF-8, fails with 'UnitIdNotUnicode'.
@@ -216,9 +218,10 @@ runOptions values =
     reportRequest value = case break (== '=') value of
         (_, []) -> Left (ReportWithoutPath value)
         (format, _ : path)
-            | format /= "json" -> Left (UnknownReportFormat value)
             | null path -> Left (EmptyValue (optionName Report))
-            | otherwise -> Right (JsonReport path)
+            | format == "json" -> Right (JsonReport path)
+            | format == "stryker" -> Right (StrykerReport path)
+            | otherwise -> Left (UnknownReportFormat value)
 
 -- | Why arguments aren't a command line of @infector@, where every error but 'NoCommand' and 'UnitIdNotUnicode' names the offending argument or option.
 type UsageError :: Type
@@ -237,10 +240,11 @@ data UsageError
       MissingOption String
     | -- | This option appears more than once, but it takes one value.
       RepeatedOption String
-    | -- | This value of @--report@ names a format other than @json@.
+    | -- | This value of @--report@ names an unknown format.
       UnknownReportFormat String
     | -- | This value of @--report@ holds no @=@, so it names no path.
       ReportWithoutPath String
+    | ConflictingReportDestination FilePath
     | -- | This argument after the command isn't an option.
       UnexpectedArgument String
     | -- | The value of @--plugin-unit-id@ isn't valid Unicode, and the error holds no value, so no rendering can print it.
@@ -262,7 +266,8 @@ renderUsageError failure = case failure of
     EmptyValue option -> naming "option with an empty value" option
     MissingOption option -> naming "missing option" option
     RepeatedOption option -> naming "repeated option" option
-    UnknownReportFormat value -> naming "report format other than json" value
+    UnknownReportFormat value -> naming "report format other than json or stryker" value
+    ConflictingReportDestination path -> naming "both formats use the same report destination" path
     ReportWithoutPath value -> naming "report without a path" value
     UnexpectedArgument argument -> naming "argument that isn't an option" argument
     UnitIdNotUnicode -> "infector: the value of " <> Text.pack (optionName PluginUnitId) <> " isn't valid Unicode"
@@ -275,7 +280,7 @@ renderUsageError failure = case failure of
 usageText :: Text
 usageText =
     Text.unlines
-        [ "Usage: infector run [--plugin-package-db DIR --plugin-unit-id ID] [--mutate-package PACKAGE] [--mutant ID] [--since REF] [--report json=PATH]..."
+        [ "Usage: infector run [--plugin-package-db DIR --plugin-unit-id ID] [--mutate-package PACKAGE] [--mutant ID] [--since REF] [--report FORMAT=PATH]..."
         , ""
         , "Find changes to Haskell source that the project's tests miss."
         , ""
@@ -286,4 +291,5 @@ usageText =
         , "  --mutant ID              run only this mutant against the current tests"
         , "  --since REF              select mutations on lines changed since a Git commit"
         , "  --report json=PATH       write the native report in JSON to PATH, once for each option"
+        , "  --report stryker=PATH    write a Stryker mutation testing report to PATH"
         ]

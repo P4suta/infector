@@ -47,6 +47,7 @@ import NativeReport (
  )
 import PluginBuild (PluginBuild (pluginPackageDb, pluginUnitId), locatePluginBuild)
 import ProjectCampaign (projectTests)
+import StrykerCampaign (strykerTests)
 import System.Directory (
     canonicalizePath,
     doesDirectoryExist,
@@ -76,6 +77,7 @@ main =
             , testCase "builds the project with exactly one build that loads the plugin" (buildsOnce =<< campaign)
             , testCase "names a suite that fails with the killed mutant active and passes without it" (replaysKilledMutant =<< campaign)
             , testCase "leaves no marker of its environment below dist-infector/infector, in the report, or on either stream, and finds a value that cabal set" (leavesNoMarker =<< campaign)
+            , strykerTests
             , boundaryTests
             , enumerationTests
             , projectTests

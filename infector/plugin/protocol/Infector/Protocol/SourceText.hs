@@ -9,6 +9,7 @@ A tab moves to the next tab stop, and the tab stops lie 8 columns apart, at the 
 module Infector.Protocol.SourceText (
     SourceText,
     sourceText,
+    sourceContents,
     spanText,
     spanOffsets,
     characterAfter,
@@ -48,6 +49,10 @@ sourceText bytes = either (const Nothing) (Just . prepared . Seq.fromList . Text
 
     unmarked :: ByteString
     unmarked = fromMaybe bytes (ByteString.stripPrefix (ByteString.pack [0xEF, 0xBB, 0xBF]) bytes)
+
+-- | The decoded source used for GHC positions, including its original line endings.
+sourceContents :: SourceText -> Text
+sourceContents (SourceText textLines _) = Text.intercalate (Text.singleton '\n') (toList textLines)
 
 {- | The text from the span's start position up to its end position, which lies one past the last character, with the line feeds between its lines.
 Every code point of the text has a position, the line feed that ends a line included, and so does the end of the text.

@@ -35,7 +35,7 @@ import Infector.Core.Campaign (
     packageDescriptionFile,
     packageShape,
  )
-import Infector.Core.CampaignFailure (CampaignFailure (CabalDidNotStart, InvalidGitReference, MissingManifests, MissingRequestedMutant, PlanWithoutLocalTestSuite, PluginProvisionFailed, RejectedRequestedMutant, UnknownLocalPackage, UnreadablePackage), campaignExitStatus)
+import Infector.Core.CampaignFailure (CampaignFailure (CabalDidNotStart, InvalidGitReference, InvalidReportSource, MissingManifests, MissingRequestedMutant, PlanWithoutLocalTestSuite, PluginProvisionFailed, RejectedRequestedMutant, UnknownLocalPackage, UnreadablePackage), campaignExitStatus)
 import Infector.Core.CampaignProgram (
     Program (Finish),
     ProjectCompiler (ProjectCompiler),
@@ -61,6 +61,7 @@ import Infector.Core.CampaignProgram (
         RegularFilesInSubtrees,
         RemoveRuns,
         ResolveGitCommit,
+        ResolveReportDestination,
         RunCabal,
         RunSuite,
         RunWithDeadline,
@@ -70,7 +71,7 @@ import Infector.Core.CampaignProgram (
  )
 import Infector.Core.CaptureFile (CaptureFile (captureExecutable), CaptureFileFailure, decodeCaptureFile)
 import Infector.Core.CaptureProtocol (runIdOf, saltLength, snapshotOf, snapshotVariables)
-import Infector.Core.CommandLine (Command (RunCommand, ShowHelp), RunOptions (optionMutant, optionMutatePackage, optionPlugin, optionReports, optionSince), parseCommandLine)
+import Infector.Core.CommandLine (Command (RunCommand, ShowHelp), ReportRequest (JsonReport, StrykerReport, reportDestination), RunOptions (optionMutant, optionMutatePackage, optionPlugin, optionReports, optionSince), UsageError (ConflictingReportDestination), parseCommandLine)
 import Infector.Core.MutableSources (ComponentSources (sourcesComponent), MutableSources (mutablePaths), SourceComponent (Executable, ForeignLibrary, PublicLibrary, SubLibrary), candidatePaths, configuredSources, mutableSources, testsBuildLibrary)
 import Infector.Core.MutantPhase (MutantPhase (PhaseComplete, RunNext), startMutantPhase)
 import Infector.Core.Pipeline (
@@ -86,14 +87,14 @@ import Infector.Core.Pipeline (
     protocolPath,
     protocolSession,
     readableFile,
-    reportTargets,
+    reportRequests,
     reportedFiles,
     saltOfAnswer,
     startedSuite,
     usableManifest,
     writtenFile,
  )
-import Infector.Core.Report (SuiteExecution (SuiteExecution), SuiteExecutions, encodeReportWithRejections, terminalReportForRun)
+import Infector.Core.Report (SuiteExecution (SuiteExecution), SuiteExecutions, encodeReportWithSources, encodeStrykerReport, terminalReportForRun)
 import Infector.Core.Result (MutantStatus, Summary, observationStatus, summarize)
 import Infector.Core.SuiteRun (SuiteSetup (setupExecutable), baselineRun, deadlineMicroseconds, mutantRun, observeRunEnding)
 import Infector.Core.Workspace (
@@ -162,7 +163,16 @@ runCampaignWithWrapper :: FilePath -> Char -> RunOptions -> Program RunOutcome
 runCampaignWithWrapper wrapper = runWithOptions (ask (CanonicalPath wrapper id))
 
 runWithOptions :: Campaign FilePath -> Char -> RunOptions -> Program RunOutcome
-runWithOptions wrapper separator options = either CampaignStopped (uncurry CampaignCompleted) <$> campaignProgram (campaign wrapper separator options)
+runWithOptions wrapper separator options = do
+    root <- request (CanonicalWorkingDirectory id)
+    let outputs = reportRequests root (optionReports options)
+        native = [path | JsonReport path <- outputs]
+        stryker = [path | StrykerReport path <- outputs]
+        destinations = fmap Set.fromList . traverse (\path -> request (ResolveReportDestination path id))
+    conflict <- if null native || null stryker then pure Nothing else Set.lookupMin <$> (Set.intersection <$> destinations native <*> destinations stryker)
+    case conflict of
+        Just path -> pure (UsageFailed (ConflictingReportDestination path))
+        Nothing -> either CampaignStopped (uncurry CampaignCompleted) <$> campaignProgram (campaign root outputs wrapper separator options)
 
 -- | A program that ends at its first campaign failure and otherwise gives its value.
 type Campaign :: Type -> Type
@@ -195,9 +205,8 @@ writeBytes :: FilePath -> ByteString -> Campaign ()
 writeBytes path bytes = decided . writtenFile path =<< ask (WriteFileAtomically path bytes id)
 
 -- | The campaign of these run options, which ends with the counts of its results.
-campaign :: Campaign FilePath -> Char -> RunOptions -> Campaign (Summary, [Text])
-campaign wrapper separator options = do
-    root <- ask (CanonicalWorkingDirectory id)
+campaign :: FilePath -> [ReportRequest] -> Campaign FilePath -> Char -> RunOptions -> Campaign (Summary, [Text])
+campaign root targets wrapper separator options = do
     let resolve reference = decided . maybe (Left (InvalidGitReference reference)) Right =<< ask (ResolveGitCommit root reference id)
     commit <- traverse resolve (optionSince options)
     entriesAtRoot <- ask (RegularFilesIn root id)
@@ -276,13 +285,20 @@ campaign wrapper separator options = do
     changes <- traverse (\resolved -> ask (ReadChangedLines root resolved (Map.keys mutants) id)) commit
     let selected = maybe byId (\ranges -> Map.intersectionWith (\lines' -> Map.filter (overlaps lines' . mutantSpan)) ranges byId) changes
         refusals = maybe refusedById (\ranges -> Map.intersectionWith (\lines' -> filter (overlaps lines' . candidateSpan)) ranges refusedById) changes
-        writeReports bytes = do
-            writes <- traverse (\target -> writtenFile target <$> ask (WriteFileAtomically target bytes id)) (reportTargets root (optionReports options))
+        sources = Map.fromList [(file, source) | (path, bytes) <- Map.toList contents, Just file <- [mutableSourcePath projectSession path], Just source <- [sourceText bytes]]
+        writeReports failure verdicts report = do
+            let native = encodeReportWithSources sources failure refusals verdicts report
+                stryker = either (Left . InvalidReportSource) Right (encodeStrykerReport sources report)
+                write target = do
+                    let path = reportDestination target
+                    bytes <- decided (case target of JsonReport _ -> Right native; StrykerReport _ -> stryker)
+                    writtenFile path <$> ask (WriteFileAtomically path bytes id)
+            writes <- traverse write targets
             decided (sequence_ writes)
     case (requested, concat (Map.elems refusals)) of
         (Just identifier, reason : _) | all Map.null selected -> do
             let failure = RejectedRequestedMutant identifier (renderRejectionReason (candidateReason reason)) (candidateDetail reason)
-            writeReports (encodeReportWithRejections (Just (campaignExitStatus failure)) refusals Map.empty (campaignReport setups ([] <$ selected)))
+            writeReports (Just (campaignExitStatus failure)) Map.empty (campaignReport setups ([] <$ selected))
             decided (Left failure)
         _ -> pure ()
     let numbered = numberedSuites setups
@@ -298,9 +314,8 @@ campaign wrapper separator options = do
     (statuses, executions) <- mutantPhase run Map.empty (startMutantPhase reach)
     reported <- decided (reportedFiles selected statuses)
     let finished = campaignReport setups reported
-        report = encodeReportWithRejections Nothing refusals (fmap (fmap (\(SuiteExecution observation _) -> observationStatus observation)) executions) finished
-        sources = Map.fromList [(file, source) | (path, bytes) <- Map.toList contents, Just file <- [mutableSourcePath projectSession path], Just source <- [sourceText bytes]]
-    writeReports report
+        verdicts = fmap (fmap (\(SuiteExecution observation _) -> observationStatus observation)) executions
+    writeReports Nothing verdicts finished
     pure (summarize statuses, terminalReportForRun options executions sources reach finished)
 
 -- | GHC's end column is exclusive, including at the start of the next line.

@@ -14,7 +14,7 @@ import Infector.Core.BuildPlan (UnitId (UnitId))
 import Infector.Core.CommandLine (
     Command (RunCommand, ShowHelp),
     PluginLocation (PluginLocation),
-    ReportRequest (JsonReport),
+    ReportRequest (JsonReport, StrykerReport),
     RunOptions (RunOptions, optionMutant, optionMutatePackage, optionPlugin, optionReports, optionSince),
     UsageError (
         EmptyValue,
@@ -64,6 +64,7 @@ commandLineTests =
             , testCase "refuses a repeated package selector" $
                 parseCommandLine ["run", "--mutate-package=lib", "--mutate-package", "tests"] @?= Left (RepeatedOption "--mutate-package")
             , parses "reads a local package name" (complete <> ["--mutate-package", "containers"]) (runOptions []){optionMutatePackage = Just "containers"}
+            , parses "collects native and Stryker reports in the requested order" (complete <> ["--report", "stryker=stryker.json", "--report=json=native.json"]) (runOptions [StrykerReport "stryker.json", JsonReport "native.json"])
             , parses "reads a Git revision" (complete <> ["--since=HEAD~1"]) (runOptions []){optionSince = Just "HEAD~1"}
             , parses "reads no report when no --report appears" ["run", "--plugin-unit-id", "infector-plugin-0-inplace", "--plugin-package-db", "/work/db"] (runOptions [])
             , parses
@@ -159,7 +160,7 @@ commandLineTests =
         , (EmptyValue "--report", "infector: option with an empty value: --report")
         , (MissingOption "--plugin-package-db", "infector: missing option: --plugin-package-db")
         , (RepeatedOption "--plugin-unit-id", "infector: repeated option: --plugin-unit-id")
-        , (UnknownReportFormat "html=/work/report.html", "infector: report format other than json: html=/work/report.html")
+        , (UnknownReportFormat "html=/work/report.html", "infector: report format other than json or stryker: html=/work/report.html")
         , (ReportWithoutPath "json", "infector: report without a path: json")
         , (UnexpectedArgument "extra", "infector: argument that isn't an option: extra")
         ]

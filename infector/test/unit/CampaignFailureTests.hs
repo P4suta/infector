@@ -27,6 +27,7 @@ import Infector.Core.CampaignFailure (
         EnvironmentWithoutVariables,
         ForeignTracedName,
         InvalidGitReference,
+        InvalidReportSource,
         MissingManifests,
         MissingPackageDescription,
         MissingRequestedMutant,
@@ -269,6 +270,7 @@ expectedStatus failure = case failure of
     MissingRequestedMutant _ -> UsageError
     RejectedRequestedMutant{} -> UsageError
     UnknownLocalPackage _ -> UsageError
+    InvalidReportSource _ -> InfrastructureError
     MutantWithoutStatus _ -> InfrastructureError
     SharedSuiteExecutable _ _ -> InfrastructureError
     PlanWithoutLocalTestSuite -> InfrastructureError
@@ -334,6 +336,7 @@ examples = do
         , (UnknownLocalPackage "absent", "infector: unknown local package: absent")
         , (RejectedRequestedMutant mutant "span-text-mismatch" "preprocessed", "infector: mutant 0123456789abcdef was rejected: span-text-mismatch (preprocessed)")
         , (MissingRequestedMutant mutant, "infector: mutant 0123456789abcdef is absent from the current sources")
+        , (InvalidReportSource other, "infector: can't locate the source text for the report in src/Other.hs")
         , (MutantWithoutStatus mutant, "infector: the mutant phase gave the mutant 0123456789abcdef no status")
         , (SharedSuiteExecutable "/work/layout/layout-test" ["layout:test:a", "layout:test:b"], "infector: more than one suite has the executable /work/layout/layout-test: layout:test:a, layout:test:b")
         , (PlanWithoutLocalTestSuite, "infector: the build plan holds no local test suite")

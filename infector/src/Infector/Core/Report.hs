@@ -13,6 +13,8 @@ module Infector.Core.Report (
     encodeReport,
     encodeReportWithRuns,
     encodeReportWithRejections,
+    encodeReportWithSources,
+    encodeStrykerReport,
     terminalReport,
     terminalReportWithRuns,
     terminalReportForRun,
@@ -37,9 +39,9 @@ import Infector.Core.Result (MutantStatus (Ignored, Killed, NotActivated, NotRea
 import Infector.Core.Workspace (MutantRunPaths (mutantRunStandardError, mutantRunStandardOutput))
 import Infector.Protocol.Json (Json (JsonArray, JsonNumber, JsonObject, JsonString), renderJson)
 import Infector.Protocol.Manifest (MutantRecord (mutantBoundaryOperand, mutantOperator, mutantOriginal, mutantReplacement, mutantSpan, mutantVariant), RejectedCandidate, mutantKeyMembers, mutantOrder, mutantRecordId, reportedCandidateJson)
-import Infector.Protocol.MutantIdentity (MutantId, SourcePath, renderMutantId, renderOperatorId, renderSourcePath, spanStartColumn, spanStartLine)
+import Infector.Protocol.MutantIdentity (MutantId, SourcePath, renderMutantId, renderOperatorId, renderSourcePath, spanEndColumn, spanEndLine, spanStartColumn, spanStartLine)
 import Infector.Protocol.OperatorCatalog (OperatorSwap (swapExample, swapOriginal, swapReplacement), swapForPatch, usesComparisonOperand)
-import Infector.Protocol.SourceText (SourceText, spanContext, spanText)
+import Infector.Protocol.SourceText (SourceText, sourceContents, spanContext, spanText)
 
 -- | The suites of a campaign and the mutants of each mutable file.
 type Report :: Type
@@ -182,14 +184,18 @@ encodeReportWithRuns = encodeReportWithRejections Nothing Map.empty
 
 -- | Encode rejected candidates and per-suite verdicts, using the supplied exit status when the campaign stopped early.
 encodeReportWithRejections :: Maybe ExitStatus -> Map SourcePath [RejectedCandidate] -> Map MutantId (Map Text MutantStatus) -> Report -> ByteString
-encodeReportWithRejections failure rejected runs report =
+encodeReportWithRejections = encodeReportWithSources Map.empty
+
+-- | Include the source snapshot used to verify each manifest.
+encodeReportWithSources :: Map SourcePath SourceText -> Maybe ExitStatus -> Map SourcePath [RejectedCandidate] -> Map MutantId (Map Text MutantStatus) -> Report -> ByteString
+encodeReportWithSources sources failure rejected runs report =
     renderJson $
         JsonObject
             [ ("format", JsonString "infector-report")
             , ("format-number", JsonNumber 1)
             , ("suites", JsonArray [suiteJson suiteId suite | (suiteId, suite) <- Map.toAscList (reportSuites report)])
             , ("summary", summaryJson failure (foldMap (map reportedStatus) (reportFiles report)))
-            , ("files", JsonArray [fileJson runs path mutants (Map.findWithDefault [] path rejected) | (path, mutants) <- Map.toAscList (reportFiles report)])
+            , ("files", JsonArray [fileJson (Map.lookup path sources) runs path mutants (Map.findWithDefault [] path rejected) | (path, mutants) <- Map.toAscList (reportFiles report)])
             ]
 
 -- | A suite with its id, how to run it outside cabal, and its changed variables split by their change.
@@ -208,13 +214,14 @@ suiteJson suiteId suite =
     changes = Map.toAscList (suiteEnvironment suite)
 
 -- | A file with its mutants in the order of a manifest's mutants.
-fileJson :: Map MutantId (Map Text MutantStatus) -> SourcePath -> [ReportedMutant] -> [RejectedCandidate] -> Json
-fileJson runs path mutants rejected =
-    JsonObject
+fileJson :: Maybe SourceText -> Map MutantId (Map Text MutantStatus) -> SourcePath -> [ReportedMutant] -> [RejectedCandidate] -> Json
+fileJson source runs path mutants rejected =
+    JsonObject $
         [ ("path", JsonString (renderSourcePath path))
         , ("mutants", JsonArray (map (mutantJson runs path) (sortOn (mutantOrder . reportedRecord) mutants)))
         , ("rejected", JsonArray (map (reportedCandidateJson path) rejected))
         ]
+            <> foldMap (\text -> [("source", JsonString (sourceContents text))]) source
 
 -- | A mutant with the members of its id and key fields, which a manifest writes the same way, and then its status.
 mutantJson :: Map MutantId (Map Text MutantStatus) -> SourcePath -> ReportedMutant -> Json
@@ -225,6 +232,40 @@ mutantJson runs path (ReportedMutant record status) =
             <> [("runs", JsonObject [(suite, JsonString (renderMutantStatus verdict)) | (suite, verdict) <- Map.toAscList suites]) | not (Map.null suites)]
   where
     suites = Map.findWithDefault Map.empty (mutantRecordId path record) runs
+
+-- | Encode Stryker schema version 2 with the snapshot and identities used by the native report.
+encodeStrykerReport :: Map SourcePath SourceText -> Report -> Either SourcePath ByteString
+encodeStrykerReport sources report = do
+    files <- traverse file (Map.toAscList (reportFiles report))
+    pure . renderJson $ JsonObject [("schemaVersion", JsonString "2"), ("thresholds", JsonObject [("low", JsonNumber 60), ("high", JsonNumber 80)]), ("files", JsonObject files)]
+  where
+    file (path, mutants) = do
+        source <- maybe (Left path) Right (Map.lookup path sources)
+        entries <- traverse (entry path source) (sortOn (mutantOrder . reportedRecord) mutants)
+        pure (renderSourcePath path, JsonObject [("language", JsonString "haskell"), ("source", JsonString (sourceContents source)), ("mutants", JsonArray entries)])
+    entry path source (ReportedMutant record status)
+        | spanText source site == Just (mutantOriginal record) =
+            Right . JsonObject $
+                [ ("id", JsonString (renderMutantId (mutantRecordId path record)))
+                , ("mutatorName", JsonString (renderOperatorId (mutantOperator record)))
+                , ("replacement", JsonString (mutantReplacement record))
+                , ("location", JsonObject [("start", position (spanStartLine site) (spanStartColumn site)), ("end", position (spanEndLine site) (spanEndColumn site))])
+                , ("status", JsonString label)
+                ]
+                    <> [("statusReason", JsonString (renderMutantStatus status)) | label == "RuntimeError"]
+        | otherwise = Left path
+      where
+        site = mutantSpan record
+        label :: Text
+        label = case status of
+            Killed -> "Killed"
+            Survived -> "Survived"
+            NotReached -> "NoCoverage"
+            Ignored -> "Ignored"
+            NotActivated -> "RuntimeError"
+            Timeout -> "RuntimeError"
+            OutputLimit -> "RuntimeError"
+    position line column = JsonObject [("line", JsonNumber line), ("column", JsonNumber column)]
 
 -- | Count the observed outcomes and report the command's exit status.
 summaryJson :: Maybe ExitStatus -> [MutantStatus] -> Json
