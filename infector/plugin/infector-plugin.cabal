@@ -30,7 +30,6 @@ extra-source-files:
   fixtures/contract/*.txt
   fixtures/switch/negation/.gitattributes
   fixtures/switch/positions/.gitattributes
-  protocol/**/*.inc
 
 common language
   default-language: GHC2021

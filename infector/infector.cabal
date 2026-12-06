@@ -43,7 +43,6 @@ extra-source-files:
   plugin/ghc-api/**/*.hs
   plugin/infector-plugin.cabal
   plugin/protocol/**/*.hs
-  plugin/protocol/**/*.inc
   plugin/src/**/*.hs
 
 common language

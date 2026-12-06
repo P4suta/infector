@@ -461,12 +461,13 @@ build configuration kind name scratch = do
     runGate environment warnings [Target project]
 
 shippedKernel :: FilePath
-shippedKernel = "infector/plugin/protocol/Infector/Protocol/BooleanKernel.inc"
+shippedKernel = "infector/plugin/protocol/Infector/Protocol/BooleanKernel.hs"
 
 rejectsProof :: String -> FilePath -> String -> String -> TestTree
 rejectsProof description file defect diagnostic = testCase description . withScratch $ \scratch -> do
     root <- repositoryRoot <$> locateEnvironment
     copyTree (root </> "proof") (scratch </> "proof")
+    copyTree (root </> "fourmolu.yaml") (scratch </> "fourmolu.yaml")
     createDirectoryIfMissing True (takeDirectory (scratch </> shippedKernel))
     copyTree (root </> shippedKernel) (scratch </> shippedKernel)
     appendFile (scratch </> file) defect
