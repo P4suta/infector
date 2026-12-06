@@ -11,6 +11,7 @@ import SwitchPrograms (
     Site (siteDescription, siteOccurrence, siteVariant),
     activeLines,
     formBoundaries,
+    formGuardRefusal,
     formSites,
     forms,
     mutantIdFor,
@@ -28,7 +29,8 @@ manifestTest harness =
     testCase "lists one mutant for each form that the traversal covers, with its declaration path" . withWorkspace $ \workspace -> do
         (result, session) <- buildInstrumented harness workspace O0 forms ["Forms.hs"]
         mutants <- traverse mutantRecord (formSites <> formBoundaries)
-        assertOnlyManifest workspace result "Forms" =<< moduleManifest workspace session forms "Forms" "Forms.hs" mutants []
+        refused <- formGuardRefusal
+        assertOnlyManifest workspace result "Forms" =<< moduleManifest workspace session forms "Forms" "Forms.hs" mutants [refused]
 
 -- | The executable with the site's id in @INFECTOR_ACTIVE@ prints the site's own line with the other operator and every other line unchanged.
 activationTest :: Harness -> Site -> TestTree

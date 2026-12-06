@@ -24,9 +24,11 @@ import Data.Foldable (toList)
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
+import Data.Maybe (isJust)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Data.Traversable (mapAccumR)
 import GHC.Builtin.Names (negateName)
 import GHC.Builtin.Types (charTy, doubleTy, floatTy, intTy, integerTy, wordTy)
 import GHC.Core.ConLike (ConLike (RealDataCon))
@@ -96,6 +98,7 @@ import GHC.Hs (
     HsThingRn (OrigExpr, OrigPat, OrigStmt),
     HsTupArg (Missing, Present),
     HsValBindsLR (ValBinds, XValBindsLR),
+    LGRHS,
     LHsBind,
     LHsExpr,
     LHsRecUpdFields (OverloadedRecUpdFields, RegularRecUpdFields),
@@ -118,6 +121,7 @@ import GHC.Hs (
  )
 import GHC.Hs.Syn.Type (hsExprType)
 import GHC.Hs.Utils (CollectFlag (CollNoDictBinders), collectPatBinders)
+import GHC.HsToCore.Utils (isTrueLHsExpr)
 import GHC.Parser.Annotation (getLocA, noLocA)
 import GHC.Tc.Types (TcM)
 import GHC.Tc.Types.Evidence (HsWrapper (WpTyApp), idHsWrapper, (<.>))
@@ -226,13 +230,31 @@ match visit context (Match extension matchContext patterns right) = Match extens
 
 guardedRightHandSides :: Visitor -> Context -> GRHSs GhcTc (LHsExpr GhcTc) -> TcM (GRHSs GhcTc (LHsExpr GhcTc))
 guardedRightHandSides visit context (GRHSs extension alternatives binds) = do
-    rewrittenAlternatives <- traverse (located (guardedRightHandSide visit context)) alternatives
+    rewrittenAlternatives <- guardedAlternatives visit context alternatives
     rewrittenBinds <- localBinds visit (toList (contextDeclarations context)) binds
     pure $! GRHSs extension rewrittenAlternatives rewrittenBinds
 
-guardedRightHandSide :: Visitor -> Context -> GRHS GhcTc (LHsExpr GhcTc) -> TcM (GRHS GhcTc (LHsExpr GhcTc))
-guardedRightHandSide visit context (GRHS extension guards body) = do
-    rewrittenGuards <- statements visit context{contextPatternInput = True} guards
+-- | A later unconditional alternative preserves exhaustiveness when an earlier guard changes.
+guardedAlternatives :: Visitor -> Context -> NonEmpty (LGRHS GhcTc (LHsExpr GhcTc)) -> TcM (NonEmpty (LGRHS GhcTc (LHsExpr GhcTc)))
+guardedAlternatives visit context alternatives = traverse rewrite (snd (mapAccumR fallback False alternatives))
+  where
+    fallback :: Bool -> LGRHS GhcTc (LHsExpr GhcTc) -> (Bool, (Bool, LGRHS GhcTc (LHsExpr GhcTc)))
+    fallback later branch@(L _ (GRHS _ guards _)) = (later || all unconditional guards, (later, branch))
+    unconditional :: ExprLStmt GhcTc -> Bool
+    unconditional (L _ (BodyStmt _ predicate _ _)) = isJust (isTrueLHsExpr predicate)
+    unconditional _ = False
+    rewrite :: (Bool, LGRHS GhcTc (LHsExpr GhcTc)) -> TcM (LGRHS GhcTc (LHsExpr GhcTc))
+    rewrite (later, branch) = located (guardedRightHandSide visit context later) branch
+
+guardedRightHandSide :: Visitor -> Context -> Bool -> GRHS GhcTc (LHsExpr GhcTc) -> TcM (GRHS GhcTc (LHsExpr GhcTc))
+guardedRightHandSide visit context later (GRHS extension guards body) = do
+    let guarded (BodyStmt ext predicate sequencing guarding) = do
+            rewritten <- expression visit guardContext predicate
+            switched <- visitCondition visit (contextDeclarations context) (contextPatternInput context || not later) predicate rewritten
+            pure (BodyStmt ext switched sequencing guarding)
+        guarded other = statement visit guardContext other
+        guardContext = context{contextPatternInput = True}
+    rewrittenGuards <- traverse (located guarded) guards
     rewrittenBody <- expression visit context body
     pure $! GRHS extension rewrittenGuards rewrittenBody
 
@@ -301,7 +323,7 @@ expression visit context node@(L location body) = case body of
         rewrittenConsequent <- expression visit context consequent
         rewrittenAlternative <- expression visit context alternative
         pure $! HsIf extension rewrittenCondition rewrittenConsequent rewrittenAlternative
-    HsMultiIf extension alternatives -> rebuilt (HsMultiIf extension <$!> traverse (located (guardedRightHandSide visit context)) alternatives)
+    HsMultiIf extension alternatives -> rebuilt (HsMultiIf extension <$!> guardedAlternatives visit context alternatives)
     HsLet extension binds inner -> rebuilt $ do
         rewrittenBinds <- localBinds visit (toList (contextDeclarations context)) binds
         rewrittenInner <- expression visit context inner

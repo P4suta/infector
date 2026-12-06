@@ -15,10 +15,12 @@ import SwitchPrograms (
     Site (siteOccurrence, siteVariant),
     Variant (PlusToMinus),
     activeLines,
+    methodGuardRefusal,
     methodSites,
     mutantIdFor,
     mutantRecord,
     uncovered,
+    uncoveredGuardRefusals,
     uncoveredModuleSites,
     uncoveredPluses,
     uncoveredSite,
@@ -59,7 +61,9 @@ manifestTest harness =
         (result, session) <- buildInstrumented harness workspace O0 uncovered mutableFiles
         mutants <- traverse mutantRecord uncoveredModuleSites
         methods <- traverse mutantRecord methodSites
-        dispatch <- moduleManifest workspace session uncovered "MethodDispatch" "MethodDispatch.hs" methods []
+        refused <- sequence uncoveredGuardRefusals
+        methodRefused <- methodGuardRefusal
+        dispatch <- moduleManifest workspace session uncovered "MethodDispatch" "MethodDispatch.hs" methods [methodRefused]
         synonym <- moduleManifest workspace session uncovered "Synonym" "Synonym.hs" [] []
-        accepted <- moduleManifest workspace session uncovered "Uncovered" "Uncovered.hs" mutants []
+        accepted <- moduleManifest workspace session uncovered "Uncovered" "Uncovered.hs" mutants refused
         assertOnlyManifests workspace result [("MethodDispatch", dispatch), ("Synonym", synonym), ("Uncovered", accepted)]

@@ -52,6 +52,9 @@ module SwitchPrograms (
     Site (..),
     formSites,
     formBoundaries,
+    formGuardRefusal,
+    uncoveredGuardRefusals,
+    methodGuardRefusal,
     tracedCondition,
     tracedBoundary,
     tracedOpposite,
@@ -274,7 +277,7 @@ patternCoverageRejection :: FilePath -> Int -> Int -> Variant -> IO RejectedCand
 patternCoverageRejection file line column variant = rejectedCandidate variant (operatorAt file variant line column) (original variant) (Just (replacement variant)) PatternMatchCoverage ""
 
 booleanCoverageRefusals :: [(FilePath, [IO RejectedCandidate])]
-booleanCoverageRefusals = [("Main.hs", [at 6 12 trueToFalse, at 9 23 falseToTrue, at 13 29 trueToFalse])]
+booleanCoverageRefusals = [("Main.hs", [guardRefusal "Main.hs" 6 11 "(True :: Bool)", at 6 12 trueToFalse, at 9 23 falseToTrue, at 13 29 trueToFalse])]
   where
     at = patternCoverageRejection "Main.hs"
 
@@ -485,7 +488,8 @@ multiWayIf = Program "fixtures/switch/multi-way-if" ["Main.hs"] ["[3,-3]"]
 
 multiWaySites :: [Site]
 multiWaySites =
-    [ site "the pattern guard" (Swap "comparison-boundary" "greater-equal-to-greater" ">=" ">") 8 36 [] [(0, "[10,-3]")]
+    [ negated "Main.hs" "score" 10 11 "value < threshold" [(0, "[3,9]")]
+    , site "the pattern guard" (Swap "comparison-boundary" "greater-equal-to-greater" ">=" ">") 8 36 [] [(0, "[10,-3]")]
     , site "the local guard binding" PlusToMinus 9 30 ["points"] [(0, "[-3,-3]")]
     , site "the second condition" (Swap "comparison-boundary" "less-to-less-equal" "<" "<=") 10 17 [] []
     , site "the second result" MinusToPlus 10 38 [] [(0, "[3,1]")]
@@ -725,7 +729,8 @@ The sites follow the order of the lines that 'forms' prints, and each changes th
 -}
 formBoundaries :: [Site]
 formBoundaries =
-    [ negated "Forms.hs" "conditional" 55 20 "a > 0" [(9, "if: 0")]
+    [ negated "Forms.hs" "guardSize" 29 7 "n + 1 > 10" [(2, "guard: small")]
+    , negated "Forms.hs" "conditional" 55 20 "a > 0" [(9, "if: 0")]
     , boundarySite "Forms.hs" 29 13 "guardSize"
     , boundarySite "Forms.hs" 55 22 "conditional"
     , Site "the size guard" greaterToLessEqual (operatorAt "Forms.hs" greaterToLessEqual 29 13) ("guardSize" :| []) [(2, "guard: small")]
@@ -873,7 +878,9 @@ listElementSite = Site "the addition in a list literal" PlusToMinus (operatorAt 
 
 uncoveredModuleSites :: [Site]
 uncoveredModuleSites =
-    [ uncoveredSite
+    [ negated "Uncovered.hs" "letGuarded" 29 22 "y > 0" [(6, "let guard: 0")]
+    , (negated "Uncovered.hs" "grouped" 36 11 "x + 1 == 6" [(2, "pattern binding: (42,0)")]){siteDeclarationPath = "grouped" :| ["result, _spare"]}
+    , uncoveredSite
     , Site "the written Show method" PlusToMinus (operatorAt "Uncovered.hs" PlusToMinus 6 31) ("instance Show Meters" :| ["show"]) [(1, "instance method: 40")]
     , uncoveredBoundary
     , Site "the let guard comparison" greaterToLessEqual (operatorAt "Uncovered.hs" greaterToLessEqual 29 24) ("letGuarded" :| []) [(6, "let guard: 0")]
@@ -890,7 +897,8 @@ uncoveredModuleSites =
 
 methodSites :: [Site]
 methodSites =
-    [ site "the class default" PlusToMinus 10 25 ("class Weight" :| ["adjust"]) "(-1,7,0)"
+    [ site "the overriding method condition" (Swap "condition-negation" "" "raw >= boundary" "not (raw >= boundary)") 23 11 ("instance Weight Disk" :| ["adjust"]) "(5,0,5)"
+    , site "the class default" PlusToMinus 10 25 ("class Weight" :| ["adjust"]) "(-1,7,0)"
     , site "the instance method used by the default" MinusToPlus 15 24 ("instance Weight Rod" :| ["factor"]) "(7,7,0)"
     , site "the overriding method guard" (Swap "comparison-boundary" "greater-equal-to-greater" ">=" ">") 23 15 ("instance Weight Disk" :| ["adjust"]) "(5,0,0)"
     , site "the overriding method guard" greaterEqualToLess 23 15 ("instance Weight Disk" :| ["adjust"]) "(5,0,5)"
@@ -1184,13 +1192,13 @@ scopeSites =
 
 shadowingSites :: [Site]
 shadowingSites =
-    [negated "Shadowing.hs" "branch" 89 22 "flag" [(15, "branch: 4")], negated "Mutual.hs" "first" 3 16 "b" [(19, "mutual: 3")]]
+    [(negated "Shadowing.hs" "helper" 65 47 "True" []){siteDeclarationPath = "letGuard" :| ["helper"]}, negated "Shadowing.hs" "branch" 89 22 "flag" [(15, "branch: 4")], negated "Mutual.hs" "first" 3 16 "b" [(19, "mutual: 3")]]
         <> [ untouchedSite
            , otherOperatorSite
            , ownFieldSite
            , mainBoolean 28 38 trueToFalse [(15, "branch: 4")]
            , mainBoolean 32 48 trueToFalse []
-           , booleanSite "Mutual.hs" ("second" :| []) 5 43 trueToFalse []
+           , booleanSite "Mutual.hs" ("second" :| []) 5 52 trueToFalse []
            , maximumOfTwo "Main.hs" ("main" :| []) 31 49 [(18, "own field: 0")]
            , maximumOfTwo "Mutual.hs" ("second" :| ["-"]) 5 22 []
            ]
@@ -1210,7 +1218,7 @@ shadowingSites =
 -- | The rejected candidates of 'shadowing' as their manifests list them.
 shadowedCandidates :: [(FilePath, [IO RejectedCandidate])]
 shadowedCandidates =
-    [ ("Shadowing.hs", patternCoverageRejection "Shadowing.hs" 65 47 trueToFalse : [rejectedCandidate PlusToMinus occurrence "+" (Just "-") ReplacementShadowed "" | occurrence <- shadowedPluses])
+    [ ("Shadowing.hs", guardRefusal "Shadowing.hs" 58 11 "otherwise" : guardRefusal "Shadowing.hs" 66 11 "otherwise" : patternCoverageRejection "Shadowing.hs" 65 47 trueToFalse : [rejectedCandidate PlusToMinus occurrence "+" (Just "-") ReplacementShadowed "" | occurrence <- shadowedPluses])
     , ("Nested.hs", [rejectedCandidate PlusToMinus nestedPlus "+" (Just "-") ReplacementShadowed "", rejectedCandidate MinusToPlus plusArgumentMinus "-" (Just "+") ReplacementShadowed ""])
     , ("Mutual.hs", [rejectedCandidate PlusToMinus mutualPlus "+" (Just "-") ReplacementShadowed ""])
     ]
@@ -1546,13 +1554,25 @@ shadowedLambdaDivision :: Occurrence
 shadowedLambdaDivision = operatorAt "Main.hs" typedDivision 44 20
 
 conditions :: Program
-conditions = Program "fixtures/switch/conditions" ["Main.hs", "Qualified.hs"] ["'a'", "'b'"]
+conditions = Program "fixtures/switch/conditions" ["Guarded.hs", "Main.hs", "Qualified.hs"] ["'a'", "'b'", "'a'"]
 
 conditionSites :: [Site]
 conditionSites =
-    [ condition "Main.hs" "choose" 6 19 "p" "not (p)" [(0, "'b'")]
+    [ negated "Guarded.hs" "choose" 7 7 "p" [(2, "'b'")]
+    , condition "Main.hs" "choose" 7 19 "p" "not (p)" [(0, "'b'")]
     , condition "Qualified.hs" "choose" 7 23 "p" "P.not (p)" [(1, "'a'")]
     ]
+
+formGuardRefusal, methodGuardRefusal :: IO RejectedCandidate
+formGuardRefusal = guardRefusal "Forms.hs" 30 7 "otherwise"
+methodGuardRefusal = guardRefusal "MethodDispatch.hs" 24 11 "otherwise"
+
+uncoveredGuardRefusals :: [IO RejectedCandidate]
+uncoveredGuardRefusals = [guardRefusal "Uncovered.hs" line column "otherwise" | (line, column) <- [(25, 7), (30, 7), (37, 11)]]
+
+guardRefusal :: FilePath -> Int -> Int -> Text -> IO RejectedCandidate
+guardRefusal file line column originalGuard =
+    patternCoverageRejection file line column (Swap "condition-negation" "" originalGuard ("not (" <> originalGuard <> ")"))
 
 condition :: FilePath -> Text -> Int -> Int -> Text -> Text -> [(Int, String)] -> Site
 condition file binding line column from to =
@@ -1617,7 +1637,7 @@ The manifest of a module without any of these sites or rejected candidates lists
 -}
 sweptPrograms :: [SweptProgram]
 sweptPrograms =
-    [ everyModule conditions conditionSites []
+    [ everyModule conditions conditionSites [("Guarded.hs", [guardRefusal "Guarded.hs" 8 7 "otherwise"])]
     , everyModule operations operationSites operationRefusals
     , everyModule integralDivision divisionSites [("Main.hs", [rejectedCandidate infixDivision shadowedDivision "`div`" (Just "`mod`") ReplacementShadowed ""])]
     , everyModule visibleApplications visibleSites [("Main.hs", [rejectedCandidate typedDivision shadowedTypedDivision "div" (Just "mod") ReplacementShadowed ""])]
@@ -1633,15 +1653,15 @@ sweptPrograms =
     , everyModule predicateSlices predicateSliceSites predicateSliceRefusals
     , everyModule extrema extremumSites extremumRefusals
     , everyModule extendedComprehensions extendedComprehensionSites []
-    , everyModule forms (formSites <> formBoundaries <> [monomorphicSite, lexicalSectionSite] <> signatureSites) []
+    , everyModule forms (formSites <> formBoundaries <> [monomorphicSite, lexicalSectionSite] <> signatureSites) [("Forms.hs", [formGuardRefusal])]
     , everyModule activation activationSites []
     , everyModule rejections rejectionSites rejectedCandidates
     , everyModule notCandidates (nonCandidateSites <> [outsideSite]) []
     , everyModule booleanFixity fixitySites fixityRefusals
-    , everyModule multiWayIf multiWaySites []
-    , everyModule uncovered (uncoveredModuleSites <> methodSites <> tupleSites <> reversedListSites) []
+    , everyModule multiWayIf multiWaySites [("Main.hs", [guardRefusal "Main.hs" 11 11 "otherwise"])]
+    , everyModule uncovered (uncoveredModuleSites <> methodSites <> tupleSites <> reversedListSites) [("Uncovered.hs", uncoveredGuardRefusals), ("MethodDispatch.hs", [methodGuardRefusal])]
     , SweptProgram unrepresentable Nothing Nothing
-    , everyModule traced [tracedTaken, tracedBranch, tracedCondition, tracedBoundary, tracedOpposite, untakenBranchSite, neverCalledSite, tracedRepeated, tracedSum] []
+    , everyModule traced [tracedTaken, tracedBranch, tracedCondition, tracedBoundary, tracedOpposite, untakenBranchSite, neverCalledSite, tracedRepeated, tracedSum] [("Main.hs", [guardRefusal "Main.hs" 32 21 "not (null path)"])]
     , everyModule laziness lazySites []
     , everyModule absorbed [absorbedSite] []
     , everyModule collision [earlySite, afterSite] displacedCandidates
