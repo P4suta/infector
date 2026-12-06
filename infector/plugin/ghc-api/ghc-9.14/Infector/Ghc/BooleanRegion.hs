@@ -88,6 +88,9 @@ type Projection = Map Name MutantId -> Maybe MutantId -> LHsExpr GhcTc -> [Atom]
 sourceRegion :: ScalarEvidence -> LHsExpr GhcTc -> Maybe Region
 sourceRegion evidence@(ScalarEvidence aliases _) = recognize
   where
+    -- The traversal never inserts switches inside a literal.
+    recognize (L _ HsOverLit{}) = Nothing
+    recognize (L _ HsLit{}) = Nothing
     recognize expression =
         booleanRegion expression
             <|> region "#" ['x'] (projectInteger aliases) expression

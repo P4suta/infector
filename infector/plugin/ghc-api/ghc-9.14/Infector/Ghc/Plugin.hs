@@ -44,7 +44,7 @@ import GHC.Driver.Config.Core.Lint (initLintConfig)
 import GHC.Driver.Config.Parser (initParserOpts)
 import GHC.Driver.DynFlags (DynFlags (pluginModNameOpts), getDynFlags, initSDocContext)
 import GHC.Driver.Env (HscEnv (hsc_dflags, hsc_plugins))
-import GHC.Driver.Plugins (CommandLineOption, ExternalPlugin (epModule, epPlugin), Plugin (driverPlugin, pluginRecompile, renamedResultAction, typeCheckResultAction), PluginRecompile (MaybeRecompile), PluginWithArgs (paArguments, paPlugin), Plugins (externalPlugins), defaultPlugin, keepRenamedSource, purePlugin)
+import GHC.Driver.Plugins (CommandLineOption, ExternalPlugin (epModule, epPlugin), Plugin (driverPlugin, installCoreToDos, pluginRecompile, renamedResultAction, typeCheckResultAction), PluginRecompile (MaybeRecompile), PluginWithArgs (paArguments, paPlugin), Plugins (externalPlugins), defaultPlugin, keepRenamedSource, purePlugin)
 import GHC.Driver.Session (GeneralFlag (Opt_Pp), gopt, xopt)
 import GHC.Hs (GhcRn, GhcTc, HsGroup, LHsBind, LHsExpr, Match (Match))
 import GHC.Hs.Utils (CollectFlag (CollNoDictBinders), collectPatsBinders)
@@ -121,6 +121,7 @@ import Infector.Ghc.ModuleAction (
     renderPluginFailure,
     sessionFileOption,
  )
+import Infector.Ghc.MutationOffsets (installMutationOffsets)
 import Infector.Ghc.Preprocessed (SourceBuffer, confirmsReplacement, positionFailure, sourceBuffer, sourceFileAt)
 import Infector.Ghc.Switch (guardBindings, negateCondition, newGuard, replacementUse, switchCondition, switchOccurrence)
 import Infector.Ghc.WrittenName (opensLayout)
@@ -181,6 +182,7 @@ mkModulePlugin :: ([TyCon] -> [Catalog]) -> PluginIdentity -> Plugin
 mkModulePlugin catalog identity =
     defaultPlugin
         { driverPlugin = \options env -> pure (sessionRecompilation options env)
+        , installCoreToDos = installMutationOffsets
         , renamedResultAction = keepRenamedSource
         , typeCheckResultAction = \options summary env -> recordModule (catalog (tcg_tcs env)) identity options summary env
         , pluginRecompile = pure . MaybeRecompile . recompilationFingerprint identity
@@ -316,7 +318,9 @@ inspect catalog target summary env = do
     peers <- readTcRef pairInputs
     let records = instrumentation decided
         file = sourceFilePath (mutableSourceFile target)
-        originalProofs = Map.fromList [(key, inputs) | record <- instrumentationMutants records, let key = mutantRecordId file record, Just inputs <- [Map.lookup key evidence], certifiesPositions (mutantOccurrences record) inputs]
+        originalProofs
+            | Map.null evidence = Map.empty
+            | otherwise = Map.fromList [(key, inputs) | record <- instrumentationMutants records, let key = mutantRecordId file record, Just inputs <- [Map.lookup key evidence], certifiesPositions (mutantOccurrences record) inputs]
         counts = Map.fromList [(mutantRecordId file record, mutantOccurrences record) | record <- instrumentationMutants records]
         complete key terms = [w | w@(PeerProof peer _ _ _ _) <- terms, Just left <- [Map.lookup key counts], Just right <- [Map.lookup peer counts], certifiesPair peer left right terms]
         proofs = Map.unionWith (<>) originalProofs (Map.filter (not . null) (Map.mapWithKey complete peers))

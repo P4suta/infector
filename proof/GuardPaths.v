@@ -3,6 +3,20 @@ Require Import BooleanEquivalence IntegerEquivalence.
 Import ListNotations.
 Open Scope Z_scope.
 
+Theorem opposite_machine_offset modulus x literal opposite :
+  modulus <> 0 -> opposite mod modulus = (- literal) mod modulus ->
+  (x + opposite) mod modulus = (x - literal) mod modulus /\
+  (x - opposite) mod modulus = (x + literal) mod modulus.
+Proof.
+  intros nonzero congruent. split.
+  - replace (x - literal) with (x + - literal) by ring.
+    now rewrite (Z.add_mod x opposite modulus nonzero),
+      (Z.add_mod x (- literal) modulus nonzero), congruent.
+  - replace (x + literal) with (x - - literal) by ring.
+    now rewrite (Zminus_mod x opposite modulus),
+      (Zminus_mod x (- literal) modulus), congruent.
+Qed.
+
 Inductive scalar := Bound (i : slot) | Whole (n : Z)
   | Add (l r : scalar) | Sub (l r : scalar).
 

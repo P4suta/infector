@@ -67,6 +67,7 @@ library ghc-api
     Infector.Ghc.CandidateDecision
     Infector.Ghc.MethodDeclarations
     Infector.Ghc.ModuleAction
+    Infector.Ghc.MutationOffsets
     Infector.Ghc.Preprocessed
     Infector.Ghc.Switch
     Infector.Ghc.WrittenName

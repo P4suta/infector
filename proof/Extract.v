@@ -22,6 +22,7 @@ Print Assumptions integer_equivalent_sound.
 Print Assumptions skip_suites_iff_all_proven.
 Print Assumptions equivalent_branch_results.
 Print Assumptions guarded_equivalent_sound.
+Print Assumptions opposite_machine_offset.
 Print Assumptions guarded_programs_agree.
 Print Assumptions scalar_programs_agree.
 Print Assumptions normal_correct.

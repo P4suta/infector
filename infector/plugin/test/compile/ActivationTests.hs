@@ -13,14 +13,16 @@ import Outcomes (assertCompiled)
 import PluginSessions (assertOnlyManifest)
 import SwitchBuilds (activeEnvironment, buildInstrumented, instrumentedRequest, moduleManifest, printing, programSession, runProgram, siteId)
 import SwitchPrograms (
-    Program (programBaseline, programDirectory),
+    Program (Program, programBaseline, programDirectory),
     Site (siteDescription, siteOccurrence, siteVariant),
+    Variant (MinusToPlus, PlusToMinus),
     activation,
     activationSites,
     activeLines,
     inlinedSite,
     mutantIdFor,
     mutantRecord,
+    operatorAt,
  )
 import System.FilePath ((</>))
 import Test.Tasty (TestTree, testGroup)
@@ -34,8 +36,26 @@ activationTests harness =
             <> [siteTest harness optimisation site | optimisation <- [minBound .. maxBound], site <- activationSites]
             <> [inertValueTest harness "an id that no mutant has" "0123456789abcdef", inertValueTest harness "an empty value" ""]
             <> [inliningTest harness optimisation | optimisation <- [minBound .. maxBound]]
-            <> [sharedProbeTest harness]
+            <> [sharedProbeTest harness, literalOffsetTest harness]
         )
+
+literalOffsetTest :: Harness -> TestTree
+literalOffsetTest harness = testCase "selects the signed literal in Core and wraps each active machine operation at its endpoints" . withWorkspace $ \workspace -> do
+    let directory :: FilePath
+        directory = "fixtures/switch/offsets"
+        program = Program directory ["Offsets.hs", "Main.hs"] []
+        result :: (Int -> Int) -> (Word -> Word) -> [String]
+        result signed unsigned = [show (signed maxBound, signed minBound, unsigned minBound, unsigned maxBound)]
+    session <- programSession workspace program ["Offsets.hs"]
+    let request = (instrumentedRequest WithPlugin workspace O1 program session){requestCoreDump = True}
+    assertCompiled =<< compile harness request
+    plus <- mutantIdFor PlusToMinus (operatorAt "Offsets.hs" PlusToMinus 4 11)
+    minus <- mutantIdFor MinusToPlus (operatorAt "Offsets.hs" MinusToPlus 7 11)
+    for_ [([], result (+ 7) (subtract 9)), (activeEnvironment plus, result (subtract 7) (subtract 9)), (activeEnvironment minus, result (+ 7) (+ 9))] $ \(environment, expected) ->
+        runProgram workspace environment >>= (@?= printing expected)
+    core <- simplifiedCore request (directory </> "Offsets.hs")
+    for_ ["-7#", Text.pack (show (negate (9 :: Word))) <> "##"] $ \offset ->
+        assertBool ("expected the selected machine literal " <> Text.unpack offset) (offset `Text.isInfixOf` core)
 
 sharedProbeTest :: Harness -> TestTree
 sharedProbeTest harness =
