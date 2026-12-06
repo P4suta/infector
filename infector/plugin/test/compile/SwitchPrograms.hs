@@ -1580,16 +1580,21 @@ shadowedLambdaDivision :: Occurrence
 shadowedLambdaDivision = operatorAt "Main.hs" typedDivision 44 20
 
 conditions :: Program
-conditions = Program "fixtures/switch/conditions" ["Guarded.hs", "Main.hs", "Qualified.hs"] ["'a'", "'b'", "'a'", "'a'"]
+conditions = Program "fixtures/switch/conditions" ["Guarded.hs", "Hidden.hs", "Main.hs", "Qualified.hs"] ["'a'", "'b'", "'a'", "'a'", "False", "'a'", "True"]
 
 conditionSites :: [Site]
 conditionSites =
     [ negated "Guarded.hs" "choose" 7 7 "p" [(2, "'b'")]
-    , condition "Main.hs" "choose" 7 19 "p" "not (p)" [(0, "'b'")]
+    , condition "Main.hs" "choose" 8 19 "p" "not (p)" [(0, "'b'")]
     , condition "Qualified.hs" "choose" 7 23 "p" "P.not (p)" [(1, "'a'")]
-    , Site "layout" (Swap "condition-negation" "" predicate ("not (\n       " <> predicate <> "\n             )")) (Occurrence "Main.hs" 18 8 15 predicate) ("layout" :| []) [(3, "'b'")]
+    , condition "Qualified.hs" "prefix" 10 19 "p" "(P.not (p))" []
+    , condition "Qualified.hs" "prefix" 10 21 "q" "(P.not (q))" [(4, "True")]
+    , Site "prefix connective" prefixAnd (operatorAt "Qualified.hs" prefixAnd 10 14) ("prefix" :| []) [(4, "True")]
+    , Site "layout" (Swap "condition-negation" "" predicate ("not (\n       " <> predicate <> "\n             )")) (Occurrence "Main.hs" 22 8 15 predicate) ("layout" :| []) [(3, "'b'")]
     ]
   where
+    prefixAnd :: Variant
+    prefixAnd = Swap "boolean-connective" "and-to-or" "(&&)" "(||)"
     predicate :: Text
     predicate = "let flag = p\n           test = flag\n       in test"
 
@@ -1675,7 +1680,7 @@ The manifest of a module without any of these sites or rejected candidates lists
 -}
 sweptPrograms :: [SweptProgram]
 sweptPrograms =
-    [ everyModule conditions conditionSites [("Guarded.hs", [guardRefusal "Guarded.hs" 8 7 "otherwise"])]
+    [ everyModule conditions conditionSites [("Guarded.hs", [guardRefusal "Guarded.hs" 8 7 "otherwise"]), ("Hidden.hs", [rejectedCandidate hidden (operatorAt "Hidden.hs" hidden 6 19) "p" (Just "not (p)") ReplacementNotInScope ""])]
     , everyModule operations operationSites operationRefusals
     , everyModule integralDivision divisionSites [("Main.hs", [rejectedCandidate infixDivision shadowedDivision "`div`" (Just "`mod`") ReplacementShadowed ""])]
     , everyModule visibleApplications visibleSites [("Main.hs", [rejectedCandidate typedDivision shadowedTypedDivision "div" (Just "mod") ReplacementShadowed ""])]
@@ -1715,6 +1720,8 @@ sweptPrograms =
     , (everyModule validation timesSites (validatedCandidates (Swap "renamed-operator" "plus-to-negate" "+" "negate") TypeMismatch)){sweptCatalog = Just ("renamed-operator", timesCatalog)}
     ]
   where
+    hidden :: Variant
+    hidden = Swap "condition-negation" "" "p" "not (p)"
     everyModule :: Program -> [Site] -> [(FilePath, [IO RejectedCandidate])] -> SweptProgram
     everyModule program sites rejected =
         SweptProgram program Nothing . Just $

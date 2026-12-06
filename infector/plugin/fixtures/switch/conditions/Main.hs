@@ -1,6 +1,7 @@
 module Main where
 
 import qualified Guarded
+import qualified Hidden
 import qualified Qualified
 
 choose :: Bool -> a -> a -> a
@@ -12,6 +13,9 @@ main = do
     print (Qualified.choose () (read "False") 'a' 'b')
     print (Guarded.choose (read "True") 'a' 'b')
     print (layout (read "True") 'a' 'b')
+    print (Qualified.prefix (read "True") (read "False"))
+    print (Hidden.choose (read "True") 'a' 'b')
+    print (Hidden.custom (read "True") (read "False"))
 
 layout :: Bool -> a -> a -> a
 layout p x y =
