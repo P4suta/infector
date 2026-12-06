@@ -16,6 +16,13 @@ Run `mise run e2e` when a change affects builds, suite execution, or report outp
 For a packaging change, run `mise run test:distribution` to check both source archives outside the checkout.
 In a pull request, link the issue and include the command and result that verify the change.
 
+## Check package dependencies
+
+Run `mise x -- cabal update` and `mise run deps:outdated` to compare every package in `cabal.project` and the root freeze file with Hackage.
+Cabal lists newer major versions and updates to frozen packages.
+The check fails when a direct dependency excludes a newer release in its current major series.
+When updating the compiler or cabal-install, verify the pair with the bundled plugin and regenerate the freeze file with the selected compiler.
+
 ## Prepare a GitHub release
 
 Verify the release candidate using the [project's verification strategy](docs/architecture.md#verification-strategy).

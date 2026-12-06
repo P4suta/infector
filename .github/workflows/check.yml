@@ -34,6 +34,7 @@ jobs:
           key: cabal-${{ runner.os }}-${{ hashFiles('cabal.project.freeze', 'mise.toml') }}
           restore-keys: cabal-${{ runner.os }}-
       - run: mise x -- cabal update
+      - run: mise run deps:outdated
       - run: mise run check
       - run: mise run e2e
       - run: mise run test:docs

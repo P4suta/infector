@@ -62,6 +62,14 @@ run = "cabal run -v0 infector-policy:exe:repository-gates -- e2e"
 description = "Match the pinned dependencies with a local copy of the published advisories"
 run = "cabal run -v0 infector-policy:exe:repository-gates -- advisories"
 
+[tasks."deps:outdated"]
+description = "Report updates to Cabal bounds and freeze pins and check compatible direct dependencies"
+run = [
+  "cabal outdated all",
+  "cabal outdated --project-context",
+  "cabal outdated --minor --exit-code all",
+]
+
 [tasks."test:upstream"]
 description = "Check mutation reports against pinned Parsec and containers test suites"
 run = 'cabal run -fmaintainer-tools infector:exe:upstream-acceptance -- "$(cabal list-bin -fmaintainer-tools infector:exe:infector)"'
