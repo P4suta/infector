@@ -33,8 +33,11 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Either (fromRight)
 import Data.Foldable (traverse_)
+import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
+import Data.Kind (Type)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
+import Data.Maybe (fromMaybe)
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -46,6 +49,7 @@ import Distribution.Types.UnitId (unUnitId)
 import Foreign.C.Error (Errno (Errno), eLOOP, eNOTDIR, throwErrnoIfMinus1Retry_)
 import Foreign.C.Types (CInt (CInt))
 import GHC.Clock (getMonotonicTimeNSec)
+import GHC.Fingerprint (Fingerprint, getFileHash)
 import GHC.IO.Exception (IOException (ioe_errno))
 import GHC.IO.Handle (hDuplicate)
 import Infector.Adapter.GitDiff (changedLines, resolveCommit)
@@ -90,7 +94,7 @@ import Infector.Core.CaptureProtocol (RunId (RunId))
 import Infector.Core.ProcessEnding (ProcessEnding, endingOfCode)
 import Infector.Core.Result (RunEnding (TimedOut))
 import Infector.Core.SuiteRun (SuiteRun (runArguments, runEnvironment, runExecutable, runWorkingDirectory), processRunEnding)
-import Infector.Protocol.Digest (fingerprintOf, parseDigest, renderDigest)
+import Infector.Protocol.Digest (Digest, fingerprintOf, parseDigest, renderDigest)
 import System.Directory (canonicalizePath, createDirectory, createDirectoryIfMissing, createDirectoryLink, findExecutable, getCurrentDirectory, listDirectory, makeAbsolute, removeDirectoryRecursive, removeFile, renameFile)
 import System.Environment (getEnvironment, getExecutablePath)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
@@ -109,16 +113,19 @@ import System.Process (CreateProcess (close_fds, create_group, cwd, env, std_err
 Each request's own handling gives the answers that its documentation names, and one wrapper turns any other @IOException@ into the fixed line.
 -}
 perform :: forall next. Step next -> IO (Either Text next)
-perform step = case step of
+perform = performWith inspectInterface
+
+performWith :: forall next. (FilePath -> FilePath -> IO InterfaceHeader) -> Step next -> IO (Either Text next)
+performWith inspect step = case step of
     CanonicalWorkingDirectory continue -> answered (continue <$> (canonicalizePath =<< getCurrentDirectory))
     RegularFilesIn directory continue -> answered (continue <$> (filterM (isRegularPath . (directory </>)) =<< listDirectory directory))
     ReadFileBytes path continue -> answered (continue <$> fileBytes path)
     InterfaceUsesManifest compiler path bytes continue -> answered $ do
         absolute <- canonicalizePath path
-        evidence <- readInterfaceEvidence compiler (dropExtension (dropExtension absolute)) (Just (absolute, bytes))
+        evidence <- readInterfaceEvidence inspect compiler (dropExtension (dropExtension absolute)) (Just (absolute, bytes))
         pure (continue (evidence == UsesManifest))
     ReadInterfaceEvidence compiler path manifest continue ->
-        Right . continue . either (\(_ :: IOException) -> UnknownInterface) id <$> try (readInterfaceEvidence compiler path manifest)
+        Right . continue . either (\(_ :: IOException) -> UnknownInterface) id <$> try (readInterfaceEvidence inspect compiler path manifest)
     ExistingRegularFiles directory candidates continue -> answered (continue <$> existingRegularFiles directory candidates)
     ResolveReportDestination path continue -> answered (continue <$> canonicalizePath path)
     CanonicalPath path continue -> answered (continue <$> existingCanonicalPath path)
@@ -154,20 +161,24 @@ perform step = case step of
 No request runs after that one.
 -}
 interpret :: Program a -> IO (Either Text a)
-interpret program = case program of
-    Finish value -> pure (Right value)
-    Perform step@(RegisteredPluginLibrary root compiler location continue) -> do
-        library <- perform (RegisteredPluginLibrary root compiler location id)
-        case library of
-            Right (Right path) | ';' `elem` path -> do
-                -- GHC treats semicolons as field separators and accepts no escape in the library path.
-                result <- try $ bracket (mkdtemp "/tmp/infector-plugin-XXXXXX") removeDirectoryRecursive $ \temporary -> do
-                    let directory = temporary </> "lib"
-                    createDirectoryLink (takeDirectory path) directory
-                    interpret (continue (Right (directory </> takeFileName path)))
-                pure (either (\(_ :: IOException) -> Left (abortLine step)) id result)
-            _ -> either (pure . Left) (interpret . continue) library
-    Perform step -> perform step >>= either (pure . Left) interpret
+interpret program = do
+    cache <- newIORef Map.empty
+    let run :: Program b -> IO (Either Text b)
+        run current = case current of
+            Finish value -> pure (Right value)
+            Perform step@(RegisteredPluginLibrary root compiler location continue) -> do
+                library <- performWith (cachedInterface cache) (RegisteredPluginLibrary root compiler location id)
+                case library of
+                    Right (Right path) | ';' `elem` path -> do
+                        -- GHC treats semicolons as field separators and accepts no escape in the library path.
+                        result <- try $ bracket (mkdtemp "/tmp/infector-plugin-XXXXXX") removeDirectoryRecursive $ \temporary -> do
+                            let directory = temporary </> "lib"
+                            createDirectoryLink (takeDirectory path) directory
+                            run (continue (Right (directory </> takeFileName path)))
+                        pure (either (\(_ :: IOException) -> Left (abortLine step)) id result)
+                    _ -> either (pure . Left) (run . continue) library
+            Perform step -> performWith (cachedInterface cache) step >>= either (pure . Left) run
+    run program
 
 -- | Serialize campaigns sharing a checkout before Cabal plans or writes its build.
 interpretProject :: Program a -> IO (Either Text a)
@@ -183,26 +194,52 @@ interpretProject program = case program of
 foreign import capi interruptible "sys/file.h flock" flock :: Fd -> CInt -> IO CInt
 foreign import capi unsafe "sys/file.h value LOCK_EX" exclusiveLock :: CInt
 
--- | Read the source hash and file dependencies before GHC's exported declarations.
-readInterfaceEvidence :: FilePath -> FilePath -> Maybe (FilePath, ByteString) -> IO InterfaceEvidence
-readInterfaceEvidence compiler interface manifest = do
-    expected <- traverse dependency manifest
-    let command = (proc compiler ["--show-iface", interface]){std_out = CreatePipe, std_err = NoStream, close_fds = True}
-    withCreateProcess command $ \_ output _ _ -> maybe (pure UnknownInterface) (scan expected) output
+-- | The source fingerprint and the exact file dependencies printed in GHC's interface header.
+type InterfaceHeader :: Type
+data InterfaceHeader = InterfaceHeader !(Maybe Digest) !(Set Text)
+
+-- | Reuse an inspection within a campaign while the complete interface fingerprint still matches.
+cachedInterface :: IORef (Map (FilePath, FilePath) (Fingerprint, InterfaceHeader)) -> FilePath -> FilePath -> IO InterfaceHeader
+cachedInterface cache compiler interface = do
+    before <- try @IOException (getFileHash interface)
+    case before of
+        Left _ -> inspectInterface compiler interface
+        Right fingerprint -> do
+            known <- Map.lookup (compiler, interface) <$> readIORef cache
+            case known of
+                Just (previous, header) | previous == fingerprint -> pure header
+                _ -> do
+                    header <- inspectInterface compiler interface
+                    after <- try @IOException (getFileHash interface)
+                    if after == Right fingerprint
+                        then header <$ modifyIORef' cache (Map.insert (compiler, interface) (fingerprint, header))
+                        else pure (InterfaceHeader Nothing Set.empty)
+
+readInterfaceEvidence :: (FilePath -> FilePath -> IO InterfaceHeader) -> FilePath -> FilePath -> Maybe (FilePath, ByteString) -> IO InterfaceEvidence
+readInterfaceEvidence inspect compiler interface witness = do
+    expected <- traverse dependency witness
+    InterfaceHeader source entries <- inspect compiler interface
+    pure $ if maybe False (`Set.member` entries) expected then UsesManifest else maybe UnknownInterface UnattestedSource source
   where
     dependency (path, bytes) = do
         absolute <- canonicalizePath path
-        pure (LazyText.pack ("addDependentFile \"" <> absolute <> "\" " <> show (fingerprintOf bytes)))
-    scan expected handle = do
+        pure (Text.pack ("addDependentFile \"" <> absolute <> "\" " <> show (fingerprintOf bytes)))
+
+inspectInterface :: FilePath -> FilePath -> IO InterfaceHeader
+inspectInterface compiler interface =
+    withCreateProcess command $ \_ output _ _ -> maybe (pure (InterfaceHeader Nothing Set.empty)) scan output
+  where
+    command = (proc compiler ["--show-iface", interface]){std_out = CreatePipe, std_err = NoStream, close_fds = True}
+    scan handle = do
         rendered <- LazyTextIO.hGetContents handle
-        let header = takeWhile (not . LazyText.isPrefixOf "exports:") (LazyText.lines rendered)
-            usages = takeWhile (not . LazyText.isPrefixOf "  orphan hash:") (dropWhile (not . LazyText.isPrefixOf "  usages:") header)
-            source = [LazyText.toStrict hash | line <- header, Just hash <- [LazyText.stripPrefix "  src hash: " line]]
-        evaluate $ case expected of
-            Just entry | any (LazyText.isInfixOf entry) usages -> UsesManifest
-            _ -> case source of
-                [hash] | (high, low) <- Text.splitAt 16 hash, Right digest <- parseDigest high, Right _ <- parseDigest low -> UnattestedSource digest
-                _ -> UnknownInterface
+        let header = map LazyText.toStrict (takeWhile (not . LazyText.isPrefixOf "exports:") (LazyText.lines rendered))
+            usages = takeWhile (not . Text.isPrefixOf "  orphan hash:") (dropWhile (not . Text.isPrefixOf "  usages:") header)
+            entry line = Text.dropWhileEnd (\c -> c == ',' || c == ']') (Text.strip (fromMaybe line (Text.stripPrefix "  usages: [" line)))
+            files = Set.fromList [field | line <- usages, let field = entry line, "addDependentFile " `Text.isPrefixOf` field]
+            source = case [hash | line <- header, Just hash <- [Text.stripPrefix "  src hash: " line]] of
+                [hash] | (high, low) <- Text.splitAt 16 hash, Right digest <- parseDigest high, Right _ <- parseDigest low -> Just digest
+                _ -> Nothing
+        evaluate (InterfaceHeader source files)
 
 {- | The candidates, relative to this directory, that lead to regular files after their symbolic links, each as given.
 The directory must exist, so a missing directory or another entry in its place reaches the caller as a failure.
