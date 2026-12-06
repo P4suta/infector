@@ -1,4 +1,51 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>P4suta/renovate-config"]
+  "extends": ["github>P4suta/renovate-config"],
+  "ignorePaths": ["**/fixtures/**"],
+  "packageRules": [
+    {
+      "description": "Cabal checks caret bounds against Hackage in deps:outdated.",
+      "matchManagers": ["haskell-cabal"],
+      "matchCurrentValue": "/^\\^>=/",
+      "enabled": false
+    },
+    {
+      "description": "The project supplies its own packages and sublibraries.",
+      "matchManagers": ["haskell-cabal"],
+      "matchDepNames": ["infector", "infector-plugin", "infector-policy"],
+      "enabled": false
+    },
+    {
+      "description": "The GHCup ref below supplies the compiler and tracks upstream release tags.",
+      "matchManagers": ["mise"],
+      "matchDepNames": ["ghc"],
+      "enabled": false
+    },
+    {
+      "matchManagers": ["mise"],
+      "matchDepNames": ["cabal"],
+      "overridePackageName": "haskell/cabal",
+      "extractVersion": "^cabal-install-v(?<version>\\d+(?:\\.\\d+)+)$",
+      "versioning": "loose"
+    },
+    {
+      "description": "The bundled plugin accepts a tested pair of compiler and cabal-install versions.",
+      "matchManagers": ["mise", "custom.regex"],
+      "matchDepNames": ["ghc", "cabal"],
+      "groupName": "Haskell toolchain",
+      "automerge": false
+    }
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^mise\\.toml$/"],
+      "matchStrings": ["\\bghc\\s*=\\s*\"ref:(?<currentValue>\\d+(?:\\.\\d+)+)\""],
+      "depNameTemplate": "ghc",
+      "packageNameTemplate": "ghc/ghc",
+      "datasourceTemplate": "github-tags",
+      "extractVersionTemplate": "^ghc-(?<version>\\d+(?:\\.\\d+)+)-release$",
+      "versioningTemplate": "semver-coerced"
+    }
+  ]
 }
