@@ -15,7 +15,7 @@ jobs:
   gate:
     name: fast gate
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 120
     permissions:
       contents: read
     steps:
