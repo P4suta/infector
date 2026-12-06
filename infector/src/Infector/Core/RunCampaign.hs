@@ -143,8 +143,9 @@ It reads the manifests from the active local units' build outputs and checks the
 Two baseline runs per suite establish reach and measure the time allowed for active mutations.
 The mutant phase then asks for each run, which gets a trace directory made just before it.
 The run's observation comes from its ending and that directory's entries.
-Last, the program writes the report's bytes to each target and ends with the completed campaign's counts.
-A report's relative path names a file below the project root, which is the working directory.
+The program writes each requested format from the verified source snapshot and ends with the completed campaign's counts.
+The program resolves relative report paths from the project root.
+When both formats resolve to the same output file, it reports a usage error before running Cabal.
 A campaign failure at any step ends the program with that failure.
 The program writes to every target, also after a write that failed, so each target that can take the report gets it.
 A target that the interpreter couldn't write then ends a completed campaign with the failure of an unwritable file.

@@ -281,6 +281,6 @@ The rule compares paths and not files: @./a.json@ and @a.json@ stay two writes o
 reportTargets :: FilePath -> [ReportRequest] -> [FilePath]
 reportTargets root reports = nubOrd (map reportDestination (reportRequests root reports))
 
--- | Resolve relative report paths against the project root and retain the requested formats.
+-- | Resolve report paths from the project root and keep their requested formats.
 reportRequests :: FilePath -> [ReportRequest] -> [ReportRequest]
 reportRequests root reports = nubOrd [entry{reportDestination = reportPath root (reportDestination entry)} | entry <- reports]

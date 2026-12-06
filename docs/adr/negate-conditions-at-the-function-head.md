@@ -14,7 +14,7 @@ Its reported source edit must call the same Boolean function that the plugin emb
 
 At a written condition of type `Bool`, apply the selected function to the condition once.
 The active guard selects Prelude's `not`, and the inactive guard selects identity specialized to `Bool`.
-Resolve an unqualified spelling or an imported qualifier against the module's name environment before reporting the edit.
+Use the module's name environment to resolve the unqualified spelling or an imported qualifier before reporting the edit.
 Preserve the pattern match checker's unconditional alternatives.
 Keep layout-sensitive bindings inside and after a condition in their original columns.
 

@@ -244,7 +244,8 @@ data UsageError
       UnknownReportFormat String
     | -- | This value of @--report@ holds no @=@, so it names no path.
       ReportWithoutPath String
-    | ConflictingReportDestination FilePath
+    | -- | The native and Stryker reports resolve to the same output path.
+      ConflictingReportDestination FilePath
     | -- | This argument after the command isn't an option.
       UnexpectedArgument String
     | -- | The value of @--plugin-unit-id@ isn't valid Unicode, and the error holds no value, so no rendering can print it.

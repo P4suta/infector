@@ -30,5 +30,5 @@ Three different causes share `RuntimeError`, and readers need `statusReason` to 
 
 The report test checks all seven native outcomes and compares the encoder's output with a fixture.
 The CLI test reconstructs one multiline edit from both formats across a tab and a supplementary Unicode character.
-`mise run check` validates the fixture against the [published Apache-2.0 schema](https://github.com/stryker-mutator/mutation-testing-elements/blob/72979e79b4e97591929b25f9b327b7509b591f69/packages/report-schema/src/mutation-testing-report-schema.json).
+`mise run check` checks that the fixture conforms to the [published Apache-2.0 schema](https://github.com/stryker-mutator/mutation-testing-elements/blob/72979e79b4e97591929b25f9b327b7509b591f69/packages/report-schema/src/mutation-testing-report-schema.json).
 Reconsider if the schema gains a status for unverified runs.

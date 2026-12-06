@@ -7,8 +7,8 @@ date: 2026-12-06
 
 ## Context
 
-With `NegativeLiterals`, GHC reads `a-1` as subtraction and `a -1` as application to a negative literal.
-The digit after the sign cannot distinguish the readings.
+With `NegativeLiterals`, GHC reads `a-1` as subtraction and `a -1` as a call to `a` with a negative literal.
+Both expressions have a digit after the sign.
 
 ## Decision
 

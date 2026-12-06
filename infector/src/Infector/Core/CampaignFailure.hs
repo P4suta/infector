@@ -94,7 +94,8 @@ data CampaignFailure
       UnexpectedCaptureEntry FilePath
     | -- | The mutant phase gave this mutant of the campaign no status.
       MutantWithoutStatus MutantId
-    | InvalidReportSource SourcePath
+    | -- | A report needs source text that the snapshot or the mutant's span fails to identify.
+      InvalidReportSource SourcePath
     | MissingRequestedMutant MutantId
     | RejectedRequestedMutant MutantId Text Text
     | UnknownLocalPackage Text
