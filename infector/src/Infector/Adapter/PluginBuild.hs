@@ -7,13 +7,14 @@ import Control.Monad (filterM, forM_, guard)
 import Data.Aeson (eitherDecodeStrict, withObject, (.:))
 import Data.Aeson.Types (Parser, Value, parseEither)
 import Data.ByteString qualified as ByteString
-import Data.List (dropWhileEnd)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
-import Data.Version (showVersion)
 import Distribution.InstalledPackageInfo (hsLibraries, installedUnitId, libraryDynDirs, parseInstalledPackageInfo)
+import Distribution.Parsec (simpleParsec)
+import Distribution.Pretty (prettyShow)
 import Distribution.Types.UnitId (unUnitId)
+import Distribution.Types.Version (Version)
 import GHC.IO.Handle.Lock (LockMode (ExclusiveLock), hLock)
 import Infector.BundledPlugin (bundledPluginBuild, pluginSources)
 import Infector.Core.BuildPlan (BuildPlan (planCompilerId, planUnits), ComponentName (LibraryComponent), PlanComponent (componentName), PlanUnit (unitComponents, unitId, unitPackageName, unitStyle), UnitId (UnitId), decodeBuildPlan)
@@ -26,31 +27,39 @@ import System.Exit (ExitCode (ExitSuccess))
 import System.FilePath (takeDirectory, (<.>), (</>))
 import System.IO (IOMode (ReadWriteMode), withFile)
 import System.IO.Error (isDoesNotExistError)
-import System.Info (fullCompilerVersion, os)
+import System.Info (os)
 import System.Posix.Temp (mkdtemp)
 import System.Process (CreateProcess (cwd), proc, readCreateProcessWithExitCode)
+import Text.Read (readMaybe)
 
 -- | Locate the shared object of the exact registered unit, expanding any package database variables.
 registeredPluginLibrary :: FilePath -> FilePath -> PluginLocation -> IO (Either Text FilePath)
 registeredPluginLibrary root compiler (PluginLocation database (UnitId unit)) = do
-    (libStatus, outputLibDir, _) <- readCreateProcessWithExitCode (proc compiler ["--print-libdir"]){cwd = Just root} ""
-    let libDir = dropWhileEnd (`elem` ['\r', '\n']) outputLibDir
-        directories = [takeDirectory libDir </> "bin" | libStatus == ExitSuccess, not (null libDir)] <> [takeDirectory compiler]
-    tools <- findExecutablesInDirectories directories "ghc-pkg"
-    let packageTool = case tools of
-            tool : _ -> tool
-            [] -> "ghc-pkg"
-    (status, output, _) <- readCreateProcessWithExitCode (proc packageTool ["--no-user-package-db", "--package-db=" <> database, "--ipid", "--expand-pkgroot", "describe", Text.unpack unit]){cwd = Just root} ""
-    case (status, parseInstalledPackageInfo (encodeUtf8 (Text.pack output))) of
-        (ExitSuccess, Right (_, info)) | unUnitId (installedUnitId info) == Text.unpack unit -> do
-            let extension :: String
-                extension = if os == "darwin" then "dylib" else "so"
-                candidates = [directory </> ("lib" <> name <> "-ghc" <> showVersion fullCompilerVersion) <.> extension | directory <- libraryDynDirs info, name <- hsLibraries info]
-            found <- filterM doesFileExist candidates
-            pure $ case found of
-                path : _ -> Right path
-                [] -> Left ("no shared library for registered unit " <> unit)
-        _ -> pure (Left ("cannot read the registration for unit " <> unit))
+    (status, output, _) <- readCreateProcessWithExitCode (proc compiler ["--info"]){cwd = Just root} ""
+    case (status, readMaybe @[(String, String)] output) of
+        (ExitSuccess, Just settings)
+            | Just libDir <- lookup "LibDir" settings
+            , Just version <- lookup "Project version" settings >>= simpleParsec @Version ->
+                locate libDir version
+        _ -> pure (Left "the selected GHC did not report its library directory and version")
+  where
+    locate :: FilePath -> Version -> IO (Either Text FilePath)
+    locate libDir version = do
+        tools <- findExecutablesInDirectories [takeDirectory libDir </> "bin", takeDirectory compiler] "ghc-pkg"
+        let packageTool = case tools of
+                tool : _ -> tool
+                [] -> "ghc-pkg"
+        (status, output, _) <- readCreateProcessWithExitCode (proc packageTool ["--no-user-package-db", "--package-db=" <> database, "--ipid", "--expand-pkgroot", "describe", Text.unpack unit]){cwd = Just root} ""
+        case (status, parseInstalledPackageInfo (encodeUtf8 (Text.pack output))) of
+            (ExitSuccess, Right (_, info)) | unUnitId (installedUnitId info) == Text.unpack unit -> do
+                let extension :: String
+                    extension = if os == "darwin" then "dylib" else "so"
+                    candidates = [directory </> ("lib" <> name <> "-ghc" <> prettyShow version) <.> extension | directory <- libraryDynDirs info, name <- hsLibraries info]
+                found <- filterM doesFileExist candidates
+                pure $ case found of
+                    path : _ -> Right path
+                    [] -> Left ("no shared library for registered unit " <> unit)
+            _ -> pure (Left ("cannot read the registration for unit " <> unit))
 
 -- | Read the compiler once for plugin loading and interface verification.
 readProjectCompiler :: FilePath -> IO (Maybe ProjectCompiler)

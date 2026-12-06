@@ -282,7 +282,11 @@ prepare infector project scenario = do
                 , manifestOutcome = Instrumented (Instrumentation (scenarioMutants scenario) [] [])
                 }
         snapshot = nubBy (\(left, _) (right, _) -> left == right) [entry | entry@(name, _) <- scenarioEnvironment scenario, take 9 name /= "INFECTOR_"]
-    let sharedName = "libHSinfector-contract-ghc" <> showVersion fullCompilerVersion <> if os == "darwin" then ".dylib" else ".so"
+    let projectVersion :: String
+        cabalVersion :: Text
+        (projectVersion, cabalVersion) = if showVersion fullCompilerVersion == "9.14.1" then ("9.14.2", "3.18.2.0") else ("9.14.1", "3.16.1.0")
+        compilerId = Text.pack ("ghc-" <> projectVersion)
+        sharedName = "libHSinfector-contract-ghc" <> projectVersion <> if os == "darwin" then ".dylib" else ".so"
         shared = projectBin project </> sharedName
     writeFile shared ""
     writeExpectation project "registered-plugin" (unlines ["name: infector-plugin", "version: 0", "id: infector-plugin-0-inplace", "key: infector-plugin-0-inplace", "dynamic-library-dirs: " <> show (projectBin project), "hs-libraries: HSinfector-contract"])
@@ -311,7 +315,7 @@ prepare infector project scenario = do
     when (scenarioNoise scenario) (writeExpectation project "noise" "")
     when (scenarioMarker scenario) (writeExpectation project "marker" "")
     traverse_ (createDirectoryIfMissing True) [projectPrepared project </> "cache", projectPrepared project </> "build" </> "layout-0" </> "build"]
-    ByteString.writeFile (projectPrepared project </> "cache" </> "plan.json") (plan project names)
+    ByteString.writeFile (projectPrepared project </> "cache" </> "plan.json") (plan compilerId project names)
     let interface = "build" </> "layout-0" </> "build" </> "Layout.hi"
         sidecar = interface <> ".infector.json"
         absolute = directory </> "dist-infector" </> sidecar
@@ -319,9 +323,10 @@ prepare infector project scenario = do
         usage = "  usages: [addDependentFile \"" <> absolute <> "\" " <> show (fingerprintOf encoded) <> "]"
     ByteString.writeFile (projectPrepared project </> sidecar) encoded
     writeFile (projectPrepared project </> interface) usage
-    writeScript (projectBin project </> "ghc") ["if [ \"$1\" = --print-libdir ]; then printf '%s\\n' " <> quoted (projectRoot project </> "lib") <> "; exit 0; fi", "[ \"$1\" = --show-iface ] || exit 1", "exec /bin/cat \"$2\""]
-    let compiler = object ["id" .= ("ghc-9.14.1" :: Text), "abi-tag" .= ("ghc-9.14.1-test" :: Text), "path" .= (projectBin project </> "ghc")]
-    Lazy.writeFile (projectExpect project </> "compiler.json") (encode (object ["cabal-version" .= ("3.16.1.0" :: Text), "compiler" .= compiler]))
+    let settings = [("LibDir", projectRoot project </> "lib"), ("Project version", projectVersion)] :: [(String, String)]
+    writeScript (projectBin project </> "ghc") ["if [ \"$1\" = --info ]; then printf '%s\\n' " <> quoted (show settings) <> "; exit 0; fi", "[ \"$1\" = --show-iface ] || exit 1", "exec /bin/cat \"$2\""]
+    let compiler = object ["id" .= compilerId, "abi-tag" .= (compilerId <> "-test"), "path" .= (projectBin project </> "ghc")]
+    Lazy.writeFile (projectExpect project </> "compiler.json") (encode (object ["cabal-version" .= cabalVersion, "compiler" .= compiler]))
     traverse_ (prepareSuite project) (scenarioSuites scenario)
     writeScript (projectBin project </> "cabal") (cabalStandIn project)
     pure sessionBytes
@@ -334,11 +339,11 @@ description names =
             <> concat [["test-suite " <> name, "  type: exitcode-stdio-1.0", "  main-is: Main.hs", "  hs-source-dirs: test", "  build-depends: base, layout", "  default-language: Haskell2010"] | name <- names]
 
 -- | The plan of the project: the library and each test suite of one local package, each suite with its executable.
-plan :: Project -> [Text] -> ByteString
-plan project names =
+plan :: Text -> Project -> [Text] -> ByteString
+plan compilerId project names =
     Lazy.toStrict . encode $
         object
-            [ "compiler-id" .= ("ghc-9.14.1" :: Text)
+            [ "compiler-id" .= compilerId
             , "arch" .= ("aarch64" :: Text)
             , "os" .= ("osx" :: Text)
             , "install-plan" .= (unit "layout-0-inplace" "lib" Nothing : [unit ("layout-0-inplace-" <> name) ("test:" <> name) (Just (suiteExecutable project name)) | name <- names] :: [Value])
