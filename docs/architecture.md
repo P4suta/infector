@@ -2264,6 +2264,9 @@ With GHC 9.14.1 on macOS arm64, the median ratio was 2.997 before skipping proof
 Across three benchmark runs with both optimizations, the median ratios were 2.633, 2.475, and 2.562.
 The medians immediately before and after the reachable decision change were 2.599 and 2.577 on the same machine.
 The caller allocated 5,056 bytes at each iteration count.
+A repeat on the same macOS arm64 machine measured a median of 2.680 with GHC 9.14.1 and 2.475 with GHC 9.14.2.
+The three ratios with GHC 9.14.2 were 2.475, 2.447, and 2.508.
+The caller allocated 5,080 bytes at both iteration counts with GHC 9.14.2.
 Experiment 2 measured such a module at 2.2 times the plain compile time at `-O1` and 4.5 times at `-O0`, with an object file about four times as large.
 The design accepts the cost at `-O0` as known and records it.
 
@@ -2275,6 +2278,8 @@ The guard timings are means over two runs of the exhaustive checker and eleven r
 Checking 200 pairs of balanced trees with 16 distinct leaves per tree took 238 ms before the change and 18 ms after it.
 The second tree in each pair negates every test and swaps its branches.
 For 500 pairs of Boolean expressions that force all eight variables in the same order, mean time fell from 115 ms to 81 ms.
+With GHC 9.14.2, the reachable decision checker proved the guard in 16.8 ms and found the counterexample in 16.4 ms on average over eleven runs each.
+Checking the 200 tree pairs averaged 16.6 ms over nine runs, and checking the 500 Boolean pairs averaged 68.8 ms over five runs.
 
 Fast pure tests cover the engine logic, including deadline boundaries and completion-order permutations.
 Process supervision has contract tests on real processes.
