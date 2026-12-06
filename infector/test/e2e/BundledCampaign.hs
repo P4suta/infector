@@ -5,10 +5,12 @@ import CapturedRun (CapturedRun (runExitCode), describeRun, runCaptured)
 import Control.Concurrent (forkFinally, newEmptyMVar, putMVar, takeMVar, threadDelay)
 import Control.Exception (throwIO)
 import Control.Monad (unless)
+import Data.Aeson (eitherDecodeFileStrict)
 import Data.ByteString.Char8 qualified as Bytes
 import Data.List (isPrefixOf)
 import Data.Maybe (fromMaybe)
 import FixtureTree (copyFixture)
+import PluginBuild (BuildPlan (planCompilerId))
 import System.Directory (canonicalizePath, doesDirectoryExist, findExecutable, makeAbsolute, removeDirectoryRecursive, removeFile)
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (ExitFailure))
@@ -63,7 +65,10 @@ bundledTests =
                         assertEqual "offline builds including repairs" expected . length =<< builds
                 repair (removeFile . plan) 2
                 repair (\path -> Bytes.writeFile (plan path) (Bytes.pack "{")) 3
-                repair (\path -> removeFile (path </> "dist/packagedb/ghc-9.14.1/package.cache")) 4
+                let removePackageCache path = do
+                        built <- either assertFailure pure =<< eitherDecodeFileStrict (plan path)
+                        removeFile (path </> "dist/packagedb" </> planCompilerId built </> "package.cache")
+                repair removePackageCache 4
                 repair (\path -> removeDirectoryRecursive (path </> "dist/packagedb")) 5
                 repair removeDirectoryRecursive 6
         , testCase "retries an interrupted build and reuses the successful attempt" $

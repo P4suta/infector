@@ -32,7 +32,6 @@ extra-source-files:
   fixtures/e2e/eligibility/src/*.hs
   fixtures/e2e/eligibility/test/*.hs
   fixtures/e2e/plain/cabal.project
-  fixtures/e2e/plain/cabal.project.freeze
   fixtures/e2e/plain/layout.cabal
   fixtures/e2e/plain/src/*.hs
   fixtures/e2e/plain/test/*.hs

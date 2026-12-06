@@ -5,6 +5,7 @@
 The suite finds it through its own dist directory, which cabal passes in @HASKELL_DIST_DIR@.
 -}
 module PluginBuild (
+    BuildPlan (planCompilerId),
     PluginBuild (..),
     locatePluginBuild,
 ) where
