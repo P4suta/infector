@@ -26,7 +26,7 @@ import Infector.Core.ManifestFile (
     MemberStep (ArrayElement, MemberKey),
     decodeManifest,
  )
-import Infector.Protocol.BooleanProof (ProofInput (ProofInput), certifies)
+import Infector.Protocol.BooleanProof (ProofInput (LocatedProof, ProofInput), certifies)
 import Infector.Protocol.Digest (digestOf, parseDigest)
 import Infector.Protocol.Manifest (
     Instrumentation (Instrumentation, instrumentationMutants),
@@ -100,9 +100,20 @@ acceptedTests =
                         encoded = encodeManifest attached
                     assertBool "selects schema 2" (ByteString.isInfixOf "\"schema\": 2" encoded)
                     decodeManifest encoded @?= Right attached
+                    let identified = manifest{manifestOutcome = withProofInputs records (Map.singleton identifier [LocatedProof [1] "&00" "|00"])}
+                    assertBool "selects schema 3" (ByteString.isInfixOf "\"schema\": 3" (encodeManifest identified))
+                    decodeManifest (encodeManifest identified) @?= Right identified
         , testCase "refuses repeated count-only proofs of one switch" $ do
             let same = ProofInput 1 "&00" "|00"
             certifies 2 [same, same] @?= False
+        , testCase "distinguishes equal terms at separate switch positions" $ do
+            let at positions = LocatedProof positions "&00" "|00"
+            certifies 2 [at [2], at [1]] @?= True
+            certifies 2 [at [1], at [1]] @?= False
+            certifies 2 [at [1, 2], at [2]] @?= False
+            certifies 2 [at [1, 3]] @?= False
+            certifies 2 [at [1], at []] @?= False
+            certifies 0 [] @?= False
         , testCase "requires bounded complete evidence for all simultaneous edits" $ do
             certifies 1 [ProofInput 1 "&00" "|00"] @?= True
             certifies 1 [ProofInput 1 "&f&0f" "|f&0f"] @?= False
@@ -143,9 +154,9 @@ schemaTests =
     testGroup
         "schema"
         [ refusesGoldenEdit
-            "refuses schema 3 as an unsupported schema with the number 3"
-            (replaceOnce "\"schema\": 1," "\"schema\": 3,")
-            (UnsupportedSchema (Just 3))
+            "refuses schema 4 as an unsupported schema with the number 4"
+            (replaceOnce "\"schema\": 1," "\"schema\": 4,")
+            (UnsupportedSchema (Just 4))
         , refusesGoldenEdit
             "refuses a manifest without the member schema as an unsupported schema without a number"
             (replaceOnce "  \"schema\": 1,\n" "")
@@ -159,9 +170,9 @@ schemaTests =
             (\golden -> pure ("[" <> golden <> "]"))
             (UnsupportedSchema Nothing)
         , refusesGoldenEdit
-            "refuses schema 3 with an unknown status as an unsupported schema, because the schema comes first"
-            (replaceOnce "\"schema\": 1," "\"schema\": 3," >=> replaceOnce "\"status\": \"instrumented\"" "\"status\": \"skipped\"")
-            (UnsupportedSchema (Just 3))
+            "refuses schema 4 before reading an unknown status"
+            (replaceOnce "\"schema\": 1," "\"schema\": 4," >=> replaceOnce "\"status\": \"instrumented\"" "\"status\": \"skipped\"")
+            (UnsupportedSchema (Just 4))
         ]
 
 {- | The third step: a missing member, a member of another JSON type, or a member whose value the protocol refuses.

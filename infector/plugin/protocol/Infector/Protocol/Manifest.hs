@@ -40,7 +40,7 @@ import Data.List.NonEmpty (NonEmpty)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
-import Infector.Protocol.BooleanProof (ProofInput (ProofInput))
+import Infector.Protocol.BooleanProof (ProofInput (LocatedProof, ProofInput))
 import Infector.Protocol.Digest (Digest, renderDigest)
 import Infector.Protocol.Json (Json (JsonArray, JsonNumber, JsonObject, JsonString), renderJson)
 import Infector.Protocol.MutantIdentity (
@@ -62,7 +62,7 @@ import Infector.Protocol.OperatorCatalog (OperatorFamily, OperatorSwap (swapOrig
 import Infector.Protocol.Session (SessionDigest, renderSessionDigest)
 
 {- | One mutable module's manifest, encoded as an object with the keys @schema@, @plugin@, @session@, @unit@, @module@, @source@, and @status@, followed by the keys of its outcome.
-The key @schema@ holds 2 when the manifest carries proof inputs and 1 otherwise.
+The schema distinguishes manifests with numbered proofs, count-only proofs, and no proofs.
 A span is an object with the keys @start-line@, @start-column@, @end-line@, and @end-column@.
 -}
 type Manifest :: Type
@@ -256,7 +256,7 @@ encodeManifest manifest = renderJson (manifestJson manifest)
 manifestJson :: Manifest -> Json
 manifestJson manifest =
     JsonObject $
-        [ ("schema", JsonNumber (if Map.null (moduleProofInputs (manifestOutcome manifest)) then 1 else 2))
+        [ ("schema", JsonNumber schema)
         , ("plugin", JsonObject [("version", JsonString (pluginVersion plugin)), ("build", JsonString (renderDigest (pluginBuild plugin)))])
         , ("session", JsonString (renderSessionDigest (manifestSession manifest)))
         , ("unit", JsonString (manifestUnit manifest))
@@ -265,6 +265,15 @@ manifestJson manifest =
         ]
             <> outcomeJson (sourceFilePath source) (manifestOutcome manifest)
   where
+    proofs = moduleProofInputs (manifestOutcome manifest)
+    located LocatedProof{} = True
+    located ProofInput{} = False
+    schema :: Int
+    schema
+        | Map.null proofs = 1
+        | any (any located) proofs = 3
+        | otherwise = 2
+
     plugin :: PluginIdentity
     plugin = manifestPlugin manifest
 
@@ -283,6 +292,7 @@ outcomeJson path outcome = case outcome of
     InternalError detail -> [("status", JsonString "internal-error"), ("detail", JsonString detail)]
   where
     input (ProofInput count before after) = JsonObject [("occurrences", JsonNumber count), ("original", JsonString before), ("replacement", JsonString after)]
+    input (LocatedProof sites before after) = JsonObject [("positions", JsonArray (map JsonNumber sites)), ("original", JsonString before), ("replacement", JsonString after)]
 
 mutantJson :: SourcePath -> MutantRecord -> Json
 mutantJson path mutant =
