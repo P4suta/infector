@@ -100,6 +100,9 @@ acceptedTests =
                         encoded = encodeManifest attached
                     assertBool "selects schema 2" (ByteString.isInfixOf "\"schema\": 2" encoded)
                     decodeManifest encoded @?= Right attached
+        , testCase "refuses repeated count-only proofs of one switch" $ do
+            let same = ProofInput 1 "&00" "|00"
+            certifies 2 [same, same] @?= False
         , testCase "requires bounded complete evidence for all simultaneous edits" $ do
             certifies 1 [ProofInput 1 "&00" "|00"] @?= True
             certifies 1 [ProofInput 1 "&f&0f" "|f&0f"] @?= False
