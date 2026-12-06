@@ -65,7 +65,7 @@ switchOccurrence occurrence alternatives =
 -- | Apply the selected Boolean function to one copy of the condition.
 switchCondition :: Id -> Id -> Id -> LHsExpr GhcTc -> LHsExpr GhcTc
 switchCondition guard negation identity condition =
-    L (getLoc condition) (HsApp noExtField selected condition)
+    L (getLoc condition) (HsApp noExtField selected (generated (unLoc condition)))
   where
     selected :: LHsExpr GhcTc
     selected = generated (HsIf noExtField (variable guard) (variable negation) (generated (mkHsWrap (WpTyApp boolTy) (unLoc (variable identity)))))
