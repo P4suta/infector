@@ -53,6 +53,7 @@ import GHC.HsToCore.Monad (initDsTc)
 import GHC.Iface.Env (lookupOrig)
 import GHC.LanguageExtensions (Extension (Cpp, LexicalNegation))
 import GHC.Parser.Annotation (getLocA)
+import GHC.Parser.Lexer (ParserOpts)
 import GHC.Tc.Errors.Types (TcRnMessage)
 import GHC.Tc.Types (TcGblEnv (tcg_binds, tcg_mod, tcg_rdr_env, tcg_rn_decls, tcg_tcs), TcM)
 import GHC.Tc.Types.TcRef (TcRef)
@@ -121,6 +122,7 @@ import Infector.Ghc.ModuleAction (
  )
 import Infector.Ghc.Preprocessed (SourceBuffer, confirmsReplacement, positionFailure, sourceBuffer, sourceFileAt)
 import Infector.Ghc.Switch (guardBindings, negateCondition, newGuard, replacementUse, switchCondition, switchOccurrence)
+import Infector.Ghc.WrittenName (opensLayout)
 import Infector.Protocol.Digest (fingerprintDigest)
 import Infector.Protocol.Manifest (
     ModuleOutcome (Instrumented, InternalError),
@@ -367,7 +369,7 @@ visitPredicate inspection (ConditionNames operator negation identity spellings) 
         let found = spanText source site
             original = fromMaybe "" found
             spelling = find (\name -> name /= "not" || Set.notMember "not" bound) spellings
-            replacement = conditionReplacement form site (fromMaybe ("", "") (spanContext source site)) (fromMaybe "not" spelling) original
+            replacement = conditionReplacement (initParserOpts (inspectionFlags inspection)) form site (fromMaybe ("", "") (spanContext source site)) (fromMaybe "not" spelling) original
             key = MutantKey (sourceFilePath (mutableSourceFile (inspectionModule inspection))) site operator "" original replacement
             refuse reason detail written = Reject (RejectedCandidate operator "" site original written reason detail)
             decision
@@ -395,25 +397,24 @@ visitPredicate inspection (ConditionNames operator negation identity spellings) 
     | otherwise = pure rewritten
 
 -- | Keep the columns of layout-sensitive code on either side of the new parentheses.
-conditionReplacement :: ConditionPosition -> SourceSpan -> (Text.Text, Text.Text) -> Text.Text -> Text.Text -> Text.Text
-conditionReplacement form site (prefix, suffix) name original =
+conditionReplacement :: ParserOpts -> ConditionPosition -> SourceSpan -> (Text.Text, Text.Text) -> Text.Text -> Text.Text -> Text.Text
+conditionReplacement options form site (prefix, suffix) name original =
     opening <> name <> " (" <> before <> original <> after <> closing
   where
     grouped = form == FunctionArgument || maybe False (identifier . snd) (Text.unsnoc prefix)
     opening, closing :: Text.Text
     (opening, closing) = if grouped then ("(", "))") else ("", ")")
     before
-        | spanStartLine site /= spanEndLine site && opensLayout (Text.takeWhile (/= '\n') original) = indent (spanStartColumn site - 1)
+        | spanStartLine site /= spanEndLine site && opensLayout options (Text.takeWhile (/= '\n') original) = indent (spanStartColumn site - 1)
         | otherwise = ""
     after
-        | opensLayout suffix = indent (spanEndColumn site - 1 - Text.length closing)
+        | opensLayout options suffix = indent (spanEndColumn site - 1 - Text.length closing)
         | otherwise = ""
     indent width = lineEnding <> Text.replicate width " "
     lineEnding :: Text.Text
     lineEnding
         | "\r\n" `Text.isInfixOf` original || "\r" `Text.isSuffixOf` suffix = "\r\n"
         | otherwise = "\n"
-    opensLayout = any (`elem` ["let", "where", "do", "mdo", "rec", "of", "case", "cases"]) . Text.split (not . identifier)
     identifier ch = isAlphaNum ch || ch == '_' || ch == '\''
 
 {- | The node that replaces a use of an identifier.
