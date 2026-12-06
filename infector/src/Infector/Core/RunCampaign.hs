@@ -4,20 +4,22 @@
 {- | The whole of @infector run@ as one program, from the arguments to how the run ended.
 The program decides every step and its order, and the interpreter only answers its requests.
 -}
-module Infector.Core.RunCampaign (runCampaign, runCampaignWithWrapper) where
+module Infector.Core.RunCampaign (runCampaign, runCampaignWithWrapper, runCampaignWithProofs) where
 
 import Control.Monad (ap, unless, when)
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import Data.Foldable (for_)
 import Data.Kind (Type)
+import Data.List (isSuffixOf)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (isJust)
+import Data.Maybe (catMaybes, isJust)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Infector.BundledPlugin (bundledPluginBuild)
 import Infector.Core.BuildPlan (BuildPlan (planCompilerId, planPlatform), ComponentName (ExecutableComponent, ForeignLibraryComponent, LibraryComponent, SubLibraryComponent), LocalTestSuite (suiteExecutable, suiteId), LocalUnit (localPackageName), PlanComponent (componentName), PlanUnit (unitComponents, unitDistDir, unitId), localTestSuites, localUnits, testBuildComponents, testBuildComponentsFor, testBuildUnits)
 import Infector.Core.CabalInvocation (cabalTestCommands)
 import Infector.Core.Campaign (
@@ -34,9 +36,11 @@ import Infector.Core.Campaign (
     decodedCaptures,
     packageDescriptionFile,
     packageShape,
+    requireBaselineSuccess,
  )
 import Infector.Core.CampaignFailure (CampaignFailure (CabalDidNotStart, InvalidGitReference, InvalidReportSource, MissingManifests, MissingRequestedMutant, PlanWithoutLocalTestSuite, PluginProvisionFailed, RejectedRequestedMutant, UnknownLocalPackage, UnreadablePackage), campaignExitStatus)
 import Infector.Core.CampaignProgram (
+    InterfaceEvidence (UnattestedSource, UnknownInterface, UsesManifest),
     Program (Finish),
     ProjectCompiler (ProjectCompiler),
     Step (
@@ -54,6 +58,7 @@ import Infector.Core.CampaignProgram (
         RandomBytes,
         ReadChangedLines,
         ReadFileBytes,
+        ReadInterfaceEvidence,
         ReadProjectCompiler,
         RefreshCabalRegistration,
         RegisteredPluginLibrary,
@@ -94,8 +99,8 @@ import Infector.Core.Pipeline (
     usableManifest,
     writtenFile,
  )
-import Infector.Core.Report (SuiteExecution (SuiteExecution), SuiteExecutions, encodeReportWithSources, encodeStrykerReport, terminalReportForRun)
-import Infector.Core.Result (MutantStatus, Summary, observationStatus, summarize)
+import Infector.Core.Report (BaselineStatus (BaselineNotRun, BaselinePassed), SuiteExecution (SuiteExecution), SuiteExecutions, encodeReportWithBaseline, encodeStrykerReport, terminalReportForRun)
+import Infector.Core.Result (MutantStatus (Equivalent), observationStatus, summarize)
 import Infector.Core.SuiteRun (SuiteSetup (setupExecutable), baselineRun, deadlineMicroseconds, mutantRun, observeRunEnding)
 import Infector.Core.Workspace (
     BaselineOutputPaths (baselineOutputStandardError, baselineOutputStandardOutput),
@@ -120,7 +125,8 @@ import Infector.Core.Workspace (
     sessionsDirectory,
     suiteTemporaryDirectory,
  )
-import Infector.Protocol.Digest (digestOf)
+import Infector.Protocol.BooleanKernel qualified as Proof
+import Infector.Protocol.Digest (Digest, digestOf)
 import Infector.Protocol.Manifest (Manifest (manifestSource), MutantRecord (mutantSpan), RejectedCandidate (candidateDetail, candidateReason, candidateSpan), SourceFile (sourceFilePath), rejectedCandidateId, renderRejectionReason)
 import Infector.Protocol.MutantIdentity (MutantId, SourceSpan, spanEndColumn, spanEndLine, spanStartLine)
 import Infector.Protocol.Session (SessionDigest, encodeSession, mutableSourcePath, sessionDigest)
@@ -140,7 +146,7 @@ It then reads the capture directory, the markers' lines, and the build's outcome
 It reads the plan and the captures and decodes the captures.
 It asks for the canonical path of each suite's @bin-file@ in the plan's order and then of each capture's executable, and it takes the suites' setups.
 It reads the manifests from the active local units' build outputs and checks them against the mutable files' hashes.
-Two baseline runs per suite establish reach and measure the time allowed for active mutations.
+If any selected mutant needs measurement, two baseline runs per suite establish reach and measure the time allowed for active mutations.
 The mutant phase then asks for each run, which gets a trace directory made just before it.
 The run's observation comes from its ending and that directory's entries.
 The program writes each requested format from the verified source snapshot and ends with the completed campaign's counts.
@@ -155,15 +161,19 @@ runCampaign :: Char -> [String] -> Program RunOutcome
 runCampaign separator arguments = case parseCommandLine arguments of
     Left usage -> Finish (UsageFailed usage)
     Right ShowHelp -> Finish HelpRequested
-    Right (RunCommand options) -> runWithOptions (ask (ExecutablePath id)) separator options
+    Right (RunCommand options) -> fst <$> runWithOptions (ask (ExecutablePath id)) separator options
 
 {- | Run a campaign inside a Haskell program using the supplied Infector CLI as Cabal's test wrapper.
 Pass the platform's search path separator and interpret the program in the target project.
 -}
 runCampaignWithWrapper :: FilePath -> Char -> RunOptions -> Program RunOutcome
-runCampaignWithWrapper wrapper = runWithOptions (ask (CanonicalPath wrapper id))
+runCampaignWithWrapper wrapper separator options = fst <$> runCampaignWithProofs wrapper separator options
 
-runWithOptions :: Campaign FilePath -> Char -> RunOptions -> Program RunOutcome
+-- | Return a typed verdict for each selected mutant, alongside the campaign outcome.
+runCampaignWithProofs :: FilePath -> Char -> RunOptions -> Program (RunOutcome, Map MutantId MutantStatus)
+runCampaignWithProofs wrapper = runWithOptions (ask (CanonicalPath wrapper id))
+
+runWithOptions :: Campaign FilePath -> Char -> RunOptions -> Program (RunOutcome, Map MutantId MutantStatus)
 runWithOptions wrapper separator options = do
     root <- request (CanonicalWorkingDirectory id)
     let outputs = reportRequests root (optionReports options)
@@ -172,8 +182,12 @@ runWithOptions wrapper separator options = do
         destinations = fmap Set.fromList . traverse (\path -> request (ResolveReportDestination path id))
     conflict <- if null native || null stryker then pure Nothing else Set.lookupMin <$> (Set.intersection <$> destinations native <*> destinations stryker)
     case conflict of
-        Just path -> pure (UsageFailed (ConflictingReportDestination path))
-        Nothing -> either CampaignStopped (uncurry CampaignCompleted) <$> campaignProgram (campaign root outputs wrapper separator options)
+        Just path -> pure (UsageFailed (ConflictingReportDestination path), Map.empty)
+        Nothing -> do
+            result <- campaignProgram (campaign root outputs wrapper separator options)
+            pure $ case result of
+                Left failure -> (CampaignStopped failure, Map.empty)
+                Right (results, output) -> (CampaignCompleted (summarize results) output, results)
 
 -- | A program that ends at its first campaign failure and otherwise gives its value.
 type Campaign :: Type -> Type
@@ -206,7 +220,7 @@ writeBytes :: FilePath -> ByteString -> Campaign ()
 writeBytes path bytes = decided . writtenFile path =<< ask (WriteFileAtomically path bytes id)
 
 -- | The campaign of these run options, which ends with the counts of its results.
-campaign :: FilePath -> [ReportRequest] -> Campaign FilePath -> Char -> RunOptions -> Campaign (Summary, [Text])
+campaign :: FilePath -> [ReportRequest] -> Campaign FilePath -> Char -> RunOptions -> Campaign (Map MutantId MutantStatus, [Text])
 campaign root targets wrapper separator options = do
     let resolve reference = decided . maybe (Left (InvalidGitReference reference)) Right =<< ask (ResolveGitCommit root reference id)
     commit <- traverse resolve (optionSince options)
@@ -275,8 +289,8 @@ campaign root targets wrapper separator options = do
     paths <- ask (RegularFilesInSubtrees (manifestDirectory root) outputs id)
     contents <- traverse readBytes files
     let hashes = currentHashes projectSession (fmap digestOf contents)
-    manifests <- traverse (manifestOf compiler (currentManifest digest hashes)) (Set.toAscList (Set.fromList (filter isManifestFile paths)))
-    CampaignInventory mutants rejected traceable <- decided (campaignInventory projectSession hashes manifests)
+    (manifests, verified) <- unzip <$> traverse (manifestOf compiler (currentManifest digest hashes)) (Set.toAscList (Set.fromList (filter isManifestFile paths)))
+    CampaignInventory mutants rejected traceable certifiedForBuild <- decided (campaignInventory projectSession hashes manifests)
     let requested = optionMutant options
         requestedRejected path = filter (\candidate -> maybe True (\identifier -> rejectedCandidateId path candidate == Just identifier) requested)
         byId = maybe mutants (\identifier -> fmap (`Map.restrictKeys` Set.singleton identifier) mutants) requested
@@ -287,8 +301,8 @@ campaign root targets wrapper separator options = do
     let selected = maybe byId (\ranges -> Map.intersectionWith (\lines' -> Map.filter (overlaps lines' . mutantSpan)) ranges byId) changes
         refusals = maybe refusedById (\ranges -> Map.intersectionWith (\lines' -> filter (overlaps lines' . candidateSpan)) ranges refusedById) changes
         sources = Map.fromList [(file, source) | (path, bytes) <- Map.toList contents, Just file <- [mutableSourcePath projectSession path], Just source <- [sourceText bytes]]
-        writeReports failure verdicts report = do
-            let native = encodeReportWithSources sources failure refusals verdicts report
+        writeReports baselineStatus failure verdicts report = do
+            let native = encodeReportWithBaseline baselineStatus sources failure refusals verdicts report
                 stryker = either (Left . InvalidReportSource) Right (encodeStrykerReport sources report)
                 write target = do
                     let path = reportDestination target
@@ -299,7 +313,7 @@ campaign root targets wrapper separator options = do
     case (requested, concat (Map.elems refusals)) of
         (Just identifier, reason : _) | all Map.null selected -> do
             let failure = RejectedRequestedMutant identifier (renderRejectionReason (candidateReason reason)) (candidateDetail reason)
-            writeReports (Just (campaignExitStatus failure)) Map.empty (campaignReport setups ([] <$ selected))
+            writeReports BaselineNotRun (Just (campaignExitStatus failure)) Map.empty (campaignReport setups ([] <$ selected))
             decided (Left failure)
         _ -> pure ()
     let numbered = numberedSuites setups
@@ -307,17 +321,33 @@ campaign root targets wrapper separator options = do
             runsBySuite <- Map.traverseWithKey (baseline directory) numbered
             reached <- decided (baselineReach traceable runsBySuite)
             pure (Map.map snd runsBySuite, reached)
-    (firstDurations, firstReach) <- measure run
-    (secondDurations, secondReach) <- measure (pathIn run "repeat")
-    let deadlines = fmap deadlineMicroseconds (Map.unionWith max firstDurations secondDurations)
-        scheduled = Map.intersectionWith (,) numbered deadlines
-        reach = fmap (Map.intersection scheduled) (Map.restrictKeys (Map.unionWith Map.union firstReach secondReach) (foldMap Map.keysSet selected))
-    (statuses, executions) <- mutantPhase run Map.empty (startMutantPhase reach)
+        selectedIds = foldMap Map.keysSet selected
+        candidates = certifiedForBuild bundledPluginBuild selectedIds
+    certified <-
+        if Set.null candidates
+            then pure Set.empty
+            else do
+                missing <- unattestedInterfaceSources compiler (Map.fromList (catMaybes verified)) paths
+                let eligible excluded = Map.keysSet (Map.filter (`Set.notMember` excluded) hashes)
+                pure (Set.intersection candidates (foldMap Map.keysSet (Map.restrictKeys selected (maybe Set.empty eligible missing))))
+    (baselineStatus, proven, reach) <- case Proof.schedule (`Set.member` certified) (Set.toAscList selectedIds) of
+        Proof.SkipSuites ids -> pure (BaselineNotRun, ids, Map.empty)
+        Proof.RunBaselines ids firstMutant remaining -> do
+            (firstDurations, firstReach) <- measure run
+            (secondDurations, secondReach) <- measure (pathIn run "repeat")
+            let deadlines = fmap deadlineMicroseconds (Map.unionWith max firstDurations secondDurations)
+                scheduled = Map.intersectionWith (,) numbered deadlines
+                measured = Set.fromDistinctAscList (firstMutant : remaining)
+                reaching = Map.restrictKeys (Map.unionWith Map.union firstReach secondReach) measured
+            pure (BaselinePassed, ids, fmap (Map.intersection scheduled) reaching)
+    (observed, executions) <- mutantPhase run Map.empty (startMutantPhase reach)
+    let statuses = Map.union (Map.fromDistinctAscList [(key, Equivalent) | key <- proven]) observed
     reported <- decided (reportedFiles selected statuses)
     let finished = campaignReport setups reported
         verdicts = fmap (fmap (\(SuiteExecution observation _) -> observationStatus observation)) executions
-    writeReports Nothing verdicts finished
-    pure (summarize statuses, terminalReportForRun options executions sources reach finished)
+        terminal = terminalReportForRun options executions sources reach finished
+    writeReports baselineStatus Nothing verdicts finished
+    pure (statuses, terminal)
 
 -- | GHC's end column is exclusive, including at the start of the next line.
 overlaps :: [(Int, Int)] -> SourceSpan -> Bool
@@ -388,17 +418,38 @@ The program asks for the executable as cabal passed it, and an executable that n
 canonicalCaptureOf :: (FilePath, CaptureFile) -> Campaign CanonicalCapture
 canonicalCaptureOf (path, capture) = CanonicalCapture path capture <$> ask (CanonicalPath (Text.unpack (captureExecutable capture)) id)
 
--- | A manifest file below the build directory with its manifest, or with nothing when the program can't use it.
-manifestOf :: FilePath -> (Manifest -> Bool) -> FilePath -> Campaign (FilePath, Maybe Manifest)
+-- | Keep the bytes attested by GHC so other compilation ways can attest the same manifest.
+manifestOf :: FilePath -> (Manifest -> Bool) -> FilePath -> Campaign ((FilePath, Maybe Manifest), Maybe (FilePath, ByteString))
 manifestOf compiler current path = do
     bytes <- ask (ReadFileBytes path id)
     let manifest = usableManifest bytes
-    case (bytes, manifest) of
+    verified <- case (bytes, manifest) of
         (Just contents, Just value) | current value -> do
-            verified <- ask (InterfaceUsesManifest compiler path contents id)
-            unless verified (decided (Left (MissingManifests ((sourceFilePath (manifestSource value), [path]) :| []) [])))
-        _ -> pure ()
-    pure (path, manifest)
+            matches <- ask (InterfaceUsesManifest compiler path contents id)
+            unless matches (decided (Left (MissingManifests ((sourceFilePath (manifestSource value), [path]) :| []) [])))
+            pure (Just (path, contents))
+        _ -> pure Nothing
+    pure ((path, manifest), verified)
+
+{- | A compilation without a matching manifest excludes its source from certification.
+An unreadable source fingerprint excludes all candidates.
+-}
+unattestedInterfaceSources :: FilePath -> Map FilePath ByteString -> [FilePath] -> Campaign (Maybe (Set.Set Digest))
+unattestedInterfaceSources compiler verified paths = do
+    let pending =
+            [ (path, fmap (companion,) (Map.lookup companion verified))
+            | path <- Set.toAscList (Set.fromList paths)
+            , let (stem, extension) = Text.breakOnEnd (Text.singleton '.') (Text.pack path)
+            , extension == Text.pack "hi" || "_hi" `isSuffixOf` Text.unpack extension
+            , Map.notMember (path <> ".infector.json") verified
+            , let companion = Text.unpack stem <> "hi.infector.json"
+            ]
+    evidence <- traverse (\(path, manifest) -> ask (ReadInterfaceEvidence compiler path manifest id)) pending
+    pure (Set.fromList . concat <$> traverse source evidence)
+  where
+    source UsesManifest = Just []
+    source (UnattestedSource digest) = Just [digest]
+    source UnknownInterface = Nothing
 
 {- | The baseline run of the suite with this id, number, and setup, in a trace directory made just before the run.
 The elapsed time is measured in nanoseconds and includes the lifetime of the suite process.
@@ -412,6 +463,7 @@ baseline run suite (number, setup) = do
     prepareSuiteDirectories trace
     start <- ask (MonotonicNanoseconds id)
     ending <- decided . startedSuite suite (setupExecutable setup) =<< ask (RunSuite (baselineRun setup trace) (baselineOutputStandardOutput output) (baselineOutputStandardError output) id)
+    decided (requireBaselineSuccess suite ending output)
     end <- ask (MonotonicNanoseconds id)
     traced <- ask (DirectoryEntries trace id)
     pure (BaselineRun ending traced output, end - start)

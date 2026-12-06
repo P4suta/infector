@@ -284,6 +284,7 @@ usageText =
         [ "Usage: infector run [--plugin-package-db DIR --plugin-unit-id ID] [--mutate-package PACKAGE] [--mutant ID] [--since REF] [--report FORMAT=PATH]..."
         , ""
         , "Find changes to Haskell source that the project's tests miss."
+        , "Skip test execution for Boolean edits proven equivalent."
         , ""
         , "  -h, --help               show this help"
         , "  --plugin-package-db DIR  the package database that holds the plugin's package"

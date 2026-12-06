@@ -105,6 +105,7 @@ library
     Infector.Adapter.GitDiff
     Infector.Adapter.PluginBuild
     Infector.Adapter.PluginSources
+    Infector.BundledPlugin
     Infector.Core.JsonMembers
     Infector.Protocol.BooleanKernel
     Infector.Protocol.Netstring
@@ -258,6 +259,7 @@ test-suite infector-e2e
     NativeReport
     PluginBuild
     ProjectCampaign
+    ProofCampaign
     StrykerCampaign
 
   build-depends:

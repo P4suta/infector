@@ -13,7 +13,7 @@ import Infector.Core.ManifestFile (decodeManifest)
 import Infector.Core.MutableSources (testsBuildLibrary)
 import Infector.Core.Pipeline (RunOutcome (CampaignCompleted))
 import Infector.Core.Result
-import Infector.Core.RunCampaign (runCampaignWithWrapper)
+import Infector.Core.RunCampaign (runCampaignWithProofs, runCampaignWithWrapper)
 import qualified Infector.Plugin as Plugin
 import Infector.Protocol.Digest (DigestRejection (UppercaseDigit), parseDigest, renderDigest)
 import Infector.Protocol.Json (Json (JsonString), renderJson)
@@ -22,7 +22,7 @@ import Infector.Protocol.MutantIdentity (parseMutantId, renderMutantId)
 import Infector.Protocol.Path (renderSourcePath)
 import Infector.Protocol.Session (decodeSession, encodeSession, sessionDigest)
 import Infector.Protocol.SourceText (sourceText, spanText)
-import System.Directory (findExecutable, makeAbsolute, withCurrentDirectory)
+import System.Directory (doesFileExist, findExecutable, makeAbsolute, withCurrentDirectory)
 import System.Environment (getArgs, lookupEnv)
 import System.FilePath (searchPathSeparator, (</>))
 
@@ -60,6 +60,20 @@ main = do
             , "eligible age minimumAge = age >= minimumAge"
             ]
     run options [Killed, Survived]
+    let counter = target </> "suite-launches"
+    writeFile (target </> "src/Eligibility.hs") "module Eligibility where\nsame :: Bool -> Bool\nsame p = p && p\n"
+    writeFile (target </> "test/Main.hs") (unlines ["module Main where", "import System.Exit (exitFailure)", "main = appendFile " <> show counter <> " \"launched\\n\" >> exitFailure"])
+    certified <- either (fail . show) pure (parseMutantId "664ee28747796908")
+    let selected = options{optionMutant = Just certified}
+    withCurrentDirectory target $ do
+        ordinary <- interpretProject (runCampaignWithWrapper wrapper searchPathSeparator selected)
+        detailed <- interpretProject (runCampaignWithProofs wrapper searchPathSeparator selected)
+        case ordinary of
+            Right outcome@(CampaignCompleted counts _) -> do
+                expect "certified replay" (summarize [Equivalent]) counts
+                expect "public API verdicts" (Right (outcome, Map.singleton certified Equivalent)) detailed
+            failure -> fail (show failure)
+        expect "suite launched by a certified replay" False =<< doesFileExist counter
   where
     checkVerdict (ending, witness, expected) =
         expect "suite verdict" (Decided expected) (classifyMutant (Map.singleton ("suite" :: String) (Just (RunObservation ending witness))))

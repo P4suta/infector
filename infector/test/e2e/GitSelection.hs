@@ -33,6 +33,7 @@ gitSelectionTests =
                 assertEqual "a rejected revision creates no build directory" False =<< doesDirectoryExist (project </> "dist-infector")
                 (clean, empty) <- run ["--since", "HEAD"]
                 assertEqual (describeRun clean) (ExitSuccess, []) (runExitCode clean, map mutantOriginal empty)
+                assertBool (describeRun clean) ("0 mutants selected" `Text.isInfixOf` runStandardError clean)
                 original <- Bytes.readFile source
                 Bytes.writeFile source (Bytes.unlines [if Bytes.isPrefixOf "eligible age " line then line <> " " else line | line <- Bytes.lines original])
                 git ["add", "src/Eligibility.hs"]

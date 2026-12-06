@@ -47,6 +47,7 @@ import NativeReport (
  )
 import PluginBuild (PluginBuild (pluginPackageDb, pluginUnitId), locatePluginBuild)
 import ProjectCampaign (projectTests)
+import ProofCampaign (proofCampaignTests)
 import StrykerCampaign (strykerTests)
 import System.Directory (
     canonicalizePath,
@@ -77,6 +78,7 @@ main =
             , testCase "builds the project with exactly one build that loads the plugin" (buildsOnce =<< campaign)
             , testCase "names a suite that fails with the killed mutant active and passes without it" (replaysKilledMutant =<< campaign)
             , testCase "leaves no marker of its environment below dist-infector/infector, in the report, or on either stream, and finds a value that cabal set" (leavesNoMarker =<< campaign)
+            , proofCampaignTests
             , strykerTests
             , boundaryTests
             , enumerationTests
@@ -209,8 +211,8 @@ exitsWithStatusOne campaign =
 reportsEachMutant :: Campaign -> Assertion
 reportsEachMutant campaign = do
     report <- reportOf campaign
-    unless ((reportFormat report, reportFormatNumber report) == ("infector-report", 1)) . failWith campaign $
-        "expected the format infector-report with format number 1, but the report has " <> show (reportFormat report, reportFormatNumber report)
+    unless ((reportFormat report, reportFormatNumber report) == ("infector-report", 2)) . failWith campaign $
+        "expected the format infector-report with format number 2, but the report has " <> show (reportFormat report, reportFormatNumber report)
     let mutants = [(reportedPath file, mutant) | file <- reportFiles report, mutant <- reportedMutants file]
         observed, expected :: [(FilePath, SourceSpan, Text, Text, Text, MutantStatus)]
         observed =

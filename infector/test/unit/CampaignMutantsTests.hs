@@ -21,11 +21,12 @@ import Data.Text.Encoding (encodeUtf8)
 import Hedgehog (PropertyT, cover, evalEither, evalMaybe, forAll, property, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
-import Infector.Core.Campaign (campaignCandidates, campaignMutants)
+import Infector.Core.Campaign (CampaignInventory (certifiedMutants), campaignCandidates, campaignInventory, campaignMutants)
 import Infector.Core.CampaignFailure (
     CampaignFailure (ConflictingMutantId, DisagreeingManifests, MissingManifests, MixedPluginBuilds, ModuleInternalError),
  )
 import Infector.Core.ManifestFile (decodeManifest)
+import Infector.Protocol.BooleanProof (ProofInput (ProofInput))
 import Infector.Protocol.Digest (Digest, digestOf)
 import Infector.Protocol.Manifest (
     Instrumentation (Instrumentation),
@@ -38,6 +39,7 @@ import Infector.Protocol.Manifest (
     SourceFile (SourceFile),
     encodeManifest,
     mutantRecordId,
+    withProofInputs,
  )
 import Infector.Protocol.MutantIdentity (MutantId, SourcePath, parseOperatorId, parseSourcePath, sourceSpan)
 import Infector.Protocol.Path (parseAbsolutePath)
@@ -50,7 +52,20 @@ campaignMutantsTests :: TestTree
 campaignMutantsTests =
     testGroup
         "campaign mutants"
-        [ testCase "gives each mutable file its mutants by id, a file without mutants included" $ do
+        [ testCase "requires matching proofs in every unit with the switch" $ do
+            fixture <- campaign
+            let firstRecord = fixtureFirst fixture
+                identifier = mutantRecordId (fixtureLayout fixture) firstRecord
+                input = ProofInput (mutantOccurrences firstRecord) "&00" "|00"
+                records = Instrumentation [firstRecord, fixtureSecond fixture] [] []
+                certified = (layoutManifest fixture){manifestOutcome = withProofInputs records (Map.singleton identifier [input])}
+                selected = Set.singleton identifier
+                check build ids other = (\inventory -> certifiedMutants inventory build ids) <$> campaignInventory (fixtureSession fixture) (fixtureHashes fixture) [("first", Just certified), ("second", Just other{manifestUnit = "other-unit"}), ("other", Just (otherManifest fixture))]
+            check (digestOf "plugin build") selected certified @?= Right selected
+            check (digestOf "plugin build") Set.empty certified @?= Right Set.empty
+            check (digestOf "different adapter") selected certified @?= Right Set.empty
+            check (digestOf "plugin build") selected (layoutManifest fixture) @?= Right Set.empty
+        , testCase "gives each mutable file its mutants by id, a file without mutants included" $ do
             fixture <- campaign
             mutants fixture [("/work/build/layout.infector.json", Just (layoutManifest fixture)), ("/work/build/other.infector.json", Just (otherManifest fixture))]
                 @?= Right (expected fixture)

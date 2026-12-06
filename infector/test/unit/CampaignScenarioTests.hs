@@ -129,7 +129,7 @@ campaignScenarioTests =
             , testCase "uses the longer elapsed baseline for each active run in either measurement order" baselineDeadlines
             , testCase "ends a campaign of killed mutants alone with the status 0" allKilled
             , testCase "ends a campaign of inconclusive results alone with the status 2" onlyInconclusive
-            , testCase "ends a campaign without mutants with the status 0 after the baseline alone" noMutant
+            , testCase "completes an empty selection without any suite launches" noMutant
             , testCase "replays cabal's prepended segment and removed variable in every suite run" replay
             , testCase "removes the earlier run and keeps the session file's path in a second campaign" secondCampaign
             , testCase "removes an earlier run that is a regular file or a symbolic link, and leaves the link's target" earlierRunsOfAnyKind
@@ -142,7 +142,15 @@ campaignScenarioTests =
             ]
         , testGroup
             "two suites"
-            [ testCase "decides not-activated from a witness in one suite and none in the other, and runs no suite after a kill or outside the reach" twoSuites
+            [ testCase "stops at the first failed baseline before starting another suite" $ do
+                values <- either assertFailure pure fixture
+                let world = twoSuiteWorld values [(Nothing, SuiteAct [] (Just (ExitedWith 1)))] (actsOf values)
+                (outcome, after) <- campaign world arguments
+                case outcome of
+                    CampaignStopped (BaselineFailedIn suite (ExitedWith 1) _ _) -> suite @?= doctestsId
+                    _ -> assertFailure (show outcome)
+                [viewExecutable view | RanSuite view _ _ <- worldLog after] @?= [cabalSpelling root doctestsExecutable]
+            , testCase "decides not-activated from a witness in one suite and none in the other, and runs no suite after a kill or outside the reach" twoSuites
             ]
         , testGroup
             "failures"
@@ -367,7 +375,8 @@ noMutant = do
                 withOutput "build/layout-0/build/Layout.infector.json" (Just (RegularFile (encodeManifest (manifestOf values (fixtureLayout values) "Layout" layoutSource [])))) (layoutWorld values)
     (outcome, after) <- campaign world arguments
     snd (outcomeExit outcome) @?= GatePassed
-    length [() | RanSuite{} <- worldLog after] @?= 2
+    fst (outcomeExit outcome) @?= ["infector: 0 mutants selected"]
+    [() | RanSuite{} <- worldLog after] @?= []
 
 replay :: Assertion
 replay = do

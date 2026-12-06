@@ -29,12 +29,13 @@ import Infector.Core.ManifestFile (
 import Infector.Protocol.BooleanProof (ProofInput (ProofInput), certifies)
 import Infector.Protocol.Digest (digestOf, parseDigest)
 import Infector.Protocol.Manifest (
-    Instrumentation (Instrumentation),
+    Instrumentation (Instrumentation, instrumentationMutants),
     Manifest (Manifest, manifestModule, manifestOutcome, manifestPlugin, manifestSession, manifestSource, manifestUnit),
     ModuleOutcome (Instrumented, InternalError),
     PluginIdentity (PluginIdentity, pluginBuild, pluginVersion),
     SourceFile (SourceFile, sourceFileHash, sourceFilePath),
     encodeManifest,
+    mutantRecordId,
     withProofInputs,
  )
 import Infector.Protocol.MutantIdentity (parseMutantId, parseOperatorId, parseSourcePath, sourceSpan)
@@ -88,11 +89,14 @@ acceptedTests =
         , testCase "preserves proof inputs in a format 2 manifest" $ do
             golden <- goldenBytes
             manifest <- either (fail . show) pure (decodeManifest golden)
-            identifier <- either (fail . show) pure (parseMutantId "0123456789abcdef")
             case manifestOutcome manifest of
                 InternalError detail -> fail (show detail)
                 Instrumented records -> do
-                    let attached = manifest{manifestOutcome = withProofInputs records (Map.singleton identifier [ProofInput 1 "&00" "|00"])}
+                    record <- case instrumentationMutants records of
+                        first : _ -> pure first
+                        [] -> fail "The golden manifest requires a mutant"
+                    let identifier = mutantRecordId (sourceFilePath (manifestSource manifest)) record
+                        attached = manifest{manifestOutcome = withProofInputs records (Map.singleton identifier [ProofInput 1 "&00" "|00"])}
                         encoded = encodeManifest attached
                     assertBool "selects schema 2" (ByteString.isInfixOf "\"schema\": 2" encoded)
                     decodeManifest encoded @?= Right attached
@@ -130,7 +134,7 @@ refusesAsMalformed description edit =
             Left (MalformedJson _) -> pure ()
             result -> assertFailure ("expected MalformedJson with any message, but got " <> show result)
 
--- | The second step: a value that isn't an object whose member @schema@ is the number 1.
+-- | Reject a missing or unsupported manifest schema before reading the remaining members.
 schemaTests :: TestTree
 schemaTests =
     testGroup

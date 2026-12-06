@@ -19,11 +19,12 @@ module Infector.Core.Campaign (
     campaignInventory,
     currentManifest,
     BaselineRun (..),
+    requireBaselineSuccess,
     baselineReach,
     campaignReport,
 ) where
 
-import Control.Monad (foldM, when)
+import Control.Monad (foldM, unless, when)
 import Data.ByteString (ByteString)
 import Data.Foldable (toList, traverse_)
 import Data.Kind (Type)
@@ -79,15 +80,18 @@ import Infector.Core.SuiteRun (
     SuiteSetup (SuiteSetup, setupArguments, setupChanges, setupEnvironment, setupExecutable, setupWorkingDirectory),
  )
 import Infector.Core.Workspace (BaselineOutputPaths (baselineOutputStandardError, baselineOutputStandardOutput))
+import Infector.Protocol.BooleanProof (certifies)
 import Infector.Protocol.Digest (Digest)
 import Infector.Protocol.Manifest (
     Instrumentation (instrumentationMutants, instrumentationRejected),
     Manifest (manifestOutcome, manifestPlugin, manifestSession, manifestSource, manifestUnit),
     ModuleOutcome (Instrumented, InternalError),
-    MutantRecord (mutantOperator, mutantOriginal, mutantReplacement, mutantSpan, mutantVariant),
+    MutantRecord (mutantOccurrences, mutantOperator, mutantOriginal, mutantReplacement, mutantSpan, mutantVariant),
+    PluginIdentity (pluginBuild),
     RejectedCandidate (RejectedCandidate),
     RejectionReason (PartialOccurrence),
     SourceFile (sourceFileHash, sourceFilePath),
+    moduleProofInputs,
     mutantRecordId,
  )
 import Infector.Protocol.MutantIdentity (MutantId, SourcePath, parseMutantId)
@@ -264,6 +268,8 @@ data CampaignInventory = CampaignInventory
     { runnableMutants :: Map SourcePath (Map MutantId MutantRecord)
     , refusedCandidates :: Map SourcePath [RejectedCandidate]
     , traceableMutants :: Set MutantId
+    , certifiedMutants :: Digest -> Set MutantId -> Set MutantId
+    -- ^ Selected mutants certified in every relevant unit by the requested compiler adapter.
     }
 
 -- | Reconcile the current manifests across build units to identify runnable mutations, rejected candidates, and traceable IDs.
@@ -300,7 +306,17 @@ campaignInventory campaignSession hashes files = do
                 refusals = foldl' mergeRefusals [] (fmap instrumentationRejected units)
              in (shared, Map.elems partial <> refusals)
         reconciled = Map.mapWithKey reconcile byUnit
-    pure (CampaignInventory (fmap fst reconciled) (fmap snd reconciled) (Map.keysSet byId))
+        certified :: Set MutantId -> SourcePath -> [(FilePath, Manifest)] -> Set MutantId
+        certified selected file entries =
+            Set.fromList
+                [ key
+                | (key, record) <- Map.toList (Map.restrictKeys (maybe Map.empty fst (Map.lookup file reconciled)) selected)
+                , all (maybe False (certifies (mutantOccurrences record)) . Map.lookup key . moduleProofInputs . manifestOutcome . snd) entries
+                ]
+        forBuild expected selected
+            | all ((== expected) . pluginBuild . manifestPlugin . snd) currentManifests = Set.unions (Map.elems (Map.mapWithKey (certified selected) current))
+            | otherwise = Set.empty
+    pure (CampaignInventory (fmap fst reconciled) (fmap snd reconciled) (Map.keysSet byId) forBuild)
   where
     digest :: SessionDigest
     digest = sessionDigest (encodeSession campaignSession)
@@ -360,9 +376,7 @@ The caller thus never looks a reaching suite up again.
 -}
 baselineReach :: forall suite. Set MutantId -> Map Text (BaselineRun, suite) -> Either CampaignFailure (Map MutantId (Map Text suite))
 baselineReach mutants runsWithValues = do
-    case [(suite, run) | (suite, run) <- Map.toAscList runs, baselineEnding run /= ExitedWith 0] of
-        (suite, run) : _ -> Left (BaselineFailedIn suite (baselineEnding run) (baselineOutputStandardOutput (baselineOutput run)) (baselineOutputStandardError (baselineOutput run)))
-        [] -> Right ()
+    traverse_ (\(suite, run) -> requireBaselineSuccess suite (baselineEnding run) (baselineOutput run)) (Map.toAscList runs)
     traced <- Map.traverseWithKey (\suite run -> Set.fromList <$> traverse (tracedMutant suite) (sort (baselineTracedNames run))) runs
     Right (Map.fromSet (\mutant -> Map.map snd (Map.restrictKeys runsWithValues (Map.keysSet (Map.filter (Set.member mutant) traced)))) mutants)
   where
@@ -373,6 +387,11 @@ baselineReach mutants runsWithValues = do
     tracedMutant suite name = case parseMutantId (Text.pack name) of
         Right mutant | mutant `Set.member` mutants -> Right mutant
         _ -> Left (UnknownTracedMutant suite name)
+
+-- | Stop at the failing suite and identify its captured output.
+requireBaselineSuccess :: Text -> ProcessEnding -> BaselineOutputPaths -> Either CampaignFailure ()
+requireBaselineSuccess suite ending output =
+    unless (ending == ExitedWith 0) (Left (BaselineFailedIn suite ending (baselineOutputStandardOutput output) (baselineOutputStandardError output)))
 
 -- | Whether the manifest identifies the requested session and the current contents of a mutable file.
 currentManifest :: SessionDigest -> Map SourcePath Digest -> Manifest -> Bool

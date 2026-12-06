@@ -43,7 +43,10 @@ commandLineTests :: TestTree
 commandLineTests =
     testGroup
         "command line"
-        [ testGroup
+        [ testCase "offers automatic proof checking through run" $ do
+            mapM_ (\args -> parseCommandLine args @?= Left (UnknownCommand "prove")) [["prove"], ["help", "prove"]]
+            assertBool "help lists the supported commands" (not ("infector prove" `Text.isInfixOf` usageText))
+        , testGroup
             "run"
             [ parses
                 "reads each option with its value as the next argument"
