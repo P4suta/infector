@@ -19,8 +19,9 @@ import System.Exit (die)
 import System.FilePath (takeDirectory, (</>))
 import System.IO (BufferMode (LineBuffering), hSetBuffering, stdout)
 import System.IO.Temp (withSystemTempDirectory)
-import System.Process (callProcess)
+import System.Process (callProcess, readProcess)
 import Text.Printf (printf)
+import Text.Read (readMaybe)
 
 siteCount :: Int
 siteCount = 5000
@@ -44,6 +45,7 @@ main = withSystemTempDirectory "infector-compile-budget" $ \temporary -> do
     void (pair "warmup" WithPlugin)
     ratios <- sequence [pair "first" Ordinary, pair "second" WithPlugin, pair "third" Ordinary]
     unless (length (filter (<= 3) ratios) >= 2) (die "The median instrumented compile time ratio exceeds 3.")
+    checkLoop root (root </> "third-instrumented")
   where
     declaration :: Int -> [String]
     declaration index =
@@ -52,6 +54,48 @@ main = withSystemTempDirectory "infector-compile-budget" $ \temporary -> do
 
     absolute :: FilePath -> IO AbsolutePath
     absolute path = maybe (fail ("expected an absolute path for " <> path)) pure (parseAbsolutePath (Text.pack path))
+
+-- | Measure client allocations using the interface from the timed build.
+checkLoop :: FilePath -> FilePath -> IO ()
+checkLoop root objects = do
+    let source = root </> "Loop.hs"
+        executable = root </> "loop"
+    writeFile source $
+        unlines
+            [ "{-# LANGUAGE BangPatterns #-}"
+            , "module Main (main) where"
+            , "import Control.Exception (evaluate)"
+            , "import GHC.Stats (RTSStats (allocated_bytes), getRTSStats)"
+            , "import Sites (f101)"
+            , "import System.Environment (getArgs, unsetEnv)"
+            , "import System.Mem (performGC)"
+            , "loop :: Int -> Int -> Int"
+            , "loop 0 !total = total"
+            , "loop n !total = loop (n - 1) (f101 total)"
+            , "main :: IO ()"
+            , "main = do"
+            , "    [argument] <- getArgs"
+            , "    n <- evaluate (read argument)"
+            , "    mapM_ unsetEnv [\"INFECTOR_ACTIVE\", \"INFECTOR_TRACE\"]"
+            , "    performGC"
+            , "    before <- allocated_bytes <$> getRTSStats"
+            , "    value <- evaluate (loop n 0)"
+            , "    performGC"
+            , "    after <- allocated_bytes <$> getRTSStats"
+            , "    print (value, after - before)"
+            ]
+    callProcess "ghc" ["-v0", "-O1", "-c", "-i" <> objects, "-outputdir", objects, source]
+    callProcess "ghc" ["-v0", "-O1", "-rtsopts", "-o", executable, objects </> "Main.o", objects </> "Sites.o"]
+    let allocation :: Int -> IO Integer
+        allocation n = do
+            printed <- readProcess executable [show n, "+RTS", "-T", "-RTS"] ""
+            case readMaybe printed of
+                Just (value, bytes) | value == n * 101 -> pure bytes
+                _ -> die ("Unexpected loop result: " <> printed)
+    short <- allocation 10000
+    long <- allocation 1000000
+    printf "Loop allocation for 10,000 and 1,000,000 calls: %d and %d bytes\n" short long
+    unless (long <= short + 65536) (die "The instrumented caller allocates in its arithmetic loop.")
 
 measurePair :: FilePath -> FilePath -> String -> Build -> IO Double
 measurePair source option label first = do

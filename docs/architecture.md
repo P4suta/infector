@@ -631,6 +631,8 @@ The adapter checks GHC's dictionary bindings and literal conversions.
 The checker compares first demands and affine coefficients and tests whether the greatest common divisor of the coefficients divides the constant difference.
 Format 4 records the two specializations of a condition and the switch positions for each ID.
 Each consuming interface attests its compilation flags and dependencies before the CLI accepts a certificate involving rewrite rules.
+The CLI reads each interface header once per campaign and checks that it contains both dependency fingerprints.
+Reusing the header requires the same compiler, interface path, and fingerprint of the complete interface file.
 Each term has at most 64 nodes, and the absolute value of each integer literal fits in 256 bits.
 Rocq checks the semantics of the projected terms and the scheduler.
 The proof relies on the GHC adapter to match the typed source, the installed guards, and the selected instance dictionaries.
@@ -2244,6 +2246,11 @@ The benchmark fails if the manifest lists rejected candidates or skipped regions
 After warming both builds, the benchmark alternates which runs first across three measured pairs.
 The median ratio of instrumented to ordinary elapsed time must be at most three.
 On macOS arm64 with GHC 9.14.1, the median fell from 3.44 to 2.86 when guards shared the IO runner and id decoder.
+For primitive `Int` and `Word` arithmetic with a constant, an optimized build can select a signed offset before evaluating the operand.
+GHC emits one arithmetic operation for both alternatives, as described in [Select machine offsets after GHC simplifies arithmetic](adr/select-machine-offsets-after-ghc-simplifies-arithmetic.md).
+The benchmark compiles a separate caller using the timed interface and checks that growing from 10,000 to 1,000,000 calls adds at most 64 KiB of heap allocation.
+With GHC 9.14.1 on macOS arm64, skipping proof checks on standalone literals and selecting signed offsets reduced the median ratio from 2.997 to 2.475.
+The caller allocated 5,056 bytes at each iteration count.
 Experiment 2 measured such a module at 2.2 times the plain compile time at `-O1` and 4.5 times at `-O0`, with an object file about four times as large.
 The design accepts the cost at `-O0` as known and records it.
 
