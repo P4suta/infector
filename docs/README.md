@@ -31,7 +31,8 @@ The checker can also prove that an edit lies in an unreachable branch of an `if`
 In `if p then x else if p then x + 1 else x`, the edit to `x + 1` can never affect the result.
 For standard `Integer` arithmetic, the checker compares sums and differences of constants and one local variable.
 For example, `x + 0` and `x - 0` agree, and `x + x < 1` and `x + x <= 1` agree because twice an integer can never equal one.
-Floating-point arithmetic, fixed-width integers, and nonstandard dictionaries require measurement.
+The arithmetic proof requires the standard `Integer` dictionary.
+For example, a reachable `Double` edit from `x + 0` to `x - 0` changes the sign of zero when `x` is negative zero.
 Each build unit must supply evidence covering every numbered switch exactly once.
 
 Native format 2 records `baseline` as `not-run` when no suite ran and counts certified mutants as `equivalent`.

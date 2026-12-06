@@ -629,6 +629,8 @@ Integer terms use standard addition, subtraction, and order on constants and at 
 The adapter checks GHC's dictionary bindings and literal conversions.
 The checker compares affine coefficients and demand on the input, and tests divisibility when a comparison changes at equality.
 Each term has at most 64 nodes, and the absolute value of each integer literal fits in 256 bits.
+Rocq checks the semantics of the projected terms and the scheduler.
+The proof relies on the GHC adapter to match the typed source, the installed guards, and the selected instance dictionaries.
 The [switch coverage decision](adr/check-every-switch-before-skipping-tests.md) extends the [Boolean equivalence decision](adr/prove-boolean-equivalence-before-running-a-mutant.md).
 
 A mutable module ends with the status `instrumented` or `internal-error`.
