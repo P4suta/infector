@@ -54,9 +54,9 @@ jointTest = testCase "specializes two switches with one identity simultaneously"
 directTest :: String -> TestTree
 directTest level = testCase ("observes direct source edits at " <> level) . withWorkspace $ \workspace -> do
     source <- TextIO.readFile ("fixtures" </> "switch" </> "boolean-proof" </> "Main.hs")
-    let edited = Text.replace "p && p" "p || p" . Text.replace "False && (p" "False || (p" . Text.replace "p && q" "q && p"
+    let edited = Text.replace "p && p" "p || p" . Text.replace "False && (p" "False || (p" . Text.replace "p && q" "q && p" . Text.replace "n + 0" "n - 0" . Text.replace "n + n < 1" "n + n <= 1" . Text.replace "n + 1 else n" "n - 1 else n"
         probes :: [[String]]
-        probes = [["repeat", value] | value <- ["true", "false", "io", "error", "loop"]] <> [["mask", "io"], ["mask", "loop"], ["io", "error"]]
+        probes = [["repeat", value] | value <- ["true", "false", "io", "error", "loop"]] <> [["mask", "io"], ["mask", "loop"], ["io", "error"]] <> [["offset", value] | value <- ["huge", "io", "error", "loop"]] <> [["boundary", value] | value <- ["huge", "negative", "zero"]] <> [["hidden", value] | value <- ["true", "false", "io", "loop"]]
         observe label program = do
             let root = workspaceRoot workspace
                 exe = root </> label
@@ -72,5 +72,6 @@ directTest level = testCase ("observes direct source edits at " <> level) . with
         io = Just "IO user error (first payload)\n"
         call = Just "ErrorCall second payload\n"
         shared = [Just "True\n", Just "False\n", io, call, Nothing]
-    observe "original" source >>= (@?= shared <> [Just "False\n", Just "False\n", io])
-    observe "edited" (edited source) >>= (@?= shared <> [io, Nothing, call])
+        integerAndBranch = [Just "True\n", io, call, Nothing, Just "False\n", Just "True\n", Just "True\n", Just "True\n", Just "True\n", io, Nothing]
+    observe "original" source >>= (@?= shared <> [Just "False\n", Just "False\n", io] <> integerAndBranch)
+    observe "edited" (edited source) >>= (@?= shared <> [io, Nothing, call] <> integerAndBranch)

@@ -33,7 +33,52 @@ manifestTests :: Harness -> TestTree
 manifestTests harness =
     testGroup
         "manifest"
-        ([mutableModuleTest harness optimisation | optimisation <- [minBound .. maxBound]] <> [atomicWriteTest harness, unitIndependenceTest harness, excludedEvidenceTest harness, writtenIdentityTest harness] <> concat [[booleanEvidenceTest harness optimisation, nestedEvidenceTest harness optimisation] | optimisation <- [minBound .. maxBound]])
+        ([mutableModuleTest harness optimisation | optimisation <- [minBound .. maxBound]] <> [atomicWriteTest harness, unitIndependenceTest harness, excludedEvidenceTest harness, writtenIdentityTest harness] <> concat [[booleanEvidenceTest harness optimisation, nestedEvidenceTest harness optimisation, nonstandardEvidenceTest harness optimisation] | optimisation <- [minBound .. maxBound]])
+
+nonstandardEvidenceTest :: Harness -> Optimisation -> TestTree
+nonstandardEvidenceTest harness optimisation =
+    testCase ("measures nonstandard arithmetic and guarded matches at " <> show optimisation) $
+        mapM_
+            check
+            [ Char8.unlines
+                [ "{-# LANGUAGE FlexibleContexts #-}"
+                , "module Limits where"
+                , "given :: Num Integer => Integer -> Integer"
+                , "given x = x + 0"
+                , "givenOrd :: Ord Integer => Integer -> Bool"
+                , "givenOrd x = x + x < 1"
+                , "polymorphic :: Num a => a -> a"
+                , "polymorphic x = x + 0"
+                , "machine :: Int -> Int"
+                , "machine x = x + 0"
+                , "floating :: Double -> Double"
+                , "floating x = x + 0"
+                , "two :: Integer -> Integer -> Integer"
+                , "two x y = x + (y - y)"
+                , "guarded :: Bool -> Bool -> Int -> Int"
+                , "guarded p q x = case p of { True | q -> x; _ -> if p then x + 1 else x }"
+                ]
+            , Char8.unlines
+                [ "{-# LANGUAGE RebindableSyntax #-}"
+                , "module Limits where"
+                , "import Prelude hiding (fromInteger)"
+                , "fromInteger :: Integer -> Integer"
+                , "fromInteger = succ"
+                , "increment :: Integer -> Integer"
+                , "increment x = x + 0"
+                ]
+            ]
+  where
+    check source = withWorkspace $ \workspace -> do
+        let path = workspaceRoot workspace </> "Limits.hs"
+        Char8.writeFile path source
+        session <- writeSessionFile workspace (workspaceRoot workspace) [path]
+        result <- compile harness (withPlugin workspace optimisation [sessionPath session] [path])
+        assertCompiled result
+        interface <- interfaceOf result "Limits"
+        bytes <- Char8.readFile (interface <> manifestSuffix)
+        assertBool "installs arithmetic switches" (Char8.isInfixOf "plus-to-minus" bytes)
+        assertBool "exports no proof for excluded semantics" (not (Char8.isInfixOf "\"proofs\"" bytes))
 
 nestedEvidenceTest :: Harness -> Optimisation -> TestTree
 nestedEvidenceTest harness optimisation =
