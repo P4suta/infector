@@ -10,6 +10,7 @@ The campaign runs each suite in a separate process and gives active mutations a 
 module Infector.Core.CampaignProgram (
     Program (..),
     GitCommit (..),
+    InterfaceEvidence (..),
     ProjectCompiler (..),
     Step (..),
     request,
@@ -30,7 +31,13 @@ import Infector.Core.InertText (LineFeeds (EscapeLineFeeds), inertText)
 import Infector.Core.ProcessEnding (ProcessEnding)
 import Infector.Core.Result (RunEnding)
 import Infector.Core.SuiteRun (SuiteRun (runExecutable))
+import Infector.Protocol.Digest (Digest)
 import Infector.Protocol.MutantIdentity (SourcePath)
+
+-- | GHC's file dependency or the source fingerprint of a compilation without that dependency.
+type InterfaceEvidence :: Type
+data InterfaceEvidence = UsesManifest | UnattestedSource Digest | UnknownInterface
+    deriving stock (Eq, Show)
 
 -- | Cabal's compiler executable and the ABI used to cache a compatible bundled plugin.
 type ProjectCompiler :: Type
@@ -92,6 +99,8 @@ data Step next
       ReadFileBytes FilePath (Maybe ByteString -> next)
     | -- | Whether the current GHC interface records the path and fingerprint of these manifest bytes.
       InterfaceUsesManifest FilePath FilePath ByteString (Bool -> next)
+    | -- | Check a second compilation for its companion manifest or identify the source it compiled.
+      ReadInterfaceEvidence FilePath FilePath (Maybe (FilePath, ByteString)) (InterfaceEvidence -> next)
     | {- | Which of these paths, relative to this directory, name regular files, following symbolic links.
       The answer holds a subset of the paths as given.
       A candidate that leads nowhere stays out: a missing component, a component that's no directory, and a loop of links all mean that nothing is there.
@@ -209,6 +218,7 @@ abortLine step = case step of
     RegularFilesIn directory _ -> line ("can't list the regular files in " <> inert directory)
     ReadFileBytes path _ -> line ("can't read the file " <> inert path)
     InterfaceUsesManifest _ path _ _ -> line ("can't verify the compiler interface for " <> inert path)
+    ReadInterfaceEvidence _ path _ _ -> line ("can't read the compiler interface " <> inert path)
     ExistingRegularFiles directory _ _ -> line ("can't check which source files exist below " <> inert directory)
     ResolveReportDestination path _ -> line ("can't resolve the report destination " <> inert path)
     CanonicalPath path _ -> line ("can't resolve the canonical path of " <> inert path)

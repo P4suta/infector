@@ -52,6 +52,7 @@ import Infector.Adapter.GitDiff (changedLines, resolveCommit)
 import Infector.Adapter.PluginBuild (provisionPlugin, readProjectCompiler, registeredPluginLibrary)
 import Infector.Core.BuildPlan (UnitId (UnitId))
 import Infector.Core.CampaignProgram (
+    InterfaceEvidence (UnattestedSource, UnknownInterface, UsesManifest),
     Program (Finish, Perform),
     Step (
         CanonicalPath,
@@ -68,6 +69,7 @@ import Infector.Core.CampaignProgram (
         RandomBytes,
         ReadChangedLines,
         ReadFileBytes,
+        ReadInterfaceEvidence,
         ReadProjectCompiler,
         RefreshCabalRegistration,
         RegisteredPluginLibrary,
@@ -88,7 +90,7 @@ import Infector.Core.CaptureProtocol (RunId (RunId))
 import Infector.Core.ProcessEnding (ProcessEnding, endingOfCode)
 import Infector.Core.Result (RunEnding (TimedOut))
 import Infector.Core.SuiteRun (SuiteRun (runArguments, runEnvironment, runExecutable, runWorkingDirectory), processRunEnding)
-import Infector.Protocol.Digest (fingerprintOf, renderDigest)
+import Infector.Protocol.Digest (fingerprintOf, parseDigest, renderDigest)
 import System.Directory (canonicalizePath, createDirectory, createDirectoryIfMissing, createDirectoryLink, findExecutable, getCurrentDirectory, listDirectory, makeAbsolute, removeDirectoryRecursive, removeFile, renameFile)
 import System.Environment (getEnvironment, getExecutablePath)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
@@ -111,7 +113,12 @@ perform step = case step of
     CanonicalWorkingDirectory continue -> answered (continue <$> (canonicalizePath =<< getCurrentDirectory))
     RegularFilesIn directory continue -> answered (continue <$> (filterM (isRegularPath . (directory </>)) =<< listDirectory directory))
     ReadFileBytes path continue -> answered (continue <$> fileBytes path)
-    InterfaceUsesManifest compiler path bytes continue -> answered (continue <$> interfaceUsesManifest compiler path bytes)
+    InterfaceUsesManifest compiler path bytes continue -> answered $ do
+        absolute <- canonicalizePath path
+        evidence <- readInterfaceEvidence compiler (dropExtension (dropExtension absolute)) (Just (absolute, bytes))
+        pure (continue (evidence == UsesManifest))
+    ReadInterfaceEvidence compiler path manifest continue ->
+        Right . continue . either (\(_ :: IOException) -> UnknownInterface) id <$> try (readInterfaceEvidence compiler path manifest)
     ExistingRegularFiles directory candidates continue -> answered (continue <$> existingRegularFiles directory candidates)
     ResolveReportDestination path continue -> answered (continue <$> canonicalizePath path)
     CanonicalPath path continue -> answered (continue <$> existingCanonicalPath path)
@@ -176,20 +183,26 @@ interpretProject program = case program of
 foreign import capi interruptible "sys/file.h flock" flock :: Fd -> CInt -> IO CInt
 foreign import capi unsafe "sys/file.h value LOCK_EX" exclusiveLock :: CInt
 
--- | Check the file dependency in GHC's self-recompilation metadata before reading any exported declarations.
-interfaceUsesManifest :: FilePath -> FilePath -> ByteString -> IO Bool
-interfaceUsesManifest compiler path bytes = do
-    absolute <- canonicalizePath path
-    let interface = dropExtension (dropExtension absolute)
-        expected = LazyText.pack ("addDependentFile \"" <> absolute <> "\" " <> show (fingerprintOf bytes))
-        command = (proc compiler ["--show-iface", interface]){std_out = CreatePipe, std_err = NoStream, close_fds = True}
-    withCreateProcess command $ \_ output _ _ -> maybe (pure False) (scan expected) output
+-- | Read the source hash and file dependencies before GHC's exported declarations.
+readInterfaceEvidence :: FilePath -> FilePath -> Maybe (FilePath, ByteString) -> IO InterfaceEvidence
+readInterfaceEvidence compiler interface manifest = do
+    expected <- traverse dependency manifest
+    let command = (proc compiler ["--show-iface", interface]){std_out = CreatePipe, std_err = NoStream, close_fds = True}
+    withCreateProcess command $ \_ output _ _ -> maybe (pure UnknownInterface) (scan expected) output
   where
+    dependency (path, bytes) = do
+        absolute <- canonicalizePath path
+        pure (LazyText.pack ("addDependentFile \"" <> absolute <> "\" " <> show (fingerprintOf bytes)))
     scan expected handle = do
         rendered <- LazyTextIO.hGetContents handle
         let header = takeWhile (not . LazyText.isPrefixOf "exports:") (LazyText.lines rendered)
             usages = takeWhile (not . LazyText.isPrefixOf "  orphan hash:") (dropWhile (not . LazyText.isPrefixOf "  usages:") header)
-        evaluate (any (LazyText.isInfixOf expected) usages)
+            source = [LazyText.toStrict hash | line <- header, Just hash <- [LazyText.stripPrefix "  src hash: " line]]
+        evaluate $ case expected of
+            Just entry | any (LazyText.isInfixOf entry) usages -> UsesManifest
+            _ -> case source of
+                [hash] | (high, low) <- Text.splitAt 16 hash, Right digest <- parseDigest high, Right _ <- parseDigest low -> UnattestedSource digest
+                _ -> UnknownInterface
 
 {- | The candidates, relative to this directory, that lead to regular files after their symbolic links, each as given.
 The directory must exist, so a missing directory or another entry in its place reaches the caller as a failure.
