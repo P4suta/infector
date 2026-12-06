@@ -20,6 +20,14 @@ Example conditional_demand :
   equivalent (Branch p (Literal false) (Literal true)) (Negate p) = true.
 Proof. reflexivity. Qed.
 
+Fixpoint negations (n : nat) :=
+  match n with O => p | S rest => Negate (negations rest) end.
+
+Example node_budget :
+  equivalent (negations 63) (negations 63) = true /\
+  equivalent (negations 64) (negations 64) = false.
+Proof. vm_compute. auto. Qed.
+
 Example simultaneous_edits :
   equivalent (Conjoin (Literal false) (Literal false))
              (Conjoin (Literal true) (Literal false)) = true /\
@@ -28,3 +36,13 @@ Example simultaneous_edits :
   equivalent (Conjoin (Literal false) (Literal false))
              (Conjoin (Literal true) (Literal true)) = false.
 Proof. repeat split; reflexivity. Qed.
+
+Example empty_selection : schedule negb nil = SkipSuites nil.
+Proof. reflexivity. Qed.
+
+Example all_proven : schedule negb (false :: nil) = SkipSuites (false :: nil).
+Proof. reflexivity. Qed.
+
+Example mixed_selection :
+  schedule negb (true :: false :: nil) = RunBaselines (false :: nil) true nil.
+Proof. reflexivity. Qed.

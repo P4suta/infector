@@ -7,5 +7,6 @@ Set Extraction Output Directory ".".
 Extraction "BooleanKernel.hs" equivalent schedule.
 
 Print Assumptions equivalent_sound.
-Print Assumptions unproved_measured.
-Print Assumptions proof_only_never_launches.
+Print Assumptions classified_selection.
+Print Assumptions classified_once.
+Print Assumptions no_measurements_skip_suites.

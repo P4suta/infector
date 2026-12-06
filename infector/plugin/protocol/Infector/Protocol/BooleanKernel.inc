@@ -66,6 +66,17 @@ list_eq_dec eq_dec l l' =
         Prelude.False) (eq_dec a a0)})
     l l'
 
+partition :: (a1 -> Prelude.Bool) -> (([]) a1) -> (,) (([]) a1) (([]) a1)
+partition f l =
+  case l of {
+   ([]) -> (,) ([]) ([]);
+   (:) x tl ->
+    case partition f tl of {
+     (,) g d ->
+      case f x of {
+       Prelude.True -> (,) ((:) x g) d;
+       Prelude.False -> (,) g ((:) x d)}}}
+
 data Slot =
    A
  | B
@@ -258,20 +269,14 @@ equivalent l r =
     (assignments (\rho ->
       same (trace rho ([]) (compile l)) (trace rho ([]) (compile r))))
 
-data Mode =
-   Measure
- | ProveOnly
+data Plan id =
+   SkipSuites (([]) id)
+ | RunBaselines (([]) id) id (([]) id)
 
-data Action =
-   Equivalent
- | RequiresRun
- | RunTests
-
-schedule :: Mode -> Prelude.Bool -> Action
-schedule m certified =
-  case certified of {
-   Prelude.True -> Equivalent;
-   Prelude.False ->
-    case m of {
-     Measure -> RunTests;
-     ProveOnly -> RequiresRun}}
+schedule :: (a1 -> Prelude.Bool) -> (([]) a1) -> Plan a1
+schedule certified selected =
+  case partition certified selected of {
+   (,) proven measured ->
+    case measured of {
+     ([]) -> SkipSuites proven;
+     (:) first remaining -> RunBaselines proven first remaining}}

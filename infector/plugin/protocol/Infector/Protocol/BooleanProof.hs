@@ -4,16 +4,13 @@
 module Infector.Protocol.BooleanProof (
     ProofInput (..),
     certifies,
-    Mode (..),
-    Action (..),
-    schedule,
 ) where
 
 import Control.Monad (guard)
 import Data.Kind (Type)
 import Data.Text (Text)
 import Data.Text qualified as Text
-import Infector.Protocol.BooleanKernel (Action (Equivalent, RequiresRun, RunTests), Expr (Branch, Conjoin, Disjoin, InputVar, Literal, Negate), Mode (Measure, ProveOnly), Slot (A, B, C, D, E, F, G, H), equivalent, schedule)
+import Infector.Protocol.BooleanKernel (Expr (Branch, Conjoin, Disjoin, InputVar, Literal, Negate), Slot (A, B, C, D, E, F, G, H), equivalent)
 
 -- | The number of simultaneous replacements in one region and its original and edited terms.
 type ProofInput :: Type

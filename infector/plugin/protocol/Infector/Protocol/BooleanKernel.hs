@@ -13,8 +13,7 @@
 module Infector.Protocol.BooleanKernel (
     Slot (..),
     Expr (..),
-    Mode (..),
-    Action (..),
+    Plan (..),
     equivalent,
     schedule,
 ) where

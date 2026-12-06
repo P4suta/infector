@@ -43,13 +43,14 @@ main = do
                 , "rocq compile BooleanEquivalence.v"
                 , "rocq compile Examples.v"
                 , "rocq compile Extract.v"
-                , "rocq check -silent BooleanEquivalence Examples"
+                , "rocq check -silent -o BooleanEquivalence Examples Extract 2>&1"
                 , "cat BooleanKernel.hs"
                 ]
             ]
             ""
     let (audit, generated) = break ("module BooleanKernel where" `isPrefixOf`) (lines output)
-    unless (audit == replicate 3 "Closed under the global context") (die ("Unexpected proof assumptions: " <> unlines audit))
+        (theorems, context) = span (== "Closed under the global context") audit
+    unless (length theorems == 4 && "* Axioms: <none>" `elem` context) (die ("Unexpected proof assumptions: " <> unlines audit))
     body <- case generated of
         _ : rest -> pure (unlines (dropWhileEnd null rest))
         [] -> die "Rocq did not produce the Haskell module."

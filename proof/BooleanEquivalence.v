@@ -1,4 +1,4 @@
-From Stdlib Require Import List Bool Arith PeanoNat.
+From Stdlib Require Import List Bool Arith PeanoNat Permutation.
 Import ListNotations.
 
 Inductive slot := A | B | C | D | E | F | G | H.
@@ -165,13 +165,63 @@ Proof.
   rewrite <- !compile_correct. congruence.
 Qed.
 
-Inductive mode := Measure | ProveOnly.
-Inductive action := Equivalent | RequiresRun | RunTests.
-Definition schedule (m : mode) (certified : bool) :=
-  if certified then Equivalent else match m with Measure => RunTests | ProveOnly => RequiresRun end.
+Inductive plan (Id : Type) :=
+| SkipSuites (proven : list Id)
+| RunBaselines (proven : list Id) (first : Id) (remaining : list Id).
+Arguments SkipSuites {Id}.
+Arguments RunBaselines {Id}.
 
-Theorem unproved_measured : schedule Measure false = RunTests.
-Proof. reflexivity. Qed.
+Section Campaign.
+Context {Id : Type} (certified : Id -> bool).
 
-Theorem proof_only_never_launches certified : schedule ProveOnly certified <> RunTests.
-Proof. destruct certified; discriminate. Qed.
+Definition schedule (selected : list Id) :=
+  let '(proven, measured) := partition certified selected in
+  match measured with
+  | [] => SkipSuites proven
+  | first :: remaining => RunBaselines proven first remaining
+  end.
+
+Definition groups (requests : plan Id) :=
+  match requests with
+  | SkipSuites proven => (proven, [])
+  | RunBaselines proven first rest => (proven, first :: rest)
+  end.
+
+Lemma scheduled_groups selected :
+  groups (schedule selected) = partition certified selected.
+Proof. unfold schedule. destruct (partition _ _) as [proven [|first rest]]; reflexivity. Qed.
+
+Theorem classified_selection selected id :
+  let '(proven, measured) := groups (schedule selected) in
+  (In id proven <-> In id selected /\ certified id = true) /\
+  (In id measured <-> In id selected /\ certified id = false).
+Proof.
+  rewrite scheduled_groups, partition_as_filter. cbn zeta.
+  rewrite !filter_In, negb_true_iff. tauto.
+Qed.
+
+Lemma partition_permutation selected :
+  let '(proven, measured) := partition certified selected in
+  Permutation selected (proven ++ measured).
+Proof.
+  induction selected as [|id rest IH]; cbn; [constructor|].
+  destruct (partition certified rest) as [proven measured].
+  destruct (certified id); cbn.
+  - now apply perm_skip.
+  - eapply perm_trans; [now apply perm_skip, IH | apply Permutation_middle].
+Qed.
+
+Theorem classified_once selected :
+  NoDup selected ->
+  let '(proven, measured) := groups (schedule selected) in
+  NoDup (proven ++ measured).
+Proof.
+  rewrite scheduled_groups. pose proof (partition_permutation selected) as perm.
+  destruct (partition certified selected). now apply Permutation_NoDup.
+Qed.
+
+Theorem no_measurements_skip_suites selected :
+  snd (groups (schedule selected)) = [] ->
+  schedule selected = SkipSuites (fst (groups (schedule selected))).
+Proof. destruct (schedule selected); cbn; congruence. Qed.
+End Campaign.
