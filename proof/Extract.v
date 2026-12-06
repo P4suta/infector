@@ -27,5 +27,6 @@ Print Assumptions scalar_programs_agree.
 Print Assumptions normal_correct.
 Print Assumptions scalar_equivalent_sound.
 Print Assumptions representative_measured.
+Print Assumptions representative_first.
 Print Assumptions unproven_measured.
 Print Assumptions unique_destination.
