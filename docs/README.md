@@ -13,6 +13,14 @@ Infector loads the registered shared library and leaves package resolution to th
 A custom plugin receives `--require-module-option` and the session path as its external plugin options.
 It must honor the module's `Infector.Plugin` session option so that Cabal configurations can turn off instrumentation.
 
+## Export reports
+
+Run `infector run --report json=native.json --report stryker=stryker.json` to capture both formats from one campaign.
+Each format includes the source used to check the manifest and the same mutant IDs.
+The native report records each suite's outcome under the mutant's `runs` field.
+Stryker reports use schema version `"2"` and display thresholds of 60 and 80.
+The campaign exit code depends on the native results.
+
 ## Verify the source distributions
 
 From the checkout, run `mise run test:distribution` to build both archives and test them outside the source tree.
@@ -99,11 +107,6 @@ The task runs the public suites before checking each mutation and Infector's reg
 The checker uses QuickCheck replay seed `42` for plain builds, instrumented builds, and builds with a source patch.
 On failure, the checker prints the path to the temporary workspace and keeps the test output.
 Use the commands below to replay a single change in the corresponding repository.
-Run `infector run --report json=native.json --report stryker=stryker.json` to capture both formats from one campaign.
-Each format includes the source used to check the manifest and the same mutant IDs.
-The native report records each suite's outcome under the mutant's `runs` field.
-Stryker reports use schema version `"2"` and display thresholds of 60 and 80.
-The campaign exit code depends on the native results.
 For a failing QuickCheck property, inspect its counterexample in the reported output before starting another campaign.
 
 ## Replay the containers tests

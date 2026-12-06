@@ -16,6 +16,7 @@ At a written condition of type `Bool`, apply the selected function to the condit
 The active guard selects Prelude's `not`, and the inactive guard selects identity specialized to `Bool`.
 Resolve an unqualified spelling or an imported qualifier against the module's name environment before reporting the edit.
 Preserve the pattern match checker's unconditional alternatives.
+Keep layout-sensitive bindings inside and after a condition in their original columns.
 
 ## Alternatives
 
@@ -29,5 +30,5 @@ The compiler-specific traversal must distinguish written conditions from generat
 
 ## Confirmation
 
-Compare inactive and active runs with ordinary builds of the original and edited sources at both optimization levels.
+At `-O0` and `-O1`, the tests compare inactive and active runs with ordinary builds of the original and edited sources, including a multiline `let`.
 Reconsider the scope if a new syntactic form changes the [evaluation rules](https://www.haskell.org/onlinereport/haskell2010/haskellch3.html).

@@ -1580,14 +1580,18 @@ shadowedLambdaDivision :: Occurrence
 shadowedLambdaDivision = operatorAt "Main.hs" typedDivision 44 20
 
 conditions :: Program
-conditions = Program "fixtures/switch/conditions" ["Guarded.hs", "Main.hs", "Qualified.hs"] ["'a'", "'b'", "'a'"]
+conditions = Program "fixtures/switch/conditions" ["Guarded.hs", "Main.hs", "Qualified.hs"] ["'a'", "'b'", "'a'", "'a'"]
 
 conditionSites :: [Site]
 conditionSites =
     [ negated "Guarded.hs" "choose" 7 7 "p" [(2, "'b'")]
     , condition "Main.hs" "choose" 7 19 "p" "not (p)" [(0, "'b'")]
     , condition "Qualified.hs" "choose" 7 23 "p" "P.not (p)" [(1, "'a'")]
+    , Site "layout" (Swap "condition-negation" "" predicate ("not (\n       " <> predicate <> "\n             )")) (Occurrence "Main.hs" 18 8 15 predicate) ("layout" :| []) [(3, "'b'")]
     ]
+  where
+    predicate :: Text
+    predicate = "let flag = p\n           test = flag\n       in test"
 
 formGuardRefusal, methodGuardRefusal :: IO RejectedCandidate
 formGuardRefusal = guardRefusal "Forms.hs" 30 7 "otherwise"
@@ -1809,7 +1813,7 @@ occurrenceSpan occurrence =
     either
         (\rejection -> assertFailure ("the test expects a rejected span: " <> show rejection))
         pure
-        (sourceSpan (occurrenceLine occurrence) (occurrenceStartColumn occurrence) (occurrenceLine occurrence) (occurrenceEndColumn occurrence))
+        (sourceSpan (occurrenceLine occurrence) (occurrenceStartColumn occurrence) (occurrenceLine occurrence + Text.count "\n" (occurrenceText occurrence)) (occurrenceEndColumn occurrence))
 
 {- | The id that the mutant of this variant at the one-character operator has, derived the way that the manifest's encoder derives it.
 A test gives it to @INFECTOR_ACTIVE@, also for an occurrence that the plugin mustn't switch.

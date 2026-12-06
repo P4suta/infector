@@ -130,7 +130,7 @@ import Infector.Protocol.Manifest (
     SourceFile (sourceFilePath),
     encodeManifest,
  )
-import Infector.Protocol.MutantIdentity (MutantId, MutantKey (MutantKey, keyOperator, keyOriginal, keyReplacement, keySpan, keyVariant), OperatorId, SpanRejection, mutantIdOf, parseOperatorId, renderOperatorId, sourceSpan)
+import Infector.Protocol.MutantIdentity (MutantId, MutantKey (MutantKey, keyOperator, keyOriginal, keyReplacement, keySpan, keyVariant), OperatorId, SourceSpan, SpanRejection, mutantIdOf, parseOperatorId, renderOperatorId, sourceSpan, spanEndColumn, spanEndLine, spanStartColumn, spanStartLine)
 import Infector.Protocol.OperatorCatalog (usesComparisonOperand)
 import Infector.Protocol.Session (AbsolutePath, parseAbsolutePath, renderAbsolutePath, requireModuleOption)
 import Infector.Protocol.SourceText (SourceText, spanContext, spanText)
@@ -367,9 +367,7 @@ visitPredicate inspection (ConditionNames operator negation identity spellings) 
         let found = spanText source site
             original = fromMaybe "" found
             spelling = find (\name -> name /= "not" || Set.notMember "not" bound) spellings
-            application = fromMaybe "not" spelling <> " (" <> original <> ")"
-            adjacent = maybe False (maybe False (\(_, ch) -> isAlphaNum ch || ch == '_' || ch == '\'') . Text.unsnoc . fst) (spanContext source site)
-            replacement = if adjacent || form == FunctionArgument then "(" <> application <> ")" else application
+            replacement = conditionReplacement form site (fromMaybe ("", "") (spanContext source site)) (fromMaybe "not" spelling) original
             key = MutantKey (sourceFilePath (mutableSourceFile (inspectionModule inspection))) site operator "" original replacement
             refuse reason detail written = Reject (RejectedCandidate operator "" site original written reason detail)
             decision
@@ -395,6 +393,28 @@ visitPredicate inspection (ConditionNames operator negation identity spellings) 
         updTcRef (inspectionDecisions inspection) (record :)
         pure result
     | otherwise = pure rewritten
+
+-- | Keep the columns of layout-sensitive code on either side of the new parentheses.
+conditionReplacement :: ConditionPosition -> SourceSpan -> (Text.Text, Text.Text) -> Text.Text -> Text.Text -> Text.Text
+conditionReplacement form site (prefix, suffix) name original =
+    opening <> name <> " (" <> before <> original <> after <> closing
+  where
+    grouped = form == FunctionArgument || maybe False (identifier . snd) (Text.unsnoc prefix)
+    opening, closing :: Text.Text
+    (opening, closing) = if grouped then ("(", "))") else ("", ")")
+    before
+        | spanStartLine site /= spanEndLine site && opensLayout (Text.takeWhile (/= '\n') original) = indent (spanStartColumn site - 1)
+        | otherwise = ""
+    after
+        | opensLayout suffix = indent (spanEndColumn site - 1 - Text.length closing)
+        | otherwise = ""
+    indent width = lineEnding <> Text.replicate width " "
+    lineEnding :: Text.Text
+    lineEnding
+        | "\r\n" `Text.isInfixOf` original || "\r" `Text.isSuffixOf` suffix = "\r\n"
+        | otherwise = "\n"
+    opensLayout = any (`elem` ["let", "where", "do", "mdo", "rec", "of", "case", "cases"]) . Text.split (not . identifier)
+    identifier ch = isAlphaNum ch || ch == '_' || ch == '\''
 
 {- | The node that replaces a use of an identifier.
 A use of a variant's original method with a real source span is a candidate, and the plugin records its decision about it.

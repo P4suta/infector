@@ -822,7 +822,11 @@ Field puns, wildcard fields, and constructor patterns keep their original spelli
 The replacement must be available in the [data constructor namespace](adr/resolve-boolean-constructors-in-the-data-namespace.md).
 The plugin reports `pattern-match-coverage` for Boolean inputs to guards and case expressions because GHC can use their known values to establish exhaustiveness.
 For example, the coverage check accepts `case True of True -> 1` when incomplete patterns are errors.
-`condition-negation` replaces a condition `c` with `not (c)` in `if` expressions, guards, comprehension filters, and operands of `&&` and `||`.
+`condition-negation` applies Prelude's `not` to a standard `if` condition, a Boolean guard, a list comprehension filter, or an operand of Prelude's `&&` or `||`.
+The plugin uses an imported qualifier when a local binding hides `not`.
+It accepts a guard when a later unconditional alternative in the same group preserves coverage.
+The switch applies the chosen function to one occurrence of the condition, preserving the original evaluation order and short-circuiting.
+The [condition negation decision](adr/negate-conditions-at-the-function-head.md) describes the source edit and the check for `Bool`.
 
 `extremum` swaps `min` with `max`, `minimum` with `maximum`, and `minBound` with `maxBound`.
 `fold-monoid` swaps `sum` with `product`, `and` with `or`, and `all` with `any`.
