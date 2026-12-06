@@ -6,6 +6,7 @@ module Infector.Protocol.BooleanProof (
     ProofInput (..),
     certifies,
     certifiesPositions,
+    provesRegion,
 ) where
 
 import Control.Monad (guard)
@@ -35,11 +36,14 @@ certifies count inputs = certifiesPositions count inputs
 -- | Check every insertion independently before authorizing a campaign to skip tests.
 certifiesPositions :: Int -> [ProofInput] -> Bool
 certifiesPositions count inputs =
-    count > 0 && all agrees inputs && exact_positions (toInteger count) (sort positions)
+    count > 0 && exact_positions (toInteger count) (sort positions) && all provesRegion inputs
   where
     positions = [toInteger position | LocatedProof sites _ _ <- inputs, position <- sites]
-    agrees (LocatedProof sites before after) = not (null sites) && all (> 0) sites && termsAgree before after
-    agrees ProofInput{} = False
+
+-- | A successful joint substitution can cover its children in the same syntax tree.
+provesRegion :: ProofInput -> Bool
+provesRegion (LocatedProof sites before after) = not (null sites) && all (> 0) sites && termsAgree before after
+provesRegion ProofInput{} = False
 
 termsAgree :: Text -> Text -> Bool
 termsAgree before after

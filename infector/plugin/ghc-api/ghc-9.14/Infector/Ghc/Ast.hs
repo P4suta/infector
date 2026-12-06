@@ -29,7 +29,7 @@ import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
-import Data.Maybe (isJust)
+import Data.Maybe (fromMaybe, isJust)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -166,7 +166,7 @@ data Occurrence = Occurrence
 type Visitor :: Type
 data Visitor = Visitor
     { visitIdentifier :: Occurrence -> TcM (LHsExpr GhcTc)
-    , visitRegion :: LHsExpr GhcTc -> Maybe (LHsExpr GhcTc -> TcM ())
+    , visitRegion :: LHsExpr GhcTc -> Maybe (TcM (LHsExpr GhcTc) -> TcM (LHsExpr GhcTc))
     , operandAt :: SrcSpan -> Maybe ConditionPosition
     , visitCondition :: NonEmpty Text -> Bool -> ConditionPosition -> LHsExpr GhcTc -> LHsExpr GhcTc -> TcM (LHsExpr GhcTc)
     }
@@ -330,12 +330,7 @@ mapLocalBinds rewrite binds = case binds of
     EmptyLocalBinds{} -> pure binds
 
 expression :: Visitor -> Context -> LHsExpr GhcTc -> TcM (LHsExpr GhcTc)
-expression visit context node = case visitRegion visit node of
-    Nothing -> expressionAt visit context node
-    Just record -> do
-        rewritten <- expressionAt visit{visitRegion = const Nothing} context node
-        record rewritten
-        pure rewritten
+expression visit context node = fromMaybe id (visitRegion visit node) (expressionAt visit context node)
 
 expressionAt :: Visitor -> Context -> LHsExpr GhcTc -> TcM (LHsExpr GhcTc)
 expressionAt visit context node

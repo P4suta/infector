@@ -58,7 +58,7 @@ import GHC.Tc.Errors.Types (TcRnMessage)
 import GHC.Tc.Types (TcGblEnv (tcg_binds, tcg_mod, tcg_rdr_env, tcg_rn_decls, tcg_tcs), TcM)
 import GHC.Tc.Types.TcRef (TcRef)
 import GHC.Tc.Utils.Env (tcLookupDataCon, tcLookupId)
-import GHC.Tc.Utils.Monad (addDependentFiles, getNamePprCtx, getTopEnv, newTcRef, readTcRef, tryTc, updTcRef)
+import GHC.Tc.Utils.Monad (addDependentFiles, getNamePprCtx, getTopEnv, newTcRef, readTcRef, tryTc, updTcRef, writeTcRef)
 import GHC.Types.Error (Messages, getErrorMessages)
 import GHC.Types.GREInfo (GREInfo)
 import GHC.Types.Name (Name, getOccName, isInternalName, isVarName, nameModule_maybe)
@@ -124,7 +124,7 @@ import Infector.Ghc.ModuleAction (
 import Infector.Ghc.Preprocessed (SourceBuffer, confirmsReplacement, positionFailure, sourceBuffer, sourceFileAt)
 import Infector.Ghc.Switch (guardBindings, negateCondition, newGuard, replacementUse, switchCondition, switchOccurrence)
 import Infector.Ghc.WrittenName (opensLayout)
-import Infector.Protocol.BooleanProof (certifiesPositions)
+import Infector.Protocol.BooleanProof (certifiesPositions, provesRegion)
 import Infector.Protocol.Digest (fingerprintDigest)
 import Infector.Protocol.Manifest (
     Instrumentation (instrumentationMutants),
@@ -269,14 +269,19 @@ inspect catalog target summary env = do
     let operands = maybe (const Nothing) booleanOperands (tcg_rn_decls env)
         canProve = proofEnvironment (ms_hspp_opts summary) compiler env
         recognize = sourceRegion env
-        proofRegion :: LHsExpr GhcTc -> Maybe (LHsExpr GhcTc -> TcM ())
+        proofRegion :: LHsExpr GhcTc -> Maybe (TcM (LHsExpr GhcTc) -> TcM (LHsExpr GhcTc))
         proofRegion node
             | canProve = do
                 original <- recognize node
-                pure $ \rewritten -> do
+                pure $ \descend -> do
+                    outside <- readTcRef proofInputs
+                    writeTcRef proofInputs Map.empty
+                    rewritten <- descend
                     switches <- readTcRef guardNames
-                    let entries = Map.fromListWith (<>) [(key, [term]) | (key, term) <- regionInputs switches original rewritten]
-                    updTcRef proofInputs (Map.unionWith (<>) entries)
+                    children <- readTcRef proofInputs
+                    let parents = Map.fromList [(key, [term]) | (key, term) <- regionInputs switches original rewritten, provesRegion term]
+                    writeTcRef proofInputs (Map.unionWith (<>) outside (Map.union parents children))
+                    pure rewritten
             | otherwise = Nothing
         rewrite declaration =
             let bound = declarationSpellings patterns declaration

@@ -33,7 +33,20 @@ manifestTests :: Harness -> TestTree
 manifestTests harness =
     testGroup
         "manifest"
-        ([mutableModuleTest harness optimisation | optimisation <- [minBound .. maxBound]] <> [atomicWriteTest harness, unitIndependenceTest harness, excludedEvidenceTest harness, writtenIdentityTest harness] <> [booleanEvidenceTest harness optimisation | optimisation <- [minBound .. maxBound]])
+        ([mutableModuleTest harness optimisation | optimisation <- [minBound .. maxBound]] <> [atomicWriteTest harness, unitIndependenceTest harness, excludedEvidenceTest harness, writtenIdentityTest harness] <> concat [[booleanEvidenceTest harness optimisation, nestedEvidenceTest harness optimisation] | optimisation <- [minBound .. maxBound]])
+
+nestedEvidenceTest :: Harness -> Optimisation -> TestTree
+nestedEvidenceTest harness optimisation =
+    testCase ("certifies a reachable affine edit inside an opaque branch at " <> show optimisation) . withWorkspace $ \workspace -> do
+        let path = workspaceRoot workspace </> "Nested.hs"
+        Char8.writeFile path "module Nested where\nnested :: Bool -> Integer -> Integer\nnested p x = if p then x + 0 else x + 1\n"
+        session <- writeSessionFile workspace (workspaceRoot workspace) [path]
+        result <- compile harness (withPlugin workspace optimisation [sessionPath session] [path])
+        assertCompiled result
+        interface <- interfaceOf result "Nested"
+        bytes <- Char8.readFile (interface <> manifestSuffix)
+        assertBool "the reachable identity has an independent proof" (Char8.isInfixOf "\"replacement\": \"#-x[0]\"" bytes)
+        assertBool "the reachable edit by one requires measurement" (not (Char8.isInfixOf "\"replacement\": \"#-x[1]\"" bytes))
 
 booleanEvidenceTest :: Harness -> Optimisation -> TestTree
 booleanEvidenceTest harness optimisation =
