@@ -9,7 +9,7 @@ import Data.List (sort)
 import Data.Map.Strict qualified as Map
 import Data.Text qualified as Text
 import FixtureTree (digestTree)
-import NativeReport (Mutant (mutantId, mutantOperator, mutantRuns, mutantSpan, mutantStatus), MutantStatus (Equivalent, Killed, NotReached), SourceSpan (spanStartLine))
+import NativeReport (Mutant (mutantId, mutantOperator, mutantRuns, mutantSpan, mutantStatus), MutantStatus (Equivalent, Killed, NotActivated, NotReached), SourceSpan (spanStartLine))
 import System.Directory (createDirectory, doesFileExist)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath (takeDirectory, takeFileName, (</>))
@@ -20,7 +20,95 @@ proofCampaignTests :: TestTree
 proofCampaignTests =
     testGroup
         "Boolean campaign"
-        [ testCase "skips unreachable and affine edits in the installed CLI" $
+        [ testCase "uses an earlier equality guard and a multivariate integer boundary" $
+            withEligibility $ \project run -> do
+                counter <- countingSuite project "pure ()"
+                Bytes.writeFile (project </> "src/Eligibility.hs") $
+                    Bytes.unlines
+                        [ "module Eligibility where"
+                        , "choose :: Int -> Int -> Int"
+                        , "choose x y | x == y = 0"
+                        , "           | x < y = 1"
+                        , "           | otherwise = 2"
+                        , "oddBoundary :: Integer -> Integer -> Bool"
+                        , "oddBoundary x y = x + x < y + y + 1"
+                        , "ordered :: Word -> Word -> Bool"
+                        , "ordered x y = case compare x y of"
+                        , "    LT -> x < y"
+                        , "    EQ -> False"
+                        , "    GT -> False"
+                        , "letters :: Char -> Char -> Bool"
+                        , "letters x y = x /= y && x < y"
+                        , "eitherOrder :: Int -> Int -> Bool"
+                        , "eitherOrder x y = x == y || x < y"
+                        , "intLiteral :: Int -> Bool"
+                        , "intLiteral x = x /= 0 && x < 0"
+                        , "wordLiteral :: Word -> Bool"
+                        , "wordLiteral x = x == 1 || x < 1"
+                        ]
+                (discovery, mutants) <- run []
+                let ids = [mutantId m | m <- mutants, mutantOperator m == "comparison-boundary", spanStartLine (mutantSpan m) `elem` [4, 7, 10, 14, 16, 18, 20]]
+                assertEqual (describeRun discovery) 7 (length ids)
+                Bytes.writeFile counter ""
+                mapM_
+                    ( \key -> do
+                        (result, selected) <- run ["--mutant", Text.unpack key]
+                        assertEqual (describeRun result) [Equivalent] (map mutantStatus selected)
+                        assertBaseline project "not-run"
+                    )
+                    ids
+                Bytes.readFile counter >>= (@?= "")
+        , testCase "groups equal comparisons after selection and counts only measured processes" $
+            withEligibility $ \project run -> do
+                let source = Bytes.unlines ["module Eligibility where", "choose :: Integer -> Int", "choose x = if x == 0 then 1 else 2"]
+                    install = Bytes.writeFile (project </> "src/Eligibility.hs") source
+                counter <- countingSuite project "unless (choose 65 == 2) exitFailure"
+                install
+                (discovery, mutants) <- run []
+                let ids = sort (map mutantId mutants)
+                assertEqual (describeRun discovery) [Killed, Killed] (map mutantStatus mutants)
+                case ids of
+                    [first, second] -> do
+                        _ <- countingSuite project ("unless (choose 65 == 2 || active == Just " <> show (Text.unpack second) <> ") exitFailure")
+                        install
+                        Bytes.writeFile counter ""
+                        let stryker = project </> "stryker.json"
+                        (grouped, results) <- run ["--group-duplicates", "--report", "stryker=" <> stryker]
+                        assertEqual (describeRun grouped) ExitSuccess (runExitCode grouped)
+                        [(mutantId m, mutantRuns m) | m <- results, mutantId m == first] @?= [(first, Map.singleton "eligibility:test:ages" Killed)]
+                        [mutantRuns m | m <- results, mutantId m == second] @?= [Map.empty]
+                        readFile counter >>= (@?= ["baseline", "baseline", Text.unpack first]) . lines
+                        bytes <- Bytes.readFile (takeDirectory project </> "report.json")
+                        mapM_ (\field -> assertBool (Bytes.unpack bytes) (field `Bytes.isInfixOf` bytes)) ["\"format-number\": 3", "\"status\": \"duplicate\"", "\"duplicate-of\": \"" <> Bytes.pack (Text.unpack first) <> "\"", "\"denominator\": 1"]
+                        Bytes.writeFile counter ""
+                        exported <- Bytes.readFile stryker
+                        assertBool (Bytes.unpack exported) (("\"statusReason\": \"Duplicate of " <> Bytes.pack (Text.unpack first) <> "\"") `Bytes.isInfixOf` exported)
+                        (single, selected) <- run ["--group-duplicates", "--mutant", Text.unpack second]
+                        assertEqual (describeRun single) (ExitFailure 1) (runExitCode single)
+                        [(mutantId m, Map.size (mutantRuns m)) | m <- selected] @?= [(second, 1)]
+                        readFile counter >>= (@?= ["baseline", "baseline", Text.unpack second]) . lines
+                        _ <- countingSuite project ("if active == Just " <> show (Text.unpack first) <> " then pure () else unless (choose 65 == 2) exitFailure")
+                        install
+                        Bytes.writeFile counter ""
+                        (_, inconclusive) <- run ["--group-duplicates"]
+                        sort [(mutantId m, mutantStatus m) | m <- inconclusive] @?= [(first, NotActivated), (second, Killed)]
+                        readFile counter >>= (@?= ["baseline", "baseline", Text.unpack first, Text.unpack second]) . lines
+                    _ -> fail "expected two selected comparisons"
+        , testCase "requires disabled rewrite rules throughout a consuming build" $
+            withEligibility $ \project run -> do
+                counter <- countingSuite project "pure ()"
+                Bytes.appendFile (project </> "src/Eligibility.hs") "{-# NOINLINE same #-}\n{-# RULES \"observe\" forall p. same p = False #-}\n"
+                writeFile (project </> "cabal.project.local") "package *\n  ghc-options: -fno-enable-rewrite-rules\n"
+                (safe, selected) <- run ["--mutant=664ee28747796908"]
+                assertEqual (describeRun safe) [Equivalent] (map mutantStatus selected)
+                doesFileExist counter >>= (@?= False)
+                let client = project </> "test/Main.hs"
+                body <- Bytes.readFile client
+                Bytes.writeFile client ("{-# OPTIONS_GHC -fenable-rewrite-rules #-}\n" <> body)
+                (unsafe, measured) <- run ["--mutant=664ee28747796908"]
+                assertEqual (describeRun unsafe) [NotReached] (map mutantStatus measured)
+                readFile counter >>= (@?= ["baseline", "baseline"]) . lines
+        , testCase "skips unreachable and affine edits in the installed CLI" $
             withEligibility $ \project run -> do
                 let source =
                         Bytes.unlines

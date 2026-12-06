@@ -31,7 +31,7 @@ import Infector.Core.Report (
     SuiteRecord (SuiteRecord, suiteEnvironment, suiteExecutable, suiteWorkingDirectory),
     encodeReport,
  )
-import Infector.Core.Result (MutantStatus (Equivalent, Ignored, Killed, NotActivated, NotReached, OutputLimit, Survived, Timeout), renderMutantStatus)
+import Infector.Core.Result (MutantStatus (Duplicate, Equivalent, Ignored, Killed, NotActivated, NotReached, OutputLimit, Survived, Timeout), renderMutantStatus)
 import Infector.Protocol.Digest (digestOf)
 import Infector.Protocol.Manifest (
     Instrumentation (instrumentationMutants),
@@ -73,7 +73,7 @@ reportProperties =
             records <- case outcome of
                 Instrumented instrumentation -> pure (instrumentationMutants instrumentation)
                 InternalError _ -> failure
-            statuses <- forAll (Gen.list (Range.singleton (length records)) Gen.enumBounded)
+            statuses <- forAll (Gen.list (Range.singleton (length records)) (Gen.element statusOrder))
             manifest <- evalEither (eitherDecodeStrict (encodeManifest (manifestOf path outcome)))
             encoded <- evalEither (eitherDecodeStrict (encodeReport Report{reportSuites = Map.empty, reportFiles = Map.singleton path (zipWith ReportedMutant records statuses)}))
             fromManifest <- evalMaybe (manifestMutants manifest)
@@ -83,7 +83,7 @@ reportProperties =
             report <- genReport
             decoded <- evalEither (eitherDecodeStrict (encodeReport report))
             names <- evalMaybe (summaryNames decoded)
-            names === Set.fromList ("score" : "exit-code" : map renderMutantStatus [minBound .. maxBound])
+            names === Set.fromList ("score" : "exit-code" : map renderMutantStatus statusOrder)
         , testProperty "lists in each member of a suite's environment exactly the names whose change that member holds" $ property $ do
             report <- genReport
             cover 10 "a suite changes variables in all three ways" (any (changesInAllWays . suiteEnvironment) (reportSuites report))
@@ -180,7 +180,7 @@ genReport = do
     paths <- traverse buildSourcePath =<< forAll (Gen.list (Range.linear 0 3) genSourcePath)
     files <- for paths $ \path -> do
         records <- traverse buildMutant =<< forAll (crowded genRawMutant)
-        statuses <- forAll (Gen.list (Range.singleton (length records)) Gen.enumBounded)
+        statuses <- forAll (Gen.list (Range.singleton (length records)) (Gen.element statusOrder))
         pure (path, zipWith ReportedMutant records statuses)
     pure Report{reportSuites = suites, reportFiles = Map.fromList files}
 
@@ -285,3 +285,4 @@ statusName status = case status of
     OutputLimit -> "output-limit"
     Ignored -> "ignored"
     Equivalent -> "equivalent"
+    Duplicate -> "duplicate"

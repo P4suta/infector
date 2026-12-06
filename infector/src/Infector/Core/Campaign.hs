@@ -80,7 +80,7 @@ import Infector.Core.SuiteRun (
     SuiteSetup (SuiteSetup, setupArguments, setupChanges, setupEnvironment, setupExecutable, setupWorkingDirectory),
  )
 import Infector.Core.Workspace (BaselineOutputPaths (baselineOutputStandardError, baselineOutputStandardOutput))
-import Infector.Protocol.BooleanProof (certifiesPositions)
+import Infector.Protocol.BooleanProof (ProofInput (PeerProof), certifiesPair, certifiesPositions)
 import Infector.Protocol.Digest (Digest)
 import Infector.Protocol.Manifest (
     Instrumentation (instrumentationMutants, instrumentationRejected),
@@ -270,6 +270,8 @@ data CampaignInventory = CampaignInventory
     , traceableMutants :: Set MutantId
     , certifiedMutants :: Digest -> Set MutantId -> Set MutantId
     -- ^ Selected mutants certified in every relevant unit by the requested compiler adapter.
+    , certifiedPairs :: Digest -> Set MutantId -> Set (MutantId, MutantId)
+    -- ^ The two independent specializations agree in every compilation of the file.
     }
 
 -- | Reconcile the current manifests across build units to identify runnable mutations, rejected candidates, and traceable IDs.
@@ -316,7 +318,27 @@ campaignInventory campaignSession hashes files = do
         forBuild expected selected
             | all ((== expected) . pluginBuild . manifestPlugin . snd) currentManifests = Set.unions (Map.elems (Map.mapWithKey (certified selected) current))
             | otherwise = Set.empty
-    pure (CampaignInventory (fmap fst reconciled) (fmap snd reconciled) (Map.keysSet byId) forBuild)
+        pairs :: Set MutantId -> SourcePath -> [(FilePath, Manifest)] -> Set (MutantId, MutantId)
+        pairs selected file entries = case entries of
+            [] -> Set.empty
+            (_, first) : _ ->
+                Set.fromList
+                    [ (left, right)
+                    | (left, inputs) <- Map.toAscList (moduleProofInputs (manifestOutcome first))
+                    , left `Set.member` selectedKeys
+                    , right <- Set.toList (Set.fromList [key | PeerProof key _ _ _ _ <- inputs, key > left, key `Set.member` selectedKeys])
+                    , Just l <- [Map.lookup left records]
+                    , Just r <- [Map.lookup right records]
+                    , all (maybe False (certifiesPair right (mutantOccurrences l) (mutantOccurrences r)) . Map.lookup left . moduleProofInputs . manifestOutcome . snd) entries
+                    ]
+          where
+            records = maybe Map.empty fst (Map.lookup file reconciled)
+            selectedKeys = Set.intersection selected (Map.keysSet records)
+        pairsForBuild expected selected
+            | all ((== expected) . pluginBuild . manifestPlugin . snd) currentManifests =
+                Set.unions (Map.elems (Map.mapWithKey (pairs selected) current))
+            | otherwise = Set.empty
+    pure (CampaignInventory (fmap fst reconciled) (fmap snd reconciled) (Map.keysSet byId) forBuild pairsForBuild)
   where
     digest :: SessionDigest
     digest = sessionDigest (encodeSession campaignSession)

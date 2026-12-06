@@ -43,11 +43,13 @@ data MutantStatus
       OutputLimit
     | -- | An in-source directive suppressed the mutant with its mandatory reason.
       Ignored
-    | -- | The original and edited Boolean expressions have equal results and demand.
+    | -- | The original and edited programs have equal results and demand.
       Equivalent
+    | -- | Another selected ID represents the same edit and has a conclusive measurement.
+      Duplicate
     deriving stock (Bounded, Enum, Eq, Ord, Show)
 
-{- | The status as reports write it: @killed@, @survived@, @not-reached@, @not-activated@, @timeout@, @output-limit@, @ignored@, or @equivalent@.
+{- | Render the status field of a native report.
 The summary of a report names each counter by the same text.
 -}
 renderMutantStatus :: MutantStatus -> Text
@@ -60,6 +62,7 @@ renderMutantStatus status = case status of
     OutputLimit -> "output-limit"
     Ignored -> "ignored"
     Equivalent -> "equivalent"
+    Duplicate -> "duplicate"
 
 -- | How one run of a suite ended.
 type RunEnding :: Type
@@ -171,6 +174,7 @@ data Summary = Summary
     , summaryOutputLimit :: Int
     , summaryIgnored :: Int
     , summaryEquivalent :: Int
+    , summaryDuplicate :: Int
     }
     deriving stock (Eq, Show)
 
@@ -186,6 +190,7 @@ summarize statuses =
         , summaryOutputLimit = count OutputLimit
         , summaryIgnored = count Ignored
         , summaryEquivalent = count Equivalent
+        , summaryDuplicate = count Duplicate
         }
   where
     count :: MutantStatus -> Int
@@ -202,3 +207,4 @@ summaryCount status summary = case status of
     OutputLimit -> summaryOutputLimit summary
     Ignored -> summaryIgnored summary
     Equivalent -> summaryEquivalent summary
+    Duplicate -> summaryDuplicate summary

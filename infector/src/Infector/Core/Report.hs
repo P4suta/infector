@@ -16,6 +16,8 @@ module Infector.Core.Report (
     encodeReportWithSources,
     BaselineStatus (..),
     encodeReportWithBaseline,
+    encodeReportWithDuplicates,
+    encodeStrykerWithDuplicates,
     encodeStrykerReport,
     terminalReport,
     terminalReportWithRuns,
@@ -37,7 +39,7 @@ import Infector.Core.EnvironmentChange (
  )
 import Infector.Core.ExitStatus (ExitStatus, completedExitStatus, exitStatusCode)
 import Infector.Core.InertText (LineFeeds (EscapeLineFeeds), inertText)
-import Infector.Core.Result (MutantStatus (Equivalent, Ignored, Killed, NotActivated, NotReached, OutputLimit, Survived, Timeout), RunObservation, Summary, observationStatus, renderMutantStatus, summarize, summaryCount)
+import Infector.Core.Result (MutantStatus (Duplicate, Equivalent, Ignored, Killed, NotActivated, NotReached, OutputLimit, Survived, Timeout), RunObservation, Summary, observationStatus, renderMutantStatus, summarize, summaryCount)
 import Infector.Core.Workspace (MutantRunPaths (mutantRunStandardError, mutantRunStandardOutput))
 import Infector.Protocol.Json (Json (JsonArray, JsonNumber, JsonObject, JsonString), renderJson)
 import Infector.Protocol.Manifest (MutantRecord (mutantBoundaryOperand, mutantOperator, mutantOriginal, mutantReplacement, mutantSpan, mutantVariant), RejectedCandidate, mutantKeyMembers, mutantOrder, mutantRecordId, reportedCandidateJson)
@@ -155,6 +157,7 @@ diagnosticLabel status = case status of
     NotReached -> Nothing
     Ignored -> Nothing
     Equivalent -> Nothing
+    Duplicate -> Nothing
 
 {- | The report as UTF-8 JSON in the format of @renderJson@.
 
@@ -205,15 +208,19 @@ data BaselineStatus = BaselinePassed | BaselineNotRun
 
 -- | Encode the selected mutants and the baseline observed by the campaign.
 encodeReportWithBaseline :: BaselineStatus -> Map SourcePath SourceText -> Maybe ExitStatus -> Map SourcePath [RejectedCandidate] -> Map MutantId (Map Text MutantStatus) -> Report -> ByteString
-encodeReportWithBaseline baseline sources failure rejected runs report =
+encodeReportWithBaseline = encodeReportWithDuplicates Map.empty
+
+-- | Link unexecuted IDs to the measured representative in format 3.
+encodeReportWithDuplicates :: Map MutantId MutantId -> BaselineStatus -> Map SourcePath SourceText -> Maybe ExitStatus -> Map SourcePath [RejectedCandidate] -> Map MutantId (Map Text MutantStatus) -> Report -> ByteString
+encodeReportWithDuplicates duplicates baseline sources failure rejected runs report =
     renderJson $
         JsonObject
             [ ("format", JsonString "infector-report")
-            , ("format-number", JsonNumber 2)
+            , ("format-number", JsonNumber (if Map.null duplicates then 2 else 3))
             , ("baseline", JsonString (case baseline of BaselinePassed -> "passed"; BaselineNotRun -> "not-run"))
             , ("suites", JsonArray [suiteJson suiteId suite | (suiteId, suite) <- Map.toAscList (reportSuites report)])
             , ("summary", summaryJson failure (foldMap (map reportedStatus) (reportFiles report)))
-            , ("files", JsonArray [fileJson (Map.lookup path sources) runs path mutants (Map.findWithDefault [] path rejected) | (path, mutants) <- Map.toAscList (reportFiles report)])
+            , ("files", JsonArray [fileJson duplicates (Map.lookup path sources) runs path mutants (Map.findWithDefault [] path rejected) | (path, mutants) <- Map.toAscList (reportFiles report)])
             ]
 
 -- | A suite with its id, how to run it outside cabal, and its changed variables split by their change.
@@ -232,28 +239,33 @@ suiteJson suiteId suite =
     changes = Map.toAscList (suiteEnvironment suite)
 
 -- | A file with its mutants in the order of a manifest's mutants.
-fileJson :: Maybe SourceText -> Map MutantId (Map Text MutantStatus) -> SourcePath -> [ReportedMutant] -> [RejectedCandidate] -> Json
-fileJson source runs path mutants rejected =
+fileJson :: Map MutantId MutantId -> Maybe SourceText -> Map MutantId (Map Text MutantStatus) -> SourcePath -> [ReportedMutant] -> [RejectedCandidate] -> Json
+fileJson duplicates source runs path mutants rejected =
     JsonObject $
         [ ("path", JsonString (renderSourcePath path))
-        , ("mutants", JsonArray (map (mutantJson runs path) (sortOn (mutantOrder . reportedRecord) mutants)))
+        , ("mutants", JsonArray (map (mutantJson duplicates runs path) (sortOn (mutantOrder . reportedRecord) mutants)))
         , ("rejected", JsonArray (map (reportedCandidateJson path) rejected))
         ]
             <> foldMap (\text -> [("source", JsonString (sourceContents text))]) source
 
 -- | A mutant with the members of its id and key fields, which a manifest writes the same way, and then its status.
-mutantJson :: Map MutantId (Map Text MutantStatus) -> SourcePath -> ReportedMutant -> Json
-mutantJson runs path (ReportedMutant record status) =
+mutantJson :: Map MutantId MutantId -> Map MutantId (Map Text MutantStatus) -> SourcePath -> ReportedMutant -> Json
+mutantJson duplicates runs path (ReportedMutant record status) =
     JsonObject $
         mutantKeyMembers path record
             <> [("status", JsonString (renderMutantStatus status))]
+            <> [("duplicate-of", JsonString (renderMutantId peer)) | Just peer <- [Map.lookup (mutantRecordId path record) duplicates]]
             <> [("runs", JsonObject [(suite, JsonString (renderMutantStatus verdict)) | (suite, verdict) <- Map.toAscList suites]) | not (Map.null suites)]
   where
     suites = Map.findWithDefault Map.empty (mutantRecordId path record) runs
 
 -- | Encode Stryker schema version 2 with the snapshot and identities used by the native report.
 encodeStrykerReport :: Map SourcePath SourceText -> Report -> Either SourcePath ByteString
-encodeStrykerReport sources report = do
+encodeStrykerReport = encodeStrykerWithDuplicates Map.empty
+
+-- | Include the representative in the Stryker reason for each skipped duplicate.
+encodeStrykerWithDuplicates :: Map MutantId MutantId -> Map SourcePath SourceText -> Report -> Either SourcePath ByteString
+encodeStrykerWithDuplicates duplicates sources report = do
     files <- traverse file (Map.toAscList (reportFiles report))
     pure . renderJson $ JsonObject [("schemaVersion", JsonString "2"), ("thresholds", JsonObject [("low", JsonNumber 60), ("high", JsonNumber 80)]), ("files", JsonObject files)]
   where
@@ -271,6 +283,7 @@ encodeStrykerReport sources report = do
                 , ("location", JsonObject [("start", position (spanStartLine site) start), ("end", position (spanEndLine site) end)])
                 , ("status", JsonString label)
                 ]
+                    <> [("statusReason", JsonString ("Duplicate of " <> renderMutantId peer)) | Just peer <- [Map.lookup (mutantRecordId path record) duplicates]]
                     <> [("statusReason", JsonString (renderMutantStatus status)) | label == "RuntimeError" || status == Equivalent]
         | otherwise = Left path
       where
@@ -282,6 +295,7 @@ encodeStrykerReport sources report = do
             NotReached -> "NoCoverage"
             Ignored -> "Ignored"
             Equivalent -> "Ignored"
+            Duplicate -> "Ignored"
             NotActivated -> "RuntimeError"
             Timeout -> "RuntimeError"
             OutputLimit -> "RuntimeError"
@@ -291,7 +305,7 @@ encodeStrykerReport sources report = do
 summaryJson :: Maybe ExitStatus -> [MutantStatus] -> Json
 summaryJson failure statuses =
     JsonObject $
-        [(renderMutantStatus status, JsonNumber (summaryCount status summary)) | status <- [minBound .. maxBound]]
+        [(renderMutantStatus status, JsonNumber (summaryCount status summary)) | status <- [minBound .. maxBound], status /= Duplicate || summaryCount Duplicate summary > 0]
             <> [("score", JsonObject [("numerator", JsonNumber killed), ("denominator", JsonNumber (sum [summaryCount status summary | status <- [Killed, Survived, NotReached]]))])]
             <> [("exit-code", JsonNumber (exitStatusCode (fromMaybe (completedExitStatus summary) failure)))]
   where

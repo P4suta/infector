@@ -12,7 +12,7 @@ import Hedgehog.Range qualified as Range
 import InertTextTests (steeringText, steers)
 import Infector.Core.BuildPlan (UnitId (UnitId))
 import Infector.Core.CommandLine (
-    Command (RunCommand, ShowHelp),
+    Command (GroupedRunCommand, RunCommand, ShowHelp),
     PluginLocation (PluginLocation),
     ReportRequest (JsonReport, StrykerReport),
     RunOptions (RunOptions, optionMutant, optionMutatePackage, optionPlugin, optionReports, optionSince),
@@ -64,6 +64,11 @@ commandLineTests =
                 "keeps help flags used as option values"
                 ["run", "--plugin-package-db", "--help", "--plugin-unit-id=-h"]
                 RunOptions{optionPlugin = Just (PluginLocation "--help" (UnitId "-h")), optionMutant = Nothing, optionMutatePackage = Nothing, optionSince = Nothing, optionReports = []}
+            , testCase "groups only when the flag is a separate option" $ do
+                parseCommandLine (complete <> ["--group-duplicates"]) @?= Right (GroupedRunCommand (runOptions []))
+                parseCommandLine (complete <> ["--group-duplicates", "--group-duplicates"]) @?= Left (RepeatedOption "--group-duplicates")
+                parseCommandLine (complete <> ["--mutate-package", "--group-duplicates"]) @?= Right (RunCommand (runOptions []){optionMutatePackage = Just "--group-duplicates"})
+                parseCommandLine ["run", "--group-duplicates", "--help"] @?= Right ShowHelp
             , testCase "refuses a repeated package selector" $
                 parseCommandLine ["run", "--mutate-package=lib", "--mutate-package", "tests"] @?= Left (RepeatedOption "--mutate-package")
             , parses "reads a local package name" (complete <> ["--mutate-package", "containers"]) (runOptions []){optionMutatePackage = Just "containers"}

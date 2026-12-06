@@ -4,9 +4,9 @@
 {- | The whole of @infector run@ as one program, from the arguments to how the run ended.
 The program decides every step and its order, and the interpreter only answers its requests.
 -}
-module Infector.Core.RunCampaign (runCampaign, runCampaignWithWrapper, runCampaignWithProofs) where
+module Infector.Core.RunCampaign (runCampaign, runCampaignWithWrapper, runCampaignWithProofs, runCampaignWithGrouping, Grouping (..)) where
 
-import Control.Monad (ap, unless, when)
+import Control.Monad (ap, foldM, unless, when)
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import Data.Foldable (for_)
@@ -20,7 +20,7 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Infector.BundledPlugin (bundledPluginBuild)
-import Infector.Core.BuildPlan (BuildPlan (planCompilerId, planPlatform), ComponentName (ExecutableComponent, ForeignLibraryComponent, LibraryComponent, SubLibraryComponent), LocalTestSuite (suiteExecutable, suiteId), LocalUnit (localPackageName), PlanComponent (componentName), PlanUnit (unitComponents, unitDistDir, unitId), localTestSuites, localUnits, testBuildComponents, testBuildComponentsFor, testBuildUnits)
+import Infector.Core.BuildPlan (BuildPlan (planCompilerId, planPlatform), ComponentName (ExecutableComponent, ForeignLibraryComponent, LibraryComponent, SubLibraryComponent), LocalTestSuite (suiteExecutable, suiteId), LocalUnit (localPackageName), PlanComponent (componentName), PlanUnit (unitComponents, unitDistDir, unitId), UnitId (UnitId), localTestSuites, localUnits, testBuildComponents, testBuildComponentsFor, testBuildUnits)
 import Infector.Core.CabalInvocation (cabalTestCommands)
 import Infector.Core.Campaign (
     BaselineRun (BaselineRun),
@@ -76,7 +76,7 @@ import Infector.Core.CampaignProgram (
  )
 import Infector.Core.CaptureFile (CaptureFile (captureExecutable), CaptureFileFailure, decodeCaptureFile)
 import Infector.Core.CaptureProtocol (runIdOf, saltLength, snapshotOf, snapshotVariables)
-import Infector.Core.CommandLine (Command (RunCommand, ShowHelp), ReportRequest (JsonReport, StrykerReport, reportDestination), RunOptions (optionMutant, optionMutatePackage, optionPlugin, optionReports, optionSince), UsageError (ConflictingReportDestination), parseCommandLine)
+import Infector.Core.CommandLine (Command (GroupedRunCommand, RunCommand, ShowHelp), Grouping (GroupDuplicates, MeasureIndividually), ReportRequest (JsonReport, StrykerReport, reportDestination), RunOptions (optionMutant, optionMutatePackage, optionPlugin, optionReports, optionSince), UsageError (ConflictingReportDestination), parseCommandLine)
 import Infector.Core.MutableSources (ComponentSources (sourcesComponent), MutableSources (mutablePaths), SourceComponent (Executable, ForeignLibrary, PublicLibrary, SubLibrary), candidatePaths, configuredSources, mutableSources, testsBuildLibrary)
 import Infector.Core.MutantPhase (MutantPhase (PhaseComplete, RunNext), startMutantPhase)
 import Infector.Core.Pipeline (
@@ -99,8 +99,8 @@ import Infector.Core.Pipeline (
     usableManifest,
     writtenFile,
  )
-import Infector.Core.Report (BaselineStatus (BaselineNotRun, BaselinePassed), SuiteExecution (SuiteExecution), SuiteExecutions, encodeReportWithBaseline, encodeStrykerReport, terminalReportForRun)
-import Infector.Core.Result (MutantStatus (Equivalent), observationStatus, summarize)
+import Infector.Core.Report (BaselineStatus (BaselineNotRun, BaselinePassed), SuiteExecution (SuiteExecution), SuiteExecutions, encodeReportWithDuplicates, encodeStrykerWithDuplicates, terminalReportForRun)
+import Infector.Core.Result (MutantStatus (Duplicate, Equivalent, Killed, Survived), observationStatus, summarize)
 import Infector.Core.SuiteRun (SuiteSetup (setupExecutable), baselineRun, deadlineMicroseconds, mutantRun, observeRunEnding)
 import Infector.Core.Workspace (
     BaselineOutputPaths (baselineOutputStandardError, baselineOutputStandardOutput),
@@ -126,6 +126,7 @@ import Infector.Core.Workspace (
     suiteTemporaryDirectory,
  )
 import Infector.Protocol.BooleanKernel qualified as Proof
+import Infector.Protocol.BooleanProof (RuleScope (RuleScope), readRuleScope)
 import Infector.Protocol.Digest (Digest, digestOf)
 import Infector.Protocol.Manifest (Manifest (manifestSource), MutantRecord (mutantSpan), RejectedCandidate (candidateDetail, candidateReason, candidateSpan), SourceFile (sourceFilePath), rejectedCandidateId, renderRejectionReason)
 import Infector.Protocol.MutantIdentity (MutantId, SourceSpan, spanEndColumn, spanEndLine, spanStartLine)
@@ -161,7 +162,10 @@ runCampaign :: Char -> [String] -> Program RunOutcome
 runCampaign separator arguments = case parseCommandLine arguments of
     Left usage -> Finish (UsageFailed usage)
     Right ShowHelp -> Finish HelpRequested
-    Right (RunCommand options) -> fst <$> runWithOptions (ask (ExecutablePath id)) separator options
+    Right (RunCommand options) -> launch MeasureIndividually options
+    Right (GroupedRunCommand options) -> launch GroupDuplicates options
+  where
+    launch grouping options = fst <$> runWithOptions grouping (ask (ExecutablePath id)) separator options
 
 {- | Run a campaign inside a Haskell program using the supplied Infector CLI as Cabal's test wrapper.
 Pass the platform's search path separator and interpret the program in the target project.
@@ -171,10 +175,14 @@ runCampaignWithWrapper wrapper separator options = fst <$> runCampaignWithProofs
 
 -- | Return a typed verdict for each selected mutant, alongside the campaign outcome.
 runCampaignWithProofs :: FilePath -> Char -> RunOptions -> Program (RunOutcome, Map MutantId MutantStatus)
-runCampaignWithProofs wrapper = runWithOptions (ask (CanonicalPath wrapper id))
+runCampaignWithProofs = runCampaignWithGrouping MeasureIndividually
 
-runWithOptions :: Campaign FilePath -> Char -> RunOptions -> Program (RunOutcome, Map MutantId MutantStatus)
-runWithOptions wrapper separator options = do
+-- | Choose whether conclusive representatives may stand for proven duplicate edits.
+runCampaignWithGrouping :: Grouping -> FilePath -> Char -> RunOptions -> Program (RunOutcome, Map MutantId MutantStatus)
+runCampaignWithGrouping grouping wrapper = runWithOptions grouping (ask (CanonicalPath wrapper id))
+
+runWithOptions :: Grouping -> Campaign FilePath -> Char -> RunOptions -> Program (RunOutcome, Map MutantId MutantStatus)
+runWithOptions grouping wrapper separator options = do
     root <- request (CanonicalWorkingDirectory id)
     let outputs = reportRequests root (optionReports options)
         native = [path | JsonReport path <- outputs]
@@ -184,7 +192,7 @@ runWithOptions wrapper separator options = do
     case conflict of
         Just path -> pure (UsageFailed (ConflictingReportDestination path), Map.empty)
         Nothing -> do
-            result <- campaignProgram (campaign root outputs wrapper separator options)
+            result <- campaignProgram (campaign grouping root outputs wrapper separator options)
             pure $ case result of
                 Left failure -> (CampaignStopped failure, Map.empty)
                 Right (results, output) -> (CampaignCompleted (summarize results) output, results)
@@ -220,8 +228,8 @@ writeBytes :: FilePath -> ByteString -> Campaign ()
 writeBytes path bytes = decided . writtenFile path =<< ask (WriteFileAtomically path bytes id)
 
 -- | The campaign of these run options, which ends with the counts of its results.
-campaign :: FilePath -> [ReportRequest] -> Campaign FilePath -> Char -> RunOptions -> Campaign (Map MutantId MutantStatus, [Text])
-campaign root targets wrapper separator options = do
+campaign :: Grouping -> FilePath -> [ReportRequest] -> Campaign FilePath -> Char -> RunOptions -> Campaign (Map MutantId MutantStatus, [Text])
+campaign grouping root targets wrapper separator options = do
     let resolve reference = decided . maybe (Left (InvalidGitReference reference)) Right =<< ask (ResolveGitCommit root reference id)
     commit <- traverse resolve (optionSince options)
     entriesAtRoot <- ask (RegularFilesIn root id)
@@ -290,7 +298,7 @@ campaign root targets wrapper separator options = do
     contents <- traverse readBytes files
     let hashes = currentHashes projectSession (fmap digestOf contents)
     (manifests, verified) <- unzip <$> traverse (manifestOf compiler (currentManifest digest hashes)) (Set.toAscList (Set.fromList (filter isManifestFile paths)))
-    CampaignInventory mutants rejected traceable certifiedForBuild <- decided (campaignInventory projectSession hashes manifests)
+    CampaignInventory mutants rejected traceable certifiedForBuild pairsForBuild <- decided (campaignInventory projectSession hashes manifests)
     let requested = optionMutant options
         requestedRejected path = filter (\candidate -> maybe True (\identifier -> rejectedCandidateId path candidate == Just identifier) requested)
         byId = maybe mutants (\identifier -> fmap (`Map.restrictKeys` Set.singleton identifier) mutants) requested
@@ -301,9 +309,9 @@ campaign root targets wrapper separator options = do
     let selected = maybe byId (\ranges -> Map.intersectionWith (\lines' -> Map.filter (overlaps lines' . mutantSpan)) ranges byId) changes
         refusals = maybe refusedById (\ranges -> Map.intersectionWith (\lines' -> filter (overlaps lines' . candidateSpan)) ranges refusedById) changes
         sources = Map.fromList [(file, source) | (path, bytes) <- Map.toList contents, Just file <- [mutableSourcePath projectSession path], Just source <- [sourceText bytes]]
-        writeReports baselineStatus failure verdicts report = do
-            let native = encodeReportWithBaseline baselineStatus sources failure refusals verdicts report
-                stryker = either (Left . InvalidReportSource) Right (encodeStrykerReport sources report)
+        writeReports duplicates baselineStatus failure verdicts report = do
+            let native = encodeReportWithDuplicates duplicates baselineStatus sources failure refusals verdicts report
+                stryker = either (Left . InvalidReportSource) Right (encodeStrykerWithDuplicates duplicates sources report)
                 write target = do
                     let path = reportDestination target
                     bytes <- decided (case target of JsonReport _ -> Right native; StrykerReport _ -> stryker)
@@ -313,7 +321,7 @@ campaign root targets wrapper separator options = do
     case (requested, concat (Map.elems refusals)) of
         (Just identifier, reason : _) | all Map.null selected -> do
             let failure = RejectedRequestedMutant identifier (renderRejectionReason (candidateReason reason)) (candidateDetail reason)
-            writeReports BaselineNotRun (Just (campaignExitStatus failure)) Map.empty (campaignReport setups ([] <$ selected))
+            writeReports Map.empty BaselineNotRun (Just (campaignExitStatus failure)) Map.empty (campaignReport setups ([] <$ selected))
             decided (Left failure)
         _ -> pure ()
     let numbered = numberedSuites setups
@@ -323,13 +331,20 @@ campaign root targets wrapper separator options = do
             pure (Map.map snd runsBySuite, reached)
         selectedIds = foldMap Map.keysSet selected
         candidates = certifiedForBuild bundledPluginBuild selectedIds
-    certified <-
-        if Set.null candidates
+        pairs = case grouping of
+            MeasureIndividually -> Set.empty
+            GroupDuplicates -> pairsForBuild bundledPluginBuild selectedIds
+    eligibleIds <-
+        if Set.null candidates && Set.null pairs
             then pure Set.empty
             else do
                 missing <- unattestedInterfaceSources compiler (Map.fromList (catMaybes verified)) paths
                 let eligible excluded = Map.keysSet (Map.filter (`Set.notMember` excluded) hashes)
-                pure (Set.intersection candidates (foldMap Map.keysSet (Map.restrictKeys selected (maybe Set.empty eligible missing))))
+                let units = Set.fromList [name | unit <- testBuildUnits plan, let UnitId name = unitId unit]
+                closed <- rulesPermitProof compiler digest units paths
+                pure (if closed then foldMap Map.keysSet (Map.restrictKeys selected (maybe Set.empty eligible missing)) else Set.empty)
+    let certified = Set.intersection candidates eligibleIds
+        eligiblePairs = Set.filter (\(l, r) -> Set.member l eligibleIds && Set.member r eligibleIds) pairs
     (baselineStatus, proven, reach) <- case Proof.schedule (`Set.member` certified) (Set.toAscList selectedIds) of
         Proof.SkipSuites ids -> pure (BaselineNotRun, ids, Map.empty)
         Proof.RunBaselines ids firstMutant remaining -> do
@@ -340,14 +355,34 @@ campaign root targets wrapper separator options = do
                 measured = Set.fromDistinctAscList (firstMutant : remaining)
                 reaching = Map.restrictKeys (Map.unionWith Map.union firstReach secondReach) measured
             pure (BaselinePassed, ids, fmap (Map.intersection scheduled) reaching)
-    (observed, executions) <- mutantPhase run Map.empty (startMutantPhase reach)
+    (observed, executions, duplicates) <-
+        if Set.null eligiblePairs
+            then do
+                (results, runsById) <- mutantPhase run Map.empty (startMutantPhase reach)
+                pure (results, runsById, Map.empty)
+            else measureGroups run eligiblePairs reach
     let statuses = Map.union (Map.fromDistinctAscList [(key, Equivalent) | key <- proven]) observed
     reported <- decided (reportedFiles selected statuses)
     let finished = campaignReport setups reported
         verdicts = fmap (fmap (\(SuiteExecution observation _) -> observationStatus observation)) executions
         terminal = terminalReportForRun options executions sources reach finished
-    writeReports baselineStatus Nothing verdicts finished
+    writeReports duplicates baselineStatus Nothing verdicts finished
     pure (statuses, terminal)
+
+-- | Each selected ID either runs through the ordinary measurement path or refers to an earlier conclusive run.
+measureGroups :: FilePath -> Set.Set (MutantId, MutantId) -> Map MutantId (Map Text ((Int, SuiteSetup), Int)) -> Campaign (Map MutantId MutantStatus, SuiteExecutions, Map MutantId MutantId)
+measureGroups run pairs reach = foldM measure (Map.empty, Map.empty, Map.empty) (Map.toAscList reach)
+  where
+    peers = Map.fromListWith Set.union [(r, Set.singleton l) | (l, r) <- Set.toList pairs]
+    measure (results, executions, duplicates) (key, suites) =
+        let observed candidate = Map.lookup candidate results `elem` [Just Killed, Just Survived]
+            covered candidate = maybe False ((== Map.keysSet suites) . Map.keysSet) (Map.lookup candidate reach)
+            candidates = Map.findWithDefault Set.empty key peers
+         in case Proof.representative (`Map.member` reach) covered observed (Set.toAscList candidates) of
+                Just peer -> pure (Map.insert key Duplicate results, executions, Map.insert key peer duplicates)
+                Nothing -> do
+                    (measured, actualRuns) <- mutantPhase run executions (startMutantPhase (Map.singleton key suites))
+                    pure (Map.union measured results, actualRuns, duplicates)
 
 -- | GHC's end column is exclusive, including at the start of the next line.
 overlaps :: [(Int, Int)] -> SourceSpan -> Bool
@@ -431,6 +466,34 @@ manifestOf compiler current path = do
         _ -> pure Nothing
     pure ((path, manifest), verified)
 
+-- | Require a closed set of rule-free local imports or disabled rewriting in every compilation.
+rulesPermitProof :: FilePath -> SessionDigest -> Set.Set Text -> [FilePath] -> Campaign Bool
+rulesPermitProof compiler session units paths = do
+    observations <- traverse readScope interfaces
+    pure $ case sequence observations of
+        Just scopes@(_ : _) -> all (\(RuleScope off _) -> off) scopes || all (\(RuleScope _ imports) -> maybe False (all (`Set.member` units)) imports) scopes
+        _ -> False
+  where
+    interfaces = Set.toAscList (Set.fromList (filter compilerInterface paths))
+    readScope interface = do
+        let (prefix, _) = Text.breakOnEnd (Text.singleton '.') (Text.pack interface)
+            vanilla = Text.unpack prefix <> "hi.infector-rules"
+            own = interface <> ".infector-rules"
+        direct <- verify interface own
+        case direct of
+            Nothing | own /= vanilla -> verify interface vanilla
+            _ -> pure direct
+    verify interface witness = do
+        bytes <- ask (ReadFileBytes witness id)
+        case bytes of
+            Just content | Just scope <- readRuleScope bundledPluginBuild session content -> do
+                evidence <- ask (ReadInterfaceEvidence compiler interface (Just (witness, content)) id)
+                pure (if evidence == UsesManifest then Just scope else Nothing)
+            _ -> pure Nothing
+
+compilerInterface :: FilePath -> Bool
+compilerInterface path = ".hi" `isSuffixOf` path || "_hi" `isSuffixOf` path
+
 {- | A compilation without a matching manifest excludes its source from certification.
 An unreadable source fingerprint excludes all candidates.
 -}
@@ -439,8 +502,8 @@ unattestedInterfaceSources compiler verified paths = do
     let pending =
             [ (path, fmap (companion,) (Map.lookup companion verified))
             | path <- Set.toAscList (Set.fromList paths)
-            , let (stem, extension) = Text.breakOnEnd (Text.singleton '.') (Text.pack path)
-            , extension == Text.pack "hi" || "_hi" `isSuffixOf` Text.unpack extension
+            , let (stem, _) = Text.breakOnEnd (Text.singleton '.') (Text.pack path)
+            , compilerInterface path
             , Map.notMember (path <> ".infector.json") verified
             , let companion = Text.unpack stem <> "hi.infector.json"
             ]

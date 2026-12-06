@@ -21,12 +21,12 @@ import Data.Text.Encoding (encodeUtf8)
 import Hedgehog (PropertyT, cover, evalEither, evalMaybe, forAll, property, (===))
 import Hedgehog.Gen qualified as Gen
 import Hedgehog.Range qualified as Range
-import Infector.Core.Campaign (CampaignInventory (certifiedMutants), campaignCandidates, campaignInventory, campaignMutants)
+import Infector.Core.Campaign (CampaignInventory (certifiedMutants, certifiedPairs), campaignCandidates, campaignInventory, campaignMutants)
 import Infector.Core.CampaignFailure (
     CampaignFailure (ConflictingMutantId, DisagreeingManifests, MissingManifests, MixedPluginBuilds, ModuleInternalError),
  )
 import Infector.Core.ManifestFile (decodeManifest)
-import Infector.Protocol.BooleanProof (ProofInput (LocatedProof, ProofInput))
+import Infector.Protocol.BooleanProof (ProofInput (LocatedProof, PeerProof, ProofInput))
 import Infector.Protocol.Digest (Digest, digestOf)
 import Infector.Protocol.Manifest (
     Instrumentation (Instrumentation),
@@ -52,7 +52,22 @@ campaignMutantsTests :: TestTree
 campaignMutantsTests =
     testGroup
         "campaign mutants"
-        [ testCase "requires matching proofs in every unit with the switch" $ do
+        [ testCase "checks both complete occurrence inventories in every unit before grouping" $ do
+            fixture <- campaign
+            let file = fixtureLayout fixture
+                records = [fixtureFirst fixture, fixtureSecond fixture]
+                keys = Map.fromList [(mutantRecordId file edit, [1 .. mutantOccurrences edit]) | edit <- records]
+                (left, ls) = Map.findMin keys
+                (right, rs) = Map.findMax keys
+                witness l r = PeerProof right l r "%?!>0[4]uu" "%?l0[4]uu"
+                installed terms = (layoutManifest fixture){manifestOutcome = withProofInputs (Instrumentation records [] []) (Map.singleton left terms)}
+                check terms selected = (\inventory -> certifiedPairs inventory (digestOf "plugin build") selected) <$> campaignInventory (fixtureSession fixture) (fixtureHashes fixture) [("a", Just (installed [witness ls rs])), ("b", Just (installed terms){manifestUnit = "copy"}), ("other", Just (otherManifest fixture))]
+            check [witness ls rs] (Map.keysSet keys) @?= Right (Set.singleton (left, right))
+            check [] (Map.keysSet keys) @?= Right Set.empty
+            check [witness (ls <> ls) rs] (Map.keysSet keys) @?= Right Set.empty
+            check [witness ls (drop 1 rs)] (Map.keysSet keys) @?= Right Set.empty
+            check [witness ls rs] (Set.singleton right) @?= Right Set.empty
+        , testCase "requires matching proofs in every unit with the switch" $ do
             fixture <- campaign
             let firstRecord = fixtureFirst fixture
                 identifier = mutantRecordId (fixtureLayout fixture) firstRecord

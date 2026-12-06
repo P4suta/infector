@@ -5,6 +5,7 @@
 module Infector.Core.CommandLine (
     Command (..),
     RunOptions (..),
+    Grouping (..),
     PluginLocation (..),
     ReportRequest (..),
     parseCommandLine,
@@ -33,7 +34,18 @@ type Command :: Type
 data Command
     = -- | Run a campaign on the project in the working directory.
       RunCommand RunOptions
+    | -- | Run a campaign with representative measurements for proven duplicates.
+      GroupedRunCommand RunOptions
     | ShowHelp
+    deriving stock (Eq, Show)
+
+-- | Whether the campaign measures equivalent edits individually.
+type Grouping :: Type
+data Grouping
+    = -- | Measure each selected edit independently.
+      MeasureIndividually
+    | -- | Measure a conclusive representative when the reaching suites match.
+      GroupDuplicates
     deriving stock (Eq, Show)
 
 -- | The options of @run@.
@@ -83,7 +95,13 @@ parseCommandLine arguments = case arguments of
     ["help", "run"] -> Right ShowHelp
     "run" : rest
         | hasHelpFlag rest -> Right ShowHelp
-        | otherwise -> RunCommand <$> (runOptions =<< optionValues rest)
+        | otherwise -> do
+            values <- optionValues rest
+            options <- runOptions values
+            case [() | (Group, _) <- values] of
+                [] -> Right (RunCommand options)
+                [()] -> Right (GroupedRunCommand options)
+                _ -> Left (RepeatedOption "--group-duplicates")
     _ | any isHelpFlag arguments -> Right ShowHelp
     ["help", topic] -> Left (UnknownCommand topic)
     command : _ -> Left (UnknownCommand command)
@@ -101,7 +119,7 @@ hasHelpFlag (argument : rest)
 
 -- | An option of @run@.
 type RunOption :: Type
-data RunOption = PluginPackageDb | PluginUnitId | Mutant | MutatePackage | Since | Report
+data RunOption = PluginPackageDb | PluginUnitId | Mutant | MutatePackage | Since | Report | Group
     deriving stock (Bounded, Enum, Eq)
 
 -- | The name of an option on the command line.
@@ -113,10 +131,11 @@ optionName option = case option of
     MutatePackage -> "--mutate-package"
     Since -> "--since"
     Report -> "--report"
+    Group -> "--group-duplicates"
 
 -- | Each option of @run@ by its name on the command line.
 runOptionNames :: [(String, RunOption)]
-runOptionNames = [(optionName option, option) | option <- [minBound .. maxBound]]
+runOptionNames = [(optionName option, option) | option <- [minBound .. maxBound], option /= Group]
 
 -- | Replay one reported mutant with the campaign's local package and plugin.
 replayCommand :: RunOptions -> MutantId -> Text
@@ -163,6 +182,7 @@ An option takes its value after @=@ in the same argument, or else as the next ar
 optionValues :: [String] -> Either UsageError [(RunOption, String)]
 optionValues arguments = case arguments of
     [] -> Right []
+    "--group-duplicates" : rest -> ((Group, "") :) <$> optionValues rest
     argument : rest
         | "--" `isPrefixOf` argument -> case break (== '=') argument of
             (name, attached) -> case lookup name runOptionNames of
@@ -281,7 +301,7 @@ renderUsageError failure = case failure of
 usageText :: Text
 usageText =
     Text.unlines
-        [ "Usage: infector run [--plugin-package-db DIR --plugin-unit-id ID] [--mutate-package PACKAGE] [--mutant ID] [--since REF] [--report FORMAT=PATH]..."
+        [ "Usage: infector run [--plugin-package-db DIR --plugin-unit-id ID] [--mutate-package PACKAGE] [--mutant ID] [--since REF] [--group-duplicates] [--report FORMAT=PATH]..."
         , ""
         , "Find changes to Haskell source that the project's tests miss."
         , "Skip test execution for Boolean edits proven equivalent."
@@ -291,6 +311,7 @@ usageText =
         , "  --plugin-unit-id ID      the unit id of the plugin's package"
         , "  --mutate-package PACKAGE select mutable sources from this local Cabal package"
         , "  --mutant ID              run only this mutant against the current tests"
+        , "  --group-duplicates       measure one representative of proven duplicate edits"
         , "  --since REF              select mutations on lines changed since a Git commit"
         , "  --report json=PATH       write the native report in JSON to PATH, once for each option"
         , "  --report stryker=PATH    write a Stryker mutation testing report to PATH"
