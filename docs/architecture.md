@@ -2261,9 +2261,19 @@ GHC emits one arithmetic operation for both alternatives, as described in [Selec
 The benchmark compiles a separate caller using the timed interface and checks that growing from 10,000 to 1,000,000 calls adds at most 64 KiB of heap allocation.
 With GHC 9.14.1 on macOS arm64, the median ratio was 2.997 before skipping proof checks on standalone literals and selecting signed offsets.
 Across three benchmark runs with both optimizations, the median ratios were 2.633, 2.475, and 2.562.
+The medians immediately before and after the reachable decision change were 2.599 and 2.577 on the same machine.
 The caller allocated 5,056 bytes at each iteration count.
 Experiment 2 measured such a module at 2.2 times the plain compile time at `-O1` and 4.5 times at `-O0`, with an object file about four times as large.
 The design accepts the cost at `-O0` as known and records it.
+
+Proof search timings compare the extracted checker at `2538a7a` with the reachable decision checker on macOS arm64 using GHC 9.14.1 at `-O1`.
+Elapsed times include process startup.
+After testing `x == 1` through `x == 14` in a disjunction, changing the final `x < 1` to `x <= 1` took 14.35 s to prove with exhaustive search and 18 ms with reachable decisions.
+With a boundary of 15, finding a counterexample took 26.08 s and 18 ms respectively.
+The guard timings are means over two runs of the exhaustive checker and eleven runs of the reachable decision checker.
+Checking 200 pairs of balanced trees with 16 distinct leaves per tree took 238 ms before the change and 18 ms after it.
+The second tree in each pair negates every test and swaps its branches.
+For 500 pairs of Boolean expressions that force all eight variables in the same order, mean time fell from 115 ms to 81 ms.
 
 Fast pure tests cover the engine logic, including deadline boundaries and completion-order permutations.
 Process supervision has contract tests on real processes.
