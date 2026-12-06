@@ -2,7 +2,7 @@
 
 Run `infector run` in the directory containing your Cabal project or standalone package.
 The command builds the project and checks selected mutations for equivalence before starting any test executable.
-Status 0 covers an empty selection or a report containing only `killed`, `equivalent`, and `ignored` results.
+Status 0 covers an empty selection or a report containing only `killed`, `equivalent`, `duplicate`, and `ignored` results.
 Exit status 1 means at least one mutation survived or no suite reached it.
 Exit status 2 means a result was inconclusive and the run found no undetected mutation.
 A failing baseline exits with status 3, a failing build with status 4, and an infrastructure error with status 5.
@@ -13,7 +13,7 @@ Infector loads the registered shared library and leaves package resolution to th
 A custom plugin receives `--require-module-option` and the session path as its external plugin options.
 It must honor the module's `Infector.Plugin` session option so that Cabal configurations can turn off instrumentation.
 
-## Skip tests for equivalent Boolean mutations
+## Skip tests for equivalent mutations
 
 Run `infector run --report json=report.json` to record which mutants are equivalent.
 If the selection is empty or the checker certifies every selected mutant, the command exits with status 0 and starts no test executable.
@@ -29,15 +29,27 @@ An edit that changes short-circuit demand requires measurement even when its tru
 
 The checker can also prove that an edit lies in an unreachable branch of an `if` or an exhaustive `case` on `Bool`.
 In `if p then x else if p then x + 1 else x`, the edit to `x + 1` can never affect the result.
-For standard `Integer` arithmetic, the checker compares sums and differences of constants and one local variable.
-For example, `x + 0` and `x - 0` agree, and `x + x < 1` and `x + x <= 1` agree because twice an integer can never equal one.
+The checker follows guards in source order, including short-circuit tests and exhaustive matches on `compare`.
+After a guard handles `x == y`, replacing the next guard `x < y` with `x <= y` selects the same branch for standard `Int`, `Word`, `Char`, and `Integer` values.
+For standard `Integer` arithmetic, the checker compares sums and differences of up to eight variables.
+For example, `x + x < y + y + 1` agrees with `x + x <= y + y + 1` because an even integer and an odd integer always differ.
 The arithmetic proof requires the standard `Integer` dictionary.
 For example, a reachable `Double` edit from `x + 0` to `x - 0` changes the sign of zero when `x` is negative zero.
 Each build unit must supply evidence covering every numbered switch exactly once.
+When a project uses custom rewrite rules, build the library and its consumers with `-fno-enable-rewrite-rules` for the checker to certify an edit.
 
 Native format 2 records `baseline` as `not-run` when no suite ran and counts certified mutants as `equivalent`.
 Its score divides kills by the total number of killed, surviving, and unreached mutants.
 Stryker displays a certified edit as `Ignored` with reason `equivalent`.
+
+## Measure one representative of duplicate mutations
+
+Use `infector run --group-duplicates` to measure the smallest selected ID among edits proven to have the same effect in a condition.
+The campaign compares the suites that reached each edit and requires a `killed` or `survived` result for the representative.
+Each skipped ID appears as `duplicate` with a `duplicate-of` ID in native format 3 and as `Ignored` with the representative's ID in Stryker.
+The representative contributes once to the score.
+The default measures each ID independently, including when a suite reads `INFECTOR_ACTIVE`.
+Use `--mutant ID` to measure any member on its own.
 
 ## Export reports
 
@@ -109,6 +121,7 @@ main = do
 ```
 
 Both `runCampaignWithWrapper` and `runCampaignWithProofs` accept the wrapper path, search path separator, and run options and use the CLI's automatic proof checks.
+Pass `GroupDuplicates` to `runCampaignWithGrouping` to opt into representative measurements.
 The latter returns the campaign outcome and a map from each selected mutant ID to its final status on completion.
 
 To replay an ID from a report, add `text` to `build-depends` and pass the selected options to `runCampaignWithWrapper`.

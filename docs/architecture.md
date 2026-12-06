@@ -625,9 +625,12 @@ Format 2 records only occurrence counts.
 Boolean terms preserve the result and the sequence of first demands on up to eight local variables.
 Branch terms combine Boolean predicates with opaque result expressions identified by their branch paths.
 A changed opaque result receives a distinct label, so both versions must reach the same unchanged leaf or stop on the same predicate.
-Integer terms use standard addition, subtraction, and order on constants and at most one local `Integer`.
+Guarded paths follow ordered clauses, `if`, `case compare`, and short-circuit predicates over standard `Int`, `Word`, `Char`, and `Integer` values.
+Integer terms use standard addition and subtraction on constants and up to eight local `Integer` variables.
 The adapter checks GHC's dictionary bindings and literal conversions.
-The checker compares affine coefficients and demand on the input, and tests divisibility when a comparison changes at equality.
+The checker compares first demands and affine coefficients and tests whether the greatest common divisor of the coefficients divides the constant difference.
+Format 4 records the two specializations of a condition and the switch positions for each ID.
+Each consuming interface attests its compilation flags and dependencies before the CLI accepts a certificate involving rewrite rules.
 Each term has at most 64 nodes, and the absolute value of each integer literal fits in 256 bits.
 Rocq checks the semantics of the projected terms and the scheduler.
 The proof relies on the GHC adapter to match the typed source, the installed guards, and the selected instance dictionaries.
@@ -1332,6 +1335,8 @@ A mismatch names each field that differs.
 
 `equivalent` means that every compiling unit supplied a proof for the selected edit.
 The campaign skips its test execution and excludes it from the score.
+With `--group-duplicates`, the campaign skips a proven duplicate after the same suites reach both edits and the representative receives a conclusive result.
+The [duplicate measurement decision](adr/measure-one-representative-of-proven-duplicate-edits.md) describes how a suite that reads the active ID can distinguish the two executions.
 `killed` means that a suite failed in a run where the mutant activated.
 `survived` means that the mutant activated and every reaching suite passed.
 `not reached` means that no suite evaluated the mutant's guard during the baseline.
@@ -1417,7 +1422,8 @@ The end-to-end acceptance test reads every member of that subset apart from `cab
 Later fields join the subset without renaming or retyping any field in it, and a reader ignores every field that it doesn't name.
 The keys use kebab-case, so the summary names each result's counter exactly as the result's status.
 
-The top-level object carries `format` with the value `infector-report`, `format-number` with the value 2, `baseline`, `suites`, `summary`, and `files`.
+The top-level object carries `format` with the value `infector-report`, `format-number`, `baseline`, `suites`, `summary`, and `files`.
+The format number is 3 if the report contains a skipped duplicate and 2 otherwise.
 Each element of `suites` describes one test suite, and its `id` is the suite's Cabal target, such as `layout:test:layout-test`.
 Its `executable` is the absolute path of the suite executable, and its `working-directory` is the directory where cabal ran the suite.
 Its `cabal-environment` object maps each variable that cabal added or changed to its value, so a user can run the suite outside cabal.
@@ -1431,7 +1437,7 @@ The array holds names only and never the value of an inherited variable.
 Each changed variable has exactly one change, so a name appears in at most one of the three members.
 Suites follow their ids, and the names in each object and in `cabal-removed` follow their ascending order.
 
-The `summary` object counts each status, including `equivalent`, and records the campaign's exit status in `exit-code`.
+The `summary` object counts each status and records the campaign's exit status in `exit-code`.
 The `score` object records kills as its numerator and killed, surviving, and unreached mutants as its denominator.
 A report with no suite launches records `baseline` as `not-run`.
 A completed measurement records `passed`.
@@ -1448,7 +1454,8 @@ Suites skipped after detection have no entry.
 An absent `runs` field means that the report contains no per-suite verdicts for the mutant.
 The `variant` distinguishes the replacements that one operator offers at one site.
 The `span` object holds `start-line`, `start-column`, `end-line`, and `end-column`, which count from 1 as GHC reports them, with the end column one past the last character.
-The `status` field holds `killed`, `survived`, `not-reached`, `not-activated`, `timeout`, `output-limit`, `ignored`, or `equivalent`.
+The `status` field holds `killed`, `survived`, `not-reached`, `not-activated`, `timeout`, `output-limit`, `ignored`, `equivalent`, or `duplicate`.
+A skipped duplicate carries the representative ID in `duplicate-of`.
 
 The file [`infector/fixtures/reports/example.json`](../infector/fixtures/reports/example.json) shows a whole report with two suites and three files.
 A test keeps that file equal to the encoder's output for the example report that the test builds.
@@ -1460,6 +1467,7 @@ The native report uses GHC columns, which count code points and expand tabs to e
 The viewer's display thresholds are 60 and 80.
 infector maps `killed` to `Killed`, `survived` to `Survived`, `not reached` to `NoCoverage`, and `ignored` to `Ignored`.
 The `equivalent` status maps to `Ignored` with `statusReason` set to `equivalent`.
+A duplicate maps to `Ignored` with the reason `Duplicate of ID`.
 The three inconclusive results map to `RuntimeError` with the reason in `statusReason`.
 Stryker counts its own `Timeout` as detected, so this mapping keeps the schema-side score equal to the native score.
 The record [export the Stryker report schema](adr/export-the-stryker-report-schema.md) explains the mapping.
