@@ -11,7 +11,7 @@ import Data.Maybe (catMaybes, isJust)
 import Data.Text qualified as Text
 import Data.Text.IO qualified as TextIO
 import FixtureTree (copyFixture)
-import NativeReport (Mutant (mutantId, mutantOperator, mutantOriginal, mutantReplacement, mutantRuns, mutantStatus), MutantStatus (Killed, NotReached, Survived), Report (reportFiles), ReportedFile (reportedMutants), readReport)
+import NativeReport (Mutant (mutantId, mutantOperator, mutantOriginal, mutantReplacement, mutantRuns, mutantStatus), MutantStatus (Equivalent, Killed, NotReached, Survived), Report (reportFiles), ReportedFile (reportedMutants), readReport)
 import PluginBuild (PluginBuild (pluginPackageDb, pluginUnitId), locatePluginBuild)
 import System.Directory (canonicalizePath, createDirectory, doesFileExist, findExecutable, makeAbsolute, removeFile, renameDirectory)
 import System.Environment (getEnvironment)
@@ -97,7 +97,6 @@ boundaryTests =
                         , ("(42 :: Int) > (- (-7))", ["(False,True)", "(False,True)"])
                         , ("'x' == 'y'", ["(True,False)"])
                         , ("'x' /= 'y'", ["(False,True)"])
-                        , ("False || True", ["(False,True)", "(True,False)", "(True,False)"])
                         , ("all id ([] :: [Bool])", ["(True,False)"])
                         , ("any id ([] :: [Bool])", ["(False,True)"])
                         , ("and []", ["(True,False)"])
@@ -118,7 +117,11 @@ boundaryTests =
                         , ("1 `Prelude.take` [1,2,3 :: Int]", ["([1],[2,3])"])
                         , ("'a' Prelude.>= '\\026'", ["(True,False)", "(True,False)"])
                         ]
-                    probes = [(source, map Just values) | (source, values) <- fullyEvaluated] <> [("False && True", [Just "(False,True)", Just "(False,True)", Nothing])]
+                    probes =
+                        [(source, map Just values) | (source, values) <- fullyEvaluated]
+                            <> [ ("False || True", [Nothing, Just "(True,False)", Just "(True,False)"])
+                               , ("False && True", [Just "(False,True)", Just "(False,True)", Nothing])
+                               ]
                     expected = concatMap snd probes
                     expectedValues = catMaybes expected
                     names = ["probe" <> show n | n <- [1 .. length probes]]
@@ -127,8 +130,8 @@ boundaryTests =
                 writeFile (project </> "test/Main.hs") (unlines ["module Main where", "import Eligibility", "main :: IO ()", "main = mapM_ putStrLn [" <> intercalate "," names <> "]"])
                 (result, mutants) <- run []
                 let (conditions, operators) = partition ((== "condition-negation") . mutantOperator) mutants
-                assertEqual (describeRun result) (map (maybe NotReached (const Survived)) expected) (map mutantStatus operators)
-                map (\mutant -> (mutantOriginal mutant, mutantStatus mutant)) conditions @?= [("False", Survived), ("True", Survived), ("False", Survived), ("True", NotReached)]
+                assertEqual (describeRun result) (map (maybe Equivalent (const Survived)) expected) (map mutantStatus operators)
+                map (\mutant -> (mutantOriginal mutant, mutantStatus mutant)) conditions @?= [("False", Equivalent), ("True", Survived), ("False", Survived), ("True", Equivalent)]
                 let output = Text.lines (runStandardError result)
                     examples =
                         [ Text.unpack example
