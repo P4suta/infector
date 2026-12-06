@@ -9,12 +9,21 @@
 {- HLINT ignore "Use record patterns" -}
 
 -- | Rocq generates the equivalence checkers and campaign scheduler.
-module Infector.Protocol.BooleanKernel (Slot (..), Expr (..), Choice (..), Positive (..), Z (..), Number (..), Boundary (..), Calculation (..), Plan (..), equivalent, equivalent_branches, integer_equivalent, schedule, exact_positions) where
+module Infector.Protocol.BooleanKernel (Slot (..), Expr (..), Choice (..), Positive (..), Z (..), Number (..), Boundary (..), Calculation (..), Plan (..), Scalar (..), Relation_kind (..), Predicate (..), Path (..), equivalent, equivalent_branches, integer_equivalent, guarded_equivalent, scalar_equivalent, schedule, representative, exact_positions) where
 
 import Prelude qualified
 
 __ :: any
 __ = Prelude.error "Logical or arity value used"
+
+prod_rect :: (a1 -> a2 -> a3) -> ((,) a1 a2) -> a3
+prod_rect f p =
+    case p of
+        (,) a b -> f a b
+
+prod_rec :: (a1 -> a2 -> a3) -> ((,) a1 a2) -> a3
+prod_rec =
+    prod_rect
 
 fst :: ((,) a1 a2) -> a1
 fst p =
@@ -84,10 +93,42 @@ data Positive
     | XO Positive
     | XH
 
+positive_rect ::
+    (Positive -> a1 -> a1) ->
+    (Positive -> a1 -> a1) ->
+    a1 ->
+    Positive ->
+    a1
+positive_rect f f0 f1 p =
+    case p of
+        XI p0 -> f p0 (positive_rect f f0 f1 p0)
+        XO p0 -> f0 p0 (positive_rect f f0 f1 p0)
+        XH -> f1
+
+positive_rec ::
+    (Positive -> a1 -> a1) ->
+    (Positive -> a1 -> a1) ->
+    a1 ->
+    Positive ->
+    a1
+positive_rec =
+    positive_rect
+
 data Z
     = Z0
     | Zpos Positive
     | Zneg Positive
+
+z_rect :: a1 -> (Positive -> a1) -> (Positive -> a1) -> Z -> a1
+z_rect f f0 f1 z =
+    case z of
+        Z0 -> f
+        Zpos p -> f0 p
+        Zneg p -> f1 p
+
+z_rec :: a1 -> (Positive -> a1) -> (Positive -> a1) -> Z -> a1
+z_rec =
+    z_rect
 
 succ :: Positive -> Positive
 succ x =
@@ -180,9 +221,162 @@ eqb0 p q =
             XH -> Prelude.True
             _ -> Prelude.False
 
+pred_double0 :: Positive -> Positive
+pred_double0 x =
+    case x of
+        XI p -> XI (XO p)
+        XO p -> XI (pred_double0 p)
+        XH -> XH
+
+data Mask
+    = IsNul
+    | IsPos Positive
+    | IsNeg
+
+succ_double_mask :: Mask -> Mask
+succ_double_mask x =
+    case x of
+        IsNul -> IsPos XH
+        IsPos p -> IsPos (XI p)
+        IsNeg -> IsNeg
+
+double_mask :: Mask -> Mask
+double_mask x =
+    case x of
+        IsPos p -> IsPos (XO p)
+        x0 -> x0
+
+double_pred_mask :: Positive -> Mask
+double_pred_mask x =
+    case x of
+        XI p -> IsPos (XO (XO p))
+        XO p -> IsPos (XO (pred_double0 p))
+        XH -> IsNul
+
+sub_mask :: Positive -> Positive -> Mask
+sub_mask x y =
+    case x of
+        XI p ->
+            case y of
+                XI q -> double_mask (sub_mask p q)
+                XO q -> succ_double_mask (sub_mask p q)
+                XH -> IsPos (XO p)
+        XO p ->
+            case y of
+                XI q -> succ_double_mask (sub_mask_carry p q)
+                XO q -> double_mask (sub_mask p q)
+                XH -> IsPos (pred_double0 p)
+        XH -> case y of
+            XH -> IsNul
+            _ -> IsNeg
+
+sub_mask_carry :: Positive -> Positive -> Mask
+sub_mask_carry x y =
+    case x of
+        XI p ->
+            case y of
+                XI q -> succ_double_mask (sub_mask_carry p q)
+                XO q -> double_mask (sub_mask p q)
+                XH -> IsPos (pred_double0 p)
+        XO p ->
+            case y of
+                XI q -> double_mask (sub_mask_carry p q)
+                XO q -> succ_double_mask (sub_mask_carry p q)
+                XH -> double_pred_mask p
+        XH -> IsNeg
+
+sub :: Positive -> Positive -> Positive
+sub x y =
+    case sub_mask x y of
+        IsPos z -> z
+        _ -> XH
+
+compare_cont0 :: Comparison -> Positive -> Positive -> Comparison
+compare_cont0 r x y =
+    case x of
+        XI p ->
+            case y of
+                XI q -> compare_cont0 r p q
+                XO q -> compare_cont0 Gt p q
+                XH -> Gt
+        XO p ->
+            case y of
+                XI q -> compare_cont0 Lt p q
+                XO q -> compare_cont0 r p q
+                XH -> Gt
+        XH -> case y of
+            XH -> r
+            _ -> Lt
+
+compare0 :: Positive -> Positive -> Comparison
+compare0 =
+    compare_cont0 Eq
+
+size_nat :: Positive -> Prelude.Integer
+size_nat p =
+    case p of
+        XI p0 -> Prelude.succ (size_nat p0)
+        XO p0 -> Prelude.succ (size_nat p0)
+        XH -> Prelude.succ 0
+
+gcdn :: Prelude.Integer -> Positive -> Positive -> Positive
+gcdn n a b =
+    (\atZero atSucc scrutinee -> if scrutinee Prelude.== 0 then atZero () else atSucc (scrutinee Prelude.- 1))
+        (\_ -> XH)
+        ( \n0 ->
+            case a of
+                XI a' ->
+                    case b of
+                        XI b' ->
+                            case compare0 a' b' of
+                                Eq -> a
+                                Lt -> gcdn n0 (sub b' a') a
+                                Gt -> gcdn n0 (sub a' b') b
+                        XO b0 -> gcdn n0 a b0
+                        XH -> XH
+                XO a0 ->
+                    case b of
+                        XI _ -> gcdn n0 a0 b
+                        XO b0 -> XO (gcdn n0 a0 b0)
+                        XH -> XH
+                XH -> XH
+        )
+        n
+
+gcd :: Positive -> Positive -> Positive
+gcd a b =
+    gcdn ((Prelude.+) (size_nat a) (size_nat b)) a b
+
+eq_dec :: Positive -> Positive -> Prelude.Bool
+eq_dec x y =
+    positive_rec
+        ( \_ x0 x1 ->
+            case x1 of
+                XI p -> sumbool_rec (\_ -> Prelude.True) (\_ -> Prelude.False) (x0 p)
+                _ -> Prelude.False
+        )
+        ( \_ x0 x1 ->
+            case x1 of
+                XO p -> sumbool_rec (\_ -> Prelude.True) (\_ -> Prelude.False) (x0 p)
+                _ -> Prelude.False
+        )
+        ( \x0 ->
+            case x0 of
+                XH -> Prelude.True
+                _ -> Prelude.False
+        )
+        x
+        y
+
+map :: (a1 -> a2) -> (([]) a1) -> ([]) a2
+map f l =
+    case l of
+        ([]) -> ([])
+        (:) a l0 -> (:) (f a) (map f l0)
+
 seq :: Prelude.Integer -> Prelude.Integer -> ([]) Prelude.Integer
 seq start len =
-    (\fO fS n -> if n Prelude.== 0 then fO () else fS (n Prelude.- 1))
+    (\atZero atSucc scrutinee -> if scrutinee Prelude.== 0 then atZero () else atSucc (scrutinee Prelude.- 1))
         (\_ -> ([]))
         (\len0 -> (:) start (seq (Prelude.succ start) len0))
         len
@@ -204,7 +398,7 @@ list_eq_dec ::
     (([]) a1) ->
     (([]) a1) ->
     Prelude.Bool
-list_eq_dec eq_dec l l' =
+list_eq_dec eq_dec1 l l' =
     list_rect
         ( \x ->
             case x of
@@ -222,16 +416,31 @@ list_eq_dec eq_dec l l' =
                         ( \_ ->
                             Prelude.False
                         )
-                        (eq_dec a a0)
+                        (eq_dec1 a a0)
         )
         l
         l'
+
+fold_right :: (a2 -> a1 -> a1) -> a1 -> (([]) a2) -> a1
+fold_right f a0 l =
+    case l of
+        ([]) -> a0
+        (:) b l0 -> f b (fold_right f a0 l0)
 
 forallb :: (a1 -> Prelude.Bool) -> (([]) a1) -> Prelude.Bool
 forallb f l =
     case l of
         ([]) -> Prelude.True
         (:) a l0 -> (Prelude.&&) (f a) (forallb f l0)
+
+find :: (a1 -> Prelude.Bool) -> (([]) a1) -> Prelude.Maybe a1
+find f l =
+    case l of
+        ([]) -> Prelude.Nothing
+        (:) x tl ->
+            case f x of
+                Prelude.True -> Prelude.Just x
+                Prelude.False -> find f tl
 
 partition :: (a1 -> Prelude.Bool) -> (([]) a1) -> (,) (([]) a1) (([]) a1)
 partition f l =
@@ -243,6 +452,15 @@ partition f l =
                     case f x of
                         Prelude.True -> (,) ((:) x g) d
                         Prelude.False -> (,) g ((:) x d)
+
+nodup :: (a1 -> a1 -> Prelude.Bool) -> (([]) a1) -> ([]) a1
+nodup decA l =
+    case l of
+        ([]) -> ([])
+        (:) x xs ->
+            case in_dec decA x xs of
+                Prelude.True -> nodup decA xs
+                Prelude.False -> (:) x (nodup decA xs)
 
 double :: Z -> Z
 double x =
@@ -258,8 +476,8 @@ succ_double x =
         Zpos p -> Zpos (XI p)
         Zneg p -> Zneg (pred_double p)
 
-pred_double0 :: Z -> Z
-pred_double0 x =
+pred_double1 :: Z -> Z
+pred_double1 x =
     case x of
         Z0 -> Zneg XH
         Zpos p -> Zpos (pred_double p)
@@ -275,7 +493,7 @@ pos_sub x y =
                 XH -> Zpos (XO p)
         XO p ->
             case y of
-                XI q -> pred_double0 (pos_sub p q)
+                XI q -> pred_double1 (pos_sub p q)
                 XO q -> double (pos_sub p q)
                 XH -> Zpos (pred_double p)
         XH ->
@@ -306,8 +524,8 @@ opp x =
         Zpos x0 -> Zneg x0
         Zneg x0 -> Zpos x0
 
-sub :: Z -> Z -> Z
-sub m n =
+sub0 :: Z -> Z -> Z
+sub0 m n =
     add0 m (opp n)
 
 mul0 :: Z -> Z -> Z
@@ -325,8 +543,8 @@ mul0 x y =
                 Zpos y' -> Zneg (mul x' y')
                 Zneg y' -> Zpos (mul x' y')
 
-compare0 :: Z -> Z -> Comparison
-compare0 x y =
+compare1 :: Z -> Z -> Comparison
+compare1 x y =
     case x of
         Z0 -> case y of
             Z0 -> Eq
@@ -341,13 +559,13 @@ compare0 x y =
 
 leb :: Z -> Z -> Prelude.Bool
 leb x y =
-    case compare0 x y of
+    case compare1 x y of
         Gt -> Prelude.False
         _ -> Prelude.True
 
 ltb :: Z -> Z -> Prelude.Bool
 ltb x y =
-    case compare0 x y of
+    case compare1 x y of
         Lt -> Prelude.True
         _ -> Prelude.False
 
@@ -376,7 +594,7 @@ pos_div_eucl a b =
                             Prelude.False ->
                                 (,)
                                     (add0 (mul0 (Zpos (XO XH)) q) (Zpos XH))
-                                    (sub r' b)
+                                    (sub0 r' b)
         XO a' ->
             case pos_div_eucl a' b of
                 (,) q r ->
@@ -386,7 +604,7 @@ pos_div_eucl a b =
                             Prelude.False ->
                                 (,)
                                     (add0 (mul0 (Zpos (XO XH)) q) (Zpos XH))
-                                    (sub r' b)
+                                    (sub0 r' b)
         XH ->
             case leb (Zpos (XO XH)) b of
                 Prelude.True -> (,) Z0 (Zpos XH)
@@ -414,7 +632,7 @@ div_eucl a b =
                         (,) q r ->
                             case r of
                                 Z0 -> (,) (opp q) Z0
-                                _ -> (,) (opp (add0 q (Zpos XH))) (sub b r)
+                                _ -> (,) (opp (add0 q (Zpos XH))) (sub0 b r)
                 Zneg b' -> case pos_div_eucl a' (Zpos b') of
                     (,) q r -> (,) q (opp r)
 
@@ -422,6 +640,49 @@ modulo :: Z -> Z -> Z
 modulo a b =
     case div_eucl a b of
         (,) _ r -> r
+
+abs :: Z -> Z
+abs z =
+    case z of
+        Zneg p -> Zpos p
+        x -> x
+
+gcd0 :: Z -> Z -> Z
+gcd0 a b =
+    case a of
+        Z0 -> abs b
+        Zpos a0 ->
+            case b of
+                Z0 -> abs a
+                Zpos b0 -> Zpos (gcd a0 b0)
+                Zneg b0 -> Zpos (gcd a0 b0)
+        Zneg a0 ->
+            case b of
+                Z0 -> abs a
+                Zpos b0 -> Zpos (gcd a0 b0)
+                Zneg b0 -> Zpos (gcd a0 b0)
+
+eq_dec0 :: Z -> Z -> Prelude.Bool
+eq_dec0 x y =
+    z_rec
+        ( \x0 -> case x0 of
+            Z0 -> Prelude.True
+            _ -> Prelude.False
+        )
+        ( \p x0 ->
+            case x0 of
+                Zpos p0 ->
+                    sumbool_rec (\_ -> Prelude.True) (\_ -> Prelude.False) (eq_dec p p0)
+                _ -> Prelude.False
+        )
+        ( \p x0 ->
+            case x0 of
+                Zneg p0 ->
+                    sumbool_rec (\_ -> Prelude.True) (\_ -> Prelude.False) (eq_dec p p0)
+                _ -> Prelude.False
+        )
+        x
+        y
 
 data Slot
     = A
@@ -986,7 +1247,7 @@ normalize e =
         Argument -> Line (Zpos XH) Z0 Prelude.True
         Constant n -> Line Z0 n Prelude.False
         Plus l r -> combine add0 (normalize l) (normalize r)
-        Minus l r -> combine sub (normalize l) (normalize r)
+        Minus l r -> combine sub0 (normalize l) (normalize r)
 
 line_eq :: Line0 -> Line0 -> Prelude.Bool
 line_eq l r =
@@ -1043,3 +1304,304 @@ integer_equivalent l r =
             case r of
                 Quantity _ -> Prelude.False
                 Compare op' c d -> compare_lines op a b op' c d
+
+data Scalar
+    = Bound Slot
+    | Whole Z
+    | Add Scalar Scalar
+    | Sub Scalar Scalar
+
+scalar_value :: (Slot -> Z) -> Scalar -> Z
+scalar_value rho e =
+    case e of
+        Bound i -> rho i
+        Whole n -> n
+        Add l r -> add0 (scalar_value rho l) (scalar_value rho r)
+        Sub l r -> sub0 (scalar_value rho l) (scalar_value rho r)
+
+demands :: Scalar -> ([]) Slot
+demands e =
+    case e of
+        Bound i -> (:) i ([])
+        Whole _ -> ([])
+        Add l r -> app (demands l) (demands r)
+        Sub l r -> app (demands l) (demands r)
+
+slots :: ([]) Slot
+slots =
+    (:) A ((:) B ((:) C ((:) D ((:) E ((:) F ((:) G ((:) H ([]))))))))
+
+type Form = (,) Z (([]) ((,) Slot Z))
+
+normal :: Scalar -> Form
+normal e =
+    (,)
+        (scalar_value (\_ -> Z0) e)
+        ( map
+            ( \i ->
+                (,)
+                    i
+                    ( sub0
+                        ( scalar_value
+                            ( \j ->
+                                case slot_eq i j of
+                                    Prelude.True -> Zpos XH
+                                    Prelude.False -> Z0
+                            )
+                            e
+                        )
+                        (scalar_value (\_ -> Z0) e)
+                    )
+            )
+            slots
+        )
+
+form_eq :: Form -> Form -> Prelude.Bool
+form_eq x y =
+    prod_rec
+        ( \a b x0 ->
+            case x0 of
+                (,) z l ->
+                    sumbool_rec
+                        ( \_ ->
+                            sumbool_rec
+                                (\_ -> Prelude.True)
+                                (\_ -> Prelude.False)
+                                ( list_eq_dec
+                                    ( \x1 y0 ->
+                                        prod_rec
+                                            ( \a0 b0 x2 ->
+                                                case x2 of
+                                                    (,) s z0 ->
+                                                        sumbool_rec
+                                                            ( \_ ->
+                                                                sumbool_rec
+                                                                    (\_ -> Prelude.True)
+                                                                    (\_ -> Prelude.False)
+                                                                    (eq_dec0 b0 z0)
+                                                            )
+                                                            (\_ -> Prelude.False)
+                                                            (slot_eq a0 s)
+                                            )
+                                            x1
+                                            y0
+                                    )
+                                    b
+                                    l
+                                )
+                        )
+                        (\_ -> Prelude.False)
+                        (eq_dec0 a z)
+        )
+        x
+        y
+
+divisor :: (([]) ((,) Slot Z)) -> Z
+divisor cs =
+    fold_right (\p g -> gcd0 (snd p) g) Z0 cs
+
+zero_possible :: Form -> Prelude.Bool
+zero_possible f =
+    let g = divisor (snd f)
+     in case eqb1 g Z0 of
+            Prelude.True -> eqb1 (fst f) Z0
+            Prelude.False -> eqb1 (modulo (fst f) g) Z0
+
+data Relation_kind
+    = Below
+    | Through
+    | Above
+    | From
+    | EqualTo
+    | Different
+
+matches :: Relation_kind -> Comparison -> Prelude.Bool
+matches op c =
+    case op of
+        Below -> case c of
+            Lt -> Prelude.True
+            _ -> Prelude.False
+        Through -> case c of
+            Gt -> Prelude.False
+            _ -> Prelude.True
+        Above -> case c of
+            Gt -> Prelude.True
+            _ -> Prelude.False
+        From -> case c of
+            Lt -> Prelude.False
+            _ -> Prelude.True
+        EqualTo -> case c of
+            Eq -> Prelude.True
+            _ -> Prelude.False
+        Different -> case c of
+            Eq -> Prelude.False
+            _ -> Prelude.True
+
+data Predicate
+    = Truth Prelude.Bool
+    | Relation Relation_kind Scalar Scalar
+    | Complement Predicate
+    | BothOf Predicate Predicate
+    | EitherOf Predicate Predicate
+
+data Path
+    = Destination Prelude.Integer
+    | Guard Predicate Path Path
+
+tested :: Scalar -> Scalar -> Form
+tested l r =
+    normal (Sub l r)
+
+predicate_keys :: Predicate -> ([]) Form
+predicate_keys p =
+    case p of
+        Truth _ -> ([])
+        Relation _ l r -> (:) (tested l r) ([])
+        Complement q -> predicate_keys q
+        BothOf l r -> app (predicate_keys l) (predicate_keys r)
+        EitherOf l r -> app (predicate_keys l) (predicate_keys r)
+
+path_keys :: Path -> ([]) Form
+path_keys t =
+    case t of
+        Destination _ -> ([])
+        Guard p yes no ->
+            app (predicate_keys p) (app (path_keys yes) (path_keys no))
+
+test_trace ::
+    (Form -> Comparison) ->
+    Predicate ->
+    (,)
+        (([]) Slot)
+        Prelude.Bool
+test_trace order p =
+    case p of
+        Truth v -> (,) ([]) v
+        Relation op l r ->
+            (,)
+                (app (demands l) (demands r))
+                (matches op (order (tested l r)))
+        Complement q ->
+            case test_trace order q of
+                (,) ds v -> (,) ds (Prelude.not v)
+        BothOf l r ->
+            case test_trace order l of
+                (,) ds v ->
+                    case v of
+                        Prelude.True ->
+                            case test_trace order r of
+                                (,) more w -> (,) (app ds more) w
+                        Prelude.False -> (,) ds Prelude.False
+        EitherOf l r ->
+            case test_trace order l of
+                (,) ds v ->
+                    case v of
+                        Prelude.True -> (,) ds Prelude.True
+                        Prelude.False ->
+                            case test_trace order r of
+                                (,) more w -> (,) (app ds more) w
+
+path_trace :: (Form -> Comparison) -> Path -> (,) (([]) Slot) Prelude.Integer
+path_trace order t =
+    case t of
+        Destination n -> (,) ([]) n
+        Guard p yes no ->
+            case test_trace order p of
+                (,) ds v ->
+                    case case v of
+                        Prelude.True -> path_trace order yes
+                        Prelude.False -> path_trace order no of
+                        (,) more n -> (,) (app ds more) n
+
+first_demands :: (([]) Slot) -> (([]) Slot) -> ([]) Slot
+first_demands seen xs =
+    case xs of
+        ([]) -> ([])
+        (:) i tail ->
+            case in_dec slot_eq i seen of
+                Prelude.True -> first_demands seen tail
+                Prelude.False -> (:) i (first_demands ((:) i seen) tail)
+
+lookup_order :: (([]) ((,) Form Comparison)) -> Form -> Comparison
+lookup_order env k =
+    case env of
+        ([]) -> Eq
+        (:) p rest ->
+            case p of
+                (,) j c ->
+                    case form_eq k j of
+                        Prelude.True -> c
+                        Prelude.False -> lookup_order rest k
+
+all_orders ::
+    (([]) Form) ->
+    ((([]) ((,) Form Comparison)) -> Prelude.Bool) ->
+    Prelude.Bool
+all_orders keys check =
+    case keys of
+        ([]) -> check ([])
+        (:) k rest ->
+            all_orders
+                rest
+                ( \env ->
+                    (Prelude.&&)
+                        ( (Prelude.&&)
+                            (check ((:) ((,) k Lt) env))
+                            (check ((:) ((,) k Gt) env))
+                        )
+                        ( (Prelude.||)
+                            (Prelude.not (zero_possible k))
+                            (check ((:) ((,) k Eq) env))
+                        )
+                )
+
+agrees_on_path ::
+    Path ->
+    Path ->
+    (([]) ((,) Form Comparison)) ->
+    Prelude.Bool
+agrees_on_path l r env =
+    case path_trace (lookup_order env) l of
+        (,) xs i ->
+            case path_trace (lookup_order env) r of
+                (,) ys j ->
+                    case list_eq_dec
+                        slot_eq
+                        (first_demands ([]) xs)
+                        (first_demands ([]) ys) of
+                        Prelude.True -> (Prelude.==) i j
+                        Prelude.False -> Prelude.False
+
+guarded_equivalent :: Path -> Path -> Prelude.Bool
+guarded_equivalent l r =
+    all_orders
+        (nodup form_eq (app (path_keys l) (path_keys r)))
+        (agrees_on_path l r)
+
+scalar_equivalent :: Scalar -> Scalar -> Prelude.Bool
+scalar_equivalent l r =
+    case form_eq (normal l) (normal r) of
+        Prelude.True ->
+            case list_eq_dec
+                slot_eq
+                (first_demands ([]) (demands l))
+                (first_demands ([]) (demands r)) of
+                Prelude.True -> Prelude.True
+                Prelude.False -> Prelude.False
+        Prelude.False -> Prelude.False
+
+representative ::
+    (a1 -> Prelude.Bool) ->
+    (a1 -> Prelude.Bool) ->
+    ( a1 ->
+      Prelude.Bool
+    ) ->
+    (([]) a1) ->
+    Prelude.Maybe a1
+representative related same_coverage conclusive candidates =
+    case find related candidates of
+        Prelude.Just first ->
+            case (Prelude.&&) (same_coverage first) (conclusive first) of
+                Prelude.True -> Prelude.Just first
+                Prelude.False -> Prelude.Nothing
+        Prelude.Nothing -> Prelude.Nothing
