@@ -42,12 +42,13 @@ import Infector.Policy.Suites (SuiteTarget (SuiteTarget), fastSuites, renderSuit
 import System.Directory (canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, emptyPermissions, findExecutable, listDirectory, removeDirectoryRecursive, removeFile, setOwnerExecutable, setOwnerReadable, setPermissions)
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
-import System.FilePath ((</>))
+import System.FilePath (takeDirectory, (</>))
 import System.IO (IOMode (WriteMode), hClose, withBinaryFile)
 import System.Process (
     CreateProcess (cwd, env, std_err, std_in, std_out),
     StdStream (CreatePipe, UseHandle),
     proc,
+    readCreateProcessWithExitCode,
     readProcessWithExitCode,
     waitForProcess,
     withCreateProcess,
@@ -76,6 +77,12 @@ main =
                 , testCase "takes its warning selection from cabal/warnings.project alone" . withScratch $ \scratch -> do
                     verdict <- build CompilerDefaults RejectedFixture "missing-signature" scratch
                     verdict @?= Accepted
+                ]
+            , testGroup
+                "Rocq proof gate"
+                [ rejectsProof "rejects an unfinished proof" "proof/Examples.v" "\nExample unfinished : False. Admitted.\n" "Unfinished proof"
+                , rejectsProof "rejects an unused axiom" "proof/Examples.v" "\nConjectures unused_claim : False.\n" "unused_claim"
+                , rejectsProof "rejects a change to the shipped Haskell" shippedKernel "\n-- Changed after extraction.\n" "differs from Rocq extraction"
                 ]
             , testGroup
                 "repository-gates"
@@ -452,6 +459,20 @@ build configuration kind name scratch = do
     package <- fixture environment warnings kind name
     project <- assembleProject environment configuration package scratch
     runGate environment warnings [Target project]
+
+shippedKernel :: FilePath
+shippedKernel = "infector/plugin/protocol/Infector/Protocol/BooleanKernel.inc"
+
+rejectsProof :: String -> FilePath -> String -> String -> TestTree
+rejectsProof description file defect diagnostic = testCase description . withScratch $ \scratch -> do
+    root <- repositoryRoot <$> locateEnvironment
+    copyTree (root </> "proof") (scratch </> "proof")
+    createDirectoryIfMissing True (takeDirectory (scratch </> shippedKernel))
+    copyTree (root </> shippedKernel) (scratch </> shippedKernel)
+    appendFile (scratch </> file) defect
+    (status, _, errors) <- readCreateProcessWithExitCode (proc "runghc" ["proof/Check.hs"]){cwd = Just scratch} ""
+    status @?= ExitFailure 1
+    assertBool errors (diagnostic `isInfixOf` errors)
 
 scratchRepository :: FilePath -> IO FilePath
 scratchRepository scratch = do
