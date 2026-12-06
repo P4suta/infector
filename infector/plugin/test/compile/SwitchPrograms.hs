@@ -392,7 +392,10 @@ comprehensions = Program "fixtures/switch/list-comprehensions" ["Main.hs"] ["([(
 
 comprehensionSites :: [Site]
 comprehensionSites =
-    [ site "lower pivot" (Swap "comparison-boundary" "less-to-less-equal" "<" "<=") 5 33 ("splitModel" :| []) 0 "([(1,10),(2,20)],[(3,30)])"
+    [ negated "Main.hs" "splitModel" 5 31 "k < n" [(0, "([(2,20),(3,30)],[(3,30)])")]
+    , negated "Main.hs" "splitModel" 6 31 "k > n" [(0, "([(1,10)],[(1,10),(2,20)])")]
+    , negated "Main.hs" "gather" 10 64 "y > n" [(1, "[5]")]
+    , site "lower pivot" (Swap "comparison-boundary" "less-to-less-equal" "<" "<=") 5 33 ("splitModel" :| []) 0 "([(1,10),(2,20)],[(3,30)])"
     , site "upper pivot" greater 6 33 ("splitModel" :| []) 0 "([(1,10)],[(2,20),(3,30)])"
     , site "result" PlusToMinus 10 15 ("gather" :| []) 1 "[4]"
     , site "nested generator" MinusToPlus 10 29 ("gather" :| []) 1 "[7,8]"
@@ -415,7 +418,9 @@ extendedComprehensions =
 
 extendedComprehensionSites :: [Site]
 extendedComprehensionSites =
-    [ negated "Monadic.hs" "rows" 15 48 "n < limit" [(5, "[]")]
+    [ negated "Parallel.hs" "pairs" 6 38 "x < n" [(1, "[(3,4)]")]
+    , negated "Transformed.hs" "groups" 8 29 "x > 0" [(3, "[[0]]")]
+    , negated "Monadic.hs" "rows" 15 48 "n < limit" [(5, "[]")]
     , site "Monadic.hs" "select" PlusToMinus 9 22 0 "[Nothing,Nothing,Just (-1),Nothing]"
     , site "Monadic.hs" "select" less 9 48 0 "[Nothing,Nothing,Just 7,Just 8]"
     , site "Parallel.hs" "pairs" MinusToPlus 6 29 1 "[]"

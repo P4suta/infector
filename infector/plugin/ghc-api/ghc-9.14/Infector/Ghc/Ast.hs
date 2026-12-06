@@ -252,25 +252,25 @@ guardedRightHandSide visit context later (GRHS extension guards body) = do
             rewritten <- expression visit guardContext predicate
             switched <- visitCondition visit (contextDeclarations context) (contextPatternInput context || not later) predicate rewritten
             pure (BodyStmt ext switched sequencing guarding)
-        guarded other = statement visit guardContext other
+        guarded other = statement visit False guardContext other
         guardContext = context{contextPatternInput = True}
     rewrittenGuards <- traverse (located guarded) guards
     rewrittenBody <- expression visit context body
     pure $! GRHS extension rewrittenGuards rewrittenBody
 
-statements :: Visitor -> Context -> [ExprLStmt GhcTc] -> TcM [ExprLStmt GhcTc]
-statements visit context = traverse (located (statement visit context))
+statements :: Visitor -> Bool -> Context -> [ExprLStmt GhcTc] -> TcM [ExprLStmt GhcTc]
+statements visit filters context = traverse (located (statement visit filters context))
 
 -- | Visit the written expressions in a guard or comprehension statement.
-statement :: Visitor -> Context -> StmtLR GhcTc GhcTc (LHsExpr GhcTc) -> TcM (StmtLR GhcTc GhcTc (LHsExpr GhcTc))
-statement visit context original = case original of
-    BodyStmt extension condition sequencing guarding -> (\rewritten -> BodyStmt extension rewritten sequencing guarding) <$!> expression visit context condition
+statement :: Visitor -> Bool -> Context -> StmtLR GhcTc GhcTc (LHsExpr GhcTc) -> TcM (StmtLR GhcTc GhcTc (LHsExpr GhcTc))
+statement visit filters context original = case original of
+    BodyStmt extension condition sequencing guarding -> (\rewritten -> BodyStmt extension rewritten sequencing guarding) <$!> (if filters then conditionExpression else expression) visit context condition
     LastStmt extension result stripped ret -> (\rewritten -> LastStmt extension rewritten stripped ret) <$!> expression visit context result
     BindStmt extension pattern_ value -> BindStmt extension pattern_ <$!> expression visit context value
     LetStmt extension binds -> LetStmt extension <$!> localBinds visit (toList (contextDeclarations context)) binds
     ParStmt extension blocks mzip bind -> (\rewritten -> ParStmt extension rewritten mzip bind) <$!> traverse parallelBlock blocks
     TransStmt{trS_stmts = qualifiers, trS_using = using, trS_by = key} -> do
-        rewrittenQualifiers <- statements visit context qualifiers
+        rewrittenQualifiers <- statements visit filters context qualifiers
         rewrittenUsing <- expression visit context using
         rewrittenKey <- traverse (expression visit context) key
         pure $! original{trS_stmts = rewrittenQualifiers, trS_using = rewrittenUsing, trS_by = rewrittenKey}
@@ -278,7 +278,7 @@ statement visit context original = case original of
     XStmtLR{} -> pure original
   where
     parallelBlock :: ParStmtBlock GhcTc GhcTc -> TcM (ParStmtBlock GhcTc GhcTc)
-    parallelBlock (ParStmtBlock extension qualifiers binders ret) = (\rewritten -> ParStmtBlock extension rewritten binders ret) <$!> statements visit context qualifiers
+    parallelBlock (ParStmtBlock extension qualifiers binders ret) = (\rewritten -> ParStmtBlock extension rewritten binders ret) <$!> statements visit filters context qualifiers
 
 {- | The bindings of a @where@ or @let@ clause below the declarations with these names, outermost first.
 The type checker holds value bindings as 'NValBinds' alone, so the traversal skips the renamer's form 'ValBinds' like every other form that it doesn't cover.
@@ -329,7 +329,7 @@ expression visit context node@(L location body) = case body of
         rewrittenInner <- expression visit context inner
         pure $! HsLet extension rewrittenBinds rewrittenInner
     HsDo extension flavour qualifiers
-        | flavour `elem` [ListComp, MonadComp] -> rebuilt (HsDo extension flavour <$!> located (statements visit context) qualifiers)
+        | flavour `elem` [ListComp, MonadComp] -> rebuilt (HsDo extension flavour <$!> located (statements visit (flavour == ListComp) context) qualifiers)
         | otherwise -> skip
     ExplicitList extension elements -> rebuilt (ExplicitList extension <$!> traverse (expression visit context) elements)
     RecordCon extension constructor fields -> visitIdentifierOr (rebuilt (RecordCon extension constructor <$!> recordFields fields))
