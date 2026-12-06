@@ -8,7 +8,7 @@
 {- HLINT ignore "Use lambda-case" -}
 
 -- | Rocq generates the Boolean equivalence checker and campaign scheduler.
-module Infector.Protocol.BooleanKernel (Slot (..), Expr (..), Plan (..), equivalent, schedule, exact_positions) where
+module Infector.Protocol.BooleanKernel (Slot (..), Expr (..), Choice (..), Plan (..), equivalent, equivalent_branches, schedule, exact_positions) where
 
 import Prelude qualified
 
@@ -40,6 +40,12 @@ length l =
     case l of
         ([]) -> 0
         (:) _ l' -> Prelude.succ (length l')
+
+app :: (([]) a1) -> (([]) a1) -> ([]) a1
+app l m =
+    case l of
+        ([]) -> m
+        (:) a l1 -> (:) a (app l1 m)
 
 sumbool_rect :: (() -> a1) -> (() -> a1) -> Prelude.Bool -> a1
 sumbool_rect f f0 s =
@@ -106,6 +112,12 @@ list_eq_dec eq_dec l l' =
         )
         l
         l'
+
+forallb :: (a1 -> Prelude.Bool) -> (([]) a1) -> Prelude.Bool
+forallb f l =
+    case l of
+        ([]) -> Prelude.True
+        (:) a l0 -> (Prelude.&&) (f a) (forallb f l0)
 
 partition :: (a1 -> Prelude.Bool) -> (([]) a1) -> (,) (([]) a1) (([]) a1)
 partition f l =
@@ -613,3 +625,23 @@ exact_positions count positions =
             Prelude.True -> Prelude.True
             Prelude.False -> Prelude.False
         )
+
+data Choice
+    = Opaque Prelude.Integer
+    | Decide Expr Choice Choice
+
+labels :: Choice -> ([]) Prelude.Integer
+labels c =
+    case c of
+        Opaque n -> (:) n ([])
+        Decide _ l r -> app (labels l) (labels r)
+
+probe :: Prelude.Integer -> Choice -> Expr
+probe key c =
+    case c of
+        Opaque n -> Literal ((Prelude.==) n key)
+        Decide test yes no -> Branch test (probe key yes) (probe key no)
+
+equivalent_branches :: Choice -> Choice -> Prelude.Bool
+equivalent_branches l r =
+    forallb (\key -> equivalent (probe key l) (probe key r)) ((:) 0 (labels l))

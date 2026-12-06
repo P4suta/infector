@@ -1,4 +1,5 @@
 Require Import BooleanEquivalence.
+Require Import BranchEquivalence.
 
 Definition p := InputVar A.
 Definition q := InputVar B.
@@ -35,6 +36,12 @@ Example simultaneous_edits :
              (Conjoin (Literal false) (Literal true)) = true /\
   equivalent (Conjoin (Literal false) (Literal false))
              (Conjoin (Literal true) (Literal true)) = false.
+Proof. repeat split; reflexivity. Qed.
+
+Example opaque_branch :
+  let before := Decide p (Opaque 0) (Decide p (Opaque 1) (Opaque 2)) in
+  equivalent_branches before (Decide p (Opaque 0) (Decide p (Opaque 3) (Opaque 2))) = true /\
+  equivalent_branches before (Decide p (Opaque 3) (Decide p (Opaque 1) (Opaque 2))) = false.
 Proof. repeat split; reflexivity. Qed.
 
 Example empty_selection : schedule negb nil = SkipSuites nil.
