@@ -92,6 +92,7 @@ library
     Infector.Core.RunCampaign
     Infector.Core.SuiteRun
     Infector.Core.Workspace
+    Infector.Protocol.BooleanProof
     Infector.Protocol.Digest
     Infector.Protocol.Json
     Infector.Protocol.Manifest

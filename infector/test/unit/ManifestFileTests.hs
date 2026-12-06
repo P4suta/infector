@@ -8,6 +8,7 @@ import Control.Monad ((>=>))
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.List.NonEmpty (NonEmpty ((:|)))
+import Data.Map.Strict qualified as Map
 import EncodingEdits (dropFinalLineFeed, firstDifference, replaceOnce, swapTwoElements)
 import Infector.Core.ManifestFile (
     JsonType (ArrayType, IntegerType, ObjectType, StringType),
@@ -25,6 +26,7 @@ import Infector.Core.ManifestFile (
     MemberStep (ArrayElement, MemberKey),
     decodeManifest,
  )
+import Infector.Protocol.BooleanProof (ProofInput (ProofInput), certifies)
 import Infector.Protocol.Digest (digestOf, parseDigest)
 import Infector.Protocol.Manifest (
     Instrumentation (Instrumentation),
@@ -33,6 +35,7 @@ import Infector.Protocol.Manifest (
     PluginIdentity (PluginIdentity, pluginBuild, pluginVersion),
     SourceFile (SourceFile, sourceFileHash, sourceFilePath),
     encodeManifest,
+    withProofInputs,
  )
 import Infector.Protocol.MutantIdentity (parseMutantId, parseOperatorId, parseSourcePath, sourceSpan)
 import Infector.Protocol.Session (parseSessionDigest, sessionDigest)
@@ -82,6 +85,24 @@ acceptedTests =
         [ testCase "reads the shared golden manifest as a manifest that the encoder writes as the golden's bytes" $ do
             golden <- goldenBytes
             encodeManifest <$> decodeManifest golden @?= Right golden
+        , testCase "preserves proof inputs in a format 2 manifest" $ do
+            golden <- goldenBytes
+            manifest <- either (fail . show) pure (decodeManifest golden)
+            identifier <- either (fail . show) pure (parseMutantId "0123456789abcdef")
+            case manifestOutcome manifest of
+                InternalError detail -> fail (show detail)
+                Instrumented records -> do
+                    let attached = manifest{manifestOutcome = withProofInputs records (Map.singleton identifier [ProofInput 1 "&00" "|00"])}
+                        encoded = encodeManifest attached
+                    assertBool "selects schema 2" (ByteString.isInfixOf "\"schema\": 2" encoded)
+                    decodeManifest encoded @?= Right attached
+        , testCase "requires bounded complete evidence for all simultaneous edits" $ do
+            certifies 1 [ProofInput 1 "&00" "|00"] @?= True
+            certifies 1 [ProofInput 1 "&f&0f" "|f&0f"] @?= False
+            certifies 2 [ProofInput 1 "&00" "|00"] @?= False
+            certifies 2 [ProofInput 2 "&ff" "&tt"] @?= False
+            certifies 1 [ProofInput 1 "8" "8"] @?= False
+            certifies 1 [ProofInput 1 "0t" "0"] @?= False
         , testCase "reads the encoding of an internal error as that manifest with its detail" $ do
             manifest <- internalErrorManifest
             decodeManifest (encodeManifest manifest) @?= Right manifest
@@ -115,9 +136,9 @@ schemaTests =
     testGroup
         "schema"
         [ refusesGoldenEdit
-            "refuses schema 2 as an unsupported schema with the number 2"
-            (replaceOnce "\"schema\": 1," "\"schema\": 2,")
-            (UnsupportedSchema (Just 2))
+            "refuses schema 3 as an unsupported schema with the number 3"
+            (replaceOnce "\"schema\": 1," "\"schema\": 3,")
+            (UnsupportedSchema (Just 3))
         , refusesGoldenEdit
             "refuses a manifest without the member schema as an unsupported schema without a number"
             (replaceOnce "  \"schema\": 1,\n" "")
@@ -131,9 +152,9 @@ schemaTests =
             (\golden -> pure ("[" <> golden <> "]"))
             (UnsupportedSchema Nothing)
         , refusesGoldenEdit
-            "refuses schema 2 with an unknown status as an unsupported schema, because the schema comes first"
-            (replaceOnce "\"schema\": 1," "\"schema\": 2," >=> replaceOnce "\"status\": \"instrumented\"" "\"status\": \"skipped\"")
-            (UnsupportedSchema (Just 2))
+            "refuses schema 3 with an unknown status as an unsupported schema, because the schema comes first"
+            (replaceOnce "\"schema\": 1," "\"schema\": 3," >=> replaceOnce "\"status\": \"instrumented\"" "\"status\": \"skipped\"")
+            (UnsupportedSchema (Just 3))
         ]
 
 {- | The third step: a missing member, a member of another JSON type, or a member whose value the protocol refuses.

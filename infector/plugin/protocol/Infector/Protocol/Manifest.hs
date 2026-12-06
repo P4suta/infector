@@ -1,5 +1,6 @@
 {-# LANGUAGE DerivingStrategies #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE PatternSynonyms #-}
 
 {- | The manifest that the plugin writes for each module whose canonical source path is in the session's mutable set, and its JSON encoding.
 The plugin writes no manifest for any other module.
@@ -9,7 +10,9 @@ module Infector.Protocol.Manifest (
     Manifest (..),
     PluginIdentity (..),
     SourceFile (..),
-    ModuleOutcome (..),
+    ModuleOutcome (Instrumented, InternalError),
+    withProofInputs,
+    moduleProofInputs,
     Instrumentation (..),
     MutantRecord (..),
     mutantRecordId,
@@ -34,7 +37,10 @@ import Data.Foldable (find, toList)
 import Data.Kind (Type)
 import Data.List (sortOn)
 import Data.List.NonEmpty (NonEmpty)
+import Data.Map.Strict (Map)
+import Data.Map.Strict qualified as Map
 import Data.Text (Text)
+import Infector.Protocol.BooleanProof (ProofInput (ProofInput))
 import Infector.Protocol.Digest (Digest, renderDigest)
 import Infector.Protocol.Json (Json (JsonArray, JsonNumber, JsonObject, JsonString), renderJson)
 import Infector.Protocol.MutantIdentity (
@@ -56,7 +62,7 @@ import Infector.Protocol.OperatorCatalog (OperatorFamily, OperatorSwap (swapOrig
 import Infector.Protocol.Session (SessionDigest, renderSessionDigest)
 
 {- | One mutable module's manifest, encoded as an object with the keys @schema@, @plugin@, @session@, @unit@, @module@, @source@, and @status@, followed by the keys of its outcome.
-The key @schema@ always holds the number 1.
+The key @schema@ holds 2 when the manifest carries proof inputs and 1 otherwise.
 A span is an object with the keys @start-line@, @start-column@, @end-line@, and @end-column@.
 -}
 type Manifest :: Type
@@ -98,12 +104,29 @@ data SourceFile = SourceFile
 type ModuleOutcome :: Type
 data ModuleOutcome
     = -- | The key @status@ holds @instrumented@, and the keys @mutants@, @rejected@, and @skipped-regions@ follow.
-      Instrumented Instrumentation
+      Installed Instrumentation (Map MutantId [ProofInput])
     | {- | The key @status@ holds @internal-error@, and the key @detail@ follows with the rendered exception.
       The module stayed unchanged, and no collection key appears.
       -}
       InternalError Text
     deriving stock (Eq, Show)
+
+-- | Instrumentation shared by both manifest formats.
+pattern Instrumented :: Instrumentation -> ModuleOutcome
+pattern Instrumented result <- Installed result _
+  where
+    Instrumented result = Installed result Map.empty
+
+{-# COMPLETE Instrumented, InternalError #-}
+
+-- | Attach the Boolean terms for each source edit to the bytes fingerprinted by GHC.
+withProofInputs :: Instrumentation -> Map MutantId [ProofInput] -> ModuleOutcome
+withProofInputs = Installed
+
+-- | Format 1 and failed modules carry no evidence.
+moduleProofInputs :: ModuleOutcome -> Map MutantId [ProofInput]
+moduleProofInputs (Installed _ proofs) = proofs
+moduleProofInputs (InternalError _) = Map.empty
 
 -- | The collections of an instrumented module.
 type Instrumentation :: Type
@@ -233,7 +256,7 @@ encodeManifest manifest = renderJson (manifestJson manifest)
 manifestJson :: Manifest -> Json
 manifestJson manifest =
     JsonObject $
-        [ ("schema", JsonNumber 1)
+        [ ("schema", JsonNumber (if Map.null (moduleProofInputs (manifestOutcome manifest)) then 1 else 2))
         , ("plugin", JsonObject [("version", JsonString (pluginVersion plugin)), ("build", JsonString (renderDigest (pluginBuild plugin)))])
         , ("session", JsonString (renderSessionDigest (manifestSession manifest)))
         , ("unit", JsonString (manifestUnit manifest))
@@ -250,13 +273,16 @@ manifestJson manifest =
 
 outcomeJson :: SourcePath -> ModuleOutcome -> [(Text, Json)]
 outcomeJson path outcome = case outcome of
-    Instrumented instrumentation ->
+    Installed instrumentation proofs ->
         [ ("status", JsonString "instrumented")
         , ("mutants", JsonArray (map (mutantJson path) (sortOn mutantOrder (instrumentationMutants instrumentation))))
         , ("rejected", JsonArray (map candidateJson (sortOn candidateOrder (instrumentationRejected instrumentation))))
         , ("skipped-regions", JsonArray (map regionJson (sortOn regionOrder (instrumentationSkippedRegions instrumentation))))
         ]
+            <> [("proofs", JsonArray [JsonObject [("id", JsonString (renderMutantId identifier)), ("inputs", JsonArray (map input terms))] | (identifier, terms) <- Map.toAscList proofs]) | not (Map.null proofs)]
     InternalError detail -> [("status", JsonString "internal-error"), ("detail", JsonString detail)]
+  where
+    input (ProofInput count before after) = JsonObject [("occurrences", JsonNumber count), ("original", JsonString before), ("replacement", JsonString after)]
 
 mutantJson :: SourcePath -> MutantRecord -> Json
 mutantJson path mutant =

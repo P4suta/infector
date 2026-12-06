@@ -85,6 +85,7 @@ library protocol
   import: language
   hs-source-dirs: protocol
   exposed-modules:
+    Infector.Protocol.BooleanProof
     Infector.Protocol.Digest
     Infector.Protocol.Json
     Infector.Protocol.Manifest

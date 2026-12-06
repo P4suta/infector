@@ -20,6 +20,7 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)), nonEmpty)
+import Data.Map.Strict qualified as Map
 import Data.Scientific (Scientific)
 import Data.Text (Text)
 import Data.Text qualified as Text
@@ -37,6 +38,7 @@ import Infector.Core.JsonMembers (
     optionalMember,
     string,
  )
+import Infector.Protocol.BooleanProof (ProofInput (ProofInput))
 import Infector.Protocol.Digest (DigestRejection, parseDigest)
 import Infector.Protocol.Manifest (
     Instrumentation (Instrumentation),
@@ -50,6 +52,7 @@ import Infector.Protocol.Manifest (
     encodeManifest,
     parseRejectionReason,
     parseSkipReason,
+    withProofInputs,
  )
 import Infector.Protocol.MutantIdentity (
     OperatorId,
@@ -68,7 +71,7 @@ import Infector.Protocol.Session (parseSessionDigest)
 Each collection keeps the order of the bytes, which is the order that the encoder writes.
 The reader checks other bytes in four steps and returns the failure of the first step that they don't pass.
 First, the bytes must be one JSON value in UTF-8, or they fail with 'MalformedJson'.
-Second, that value must be an object whose member @schema@ is the number 1, or they fail with 'UnsupportedSchema'.
+Second, that value must be an object whose member @schema@ is 1 or 2, or they fail with 'UnsupportedSchema'.
 Third come the members that the encoder writes for the manifest's status, of which only the replacement of a rejected candidate may be absent.
 Each must be present, have its JSON type, and hold a value that the protocol accepts, or the bytes fail with 'InvalidMember'.
 When more than one member is at fault, the failure names one of them.
@@ -88,7 +91,7 @@ type ManifestDecodeFailure :: Type
 data ManifestDecodeFailure
     = -- | The bytes aren't one JSON value in UTF-8, with the JSON parser's message.
       MalformedJson Text
-    | {- | The value isn't an object whose member @schema@ is the number 1.
+    | {- | The value isn't an object whose member @schema@ is 1 or 2.
       It holds the member's number, or nothing when the member is missing or holds another type, or when the value isn't an object.
       -}
       UnsupportedSchema (Maybe Scientific)
@@ -121,17 +124,13 @@ data MemberDefect
       UnknownCode Text
     deriving stock (Eq, Show)
 
--- | The top-level object, when the value is an object whose member @schema@ is the number 1 in any notation.
+-- | The top-level object, when the value is an object whose member @schema@ is 1 or 2 in any notation.
 schemaObject :: Value -> Either ManifestDecodeFailure Object
 schemaObject value = case value of
     Object members
         | Just (Number schema) <- KeyMap.lookup "schema" members ->
-            if schema == manifestSchema then Right members else Left (UnsupportedSchema (Just schema))
+            if schema `elem` [1, 2] then Right members else Left (UnsupportedSchema (Just schema))
     _ -> Left (UnsupportedSchema Nothing)
-
--- | The number that @encodeManifest@ writes as the member @schema@ of every manifest.
-manifestSchema :: Scientific
-manifestSchema = 1
 
 -- | The members that every manifest holds before its status, as a manifest that still needs its outcome.
 manifestHeader :: Object -> Either MemberFault (ModuleOutcome -> Manifest)
@@ -161,8 +160,15 @@ moduleOutcome :: Object -> Either MemberFault ModuleOutcome
 moduleOutcome members = do
     status <- topLevelMember "status" (code parseStatus) members
     case status of
-        InstrumentedStatus -> Instrumented <$> instrumentation members
+        InstrumentedStatus
+            | KeyMap.lookup "schema" members == Just (Number 2) ->
+                withProofInputs <$> instrumentation members <*> (Map.fromList <$> topLevelMember "proofs" (arrayOf (objectOf evidence)) members)
+            | otherwise -> Instrumented <$> instrumentation members
         InternalErrorStatus -> InternalError <$> topLevelMember "detail" string members
+  where
+    evidence entry = (,) <$> member "id" (digestWith parseMutantId) entry <*> member "inputs" (arrayOf (objectOf input)) entry
+    input :: Object -> Either ValueFault ProofInput
+    input fields = ProofInput <$> member "occurrences" integer fields <*> member "original" string fields <*> member "replacement" string fields
 
 instrumentation :: Object -> Either MemberFault Instrumentation
 instrumentation members =
