@@ -80,7 +80,7 @@ import Infector.Core.SuiteRun (
     SuiteSetup (SuiteSetup, setupArguments, setupChanges, setupEnvironment, setupExecutable, setupWorkingDirectory),
  )
 import Infector.Core.Workspace (BaselineOutputPaths (baselineOutputStandardError, baselineOutputStandardOutput))
-import Infector.Protocol.BooleanProof (certifies)
+import Infector.Protocol.BooleanProof (certifiesPositions)
 import Infector.Protocol.Digest (Digest)
 import Infector.Protocol.Manifest (
     Instrumentation (instrumentationMutants, instrumentationRejected),
@@ -311,7 +311,7 @@ campaignInventory campaignSession hashes files = do
             Set.fromList
                 [ key
                 | (key, record) <- Map.toList (Map.restrictKeys (maybe Map.empty fst (Map.lookup file reconciled)) selected)
-                , all (maybe False (certifies (mutantOccurrences record)) . Map.lookup key . moduleProofInputs . manifestOutcome . snd) entries
+                , all (maybe False (certifiesPositions (mutantOccurrences record)) . Map.lookup key . moduleProofInputs . manifestOutcome . snd) entries
                 ]
         forBuild expected selected
             | all ((== expected) . pluginBuild . manifestPlugin . snd) currentManifests = Set.unions (Map.elems (Map.mapWithKey (certified selected) current))

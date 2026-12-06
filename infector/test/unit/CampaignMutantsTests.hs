@@ -26,7 +26,7 @@ import Infector.Core.CampaignFailure (
     CampaignFailure (ConflictingMutantId, DisagreeingManifests, MissingManifests, MixedPluginBuilds, ModuleInternalError),
  )
 import Infector.Core.ManifestFile (decodeManifest)
-import Infector.Protocol.BooleanProof (ProofInput (ProofInput))
+import Infector.Protocol.BooleanProof (ProofInput (LocatedProof, ProofInput))
 import Infector.Protocol.Digest (Digest, digestOf)
 import Infector.Protocol.Manifest (
     Instrumentation (Instrumentation),
@@ -56,12 +56,14 @@ campaignMutantsTests =
             fixture <- campaign
             let firstRecord = fixtureFirst fixture
                 identifier = mutantRecordId (fixtureLayout fixture) firstRecord
-                input = ProofInput (mutantOccurrences firstRecord) "&00" "|00"
+                input = LocatedProof [1 .. mutantOccurrences firstRecord] "&00" "|00"
                 records = Instrumentation [firstRecord, fixtureSecond fixture] [] []
                 certified = (layoutManifest fixture){manifestOutcome = withProofInputs records (Map.singleton identifier [input])}
                 selected = Set.singleton identifier
                 check build ids other = (\inventory -> certifiedMutants inventory build ids) <$> campaignInventory (fixtureSession fixture) (fixtureHashes fixture) [("first", Just certified), ("second", Just other{manifestUnit = "other-unit"}), ("other", Just (otherManifest fixture))]
             check (digestOf "plugin build") selected certified @?= Right selected
+            let counted = certified{manifestOutcome = withProofInputs records (Map.singleton identifier [ProofInput (mutantOccurrences firstRecord) "&00" "|00"])}
+            check (digestOf "plugin build") selected counted @?= Right Set.empty
             check (digestOf "plugin build") Set.empty certified @?= Right Set.empty
             check (digestOf "different adapter") selected certified @?= Right Set.empty
             check (digestOf "plugin build") selected (layoutManifest fixture) @?= Right Set.empty
