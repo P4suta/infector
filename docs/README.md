@@ -1,8 +1,8 @@
 # Reproduce mutation reports
 
 Run `infector run` in the directory containing your Cabal project or standalone package.
-The command runs each test suite twice with tracing before activating any mutation.
-Status 0 covers an empty selection or a report containing only `killed` and `ignored` results.
+The command builds the project and checks selected mutations for equivalence before starting any test executable.
+Status 0 covers an empty selection or a report containing only `killed`, `equivalent`, and `ignored` results.
 Exit status 1 means at least one mutation survived or no suite reached it.
 Exit status 2 means a result was inconclusive and the run found no undetected mutation.
 A failing baseline exits with status 3, a failing build with status 4, and an infrastructure error with status 5.
@@ -12,6 +12,25 @@ If you supply `--plugin-package-db` and `--plugin-unit-id`, use a plugin that re
 Infector loads the registered shared library and leaves package resolution to the target project.
 A custom plugin receives `--require-module-option` and the session path as its external plugin options.
 It must honor the module's `Infector.Plugin` session option so that Cabal configurations can turn off instrumentation.
+
+## Skip tests for equivalent Boolean mutations
+
+Run `infector run --report json=report.json` to record which mutants are equivalent.
+If the selection is empty or the checker certifies every selected mutant, the command exits with status 0 and starts no test executable.
+If any mutant needs measurement, each suite runs twice with tracing and then tests the unproven mutants it reached.
+A failed baseline stops the campaign with status 3.
+An empty package or changed-line selection prints `0 mutants selected`.
+An absent `--mutant ID` exits with status 64 and identifies the missing ID.
+
+The checker compares the Boolean result and the order of first demands on local variables.
+For example, replacing `p && p` with `p || p` preserves both, including when evaluating `p` throws or diverges.
+The fragment includes Boolean literals, local variables, Prelude negation and connectives, and conditionals within 64 nodes and eight variables per expression.
+Each build unit must supply evidence for every occurrence of the selected edit.
+An edit that changes short-circuit demand requires measurement even when its truth table stays the same.
+
+Native format 2 records `baseline` as `not-run` when no suite ran and counts certified mutants as `equivalent`.
+Its score divides kills by the total number of killed, surviving, and unreached mutants.
+Stryker displays a certified edit as `Ignored` with reason `equivalent`.
 
 ## Export reports
 
@@ -81,6 +100,9 @@ main = do
     Right (CampaignCompleted summary _) -> print summary
     failure -> fail (show failure)
 ```
+
+Both `runCampaignWithWrapper` and `runCampaignWithProofs` accept the wrapper path, search path separator, and run options and use the CLI's automatic proof checks.
+The latter returns the campaign outcome and a map from each selected mutant ID to its final status on completion.
 
 To replay an ID from a report, add `text` to `build-depends` and pass the selected options to `runCampaignWithWrapper`.
 

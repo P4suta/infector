@@ -1,7 +1,7 @@
 # Architecture
 
 Infector instruments Haskell packages and runs their Cabal test suites to identify changes the tests miss.
-`infector run` builds the bundled plugin, captures each suite's invocation, and runs two baselines before activating mutations.
+`infector run` builds the bundled plugin, captures each suite's invocation, and checks the selected mutants for equivalence before deciding whether to start a suite.
 The terminal identifies missed changes and prints their replay commands.
 The native JSON report records each mutant's result and the campaign exit code.
 The CLI can also write a Stryker report from the same campaign.
@@ -27,8 +27,9 @@ Later work rewrites this document in place, and the records under `docs/adr/` ex
 ## Product contract
 
 The user runs `infector` in the root of a Cabal project.
-The tool finds the project, builds it once with instrumentation in an isolated build directory, and runs every test suite without an active mutant.
-It then runs each mutant in a fresh process with every suite that reached it and classifies the outcome.
+The tool finds the project and builds it once with instrumentation in an isolated build directory.
+If any selected mutant needs measurement, two baseline runs establish which suites reached it.
+The scheduler measures unproven mutants in fresh processes and classifies their outcomes.
 It never edits a `.cabal` file or test code, adds no dependency, and reads no configuration file.
 Any `exitcode-stdio-1.0` test suite works, whether it uses tasty, hspec, HUnit, QuickCheck, hedgehog, or a hand-written `main`.
 
@@ -44,7 +45,7 @@ The compile suite checks both on its fixture programs with the sweeps that the s
 Validity means that a candidate that doesn't type-check never reaches the build.
 The plugin drops such a candidate inside the compiler with a recorded reason, so a candidate never breaks the user's build.
 
-A campaign completes when the baseline passes and every selected mutant has a terminal result.
+A campaign completes when every required baseline passes and every selected mutant has a terminal result.
 Completion also requires that counters recomputed from the results equal the counters that the engine maintained along the way.
 
 ## Pipeline
@@ -76,10 +77,12 @@ Every mutable file of a built component needs a manifest.
 The record [embed every mutant in one build](adr/embed-every-mutant-in-one-build.md) explains why one build carries every mutant.
 
 Selection can narrow the manifest mutants by ID, by changed lines since a Git revision, or by both.
-The baseline runs each suite twice on the instrumented binary with tracing on and no active mutant.
+The extracted Rocq scheduler partitions the distinct selected IDs by their proof verdicts.
+An empty measurement set completes without starting a suite.
+Otherwise the baseline runs each suite twice on the instrumented binary with tracing on and no active mutant.
 Both runs must pass, and the union of the guard files they leave behind gives each suite's reached set.
 
-The scheduler runs each selected mutant with the suites that reached it, one fresh process per run.
+The scheduler runs each unproven mutant with the suites that reached it, one fresh process per run.
 Each run sets `INFECTOR_ACTIVE` to the mutant id and `INFECTOR_TRACE` to a fresh directory, and the guard file in that directory witnesses activation.
 Each campaign starts a fresh run.
 The report stage reads the final results and writes the terminal summary and the requested report files.
@@ -608,6 +611,14 @@ In that experiment, the first word of the fingerprint in 16 lowercase hexadecima
 The source hash thus equals the digest of the source file's exact bytes.
 The manifest writes the build fingerprint and the source hash as 16 lowercase hexadecimal digits each, like a mutant id.
 
+Manifest format 2 adds `proofs` to the instrumented outcome.
+Each entry binds one mutant ID to pairs of bounded Boolean expressions and their simultaneous occurrence counts.
+The CLI checks the source hash, the session, the bundled compiler adapter's fingerprint, and GHC's interface dependency on the complete manifest before using the inputs.
+Each GHC interface for the source must attest a verified manifest, including interfaces from other compilation ways.
+A compiled copy without a matching manifest sends its source to measurement.
+Format 1 supplies measurement candidates without proof inputs.
+The [Boolean equivalence decision](adr/prove-boolean-equivalence-before-running-a-mutant.md) describes the semantic boundary.
+
 A mutable module ends with the status `instrumented` or `internal-error`.
 The manifest of an instrumented module lists `mutants`, `rejected`, and `skipped-regions`.
 After an internal error, the manifest carries the rendered exception as its `detail` and no collection.
@@ -638,7 +649,7 @@ That reader accepts exactly the bytes that `encodeManifest` writes for some mani
 The collections keep the order of the bytes, which is the encoder's order.
 The reader checks other bytes in four steps and reports the first step that they fail.
 First, the bytes must be one JSON value in UTF-8.
-Second, that value must be an object whose member `schema` is the number 1.
+Second, the value must be an object whose `schema` member is 1 or 2.
 A failure there keeps the number found, so a manifest of another format version gets a diagnostic of its own.
 Third, each member that the encoder writes for the manifest's status must be present, have its JSON type, and hold a value that `protocol` accepts.
 A failure there names the member by its path of keys and array indices.
@@ -768,7 +779,7 @@ In experiment 6, a user build loaded the three libraries through `-package-db`, 
 On macOS, GHC loaded the shared libraries of the internal libraries by their absolute paths in that experiment.
 
 The build fingerprint is a 64-bit digest, the first eight bytes of an MD5 digest like a mutant id.
-Its input covers the package description file and every file with the extension `.hs` below the directories `src`, `protocol`, and `ghc-api`, whether a stanza lists the file or not.
+Its input covers the package description file and every `.hs` and `.inc` file below the directories `src`, `protocol`, and `ghc-api`, whether a stanza lists the file or not.
 The input holds two netstrings per file: the file's path relative to the package directory, and then the file's exact bytes.
 The files appear in ascending order of those paths.
 A pure function in `protocol` computes the digest from the list of paths and contents, and the splice only finds and reads the files.
@@ -1239,7 +1250,7 @@ Each invocation receives a fresh temporary directory and a separate coverage fil
 
 ### Baseline
 
-The baseline runs each suite twice, alone, on the instrumented binary with tracing on and no active mutant.
+When the plan includes a mutant to measure, the baseline runs each suite twice, alone, on the instrumented binary with tracing on and no active mutant.
 Any failure, or a mix of a pass and a failure, aborts the campaign with exit status 3.
 A suite's reached set is the union over both runs, and its baseline duration is the longer run.
 The proposed `--jobs` option would also run a concurrent baseline to identify suites that must run alone.
@@ -1305,7 +1316,8 @@ A mismatch names each field that differs.
 
 ## Result model
 
-Each selected mutant ends with one of seven results.
+`equivalent` means that every compiling unit supplied a proof for the selected edit.
+The campaign skips its test execution and excludes it from the score.
 `killed` means that a suite failed in a run where the mutant activated.
 `survived` means that the mutant activated and every reaching suite passed.
 `not reached` means that no suite evaluated the mutant's guard during the baseline.
@@ -1391,7 +1403,7 @@ The end-to-end acceptance test reads every member of that subset apart from `cab
 Later fields join the subset without renaming or retyping any field in it, and a reader ignores every field that it doesn't name.
 The keys use kebab-case, so the summary names each result's counter exactly as the result's status.
 
-The top-level object carries `format` with the value `infector-report`, `format-number` with the value 1, `suites`, `summary`, and `files`.
+The top-level object carries `format` with the value `infector-report`, `format-number` with the value 2, `baseline`, `suites`, `summary`, and `files`.
 Each element of `suites` describes one test suite, and its `id` is the suite's Cabal target, such as `layout:test:layout-test`.
 Its `executable` is the absolute path of the suite executable, and its `working-directory` is the directory where cabal ran the suite.
 Its `cabal-environment` object maps each variable that cabal added or changed to its value, so a user can run the suite outside cabal.
@@ -1405,7 +1417,10 @@ The array holds names only and never the value of an inherited variable.
 Each changed variable has exactly one change, so a name appears in at most one of the three members.
 Suites follow their ids, and the names in each object and in `cabal-removed` follow their ascending order.
 
-The `summary` object has the counters `killed`, `survived`, `not-reached`, `not-activated`, `timeout`, `output-limit`, and `ignored`, and the campaign's exit status in `exit-code`.
+The `summary` object counts each status, including `equivalent`, and records the campaign's exit status in `exit-code`.
+The `score` object records kills as its numerator and killed, surviving, and unreached mutants as its denominator.
+A report with no suite launches records `baseline` as `not-run`.
+A completed measurement records `passed`.
 The encoder derives the counters from the statuses of the listed mutants.
 A completed campaign also derives its exit code from the mutant statuses.
 A request for a rejected candidate records exit code 64.
@@ -1419,7 +1434,7 @@ Suites skipped after detection have no entry.
 An absent `runs` field means that the report contains no per-suite verdicts for the mutant.
 The `variant` distinguishes the replacements that one operator offers at one site.
 The `span` object holds `start-line`, `start-column`, `end-line`, and `end-column`, which count from 1 as GHC reports them, with the end column one past the last character.
-The `status` names one of the seven results as `killed`, `survived`, `not-reached`, `not-activated`, `timeout`, `output-limit`, or `ignored`.
+The `status` field holds `killed`, `survived`, `not-reached`, `not-activated`, `timeout`, `output-limit`, `ignored`, or `equivalent`.
 
 The file [`infector/fixtures/reports/example.json`](../infector/fixtures/reports/example.json) shows a whole report with two suites and three files.
 A test keeps that file equal to the encoder's output for the example report that the test builds.
@@ -1430,6 +1445,7 @@ Its lines and UTF-16 columns start at 1 and have an exclusive end.
 The native report uses GHC columns, which count code points and expand tabs to eight-column stops.
 The viewer's display thresholds are 60 and 80.
 infector maps `killed` to `Killed`, `survived` to `Survived`, `not reached` to `NoCoverage`, and `ignored` to `Ignored`.
+The `equivalent` status maps to `Ignored` with `statusReason` set to `equivalent`.
 The three inconclusive results map to `RuntimeError` with the reason in `statusReason`.
 Stryker counts its own `Timeout` as detected, so this mapping keeps the schema-side score equal to the native score.
 The record [export the Stryker report schema](adr/export-the-stryker-report-schema.md) explains the mapping.
@@ -1859,7 +1875,7 @@ It expects the golden manifest to read as a manifest that the encoder writes as 
 It expects the encoding of an internal error to read as that manifest with its detail.
 Each refused variant derives from the golden's bytes or from the encoder's output, so no test spells out a whole manifest.
 At the first step, the golden cut in half and a word in Latin-1 inside a string fail as malformed JSON.
-At the second, schema 2 fails with the number kept, while a missing schema, the string `"1"` as the schema, and an array around the golden fail without a number.
+At the second, schema 3 fails with the number kept, while a missing schema, the string `"1"` as the schema, and an array around the golden fail without a number.
 At the third, the failure names the member for a missing occurrence count, occurrences as a string, and a digest in uppercase.
 It names the member for a span that ends before it starts, an unknown status, and an unknown reason of a rejected candidate or a skipped region as well.
 The same holds for an absolute source path, an operator id in mixed case, and an empty declaration path.
@@ -1868,7 +1884,7 @@ At the fourth, reordered members, an added member, another valid mutant id, and 
 An extra or a missing final line feed, occurrences written as `2.0`, and collections beside an internal error fail the same way.
 Each such failure must give the offset of the first byte where the variant and the encoder's bytes differ.
 Two cases check the order of the steps.
-Schema 2 beside an unknown status fails at the schema, and an invalid digest in reordered members fails at the member.
+Schema 3 beside an unknown status fails at the schema, and an invalid digest in reordered members fails at the member.
 Further tests pin outcomes that the contract leaves to the implementation.
 A mutant id in uppercase fails at that id, before the comparison with the derived id.
 A replacement of `null`, occurrences with a fraction, and occurrences with an exponent beyond the range of `Int` fail with the wrong JSON type.
