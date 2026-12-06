@@ -869,14 +869,34 @@ trace rho seen t =
                         case trace rho ((:) i seen) k of
                             (,) tail v -> (,) ((:) i tail) v
 
+first_demands :: (([]) Slot) -> (([]) Slot) -> ([]) Slot
+first_demands seen xs =
+    case xs of
+        ([]) -> ([])
+        (:) i tail ->
+            case in_dec slot_eq i seen of
+                Prelude.True -> first_demands seen tail
+                Prelude.False -> (:) i (first_demands ((:) i seen) tail)
+
+same_result ::
+    (a1 -> a1 -> Prelude.Bool) ->
+    ((,) (([]) Slot) a1) ->
+    ( (,)
+        (([]) Slot)
+        a1
+    ) ->
+    Prelude.Bool
+same_result equal x y =
+    case list_eq_dec slot_eq (fst x) (fst y) of
+        Prelude.True -> equal (snd x) (snd y)
+        Prelude.False -> Prelude.False
+
 same ::
     ((,) (([]) Slot) Prelude.Bool) ->
     ((,) (([]) Slot) Prelude.Bool) ->
     Prelude.Bool
-same x y =
-    case list_eq_dec slot_eq (fst x) (fst y) of
-        Prelude.True -> eqb (snd x) (snd y)
-        Prelude.False -> Prelude.False
+same =
+    same_result eqb
 
 both :: (Prelude.Bool -> Prelude.Bool) -> Prelude.Bool
 both k =
@@ -1673,15 +1693,6 @@ path_trace order t =
                         Prelude.True -> path_trace order yes
                         Prelude.False -> path_trace order no of
                         (,) more n -> (,) (app ds more) n
-
-first_demands :: (([]) Slot) -> (([]) Slot) -> ([]) Slot
-first_demands seen xs =
-    case xs of
-        ([]) -> ([])
-        (:) i tail ->
-            case in_dec slot_eq i seen of
-                Prelude.True -> first_demands seen tail
-                Prelude.False -> (:) i (first_demands ((:) i seen) tail)
 
 lookup_order :: (([]) ((,) Form Comparison)) -> Form -> Comparison
 lookup_order env k =

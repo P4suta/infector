@@ -127,10 +127,6 @@ Proof.
     intros k member; apply same; rewrite !in_app_iff; tauto.
 Qed.
 
-Fixpoint first_demands (seen xs : list slot) :=
-  match xs with [] => [] | i :: tail => if in_dec slot_eq i seen then first_demands seen tail
-    else i :: first_demands (i :: seen) tail end.
-
 Fixpoint force {X R} (rho : slot -> partial X Z) (xs : list slot) (result : R) : partial X R :=
   match xs with [] => Gives result | i :: tail =>
     match rho i with Gives _ => force rho tail result | Fails e => Fails e | Spins => Spins end end.

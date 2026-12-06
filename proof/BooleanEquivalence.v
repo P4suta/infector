@@ -1,4 +1,5 @@
 From Stdlib Require Import List Bool Arith PeanoNat Permutation.
+Require Import ReachableDecisions.
 Import ListNotations.
 
 Inductive slot := A | B | C | D | E | F | G | H.
@@ -101,6 +102,27 @@ Fixpoint trace (rho : inputs bool) (seen : list slot) (t : tree) : list slot * b
     let '(tail, v) := trace rho (i :: seen) k in (i :: tail, v)
   end.
 
+Fixpoint first_demands (seen xs : list slot) :=
+  match xs with [] => [] | i :: tail => if in_dec slot_eq i seen then first_demands seen tail
+    else i :: first_demands (i :: seen) tail end.
+
+Definition first_observation {R} seen (o : list slot * R) := (first_demands seen (fst o), snd o).
+
+Definition remember_demand (seen : list slot) i := if in_dec slot_eq i seen then seen else i :: seen.
+
+Lemma remembered_demands xs : forall seen,
+  fold_left remember_demand xs seen = rev (first_demands seen xs) ++ seen.
+Proof.
+  induction xs as [|i tail IH]; intro seen; simpl; auto. rewrite IH. unfold remember_demand.
+  destruct (in_dec slot_eq i seen); simpl; auto. now rewrite <- app_assoc.
+Qed.
+
+Definition reversed_trace {R} (o : list slot * R) := (rev (fst o), snd o).
+
+Lemma remembered_first {R} (o : list slot * R) :
+  accumulated remember_demand [] o = reversed_trace (first_observation [] o).
+Proof. unfold accumulated, reversed_trace, first_observation; simpl. now rewrite remembered_demands, app_nil_r. Qed.
+
 Definition total {X} (o : outcome X) := match o with Value v => v | _ => false end.
 
 Fixpoint replay {X} (rho : inputs (outcome X)) (ds : list slot) (v : bool) :=
@@ -122,14 +144,29 @@ Proof.
     + destruct (trace _ _ (next false)); simpl. now rewrite found.
 Qed.
 
-Definition same (x y : list slot * bool) : bool :=
-  if list_eq_dec slot_eq (fst x) (fst y) then Bool.eqb (snd x) (snd y) else false.
+Definition same_result {R} (equal : R -> R -> bool) (x y : list slot * R) :=
+  if list_eq_dec slot_eq (fst x) (fst y) then equal (snd x) (snd y) else false.
+
+Lemma same_result_spec {R} (equal : R -> R -> bool) (correct : forall a b, equal a b = true <-> a = b) x y :
+  same_result equal x y = true <-> x = y.
+Proof.
+  destruct x as [xs v], y as [ys w]. unfold same_result; simpl.
+  destruct (list_eq_dec slot_eq xs ys); [subst; rewrite correct|]; split; intro E; congruence.
+Qed.
+
+Lemma same_reversed {R} (equal : R -> R -> bool) x y :
+  same_result equal (reversed_trace x) (reversed_trace y) = same_result equal x y.
+Proof.
+  destruct x as [xs v], y as [ys w]. unfold same_result, reversed_trace; simpl.
+  destruct (list_eq_dec slot_eq (rev xs) (rev ys)) as [same|different], (list_eq_dec slot_eq xs ys);
+    subst; try congruence. apply (f_equal (@rev slot)) in same. now rewrite !rev_involutive in same.
+Qed.
+
+Definition same := same_result Bool.eqb.
 
 Lemma same_sound x y : same x y = true -> x = y.
 Proof.
-  destruct x as [l v], y as [r w]. unfold same; simpl.
-  destruct (list_eq_dec slot_eq l r); try discriminate.
-  subst. destruct v,w; simpl; congruence.
+  apply (same_result_spec _ Bool.eqb_true_iff).
 Qed.
 
 Definition both (k : bool -> bool) := k false && k true.
