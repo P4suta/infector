@@ -9,6 +9,7 @@ import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Map.Strict qualified as Map
+import Data.Text qualified as Text
 import EncodingEdits (dropFinalLineFeed, firstDifference, replaceOnce, swapTwoElements)
 import Infector.Core.ManifestFile (
     JsonType (ArrayType, IntegerType, ObjectType, StringType),
@@ -130,6 +131,22 @@ acceptedTests =
             agrees "#<x[0]" "#lx[0]" @?= False
             agrees "#-xx" "#[0]" @?= False
             agrees "#[1e8]" "#[1e8]" @?= False
+        , testCase "enforces integer size, node and demand boundaries" $ do
+            let agrees x y = certifies 1 [LocatedProof [1] x y]
+                literal :: Integer -> Text.Text
+                literal n = "#[" <> Text.pack (show n) <> "]"
+                limit = 2 ^ (256 :: Int) :: Integer
+                sumOf n = "#" <> Text.replicate n "+" <> "x" <> Text.replicate n "[0]"
+            mapM_ (\n -> agrees (literal n) (literal n) @?= True) [limit - 1, 1 - limit]
+            mapM_ (\n -> agrees (literal n) (literal n) @?= False) [limit, negate limit]
+            agrees (sumOf 31) "#x" @?= True
+            agrees (sumOf 32) "#x" @?= False
+            agrees "#g[-3]+xx" "#>[-3]+xx" @?= True
+            agrees "#g[-4]+xx" "#>[-4]+xx" @?= False
+            agrees "#-xx" "#-xx" @?= True
+            agrees "@?0uu" "@?!0uu" @?= False
+            agrees "@?0uu" "@?1uu" @?= False
+            agrees "#+[0]x" "x" @?= False
         , testCase "reads the encoding of an internal error as that manifest with its detail" $ do
             manifest <- internalErrorManifest
             decodeManifest (encodeManifest manifest) @?= Right manifest
