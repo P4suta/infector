@@ -31,7 +31,7 @@ jobs:
           path: |
             ${{ runner.temp }}/cabal/packages
             ${{ runner.temp }}/cabal/store
-          key: cabal-${{ runner.os }}-${{ hashFiles('cabal.project.freeze', 'mise.toml') }}
+          key: cabal-${{ runner.os }}-${{ hashFiles('cabal.project*.freeze', 'mise.toml') }}
           restore-keys: cabal-${{ runner.os }}-
       - run: mise x -- cabal update
       - run: mise run deps:outdated
@@ -40,6 +40,7 @@ jobs:
       - run: mise run test:docs
       - run: mise run test:links -- --offline
       - run: mise run advisories
+      - run: mise run test:compatibility
 
   check:
     name: check
