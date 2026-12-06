@@ -65,3 +65,31 @@ Proof.
   - destruct (route rho r); simpl in sentinel; congruence.
   - destruct (route rho r); simpl in sentinel; congruence.
 Qed.
+
+(* Leaves can return values of any type or perform an arbitrary computation. *)
+Fixpoint branch_result {X R} (rho : inputs (outcome X)) (leaf : nat -> R)
+         (raise : X -> R) (loop : R) (c : choice) : R :=
+  match c with
+  | Opaque key => leaf key
+  | Decide test yes no =>
+      match evaluate rho test with
+      | Value true => branch_result rho leaf raise loop yes
+      | Value false => branch_result rho leaf raise loop no
+      | Raised err => raise err
+      | Diverges => loop end
+  end.
+
+Lemma branch_result_route {X R} (rho : inputs (outcome X)) (leaf : nat -> R) raise loop c :
+  branch_result rho leaf raise loop c =
+    match route rho c with Arrives key => leaf key | Throws e => raise e | Loops => loop end.
+Proof.
+  induction c; simpl; auto. destruct (evaluate rho test) as [[]| |]; auto.
+Qed.
+
+Theorem equivalent_branch_results l r : equivalent_branches l r = true ->
+  forall X R (rho : inputs (outcome X)) (leaf : nat -> R) raise loop,
+  branch_result rho leaf raise loop l = branch_result rho leaf raise loop r.
+Proof.
+  intros same X R rho leaf raise loop. rewrite !branch_result_route.
+  now rewrite (equivalent_branches_sound l r same X rho).
+Qed.

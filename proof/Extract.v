@@ -16,3 +16,5 @@ Print Assumptions exact_positions_spec.
 Print Assumptions each_position_once.
 Print Assumptions equivalent_branches_sound.
 Print Assumptions integer_equivalent_sound.
+Print Assumptions skip_suites_iff_all_proven.
+Print Assumptions equivalent_branch_results.

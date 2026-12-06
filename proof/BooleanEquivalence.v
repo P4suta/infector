@@ -224,6 +224,21 @@ Theorem no_measurements_skip_suites selected :
   snd (groups (schedule selected)) = [] ->
   schedule selected = SkipSuites (fst (groups (schedule selected))).
 Proof. destruct (schedule selected); cbn; congruence. Qed.
+
+Theorem skip_suites_iff_all_proven selected :
+  schedule selected = SkipSuites selected <->
+  Forall (fun id => certified id = true) selected.
+Proof.
+  split.
+  - intros skipped. apply Forall_forall. intros id member.
+    pose proof (classified_selection selected id) as classified.
+    rewrite skipped in classified. cbn [groups] in classified. tauto.
+  - intros checked.
+    assert (partitioned : partition certified selected = (selected, [])).
+    { induction checked as [|id rest approved _ IH]; [reflexivity|].
+      change (certified id = true) in approved. cbn [partition]. now rewrite IH, approved. }
+    unfold schedule. now rewrite partitioned.
+Qed.
 End Campaign.
 
 (* The compiler numbers each insertion independently of proof collection. *)
