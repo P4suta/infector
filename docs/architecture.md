@@ -626,8 +626,16 @@ Boolean terms preserve the result and the sequence of first demands on up to eig
 Branch terms combine Boolean predicates with opaque result expressions identified by their branch paths.
 A changed opaque result receives a distinct label, so both versions must reach the same unchanged leaf or stop on the same predicate.
 Guarded paths follow ordered clauses, `if`, `case compare`, and short-circuit predicates over standard `Int`, `Word`, `Char`, and `Integer` values.
-The checker first pushes negations into comparisons and Boolean literals while preserving the order of the operands.
-When the normalized paths match, the result agrees with checking every possible comparison order.
+Boolean predicates, opaque branches, and guarded comparisons share the [reachable decision checker](adr/check-equivalence-over-reachable-decisions.md).
+Each decision records the operands it demands and partitions the remaining values of an input according to the test.
+The checker advances both expressions under the same restrictions and follows any remaining decisions after one expression reaches a leaf.
+A repeated comparison can distinguish values left open by an earlier test of the same affine form.
+The search treats distinct affine forms as independent, so it can visit paths that no integer input follows.
+Each branch inherits the order of first demands from its prefix, which avoids rebuilding the trace at each leaf.
+At each reachable pair of leaves, the checker compares both the results and the accumulated order.
+Comparing opaque branch labels at the leaves removes a separate search for each possible label.
+Rocq proves that the three checkers agree with their exhaustive or label-by-label references.
+A new predicate reuses the search by supplying its decision tree and proving that the translation preserves its demand trace and result.
 Integer terms use standard addition and subtraction on constants and up to eight local `Integer` variables.
 The adapter checks GHC's dictionary bindings and literal conversions.
 The checker compares first demands and affine coefficients and tests whether the greatest common divisor of the coefficients divides the constant difference.
