@@ -11,6 +11,7 @@ import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
+import FixtureGit (isolateFixtureRepositories)
 import Infector.Core.BuildPlan (BuildPlan (planUnits), ComponentName (LibraryComponent), PlanComponent (componentName), PlanUnit (unitComponents, unitDistDir, unitPackageName), decodeBuildPlan, localTestSuites)
 import Infector.Core.ManifestFile (decodeManifest)
 import Infector.Core.Workspace (BaselineOutputPaths (baselineOutputStandardOutput), baselineOutputPaths, planPath, runsDirectory)
@@ -22,12 +23,13 @@ import System.Directory (canonicalizePath, copyFile, createDirectory, doesDirect
 import System.Environment (getArgs, lookupEnv, setEnv, unsetEnv)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath (takeBaseName, takeDirectory, takeFileName, (</>))
-import System.IO (BufferMode (LineBuffering), IOMode (WriteMode), hPutStrLn, hSetBuffering, stderr, stdout, withBinaryFile)
+import System.IO (BufferMode (LineBuffering), hPutStrLn, hSetBuffering, stderr, stdout)
 import System.IO.Temp (createTempDirectory, getCanonicalTemporaryDirectory)
-import System.Process (CreateProcess (cwd, std_out), StdStream (UseHandle), proc, readCreateProcessWithExitCode, waitForProcess, withCreateProcess)
+import System.Process (CreateProcess (cwd), proc, readCreateProcessWithExitCode)
 
 main :: IO ()
 main = do
+    isolateFixtureRepositories
     hSetBuffering stdout LineBuffering
     root <- getCurrentDirectory
     arguments <- getArgs
@@ -49,14 +51,13 @@ main = do
 checkout :: FilePath -> String -> String -> IO FilePath
 checkout scratch name revision = do
     let project = scratch </> name
-        archive = scratch </> name <> ".tar.gz"
+        repository = "https://github.com/haskell/" <> name <> ".git"
+        git arguments = void (run project "git" arguments ExitSuccess)
     createDirectory project
     putStrLn ("Fetching haskell/" <> name <> " at " <> revision)
-    withBinaryFile archive WriteMode $ \handle ->
-        withCreateProcess (proc "gh" ["api", "repos/haskell/" <> name <> "/tarball/" <> revision]){std_out = UseHandle handle} $ \_ _ _ process -> do
-            code <- waitForProcess process
-            unless (code == ExitSuccess) (fail ("cannot fetch " <> name <> " at " <> revision))
-    _ <- run project "tar" ["-xzf", archive, "--strip-components=1"] ExitSuccess
+    git ["init", "--quiet"]
+    git ["fetch", "--quiet", "--depth=1", repository, revision]
+    git ["checkout", "--quiet", "--detach", "FETCH_HEAD"]
     writeFile (project </> "cabal.project.local") "index-state: 2026-11-30T10:13:29Z\njobs: 2\n"
     pure project
 
@@ -237,20 +238,18 @@ withDisabledRules project action = bracket (Bytes.readFile config) (Bytes.writeF
   where
     config = project </> "cabal.project.local"
 
--- | Select the unchanged upstream line by comparing it with a private one-line Git fixture.
+-- | Change only the numeric guard's trailing whitespace so Git selects its original tokens.
 checkNumericEscape :: FilePath -> FilePath -> FilePath -> Text -> IO ()
 checkNumericEscape project infector token suite = do
     let target = project </> token
         file = project </> "escape-report.json"
-        git args = void (run project "git" args ExitSuccess)
-    git ["init", "--quiet"]
     original <- Bytes.readFile target
-    let withoutGuard = Bytes.intercalate "\n" (filter (not . Bytes.isInfixOf "if code > 0x10FFFF") (Bytes.split 10 original))
-    when (withoutGuard == original) (fail "numeric escape guard missing")
-    bracket_ (Bytes.writeFile target withoutGuard) (Bytes.writeFile target original) $ do
-        git ["add", "--", "src"]
-        git ["-c", "core.hooksPath=/dev/null", "-c", "user.name=Infector", "-c", "user.email=fixture@example.invalid", "commit", "--quiet", "--no-gpg-sign", "-m", "test: select numeric escape guard"]
-    _ <- run project infector ["run", "--mutate-package", "parsec", "--since", "HEAD", "--group-duplicates", "--report", "json=" <> file] (ExitFailure 1)
+    let mark line = if "if code > 0x10FFFF" `Bytes.isInfixOf` line then line <> " " else line
+        marked = Bytes.intercalate "\n" (map mark (Bytes.split 10 original))
+    when (marked == original) (fail "numeric escape guard missing")
+    _ <-
+        bracket_ (Bytes.writeFile target marked) (Bytes.writeFile target original) $
+            run project infector ["run", "--mutate-package", "parsec", "--since", "HEAD", "--group-duplicates", "--report", "json=" <> file] (ExitFailure 1)
     report <- readReport file >>= either fail pure
     let edits = [(mutantId m, (mutantStatus m, mutantRuns m)) | f <- reportFiles report, m <- reportedMutants f]
         expected :: [(Text, (MutantStatus, Map.Map Text MutantStatus))]

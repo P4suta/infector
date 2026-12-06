@@ -9,7 +9,7 @@ import Data.ByteString.Char8 qualified as Char8
 import Data.List (isInfixOf, isPrefixOf)
 import Data.Text qualified as Text
 import DocumentationLinks (Location (Hackage, Local), brokenLinks, undocumentedDeclarations)
-import System.Directory (canonicalizePath, copyFile, createDirectory, doesFileExist, getCurrentDirectory, getPermissions, listDirectory, removeFile, setOwnerExecutable, setPermissions)
+import System.Directory (canonicalizePath, copyFile, createDirectory, doesDirectoryExist, doesFileExist, findExecutable, getCurrentDirectory, getPermissions, listDirectory, removeFile, setOwnerExecutable, setPermissions)
 import System.Environment (getEnv, getEnvironment)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath (dropExtension, searchPathSeparator, takeDirectory, (</>))
@@ -164,7 +164,7 @@ main = withSystemTempDirectory "infector-distribution" $ \temporary -> do
                 page <- Bytes.readFile (directory </> "html/Example.html")
                 assertBool "version-specific type declaration" (Char8.pack ("https://hackage.haskell.org/package/" <> package <> "/docs/Data-Version.html#t:Version") `Bytes.isInfixOf` page)
             , testCase "the packaged upstream checker retains a failed checkout and its replay seed" $
-                failedUpstreamCheck sources scratch
+                failedUpstreamCheck sources scratch (sources </> cliPackage </> "fixtures/e2e/changed-lines.bundle")
             , testCase "the shipped CLI and plugin pass their Cabal test suites" $ do
                 let options = ["--enable-tests", "--builddir=" <> (scratch </> "tests-build")]
                 cabalAt sources (["build", "all"] <> options)
@@ -225,21 +225,29 @@ checkHackageDocs sources scratch cliPackage pluginPackage = do
         undocumented <- undocumentedDeclarations Hackage (sources </> package </> manifest) (scratch </> (package <> "-docs"))
         assertEqual ("public declarations without documentation in " <> package) [] undocumented
 
-failedUpstreamCheck :: FilePath -> FilePath -> IO ()
-failedUpstreamCheck sources scratch = do
+failedUpstreamCheck :: FilePath -> FilePath -> FilePath -> IO ()
+failedUpstreamCheck sources scratch bundle = do
     let target = ["-fmaintainer-tools", "infector:exe:upstream-acceptance", "--builddir=" <> (scratch </> "upstream-build")]
     cabalAt sources ("build" : target)
     (listed, binary, errors) <- readCreateProcessWithExitCode (proc "cabal" ("list-bin" : target)){cwd = Just sources} ""
     assertEqual errors ExitSuccess listed
     let bin = scratch </> "public-test-tools"
         observed = scratch </> "public-test-inputs"
+        callerRepository = scratch </> "caller.git"
+        callerIndex = scratch </> "caller.index"
         executable name script = do
             let path = bin </> name
             writeFile path (unlines ("#!/bin/sh" : script))
             getPermissions path >>= setPermissions path . setOwnerExecutable True
     createDirectory bin
-    createDirectory (bin </> "fixture")
-    executable "gh" ["exec tar -czf - -C \"$PUBLIC_TEST_TOOLS\" fixture"]
+    git <- findExecutable "git" >>= maybe (fail "missing git executable") canonicalizePath
+    executable
+        "git"
+        [ "if [ \"$1\" = fetch ]; then"
+        , "  exec \"$PUBLIC_TEST_GIT\" fetch --quiet \"$PUBLIC_TEST_BUNDLE\" HEAD"
+        , "fi"
+        , "exec \"$PUBLIC_TEST_GIT\" \"$@\""
+        ]
     executable
         "cabal"
         [ "pwd > \"$PUBLIC_TEST_INPUTS\""
@@ -252,13 +260,18 @@ failedUpstreamCheck sources scratch = do
     let environment =
             [ ("PATH", bin <> [searchPathSeparator] <> search)
             , ("TMPDIR", scratch)
-            , ("PUBLIC_TEST_TOOLS", bin)
+            , ("GIT_DIR", callerRepository)
+            , ("GIT_INDEX_FILE", callerIndex)
+            , ("PUBLIC_TEST_GIT", git)
+            , ("PUBLIC_TEST_BUNDLE", bundle)
             , ("PUBLIC_TEST_INPUTS", observed)
             , ("TASTY_QUICKCHECK_REPLAY", "17")
             ]
     (status, output, failure) <- readCreateProcessWithExitCode (proc (takeWhile (/= '\n') binary) [bin </> "cabal"]){env = Just environment} ""
     assertEqual (output <> failure) (ExitFailure 1) status
     assertBool failure ("upstream build stopped" `isInfixOf` failure)
+    assertEqual "the checker leaves the caller's Git directory alone" False =<< doesDirectoryExist callerRepository
+    assertEqual "the checker leaves the caller's index alone" False =<< doesFileExist callerIndex
     inputs <- lines <$> readFile observed
     case inputs of
         [checkout, seed] -> do

@@ -301,7 +301,10 @@ executable upstream-acceptance
     test/e2e
 
   main-is: Main.hs
-  other-modules: NativeReport
+  other-modules:
+    FixtureGit
+    NativeReport
+
   build-depends:
     aeson ^>=2.3.3,
     bytestring ^>=0.12.2,
