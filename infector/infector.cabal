@@ -26,6 +26,7 @@ extra-source-files:
   docs/haddock-links.hs
   fixtures/build-plans/*.json
   fixtures/capture-files/*.json
+  fixtures/e2e/changed-lines.bundle
   fixtures/e2e/eligibility/cabal.project
   fixtures/e2e/eligibility/eligibility.cabal
   fixtures/e2e/eligibility/src/*.hs
@@ -253,6 +254,7 @@ test-suite infector-e2e
     CabalShim
     CapturedRun
     EnumerationCampaign
+    FixtureGit
     FixtureTree
     GitSelection
     NativeReport

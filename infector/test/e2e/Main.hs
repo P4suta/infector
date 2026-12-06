@@ -22,6 +22,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8Lenient, encodeUtf8)
 import EnumerationCampaign (enumerationTests)
+import FixtureGit (isolateFixtureRepositories)
 import FixtureTree (TreeDigest, copyFixture, describeTreeChanges, digestTree)
 import GHC.Stack (HasCallStack)
 import GitSelection (gitSelectionTests)
@@ -68,7 +69,8 @@ import Test.Tasty (defaultMain, testGroup, withResource)
 import Test.Tasty.HUnit (Assertion, assertFailure, testCase)
 
 main :: IO ()
-main =
+main = do
+    isolateFixtureRepositories
     defaultMain . withResource startCampaign (removeDirectoryRecursive . campaignScratch) $ \campaign ->
         testGroup
             "infector run on a copy of the plain fixture"

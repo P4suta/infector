@@ -7,7 +7,7 @@ import CapturedRun (CapturedRun (runExitCode, runStandardError), describeRun)
 import Data.ByteString.Char8 qualified as Bytes
 import Data.Text qualified as Text
 import NativeReport (Mutant (mutantOriginal, mutantReplacement))
-import System.Directory (doesDirectoryExist, listDirectory)
+import System.Directory (doesDirectoryExist, listDirectory, makeAbsolute)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath ((</>))
 import System.Process (callProcess)
@@ -21,11 +21,12 @@ gitSelectionTests =
         [ testCase "selects working tree lines changed since a commit" $
             withEligibility $ \project run -> do
                 let source = project </> "src/Eligibility.hs"
-                    git args = callProcess "git" (["-C", project, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgSign=false", "-c", "core.hooksPath=/dev/null"] <> args)
-                Bytes.appendFile source "\nextra :: Int -> Int\nextra n = n + 1\n"
-                git ["init", "--quiet"]
-                git ["add", "."]
-                git ["commit", "--quiet", "-m", "Fixture"]
+                    git args = callProcess "git" (["-C", project] <> args)
+                bundle <- makeAbsolute ("fixtures" </> "e2e" </> "changed-lines.bundle")
+                git ["init", "--quiet", "--object-format=sha1"]
+                git ["fetch", "--quiet", bundle, "HEAD"]
+                git ["reset", "--mixed", "--quiet", "FETCH_HEAD"]
+                git ["restore", "--", "src/Eligibility.hs"]
                 let rejectUnknown = do
                         (invalid, _) <- run ["--since", "missing-commit"]
                         assertBool (describeRun invalid) (runExitCode invalid == ExitFailure 64 && Text.isInfixOf "missing-commit" (runStandardError invalid))
