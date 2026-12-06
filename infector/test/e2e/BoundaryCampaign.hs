@@ -5,7 +5,7 @@ module BoundaryCampaign (boundaryTests, withEligibility) where
 import CapturedRun (CapturedRun (runExitCode, runStandardError), describeRun, runCaptured)
 import Control.Monad (when)
 import Data.ByteString.Char8 qualified as Bytes
-import Data.List (intercalate, isInfixOf, isPrefixOf)
+import Data.List (intercalate, isInfixOf, isPrefixOf, partition)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (catMaybes, isJust)
 import Data.Text qualified as Text
@@ -126,7 +126,9 @@ boundaryTests =
                 writeFile (project </> "src/Eligibility.hs") (unlines ("module Eligibility where" : bindings))
                 writeFile (project </> "test/Main.hs") (unlines ["module Main where", "import Eligibility", "main :: IO ()", "main = mapM_ putStrLn [" <> intercalate "," names <> "]"])
                 (result, mutants) <- run []
-                assertEqual (describeRun result) (map (maybe NotReached (const Survived)) expected) (map mutantStatus mutants)
+                let (conditions, operators) = partition ((== "condition-negation") . mutantOperator) mutants
+                assertEqual (describeRun result) (map (maybe NotReached (const Survived)) expected) (map mutantStatus operators)
+                map (\mutant -> (mutantOriginal mutant, mutantStatus mutant)) conditions @?= [("False", Survived), ("True", Survived), ("False", Survived), ("True", NotReached)]
                 let output = Text.lines (runStandardError result)
                     examples =
                         [ Text.unpack example
@@ -346,7 +348,18 @@ boundaryTests =
                 , "      !((), ()) = if age == 17 && age + 2 /= 19 then error \"strict binding\" else ((), ())"
                 , "  in used > threshold"
                 ]
-                ([("+", "-", Killed), ("-", "+", NotReached), ("==", "/=", Killed), ("&&", "||", Killed), ("+", "-", Killed), ("/=", "==", Killed)] <> killedStrict)
+                ( [ ("+", "-", Killed)
+                  , ("-", "+", NotReached)
+                  , negated "age == 17" Killed
+                  , negated "age == 17 && age + 2 /= 19" Killed
+                  , ("==", "/=", Killed)
+                  , ("&&", "||", Killed)
+                  , negated "age + 2 /= 19" Killed
+                  , ("+", "-", Killed)
+                  , ("/=", "==", Killed)
+                  ]
+                    <> killedStrict
+                )
         , testCase "traces only the terms a custom enumeration demands" $
             assertOperatorStatuses
                 [ "module Eligibility (eligible) where"
@@ -387,7 +400,7 @@ boundaryTests =
                 , "eligible :: Int -> Int -> Bool"
                 , "eligible n = if odd n then allows (Adult n) else allows (Child n)"
                 ]
-                (inclusiveAges <> unusedStrict)
+                (inclusiveAges <> unusedStrict <> [negated "odd n" Survived])
         , testCase "records the evaluated branches of a multi-way conditional" $
             assertOperatorStatuses
                 [ "{-# LANGUAGE MultiWayIf #-}"
@@ -397,7 +410,7 @@ boundaryTests =
                 , "  | odd age -> False"
                 , "  | otherwise -> age > minimumAge"
                 ]
-                (inclusiveAges <> [("True", "False", Killed), ("False", "True", Killed)] <> unusedStrict)
+                (inclusiveAges <> [("True", "False", Killed), negated "odd age" Survived, ("False", "True", Killed)] <> unusedStrict)
         , lazyElementTest "a lazy list" "head [age >= minimumAge, age > minimumAge]"
         , lazyElementTest "a tuple" "fst (age >= minimumAge, age > minimumAge)"
         , lazyElementTest "a tuple with an expression type signature" "fst ((age >= minimumAge, age > minimumAge) :: (Bool, Bool))"
@@ -452,6 +465,9 @@ inclusiveAges, unusedStrict, killedStrict :: [(Text.Text, Text.Text, MutantStatu
 inclusiveAges = [(">=", ">", Survived), (">=", "<", Killed)]
 unusedStrict = [(">", ">=", NotReached), (">", "<=", NotReached)]
 killedStrict = [(">", ">=", Killed), (">", "<=", Killed)]
+
+negated :: Text.Text -> MutantStatus -> (Text.Text, Text.Text, MutantStatus)
+negated predicate status = (predicate, "not (" <> predicate <> ")", status)
 
 assertOperatorStatuses :: [Bytes.ByteString] -> [(Text.Text, Text.Text, MutantStatus)] -> Assertion
 assertOperatorStatuses source expected =
