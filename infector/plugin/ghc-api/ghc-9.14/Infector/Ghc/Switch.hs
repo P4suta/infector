@@ -4,6 +4,7 @@ The added code refers only to entities of the package @ghc-internal@, so a modul
 module Infector.Ghc.Switch (
     switchOccurrence,
     switchCondition,
+    switchPosition,
     negateCondition,
     replacementUse,
     newGuard,
@@ -13,6 +14,7 @@ module Infector.Ghc.Switch (
 import Control.Exception (evaluate)
 import Control.Monad.IO.Class (liftIO)
 import Data.Kind qualified as Kind
+import Data.List (stripPrefix)
 import Data.Text qualified as Text
 import GHC.Builtin.Names (ioTyConName, unpackCStringName)
 import GHC.Builtin.Types (boolTy, charTy, consDataCon, falseDataConId, justDataCon, manyDataConTy, maybeTyCon, nilDataCon, nothingDataCon, stringTy, trueDataConId, unitDataConId, unitTy)
@@ -25,7 +27,7 @@ import GHC.Core.TyCon (TyCon)
 import GHC.Core.Type (Type, funArgTy, mkTyConApp, mkVisFunTyMany, unrestricted)
 import GHC.Core.Utils (exprType)
 import GHC.Data.Bag (unitBag)
-import GHC.Data.FastString (fsLit)
+import GHC.Data.FastString (fsLit, unpackFS)
 import GHC.Hs (GhcTc, HsBindLR (VarBind), HsExpr (HsApp, HsIf, HsPar, HsVar, XExpr), LHsBind, LHsExpr, XXExprGhcTc (WrapExpr))
 import GHC.Hs.Utils (mkHsWrap)
 import GHC.Iface.Env (lookupOrig, newGlobalBinder)
@@ -38,19 +40,20 @@ import GHC.Types.Basic (neverInlinePragma)
 import GHC.Types.Id (idType, mkLocalId, setInlinePragma)
 import GHC.Types.Literal (mkLitString)
 import GHC.Types.Name.Occurrence (mkDataOcc, mkVarOcc)
-import GHC.Types.SrcLoc (GenLocated (L), generatedSrcSpan, getLoc, unLoc)
+import GHC.Types.SrcLoc (GenLocated (L), SrcSpan (UnhelpfulSpan), UnhelpfulSpanReason (UnhelpfulOther), generatedSrcSpan, getLoc, mkGeneralSrcSpan, unLoc)
 import GHC.Types.Var (Id)
 import GHC.Unit.Types (Module, ghcInternalUnit, mkModule)
 import Infector.Ghc.Ast (Occurrence (occurrenceNode, occurrenceWrapper))
 import Infector.Protocol.MutantIdentity (MutantId, renderMutantId)
 import Language.Haskell.Syntax.Extension (noExtField)
 import Language.Haskell.Syntax.Module.Name (mkModuleName)
+import Text.Read (readMaybe)
 
 {- | Select the active replacement at the function head and use the original when all guards are false.
 Each replacement keeps the original use's wrappers of type and dictionary arguments.
 The original has a generated parenthesis so the guards add no coverage ticks.
 -}
-switchOccurrence :: Occurrence -> [(Id, Id)] -> LHsExpr GhcTc
+switchOccurrence :: Occurrence -> [((Id, Int), Id)] -> LHsExpr GhcTc
 switchOccurrence occurrence [] = occurrenceNode occurrence
 switchOccurrence occurrence alternatives =
     L (getLoc original) (HsPar noExtField (foldr branch (generated (HsPar noExtField original)) alternatives))
@@ -58,19 +61,31 @@ switchOccurrence occurrence alternatives =
     original :: LHsExpr GhcTc
     original = occurrenceNode occurrence
 
-    branch :: (Id, Id) -> LHsExpr GhcTc -> LHsExpr GhcTc
+    branch :: ((Id, Int), Id) -> LHsExpr GhcTc -> LHsExpr GhcTc
     branch (guard, replacement) fallback =
-        generated (HsIf noExtField (generated (HsVar noExtField (generated guard))) (generated (replacementUse replacement occurrence)) fallback)
+        generated (HsIf noExtField (numberedGuard guard) (generated (replacementUse replacement occurrence)) fallback)
 
 -- | Apply the selected Boolean function to one copy of the condition.
-switchCondition :: Id -> Id -> Id -> LHsExpr GhcTc -> LHsExpr GhcTc
+switchCondition :: (Id, Int) -> Id -> Id -> LHsExpr GhcTc -> LHsExpr GhcTc
 switchCondition guard negation identity condition =
     L (getLoc condition) (HsApp noExtField selected (generated (unLoc condition)))
   where
     selected :: LHsExpr GhcTc
-    selected = generated (HsIf noExtField (variable guard) (variable negation) (generated (mkHsWrap (WpTyApp boolTy) (unLoc (variable identity)))))
+    selected = generated (HsIf noExtField (numberedGuard guard) (variable negation) (generated (mkHsWrap (WpTyApp boolTy) (unLoc (variable identity)))))
     variable :: Id -> LHsExpr GhcTc
     variable identifier = generated (HsVar noExtField (generated identifier))
+
+numberedGuard :: (Id, Int) -> LHsExpr GhcTc
+numberedGuard (identifier, position) =
+    generated (HsVar noExtField (L (noAnnSrcSpan (mkGeneralSrcSpan (fsLit (positionPrefix <> show position)))) identifier))
+
+positionPrefix :: String
+positionPrefix = "infector switch "
+
+-- | Read the insertion number from the generated guard reference.
+switchPosition :: SrcSpan -> Maybe Int
+switchPosition (UnhelpfulSpan (UnhelpfulOther label)) = stripPrefix positionPrefix (unpackFS label) >>= readMaybe
+switchPosition _ = Nothing
 
 negateCondition :: Id -> LHsExpr GhcTc -> LHsExpr GhcTc
 negateCondition negation condition = generated (HsApp noExtField (generated (HsVar noExtField (generated negation))) condition)

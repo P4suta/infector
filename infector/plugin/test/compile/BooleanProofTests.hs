@@ -8,9 +8,10 @@ import Data.Text qualified as Text
 import Data.Text.IO qualified as TextIO
 import GHC.Builtin.Types (falseDataCon, trueDataCon, trueDataConId)
 import GHC.Core.ConLike (ConLike (RealDataCon))
+import GHC.Data.FastString (fsLit)
 import GHC.Hs (GhcTc, HsExpr (HsIf, HsVar, XExpr), LHsExpr, XXExprGhcTc (ConLikeTc))
 import GHC.Parser.Annotation (HasAnnotation, noAnnSrcSpan)
-import GHC.Types.SrcLoc (GenLocated (L), generatedSrcSpan)
+import GHC.Types.SrcLoc (GenLocated (L), generatedSrcSpan, mkGeneralSrcSpan)
 import GHC.Types.Var (varName)
 import Harness.Workspace (Workspace (workspaceRoot), withWorkspace)
 import Infector.Ghc.BooleanRegion (booleanRegion, regionInputs)
@@ -34,16 +35,18 @@ jointTest = testCase "specializes two switches with one identity simultaneously"
         lit value = located (XExpr (ConLikeTc (RealDataCon (if value then trueDataCon else falseDataCon)) [] []))
         branch :: LHsExpr GhcTc -> LHsExpr GhcTc -> LHsExpr GhcTc -> LHsExpr GhcTc
         branch p yes no = located (HsIf noExtField p yes no)
-        predicate :: LHsExpr GhcTc
-        predicate = located (HsVar noExtField (located trueDataConId))
-        switched = branch predicate (lit True) (lit False)
+        switched :: Int -> LHsExpr GhcTc
+        switched index = branch predicate (lit True) (lit False)
+          where
+            predicate :: LHsExpr GhcTc
+            predicate = located (HsVar noExtField (L (noAnnSrcSpan (mkGeneralSrcSpan (fsLit ("infector switch " <> show index)))) trueDataConId))
         original = branch (lit False) (lit False) (lit False)
     region <- maybe (fail "unsupported original") pure (booleanRegion original)
     let inputs :: LHsExpr GhcTc -> [ProofInput]
         inputs = map snd . regionInputs (Map.singleton (varName trueDataConId) key) region
-    certifies 1 (inputs (branch switched (lit False) (lit False))) @?= True
-    certifies 1 (inputs (branch (lit False) switched (lit False))) @?= True
-    certifies 2 (inputs (branch switched switched (lit False))) @?= False
+    certifies 1 (inputs (branch (switched 1) (lit False) (lit False))) @?= True
+    certifies 1 (inputs (branch (lit False) (switched 1) (lit False))) @?= True
+    certifies 2 (inputs (branch (switched 1) (switched 2) (lit False))) @?= False
   where
     located :: (HasAnnotation l) => a -> GenLocated l a
     located = L (noAnnSrcSpan generatedSrcSpan)

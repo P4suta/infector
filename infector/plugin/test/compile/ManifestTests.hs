@@ -45,6 +45,7 @@ booleanEvidenceTest harness optimisation =
         assertCompiled result
         interface <- interfaceOf result "Logic"
         bytes <- Char8.readFile (interface <> manifestSuffix)
+        assertBool "records each switch position" (Char8.isInfixOf "\"positions\"" bytes)
         assertBool "retains the two occurrences of the same bound variable" (Char8.isInfixOf "\"original\": \"&00\"" bytes && Char8.isInfixOf "\"replacement\": \"|00\"" bytes)
         assertBool "refuses a short-circuit change that can force bottom" (not (Char8.isInfixOf "\"replacement\": \"|f&0f\"" bytes))
 

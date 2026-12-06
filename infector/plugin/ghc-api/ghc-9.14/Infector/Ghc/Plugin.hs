@@ -124,7 +124,7 @@ import Infector.Ghc.ModuleAction (
 import Infector.Ghc.Preprocessed (SourceBuffer, confirmsReplacement, positionFailure, sourceBuffer, sourceFileAt)
 import Infector.Ghc.Switch (guardBindings, negateCondition, newGuard, replacementUse, switchCondition, switchOccurrence)
 import Infector.Ghc.WrittenName (opensLayout)
-import Infector.Protocol.BooleanProof (certifies)
+import Infector.Protocol.BooleanProof (certifiesPositions)
 import Infector.Protocol.Digest (fingerprintDigest)
 import Infector.Protocol.Manifest (
     Instrumentation (instrumentationMutants),
@@ -284,7 +284,7 @@ inspect catalog target summary env = do
                     Just names' -> visitPredicate inspection names' bound
              in rewriteOccurrences methods (Visitor (visitOccurrence inspection bound) proofRegion (maybe (const Nothing) (const operands) condition) predicate) declaration
     rewritten <- traverse rewrite (tcg_binds env)
-    switched <- Map.toList <$> readTcRef guards
+    switched <- Map.toList . fmap fst <$> readTcRef guards
     result <-
         if null switched
             then pure env
@@ -293,7 +293,7 @@ inspect catalog target summary env = do
     evidence <- readTcRef proofInputs
     let records = instrumentation decided
         file = sourceFilePath (mutableSourceFile target)
-        proofs = Map.fromList [(key, inputs) | record <- instrumentationMutants records, let key = mutantRecordId file record, Just inputs <- [Map.lookup key evidence], certifies (mutantOccurrences record) inputs]
+        proofs = Map.fromList [(key, inputs) | record <- instrumentationMutants records, let key = mutantRecordId file record, Just inputs <- [Map.lookup key evidence], certifiesPositions (mutantOccurrences record) inputs]
     manifest <- liftIO (evaluate (encodeManifest (mutableManifest target (withProofInputs records proofs))))
     pure (result, manifest)
 
@@ -317,7 +317,7 @@ data Inspection = Inspection
     , inspectionDecisions :: TcRef [CandidateDecision]
     -- ^ The decisions about the candidates so far in reverse order, each recorded after the plugin carried it out.
     , inspectionGuardNames :: TcRef (Map Name MutantId)
-    , inspectionGuards :: TcRef (Map MutantId Id)
+    , inspectionGuards :: TcRef (Map MutantId (Id, Int))
     -- ^ The guard of each mutant that the plugin switched so far.
     }
 
@@ -477,7 +477,7 @@ visitOccurrence inspection spellings occurrence
         pure $! switchOccurrence occurrence (catMaybes alternatives)
     | otherwise = pure (occurrenceNode occurrence)
   where
-    check :: ResolvedVariant -> CandidateFacts -> TcM (Maybe (Id, Id))
+    check :: ResolvedVariant -> CandidateFacts -> TcM (Maybe ((Id, Int), Id))
     check resolved facts = do
         decided <- orAbsorb (first (unrepresentable facts) (decideCandidate (resolvedOperator resolved) (sourceFilePath (mutableSourceFile (inspectionModule inspection))) (inspectionText inspection) facts))
         (decision, alternative) <- case decided of
@@ -608,16 +608,17 @@ scopedEntities env replacement qualifier =
         | otherwise = RelevantGREs{includeFieldSelectors = WantNormal, lookupVariablesForFields = False, lookupTyConsAsWell = False}
 
 -- | The guard of the mutant with this id, which the plugin creates the first time that it switches the mutant.
-guardOf :: Inspection -> MutantId -> TcM Id
+guardOf :: Inspection -> MutantId -> TcM (Id, Int)
 guardOf inspection mutant = do
     known <- readTcRef (inspectionGuards inspection)
-    case Map.lookup mutant known of
-        Just guard -> pure guard
+    installed <- case Map.lookup mutant known of
+        Just (guard, count) -> pure (guard, count + 1)
         Nothing -> do
             guard <- newGuard (inspectionOwner inspection) mutant
             updTcRef (inspectionGuardNames inspection) (Map.insert (varName guard) mutant)
-            updTcRef (inspectionGuards inspection) (Map.insert mutant guard)
-            pure guard
+            pure (guard, 1)
+    updTcRef (inspectionGuards inspection) (Map.insert mutant installed)
+    pure installed
 
 {- | Whether the path that a span holds names the module's own source file.
 The plugin resolves each such path once, the same way as the module's source path.

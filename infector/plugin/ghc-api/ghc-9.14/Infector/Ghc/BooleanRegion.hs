@@ -35,7 +35,8 @@ import GHC.Unit.Info (PackageName (PackageName))
 import GHC.Unit.Module.Deps (ImportAvails (imp_mods, imp_orphs))
 import GHC.Unit.State (lookupPackageName)
 import GHC.Unit.Types (Module, ghcInternalUnit, moduleUnit, toUnitId)
-import Infector.Protocol.BooleanProof (ProofInput (ProofInput))
+import Infector.Ghc.Switch (switchPosition)
+import Infector.Protocol.BooleanProof (ProofInput (LocatedProof))
 import Infector.Protocol.MutantIdentity (MutantId)
 
 -- | Exclude compiler observers and modules that can supply nonstandard rewrite rules.
@@ -52,7 +53,7 @@ proofEnvironment flags compiler env =
     standard m = moduleUnit m == ghcInternalUnit || Just (toUnitId (moduleUnit m)) == base
 
 type Atom :: Type
-data Atom = Symbol Char | Local Name | Switch MutantId | Unsupported
+data Atom = Symbol Char | Local Name | Switch MutantId (Maybe Int) | Unsupported
     deriving stock (Eq)
 
 -- | A bounded source term and the slots of its free GHC identifiers.
@@ -76,15 +77,16 @@ regionInputs guards (Region slots original) rewritten
     | otherwise = []
   where
     inactive = project guards Nothing rewritten
-    identifiers = Set.fromList [identifier | Switch identifier <- inactive]
+    identifiers = Set.fromList [identifier | Switch identifier _ <- inactive]
     input identifier = do
         let active = project guards (Just identifier) rewritten
         changed <- encode slots active
-        pure (identifier, ProofInput (length [() | Switch key <- active, key == identifier]) original changed)
+        sites <- sequence [position | Switch key position <- active, key == identifier]
+        pure (identifier, LocatedProof sites original changed)
 
 encode :: Map Name Char -> [Atom] -> Maybe Text
 encode slots atoms = do
-    let tokens = [atom | atom <- atoms, case atom of Switch _ -> False; _ -> True]
+    let tokens = [atom | atom <- atoms, case atom of Switch{} -> False; _ -> True]
     guard (length (take 65 tokens) <= 64)
     Text.pack <$> traverse token tokens
   where
@@ -105,7 +107,7 @@ project guards active = spine [] . unLoc
         HsIf _ predicate yes no
             | HsVar _ binder <- unLoc predicate
             , Just key <- Map.lookup (varName (unLoc binder)) guards ->
-                Switch key : spine args (unLoc (if Just key == active then yes else no))
+                Switch key (switchPosition (getLocA binder)) : spine args (unLoc (if Just key == active then yes else no))
             | null args -> Symbol '?' : concatMap argument [predicate, yes, no]
         XExpr (WrapExpr (WpTyApp ty) (HsVar _ binder))
             | [arg] <- args, getLocA binder == generatedSrcSpan, eqType ty boolTy, standard gHC_INTERNAL_BASE "id" (varName (unLoc binder)) -> argument arg
