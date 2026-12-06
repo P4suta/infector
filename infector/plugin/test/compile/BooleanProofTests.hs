@@ -58,7 +58,7 @@ directTest level = testCase ("observes direct source edits at " <> level) . with
         probes :: [[String]]
         probes = [["repeat", value] | value <- ["true", "false", "io", "error", "loop"]] <> [["mask", "io"], ["mask", "loop"], ["io", "error"]] <> [["offset", value] | value <- ["huge", "io", "error", "loop"]] <> [["boundary", value] | value <- ["huge", "negative", "zero"]] <> [["hidden", value] | value <- ["true", "false", "io", "loop"]]
         guardedProbes :: [[String]]
-        guardedProbes = [["guard-min"], ["guard-order"], ["case-word"], ["case-equal"], ["character"], ["equal-char"], ["parity", "huge", "negative"], ["parity", "negative", "huge"], ["parity", "io", "zero"], ["parity", "zero", "error"], ["parity", "loop", "zero"], ["wrap"], ["nan"], ["shadow"], ["escape"]]
+        guardedProbes = [["guard-min"], ["guard-order"], ["case-word"], ["case-equal"], ["character"], ["equal-char"], ["parity", "huge", "negative"], ["parity", "negative", "huge"], ["parity", "io", "zero"], ["parity", "zero", "error"], ["parity", "io", "error"], ["parity", "error", "io"], ["parity", "loop", "zero"], ["wrap"], ["nan"], ["shadow"], ["escape"]]
         observe :: String -> Text.Text -> [[String]] -> IO [Maybe String]
         observe label program inputs = do
             let root = workspaceRoot workspace
@@ -79,7 +79,7 @@ directTest level = testCase ("observes direct source edits at " <> level) . with
         yes, no :: Maybe String
         yes = Just "True\n"
         no = Just "False\n"
-        guarded = [no, yes, yes, no, yes, no, no, yes, io, call, Nothing]
+        guarded = [no, yes, yes, no, yes, no, no, yes, io, call, io, call, Nothing]
     observe "original" source (probes <> guardedProbes) >>= (@?= shared <> [no, no, io] <> integerAndBranch <> guarded <> [yes, yes, no, no])
     observe "edited" (edited source) (probes <> guardedProbes) >>= (@?= shared <> [io, Nothing, call] <> integerAndBranch <> guarded <> [no, no, yes, yes])
     let negated = Text.replace "code > 0x10FFFF" "not (code > 0x10FFFF)" source

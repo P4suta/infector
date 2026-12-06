@@ -54,7 +54,7 @@ nonstandardEvidenceTest harness optimisation =
                 , "floating :: Double -> Double"
                 , "floating x = x + 0"
                 , "two :: Integer -> Integer -> Integer"
-                , "two x y = x + (y - y)"
+                , "two x y = x + (y - 1)"
                 , "guarded :: Bool -> Bool -> Int -> Int"
                 , "guarded p q x = case p of { True | q -> x; _ -> if p then x + 1 else x }"
                 ]
@@ -150,7 +150,7 @@ mutableModuleTest harness optimisation =
         assertBool ("the session wrote no interface file at " <> consumerInterface) hasConsumerInterface
         assertOnlyManifest workspace result "Mutable" =<< expectedManifest workspace session "Mutable" "Mutable.hs" "Mutable.hs"
 
-{- | The output directory of a session with the plugin holds what the same session without the plugin writes, plus the manifest and nothing else.
+{- | The output directory of a session with the plugin holds what the same session without the plugin writes, plus the mutable manifest and each module's rule attestation.
 A temporary file that the manifest's write left behind would be one more file.
 -}
 atomicWriteTest :: Harness -> TestTree
@@ -164,7 +164,7 @@ atomicWriteTest harness =
         result <- compile harness (withPlugin workspace O0 [sessionPath session] targets)
         assertCompiled result
         outputs <- relativeFilesBelow (workspaceOutput workspace)
-        outputs @?= sort (("Mutable.hi" <> manifestSuffix) : ghcOutputs)
+        outputs @?= sort (["Mutable.hi" <> manifestSuffix, "Mutable.hi.infector-rules", "Consumer.hi.infector-rules"] <> ghcOutputs)
   where
     relativeFilesBelow :: FilePath -> IO [FilePath]
     relativeFilesBelow directory = map (makeRelative directory) <$> filesBelow directory

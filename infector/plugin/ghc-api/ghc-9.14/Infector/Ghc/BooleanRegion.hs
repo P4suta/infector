@@ -23,6 +23,7 @@ import GHC.Builtin.Types (boolTy, charTy, falseDataCon, falseDataConId, intTy, i
 import GHC.Core (Expr (Var))
 import GHC.Core.ConLike (ConLike (RealDataCon))
 import GHC.Core.DataCon (DataCon)
+import GHC.Core.Predicate (getClassPredTys_maybe)
 import GHC.Core.TyCo.Compare (eqType)
 import GHC.Core.TyCo.Rep qualified as GHC
 import GHC.Data.FastString (fsLit)
@@ -30,12 +31,12 @@ import GHC.Driver.DynFlags (DynFlags, targetPlatform, ways)
 import GHC.Driver.Env (HscEnv (hsc_plugins), hsc_units)
 import GHC.Driver.Plugins (Plugins (externalPlugins, loadedPlugins, staticPlugins))
 import GHC.Driver.Session (GeneralFlag (Opt_EnableRewriteRules, Opt_Hpc, Opt_InsertBreakpoints), gopt)
-import GHC.Hs (ExprLStmt, GRHS (GRHS), GRHSs (GRHSs), GhcTc, HsConDetails (PrefixCon), HsExpr (HsApp, HsCase, HsIf, HsLit, HsOverLit, HsPar, HsVar, NegApp, OpApp, XExpr), HsLit (HsChar, HsInt, XLit), HsLitTc (HsInteger), HsLocalBindsLR (EmptyLocalBinds), HsOverLit (OverLit), HsThingRn (OrigExpr), LGRHS, LHsExpr, LMatch, Match (Match), MatchGroup (MG), OverLitTc (OverLitTc), Pat (ConPat), StmtLR (BodyStmt), SyntaxExprTc (SyntaxExprTc), XXExprGhcTc (ConLikeTc, ExpandedThingTc, WrapExpr))
+import GHC.Hs (AbsBinds (abs_ev_vars), ExprLStmt, GRHS (GRHS), GRHSs (GRHSs), GhcTc, HsConDetails (PrefixCon), HsExpr (HsApp, HsCase, HsIf, HsLit, HsOverLit, HsPar, HsVar, NegApp, OpApp, XExpr), HsLit (HsChar, HsInt, XLit), HsLitTc (HsInteger), HsLocalBindsLR (EmptyLocalBinds), HsOverLit (OverLit), HsThingRn (OrigExpr), LGRHS, LHsExpr, LMatch, Match (Match), MatchGroup (MG), OverLitTc (OverLitTc), Pat (ConPat), StmtLR (BodyStmt), SyntaxExprTc (SyntaxExprTc), XXExprGhcTc (ConLikeTc, ExpandedThingTc, WrapExpr))
 import GHC.Parser.Annotation (getLocA, noLocA)
 import GHC.Platform (platformWordSizeInBytes)
 import GHC.Platform.Ways (Way (WayProf), hasWay)
 import GHC.Tc.Types (TcGblEnv (tcg_binds, tcg_ev_binds, tcg_imports, tcg_rules))
-import GHC.Tc.Types.Evidence (EvBind (EvBind), EvTerm (EvExpr), HsWrapper (WpCompose, WpEvApp, WpHole, WpTyApp), TcEvBinds (EvBinds))
+import GHC.Tc.Types.Evidence (EvBind (EvBind), EvTerm (EvExpr), HsWrapper (WpCompose, WpEvApp, WpEvLam, WpHole, WpTyApp), TcEvBinds (EvBinds))
 import GHC.Types.Id (Id, idType)
 import GHC.Types.Name (Name, getOccName, isInternalName, nameModule_maybe)
 import GHC.Types.Name.Occurrence (occNameString)
@@ -275,12 +276,22 @@ scalarEvidence flags env = ScalarEvidence (Map.mapMaybe id (Map.fromListWith agr
     evidence (EvBind lhs term _) = (varName lhs, case term of EvExpr (Var rhs) -> Just (varName rhs); _ -> Nothing)
     collect :: (Data a) => a -> [(Name, Maybe Name)]
     collect node
+        | Just wrapper <- cast node, abstractsScalar wrapper = []
+        | Just binds <- cast node, any scalarDictionary (abs_ev_vars binds) = []
         | Just binds <- cast node = localEvidence binds
         | Just binding <- cast node = [evidence binding]
         | Just _ <- cast node :: Maybe Id = []
         | Just _ <- cast node :: Maybe GHC.Type = []
         | Just _ <- cast node :: Maybe Name = []
         | otherwise = concat (gmapQ collect node)
+
+    -- Constant dictionary solving can select a global instance inside a caller-supplied constraint.
+    abstractsScalar (WpCompose outer inner) = abstractsScalar outer || abstractsScalar inner
+    abstractsScalar (WpEvLam binder) = scalarDictionary binder
+    abstractsScalar _ = False
+    scalarDictionary binder = case getClassPredTys_maybe (idType binder) of
+        Just (_, [ty]) -> any (eqType ty) [intTy, wordTy, charTy, integerTy]
+        _ -> False
 
     localEvidence (EvBinds bindings') = map evidence (toList bindings')
     localEvidence _ = []

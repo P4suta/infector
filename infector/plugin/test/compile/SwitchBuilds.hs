@@ -1,3 +1,5 @@
+{-# LANGUAGE OverloadedStrings #-}
+
 {- | Builds of the switch fixture programs with and without the plugin, the runs of their executables, the manifests that a build must write, and patched copies of a program.
 Each build links the program's executable at the same path in its workspace, so a test needs one workspace per build.
 -}
@@ -25,6 +27,7 @@ module SwitchBuilds (
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.List (sort)
+import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
@@ -43,19 +46,21 @@ import Infector.Ghc.Catalog (Catalog)
 import Infector.Ghc.Plugin (mkPlugin)
 import Infector.Plugin (plugin)
 import Infector.Plugin qualified as Product
+import Infector.Protocol.BooleanProof (ProofInput (PeerProof))
 import Infector.Protocol.Manifest (
     Instrumentation (Instrumentation, instrumentationMutants, instrumentationRejected, instrumentationSkippedRegions),
-    ModuleOutcome (Instrumented),
     MutantRecord (mutantOriginal, mutantReplacement, mutantSpan),
     RejectedCandidate,
+    withProofInputs,
  )
+import Infector.Protocol.MutantIdentity (MutantId, parseMutantId)
 import Infector.Protocol.SourceText (patchSpan, sourceText)
 import Outcomes (assertCompiled)
 import PluginSessions (SessionFile (sessionPath), manifestOf, writeSessionFile)
 import SwitchPrograms (ExpectedModule (expectedFile, expectedRejected, expectedSites), Program (programDirectory, programModules), Site (siteOccurrence, siteVariant), mutantIdFor, mutantRecord)
 import System.Directory (createDirectory, listDirectory)
 import System.Exit (ExitCode (ExitSuccess))
-import System.FilePath (dropExtension, (</>))
+import System.FilePath (dropExtension, takeFileName, (</>))
 import Test.Tasty.HUnit (Assertion, assertFailure)
 
 -- | Compiles the program and links its executable without the plugin, and expects the compilation to succeed.
@@ -122,6 +127,7 @@ The module has this name and this file of the program as its source.
 -}
 moduleManifest :: Workspace -> SessionFile -> Program -> Text -> FilePath -> [MutantRecord] -> [RejectedCandidate] -> IO ByteString
 moduleManifest workspace session program moduleName file mutants rejected = do
+    pairs <- traverse pair (expectedPairs (takeFileName (programDirectory program)) file)
     source <- ByteString.readFile (programDirectory program </> file)
     manifestOf
         workspace
@@ -129,7 +135,28 @@ moduleManifest workspace session program moduleName file mutants rejected = do
         moduleName
         source
         (Text.pack file)
-        (Instrumented Instrumentation{instrumentationMutants = mutants, instrumentationRejected = rejected, instrumentationSkippedRegions = []})
+        (withProofInputs Instrumentation{instrumentationMutants = mutants, instrumentationRejected = rejected, instrumentationSkippedRegions = []} (Map.fromListWith (<>) pairs))
+  where
+    pair :: (Text, Text, Text, Text) -> IO (MutantId, [ProofInput])
+    pair (left, right, before, after) = do
+        key <- either (fail . show) pure (parseMutantId left)
+        peer <- either (fail . show) pure (parseMutantId right)
+        pure (key, [PeerProof peer [1] [1] before after])
+
+-- | Paired replacements at single insertion sites in the directly edited fixture programs.
+expectedPairs :: FilePath -> FilePath -> [(Text, Text, Text, Text)]
+expectedPairs directory file = case (directory, file) of
+    ("forms", "Forms.hs") -> [("a53f2a881cdf4c78", "ecb4dd27ec644166", "%?!>0[0]uu", "%?l0[0]uu")]
+    ("list-comprehensions", "Main.hs") -> [("39720e4567fcf67e", "fe0eecb5eea72356", "%?l10uu", "%?!>10uu"), ("706c80bfc419eee9", "8e5eb664da6fd9ea", "%?!<10uu", "%?g10uu"), ("a802070db096b22c", "e41f246270eef65a", "%?!>10uu", "%?l10uu")]
+    ("boolean-pattern-coverage", "Main.hs") -> [("4cddde8e8b184d7d", "ba3712405ebe5962", "%?!fuu", "%?tuu")]
+    ("multi-way-if", "Main.hs") -> [("461e4e11639d197e", "d08d3f7ecc4766b1", "%?g01uu", "%?!<01uu")]
+    ("trace", "Traced.hs") -> [("415476189cb3cc1a", "b9d4acda44ab0560", "%?l0[0]uu", "%?!>0[0]uu")]
+    ("uncovered", "MethodDispatch.hs") -> [("2bb26dca990c6454", "3d43f0e75b67c4a2", "%?<01uu", "%?!g01uu")]
+    ("extended", "Monadic.hs") -> [("815428cd88bcdf34", "d14c44f2b361e7df", "%?!<01uu", "%?g01uu")]
+    ("extended", "Parallel.hs") -> [("5294aa47eae8904f", "d154039fda1eff29", "%?!<10uu", "%?g10uu")]
+    ("extended", "Transformed.hs") -> [("da00f05454899a4f", "f95acbe5f282a82b", "%?l0[0]uu", "%?!>0[0]uu")]
+    ("uncovered", "Uncovered.hs") -> [("01174b07a179f4f5", "6ecc535633027c83", "%?l0[0]uu", "%?!>0[0]uu")]
+    _ -> []
 
 -- | The name of the module in the expected module's file, and the manifest that the encoder gives for the module's expected records.
 expectedModuleManifest :: Workspace -> SessionFile -> Program -> ExpectedModule -> IO (String, ByteString)

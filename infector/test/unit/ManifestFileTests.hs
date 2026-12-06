@@ -137,6 +137,7 @@ acceptedTests =
             agrees "%Cc01uP<01u" "%Cc01uPl01u" @?= False
             agrees "%?=01uv" "%?=01uu" @?= False
             agrees "~++01[0]" "~+-0[0]1" @?= True
+            agrees "~+0-11" "~-0-11" @?= True
             agrees "~+01" "~+10" @?= False
             agrees "~+08" "~+08" @?= False
             let nested = "%?" <> Text.replicate 64 "!" <> "tuu"
