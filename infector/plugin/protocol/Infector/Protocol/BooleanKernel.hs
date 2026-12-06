@@ -16,16 +16,6 @@ import Prelude qualified
 __ :: any
 __ = Prelude.error "Logical or arity value used"
 
-bool_rect :: a1 -> a1 -> Prelude.Bool -> a1
-bool_rect f f0 b =
-    case b of
-        Prelude.True -> f
-        Prelude.False -> f0
-
-bool_rec :: a1 -> a1 -> Prelude.Bool -> a1
-bool_rec =
-    bool_rect
-
 prod_rect :: (a1 -> a2 -> a3) -> ((,) a1 a2) -> a3
 prod_rect f p =
     case p of
@@ -88,22 +78,6 @@ sumbool_rect f f0 s =
 sumbool_rec :: (() -> a1) -> (() -> a1) -> Prelude.Bool -> a1
 sumbool_rec =
     sumbool_rect
-
-bool_dec :: Prelude.Bool -> Prelude.Bool -> Prelude.Bool
-bool_dec b1 b2 =
-    bool_rec
-        ( \x ->
-            case x of
-                Prelude.True -> Prelude.True
-                Prelude.False -> Prelude.False
-        )
-        ( \x ->
-            case x of
-                Prelude.True -> Prelude.False
-                Prelude.False -> Prelude.True
-        )
-        b1
-        b2
 
 eqb :: Prelude.Bool -> Prelude.Bool -> Prelude.Bool
 eqb b1 b2 =
@@ -487,15 +461,6 @@ partition f l =
                     case f x of
                         Prelude.True -> (,) ((:) x g) d
                         Prelude.False -> (,) g ((:) x d)
-
-nodup :: (a1 -> a1 -> Prelude.Bool) -> (([]) a1) -> ([]) a1
-nodup decA l =
-    case l of
-        ([]) -> ([])
-        (:) x xs ->
-            case in_dec decA x xs of
-                Prelude.True -> nodup decA xs
-                Prelude.False -> (:) x (nodup decA xs)
 
 double :: Z -> Z
 double x =
@@ -1453,40 +1418,6 @@ data Scalar
     | Add Scalar Scalar
     | Sub Scalar Scalar
 
-scalar_rect ::
-    (Slot -> a1) ->
-    (Z -> a1) ->
-    ( Scalar ->
-      a1 ->
-      Scalar ->
-      a1 ->
-      a1
-    ) ->
-    (Scalar -> a1 -> Scalar -> a1 -> a1) ->
-    Scalar ->
-    a1
-scalar_rect f f0 f1 f2 s =
-    case s of
-        Bound i -> f i
-        Whole n -> f0 n
-        Add l r -> f1 l (scalar_rect f f0 f1 f2 l) r (scalar_rect f f0 f1 f2 r)
-        Sub l r -> f2 l (scalar_rect f f0 f1 f2 l) r (scalar_rect f f0 f1 f2 r)
-
-scalar_rec ::
-    (Slot -> a1) ->
-    (Z -> a1) ->
-    ( Scalar ->
-      a1 ->
-      Scalar ->
-      a1 ->
-      a1
-    ) ->
-    (Scalar -> a1 -> Scalar -> a1 -> a1) ->
-    Scalar ->
-    a1
-scalar_rec =
-    scalar_rect
-
 scalar_value :: (Slot -> Z) -> Scalar -> Z
 scalar_value rho e =
     case e of
@@ -1591,20 +1522,6 @@ data Relation_kind
     | EqualTo
     | Different
 
-relation_kind_rect :: a1 -> a1 -> a1 -> a1 -> a1 -> a1 -> Relation_kind -> a1
-relation_kind_rect f f0 f1 f2 f3 f4 r =
-    case r of
-        Below -> f
-        Through -> f0
-        Above -> f1
-        From -> f2
-        EqualTo -> f3
-        Different -> f4
-
-relation_kind_rec :: a1 -> a1 -> a1 -> a1 -> a1 -> a1 -> Relation_kind -> a1
-relation_kind_rec =
-    relation_kind_rect
-
 matches :: Relation_kind -> Comparison -> Prelude.Bool
 matches op c =
     case op of
@@ -1634,457 +1551,62 @@ data Predicate
     | BothOf Predicate Predicate
     | EitherOf Predicate Predicate
 
-predicate_rect ::
-    (Prelude.Bool -> a1) ->
-    ( Relation_kind ->
-      Scalar ->
-      Scalar ->
-      a1
-    ) ->
-    (Predicate -> a1 -> a1) ->
-    ( Predicate ->
-      a1 ->
-      Predicate ->
-      a1 ->
-      a1
-    ) ->
-    ( Predicate ->
-      a1 ->
-      Predicate ->
-      a1 ->
-      a1
-    ) ->
-    Predicate ->
-    a1
-predicate_rect f f0 f1 f2 f3 p =
-    case p of
-        Truth v -> f v
-        Relation op l r -> f0 op l r
-        Complement p0 -> f1 p0 (predicate_rect f f0 f1 f2 f3 p0)
-        BothOf l r ->
-            f2 l (predicate_rect f f0 f1 f2 f3 l) r (predicate_rect f f0 f1 f2 f3 r)
-        EitherOf l r ->
-            f3 l (predicate_rect f f0 f1 f2 f3 l) r (predicate_rect f f0 f1 f2 f3 r)
-
-predicate_rec ::
-    (Prelude.Bool -> a1) ->
-    ( Relation_kind ->
-      Scalar ->
-      Scalar ->
-      a1
-    ) ->
-    (Predicate -> a1 -> a1) ->
-    ( Predicate ->
-      a1 ->
-      Predicate ->
-      a1 ->
-      a1
-    ) ->
-    ( Predicate ->
-      a1 ->
-      Predicate ->
-      a1 ->
-      a1
-    ) ->
-    Predicate ->
-    a1
-predicate_rec =
-    predicate_rect
-
 data Path
     = Destination Prelude.Integer
     | Guard Predicate Path Path
-
-path_rect ::
-    (Prelude.Integer -> a1) ->
-    ( Predicate ->
-      Path ->
-      a1 ->
-      Path ->
-      a1 ->
-      a1
-    ) ->
-    Path ->
-    a1
-path_rect f f0 p =
-    case p of
-        Destination label -> f label
-        Guard p0 yes no -> f0 p0 yes (path_rect f f0 yes) no (path_rect f f0 no)
-
-path_rec ::
-    (Prelude.Integer -> a1) ->
-    ( Predicate ->
-      Path ->
-      a1 ->
-      Path ->
-      a1 ->
-      a1
-    ) ->
-    Path ->
-    a1
-path_rec =
-    path_rect
 
 tested :: Scalar -> Scalar -> Form
 tested l r =
     normal (Sub l r)
 
-predicate_keys :: Predicate -> ([]) Form
-predicate_keys p =
-    case p of
-        Truth _ -> ([])
-        Relation _ l r -> (:) (tested l r) ([])
-        Complement q -> predicate_keys q
-        BothOf l r -> app (predicate_keys l) (predicate_keys r)
-        EitherOf l r -> app (predicate_keys l) (predicate_keys r)
+comparison_domain :: Form -> ([]) Comparison
+comparison_domain k =
+    case zero_possible k of
+        Prelude.True -> (:) Lt ((:) Gt ((:) Eq ([])))
+        Prelude.False -> (:) Lt ((:) Gt ([]))
 
-path_keys :: Path -> ([]) Form
-path_keys t =
-    case t of
-        Destination _ -> ([])
-        Guard p yes no ->
-            app (predicate_keys p) (app (path_keys yes) (path_keys no))
-
-test_trace ::
-    (Form -> Comparison) ->
+predicate_decisions ::
     Predicate ->
-    (,)
-        (([]) Slot)
-        Prelude.Bool
-test_trace order p =
+    (Decision Form Comparison Slot a1) ->
+    (Decision Form Comparison Slot a1) ->
+    Decision
+        Form
+        Comparison
+        Slot
+        a1
+predicate_decisions p yes no =
     case p of
-        Truth v -> (,) ([]) v
+        Truth b -> case b of
+            Prelude.True -> yes
+            Prelude.False -> no
         Relation op l r ->
-            (,)
+            Inspect
                 (app (demands l) (demands r))
-                (matches op (order (tested l r)))
-        Complement q ->
-            case test_trace order q of
-                (,) ds v -> (,) ds (Prelude.not v)
-        BothOf l r ->
-            case test_trace order l of
-                (,) ds v ->
-                    case v of
-                        Prelude.True ->
-                            case test_trace order r of
-                                (,) more w -> (,) (app ds more) w
-                        Prelude.False -> (,) ds Prelude.False
-        EitherOf l r ->
-            case test_trace order l of
-                (,) ds v ->
-                    case v of
-                        Prelude.True -> (,) ds Prelude.True
-                        Prelude.False ->
-                            case test_trace order r of
-                                (,) more w -> (,) (app ds more) w
+                (tested l r)
+                (matches op)
+                yes
+                no
+        Complement q -> predicate_decisions q no yes
+        BothOf l r -> predicate_decisions l (predicate_decisions r yes no) no
+        EitherOf l r -> predicate_decisions l yes (predicate_decisions r yes no)
 
-path_trace :: (Form -> Comparison) -> Path -> (,) (([]) Slot) Prelude.Integer
-path_trace order t =
+path_decisions :: Path -> Decision Form Comparison Slot Prelude.Integer
+path_decisions t =
     case t of
-        Destination n -> (,) ([]) n
+        Destination n -> Finish n
         Guard p yes no ->
-            case test_trace order p of
-                (,) ds v ->
-                    case case v of
-                        Prelude.True -> path_trace order yes
-                        Prelude.False -> path_trace order no of
-                        (,) more n -> (,) (app ds more) n
-
-lookup_order :: (([]) ((,) Form Comparison)) -> Form -> Comparison
-lookup_order env k =
-    case env of
-        ([]) -> Eq
-        (:) p rest ->
-            case p of
-                (,) j c ->
-                    case form_eq k j of
-                        Prelude.True -> c
-                        Prelude.False -> lookup_order rest k
-
-all_orders ::
-    (([]) Form) ->
-    ((([]) ((,) Form Comparison)) -> Prelude.Bool) ->
-    Prelude.Bool
-all_orders keys check =
-    case keys of
-        ([]) -> check ([])
-        (:) k rest ->
-            all_orders
-                rest
-                ( \env ->
-                    (Prelude.&&)
-                        ( (Prelude.&&)
-                            (check ((:) ((,) k Lt) env))
-                            (check ((:) ((,) k Gt) env))
-                        )
-                        ( (Prelude.||)
-                            (Prelude.not (zero_possible k))
-                            (check ((:) ((,) k Eq) env))
-                        )
-                )
-
-agrees_on_path ::
-    Path ->
-    Path ->
-    (([]) ((,) Form Comparison)) ->
-    Prelude.Bool
-agrees_on_path l r env =
-    case path_trace (lookup_order env) l of
-        (,) xs i ->
-            case path_trace (lookup_order env) r of
-                (,) ys j ->
-                    case list_eq_dec
-                        slot_eq
-                        (first_demands ([]) xs)
-                        (first_demands ([]) ys) of
-                        Prelude.True -> (Prelude.==) i j
-                        Prelude.False -> Prelude.False
-
-complement_relation :: Relation_kind -> Relation_kind
-complement_relation op =
-    case op of
-        Below -> From
-        Through -> Above
-        Above -> Through
-        From -> Below
-        EqualTo -> Different
-        Different -> EqualTo
-
-normalize_test :: Prelude.Bool -> Predicate -> Predicate
-normalize_test negated p =
-    case p of
-        Truth b ->
-            Truth
-                ( case negated of
-                    Prelude.True -> Prelude.not b
-                    Prelude.False -> b
-                )
-        Relation op l r ->
-            Relation
-                ( case negated of
-                    Prelude.True -> complement_relation op
-                    Prelude.False -> op
-                )
-                l
-                r
-        Complement q -> normalize_test (Prelude.not negated) q
-        BothOf l r ->
-            case negated of
-                Prelude.True ->
-                    EitherOf
-                        (normalize_test Prelude.True l)
-                        (normalize_test Prelude.True r)
-                Prelude.False ->
-                    BothOf
-                        (normalize_test Prelude.False l)
-                        (normalize_test Prelude.False r)
-        EitherOf l r ->
-            case negated of
-                Prelude.True ->
-                    BothOf
-                        (normalize_test Prelude.True l)
-                        (normalize_test Prelude.True r)
-                Prelude.False ->
-                    EitherOf
-                        (normalize_test Prelude.False l)
-                        (normalize_test Prelude.False r)
-
-normalize_path :: Path -> Path
-normalize_path t =
-    case t of
-        Destination n -> Destination n
-        Guard p yes no ->
-            Guard
-                (normalize_test Prelude.False p)
-                (normalize_path yes)
-                (normalize_path no)
-
-scalar_eq :: Scalar -> Scalar -> Prelude.Bool
-scalar_eq x y =
-    scalar_rec
-        ( \i x0 ->
-            case x0 of
-                Bound i0 ->
-                    sumbool_rec (\_ -> Prelude.True) (\_ -> Prelude.False) (slot_eq i i0)
-                _ -> Prelude.False
-        )
-        ( \n x0 ->
-            case x0 of
-                Whole n0 ->
-                    sumbool_rec (\_ -> Prelude.True) (\_ -> Prelude.False) (eq_dec0 n n0)
-                _ -> Prelude.False
-        )
-        ( \_ x0 _ x1 x2 ->
-            case x2 of
-                Add l r ->
-                    sumbool_rec
-                        ( \_ ->
-                            sumbool_rec (\_ -> Prelude.True) (\_ -> Prelude.False) (x1 r)
-                        )
-                        ( \_ ->
-                            Prelude.False
-                        )
-                        (x0 l)
-                _ -> Prelude.False
-        )
-        ( \_ x0 _ x1 x2 ->
-            case x2 of
-                Sub l r ->
-                    sumbool_rec
-                        ( \_ ->
-                            sumbool_rec (\_ -> Prelude.True) (\_ -> Prelude.False) (x1 r)
-                        )
-                        ( \_ ->
-                            Prelude.False
-                        )
-                        (x0 l)
-                _ -> Prelude.False
-        )
-        x
-        y
-
-predicate_eq :: Predicate -> Predicate -> Prelude.Bool
-predicate_eq x y =
-    predicate_rec
-        ( \v x0 ->
-            case x0 of
-                Truth v0 ->
-                    sumbool_rec (\_ -> Prelude.True) (\_ -> Prelude.False) (bool_dec v v0)
-                _ -> Prelude.False
-        )
-        ( \op l r x0 ->
-            case x0 of
-                Relation op0 l0 r0 ->
-                    sumbool_rec
-                        ( \_ ->
-                            sumbool_rec
-                                ( \_ ->
-                                    sumbool_rec
-                                        (\_ -> Prelude.True)
-                                        (\_ -> Prelude.False)
-                                        (scalar_eq r r0)
-                                )
-                                (\_ -> Prelude.False)
-                                (scalar_eq l l0)
-                        )
-                        (\_ -> Prelude.False)
-                        ( relation_kind_rec
-                            ( \x1 ->
-                                case x1 of
-                                    Below -> Prelude.True
-                                    _ -> Prelude.False
-                            )
-                            ( \x1 ->
-                                case x1 of
-                                    Through -> Prelude.True
-                                    _ -> Prelude.False
-                            )
-                            ( \x1 ->
-                                case x1 of
-                                    Above -> Prelude.True
-                                    _ -> Prelude.False
-                            )
-                            ( \x1 ->
-                                case x1 of
-                                    From -> Prelude.True
-                                    _ -> Prelude.False
-                            )
-                            ( \x1 ->
-                                case x1 of
-                                    EqualTo -> Prelude.True
-                                    _ -> Prelude.False
-                            )
-                            ( \x1 ->
-                                case x1 of
-                                    Different -> Prelude.True
-                                    _ -> Prelude.False
-                            )
-                            op
-                            op0
-                        )
-                _ -> Prelude.False
-        )
-        ( \_ x0 x1 ->
-            case x1 of
-                Complement p ->
-                    sumbool_rec (\_ -> Prelude.True) (\_ -> Prelude.False) (x0 p)
-                _ -> Prelude.False
-        )
-        ( \_ x0 _ x1 x2 ->
-            case x2 of
-                BothOf l r ->
-                    sumbool_rec
-                        ( \_ ->
-                            sumbool_rec (\_ -> Prelude.True) (\_ -> Prelude.False) (x1 r)
-                        )
-                        ( \_ ->
-                            Prelude.False
-                        )
-                        (x0 l)
-                _ -> Prelude.False
-        )
-        ( \_ x0 _ x1 x2 ->
-            case x2 of
-                EitherOf l r ->
-                    sumbool_rec
-                        ( \_ ->
-                            sumbool_rec (\_ -> Prelude.True) (\_ -> Prelude.False) (x1 r)
-                        )
-                        ( \_ ->
-                            Prelude.False
-                        )
-                        (x0 l)
-                _ -> Prelude.False
-        )
-        x
-        y
-
-label_eq :: Prelude.Integer -> Prelude.Integer -> Prelude.Bool
-label_eq x y =
-    let b = (Prelude.==) x y
-     in case b of
-            Prelude.True -> Prelude.True
-            Prelude.False -> Prelude.False
-
-path_eq :: Path -> Path -> Prelude.Bool
-path_eq x y =
-    path_rec
-        ( \label x0 ->
-            case x0 of
-                Destination label0 ->
-                    sumbool_rec
-                        (\_ -> Prelude.True)
-                        (\_ -> Prelude.False)
-                        (label_eq label label0)
-                Guard _ _ _ -> Prelude.False
-        )
-        ( \p _ x0 _ x1 x2 ->
-            case x2 of
-                Destination _ -> Prelude.False
-                Guard p0 yes no ->
-                    sumbool_rec
-                        ( \_ ->
-                            sumbool_rec
-                                ( \_ ->
-                                    sumbool_rec (\_ -> Prelude.True) (\_ -> Prelude.False) (x1 no)
-                                )
-                                (\_ -> Prelude.False)
-                                (x0 yes)
-                        )
-                        (\_ -> Prelude.False)
-                        (predicate_eq p p0)
-        )
-        x
-        y
+            predicate_decisions p (path_decisions yes) (path_decisions no)
 
 guarded_equivalent :: Path -> Path -> Prelude.Bool
 guarded_equivalent l r =
-    case path_eq (normalize_path l) (normalize_path r) of
-        Prelude.True -> Prelude.True
-        Prelude.False ->
-            all_orders
-                (nodup form_eq (app (path_keys l) (path_keys r)))
-                (agrees_on_path l r)
+    compare_paths
+        form_eq
+        remember_demand
+        comparison_domain
+        ([])
+        (same_result (Prelude.==))
+        (path_decisions l)
+        (path_decisions r)
 
 scalar_equivalent :: Scalar -> Scalar -> Prelude.Bool
 scalar_equivalent l r =

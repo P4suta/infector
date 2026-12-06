@@ -1,5 +1,5 @@
 From Stdlib Require Import List Bool ZArith Lia Ring.
-Require Import BooleanEquivalence IntegerEquivalence.
+Require Import ReachableDecisions BooleanEquivalence IntegerEquivalence.
 Import ListNotations.
 Open Scope Z_scope.
 
@@ -147,8 +147,70 @@ Definition actual rho f := Z.compare (linear rho f) 0.
 Definition observe_path {X R} (rho : slot -> partial X Z) (leaf : nat -> R) t :=
   let '(ds,n) := path_trace (actual (valuation rho)) t in force rho ds (leaf n).
 
-Fixpoint lookup_order (env : list (form * comparison)) k :=
-  match env with [] => Eq | (j,c) :: rest => if form_eq k j then c else lookup_order rest k end.
+Definition comparison_domain (k : form) :=
+  if zero_possible k then [Lt;Gt;Eq] else [Lt;Gt].
+
+Lemma actual_allowed rho : models comparison_domain (actual rho).
+Proof.
+  intro k. unfold actual, comparison_domain. destruct (Z.compare_spec (linear rho k) 0).
+  - rewrite (actual_zero rho k H). simpl; tauto.
+  - destruct (zero_possible k); simpl; tauto.
+  - destruct (zero_possible k); simpl; tauto.
+Qed.
+
+Fixpoint predicate_decisions {R} p (yes no : decision form comparison slot R) :=
+  match p with
+  | Truth b => if b then yes else no
+  | Relation op l r => Inspect (demands l ++ demands r) (tested l r) (matches op) yes no
+  | Complement q => predicate_decisions q no yes
+  | BothOf l r => predicate_decisions l (predicate_decisions r yes no) no
+  | EitherOf l r => predicate_decisions l yes (predicate_decisions r yes no)
+  end.
+
+Fixpoint path_decisions t : decision form comparison slot nat :=
+  match t with Destination n => Finish n
+  | Guard p yes no => predicate_decisions p (path_decisions yes) (path_decisions no) end.
+
+Lemma predicate_decisions_trace {R} order p : forall (yes no : decision form comparison slot R),
+  observe order (predicate_decisions p yes no) =
+  let '(ds,b) := test_trace order p in prepend ds (if b then observe order yes else observe order no).
+Proof.
+  induction p as [b|op l r|q IH|l IH r JH|l IH r JH]; intros yes no; cbn [predicate_decisions test_trace observe].
+  - destruct b; unfold prepend; now destruct (observe _ _).
+  - reflexivity.
+  - rewrite IH. now destruct (test_trace order q) as [ds []].
+  - rewrite IH. destruct (test_trace order l) as [ds []]; cbn beta iota; auto.
+    rewrite JH. destruct (test_trace order r) as [more b]. unfold prepend; simpl. now rewrite app_assoc.
+  - rewrite IH. destruct (test_trace order l) as [ds []]; cbn beta iota; auto.
+    rewrite JH. destruct (test_trace order r) as [more b]. unfold prepend; simpl. now rewrite app_assoc.
+Qed.
+
+Lemma path_decisions_trace order t : observe order (path_decisions t) = path_trace order t.
+Proof.
+  induction t; [reflexivity|]. cbn [path_decisions path_trace].
+  rewrite predicate_decisions_trace. destruct (test_trace order p) as [ds []];
+    cbn iota; rewrite ?IHt1, ?IHt2; destruct (path_trace order t1), (path_trace order t2); reflexivity.
+Qed.
+
+Definition same_destination (x y : list slot * nat) :=
+  same_result Nat.eqb (first_observation [] x) (first_observation [] y).
+
+Definition guarded_equivalent l r :=
+  compare_paths form_eq remember_demand comparison_domain [] (same_result Nat.eqb) (path_decisions l) (path_decisions r).
+
+Lemma guarded_search_spec l r : guarded_equivalent l r = true <->
+  forall order, models comparison_domain order -> same_destination (path_trace order l) (path_trace order r) = true.
+Proof.
+  unfold guarded_equivalent. rewrite (compare_paths_spec form_eq remember_demand Lt).
+  - setoid_rewrite remembered_first. setoid_rewrite same_reversed. now setoid_rewrite path_decisions_trace.
+  - intro k. unfold comparison_domain. destruct (zero_possible k); discriminate.
+Qed.
+
+(* Exhaustive reference for the decision returned by the extracted search. *)
+Fixpoint order_with_default (fallback : comparison) (env : list (form * comparison)) k :=
+  match env with [] => fallback
+  | (j,c) :: rest => if form_eq k j then c else order_with_default fallback rest k end.
+Definition lookup_order := order_with_default Eq.
 
 Fixpoint all_orders (keys : list form) (check : list (form * comparison) -> bool) :=
   match keys with [] => check []
@@ -156,112 +218,80 @@ Fixpoint all_orders (keys : list form) (check : list (form * comparison) -> bool
       check ((k,Lt)::env) && check ((k,Gt)::env) &&
       (negb (zero_possible k) || check ((k,Eq)::env))) end.
 
-Lemma all_actual keys check rho : all_orders keys check = true ->
-  check (map (fun k => (k,actual rho k)) keys) = true.
-Proof.
-  revert check. induction keys as [|k rest IH]; simpl; auto. intros check good.
-  apply IH in good. rewrite !andb_true_iff in good.
-  destruct good as [[lt gt] eq]. unfold actual at 1.
-  destruct (Z.compare_spec (linear rho k) 0); auto.
-  rewrite (actual_zero rho k H) in eq. exact eq.
-Qed.
-
-Lemma lookup_actual rho keys k : In k keys ->
-  lookup_order (map (fun j => (j,actual rho j)) keys) k = actual rho k.
-Proof.
-  induction keys; simpl; intros H; [contradiction|].
-  destruct (form_eq k a); subst; auto. destruct H; congruence || auto.
-Qed.
-
 Definition agrees_on_path l r env :=
-  let '(xs,i) := path_trace (lookup_order env) l in
-  let '(ys,j) := path_trace (lookup_order env) r in
-  if list_eq_dec slot_eq (first_demands [] xs) (first_demands [] ys) then Nat.eqb i j else false.
+  same_destination (path_trace (lookup_order env) l) (path_trace (lookup_order env) r).
 
-Definition complement_relation op := match op with
-  | Below => From | Through => Above | Above => Through | From => Below
-  | EqualTo => Different | Different => EqualTo end.
-
-Fixpoint normalize_test (negated : bool) p := match p with
-  | Truth b => Truth (if negated then negb b else b)
-  | Relation op l r => Relation (if negated then complement_relation op else op) l r
-  | Complement q => normalize_test (negb negated) q
-  | BothOf l r => if negated then EitherOf (normalize_test true l) (normalize_test true r)
-      else BothOf (normalize_test false l) (normalize_test false r)
-  | EitherOf l r => if negated then BothOf (normalize_test true l) (normalize_test true r)
-      else EitherOf (normalize_test false l) (normalize_test false r) end.
-
-Lemma normalize_test_trace order p : forall negated,
-  test_trace order (normalize_test negated p) =
-  let '(ds,b) := test_trace order p in (ds, if negated then negb b else b).
+Lemma all_orders_at keys check order : models comparison_domain order -> all_orders keys check = true ->
+  check (map (fun k => (k,order k)) keys) = true.
 Proof.
-  induction p as [b|op l r|q IH|l IH r JH|l IH r JH]; intros negated.
-  - now destruct negated.
-  - destruct negated, op, (order (tested l r)) eqn:observed; simpl; now rewrite ?observed.
-  - simpl. rewrite IH. destruct (test_trace order q) as [ds []], negated; reflexivity.
-  - destruct negated; simpl; rewrite IH; destruct (test_trace order l) as [ds []];
-      simpl; rewrite ?JH; destruct (test_trace order r) as [more []]; reflexivity.
-  - destruct negated; simpl; rewrite IH; destruct (test_trace order l) as [ds []];
-      simpl; rewrite ?JH; destruct (test_trace order r) as [more []]; reflexivity.
+  intros valid. revert check. induction keys as [|k rest IH]; cbn; auto. intros check good.
+  apply IH in good. rewrite !andb_true_iff in good. specialize (valid k).
+  unfold comparison_domain in valid. destruct good as [[lt gt] eq].
+  destruct (zero_possible k), (order k); simpl in *; intuition congruence.
 Qed.
 
-Fixpoint normalize_path t := match t with
-  | Destination n => Destination n
-  | Guard p yes no => Guard (normalize_test false p) (normalize_path yes) (normalize_path no) end.
-
-Lemma normalize_path_trace order t : path_trace order (normalize_path t) = path_trace order t.
+Lemma lookup_mapped order keys k : In k keys ->
+  lookup_order (map (fun j => (j,order j)) keys) k = order k.
 Proof.
-  induction t; simpl; auto. rewrite normalize_test_trace.
-  destruct (test_trace order p) as [ds []]; simpl; now rewrite ?IHt1, ?IHt2.
+  unfold lookup_order. induction keys as [|j rest IH]; simpl; intro member; [contradiction|].
+  destruct (form_eq k j); [now subst|]. apply IH. intuition congruence.
 Qed.
 
-Definition scalar_eq (x y : scalar) : {x=y}+{x<>y}.
-Proof. decide equality; auto using slot_eq, Z.eq_dec. Defined.
-Definition predicate_eq (x y : predicate) : {x=y}+{x<>y}.
-Proof. decide equality; auto using scalar_eq, Bool.bool_dec; decide equality. Defined.
-Definition label_eq (x y : nat) : {x=y}+{x<>y}.
-Proof. destruct (Nat.eqb x y) eqn:E; [left; now apply Nat.eqb_eq|right; now apply Nat.eqb_neq]. Defined.
-Definition path_eq (x y : path) : {x=y}+{x<>y}.
-Proof. decide equality; auto using predicate_eq, label_eq. Defined.
+Definition allowed_order (p : form * comparison) := In (snd p) (comparison_domain (fst p)).
 
-Definition guarded_equivalent l r :=
-  if path_eq (normalize_path l) (normalize_path r) then true else
-  all_orders (nodup form_eq (path_keys l ++ path_keys r)) (agrees_on_path l r).
-
-Lemma all_orders_true keys : forall check, (forall env, check env = true) ->
+Lemma all_orders_cover keys : forall check,
+  (forall env, map fst env = keys -> Forall allowed_order env -> check env = true) ->
   all_orders keys check = true.
 Proof.
-  induction keys as [|k keys IH]; simpl; intros check verified; auto.
-  apply IH. intro env. now rewrite !verified, Bool.orb_true_r.
+  induction keys as [|k rest IH]; simpl; intros check accept.
+  - apply (accept []); auto.
+  - apply IH. intros env covered allowed. rewrite !andb_true_iff.
+    assert (at_key : forall v, In v (comparison_domain k) -> check ((k,v)::env) = true).
+    { intros v member. apply accept; [simpl; congruence|now constructor]. }
+    unfold comparison_domain in at_key. destruct (zero_possible k); simpl in *; intuition.
 Qed.
 
-Theorem guarded_normalization_decision l r : guarded_equivalent l r =
+Lemma order_defaults_agree env k : In k (map fst env) ->
+  lookup_order env k = order_with_default Lt env k.
+Proof.
+  induction env as [|[j v] env IH]; cbn; intros member; [contradiction|].
+  destruct (form_eq k j); intuition congruence.
+Qed.
+
+Lemma extended_order_allowed env : Forall allowed_order env -> models comparison_domain (order_with_default Lt env).
+Proof.
+  intro allowed. induction allowed as [|[j v] env member tail IH]; intro k; simpl.
+  - unfold comparison_domain. destruct (zero_possible k); simpl; auto.
+  - destruct (form_eq k j); subst; auto.
+Qed.
+
+Theorem guarded_search_decision l r : guarded_equivalent l r =
   all_orders (nodup form_eq (path_keys l ++ path_keys r)) (agrees_on_path l r).
 Proof.
-  unfold guarded_equivalent. destruct (path_eq (normalize_path l) (normalize_path r)) as [same|]; auto.
-  symmetry. apply all_orders_true. intro env. unfold agrees_on_path.
-  rewrite <- (normalize_path_trace _ l), <- (normalize_path_trace _ r), same.
-  destruct (path_trace _ (normalize_path r)) as [ds label].
-  destruct (list_eq_dec slot_eq (first_demands [] ds) (first_demands [] ds)); try congruence.
-  apply Nat.eqb_refl.
+  apply eq_true_iff_eq. rewrite guarded_search_spec. split.
+  - intro checked. apply all_orders_cover. intros env covered allowed. unfold agrees_on_path.
+    assert (known : forall k, In k (path_keys l ++ path_keys r) -> lookup_order env k = order_with_default Lt env k).
+    { intros k member. apply order_defaults_agree. rewrite covered, nodup_In. exact member. }
+    rewrite (path_ext _ (order_with_default Lt env) l), (path_ext _ (order_with_default Lt env) r)
+      by auto using in_or_app. now apply checked, extended_order_allowed.
+  - intros good order valid. apply (all_orders_at _ _ order valid) in good. unfold agrees_on_path in good.
+    set (keys := nodup form_eq (path_keys l ++ path_keys r)) in *.
+    assert (known : forall k, In k (path_keys l ++ path_keys r) ->
+      lookup_order (map (fun j => (j,order j)) keys) k = order k).
+    { intros k member. apply lookup_mapped. unfold keys. now apply nodup_In. }
+    now rewrite (path_ext _ order l), (path_ext _ order r) in good by auto using in_or_app.
 Qed.
 
 Theorem guarded_equivalent_sound l r : guarded_equivalent l r = true ->
   forall X R (rho : slot -> partial X Z) (leaf : nat -> R),
   observe_path rho leaf l = observe_path rho leaf r.
 Proof.
-  intros good X R rho leaf. rewrite guarded_normalization_decision in good.
-  set (keys := nodup form_eq (path_keys l ++ path_keys r)) in *.
-  apply (all_actual _ _ (valuation rho)) in good.
-  unfold agrees_on_path in good.
-  assert (known : forall k, In k (path_keys l ++ path_keys r) ->
-    lookup_order (map (fun j => (j,actual (valuation rho) j)) keys) k = actual (valuation rho) k).
-  { intros. apply lookup_actual. unfold keys. now apply nodup_In. }
-  rewrite (path_ext _ (actual (valuation rho)) l), (path_ext _ (actual (valuation rho)) r) in good
-    by auto using in_or_app.
+  intros good X R rho leaf.
+  pose proof (proj1 (guarded_search_spec l r) good _ (actual_allowed (valuation rho))) as checked.
+  apply (same_result_spec _ Nat.eqb_eq) in checked.
   unfold observe_path. destruct (path_trace _ l) as [xs i], (path_trace _ r) as [ys j].
-  destruct (list_eq_dec _ _ _) as [ds|]; try discriminate.
-  apply Nat.eqb_eq in good; subst. rewrite <- (force_first rho (leaf j) xs []),
+  unfold first_observation in checked. injection checked as ds labels. subst i.
+  rewrite <- (force_first rho (leaf j) xs []),
     <- (force_first rho (leaf j) ys []); simpl; congruence || tauto.
 Qed.
 

@@ -144,9 +144,13 @@ acceptedTests =
             agrees "~+08" "~+08" @?= False
             let nested = "%?" <> Text.replicate 64 "!" <> "tuu"
             agrees nested nested @?= False
-        , localOption (mkTimeout 5000000) . testCase "checks a negated comparison behind fourteen short-circuit tests" $ do
+        , localOption (mkTimeout 5000000) . testCase "restricts comparison outcomes along reachable paths behind fourteen short-circuit tests" $ do
             let prefix = "%?" <> foldMap (\n -> "|=0[" <> Text.pack (show n) <> "]") [1 .. 14 :: Int]
-            certifies 1 [LocatedProof [1] (prefix <> "!>0[15]uu") (prefix <> "l0[15]uu")] @?= True
+                path predicate = prefix <> predicate <> "uu"
+                agrees left right = certifies 1 [LocatedProof [1] (path left) (path right)]
+            agrees "!>0[15]" "l0[15]" @?= True
+            agrees "<0[1]" "l0[1]" @?= True
+            agrees "<0[15]" "l0[15]" @?= False
         , testCase "preserves the order of eight mandatory Boolean demands" $ do
             let inputs = map Text.singleton ['0' .. '7']
                 term :: (Text.Text -> Text.Text) -> [Text.Text] -> Text.Text
