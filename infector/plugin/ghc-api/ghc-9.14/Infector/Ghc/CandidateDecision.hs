@@ -14,7 +14,6 @@ module Infector.Ghc.CandidateDecision (
     instrumentation,
 ) where
 
-import Data.Char (isDigit)
 import Data.Kind (Type)
 import Data.List (sort)
 import Data.List.NonEmpty (NonEmpty)
@@ -24,8 +23,8 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import GHC.Parser.Lexer (ParserOpts)
 import GHC.Unit.Module (ModuleName)
-import Infector.Ghc.Preprocessed (SourceBuffer, positionFailure)
-import Infector.Ghc.WrittenName (replaceWrittenName)
+import Infector.Ghc.Preprocessed (SourceBuffer, positionFailure, tokenContext)
+import Infector.Ghc.WrittenName (readsAsInfixMinus, replaceWrittenName)
 import Infector.Protocol.Manifest (
     Instrumentation (Instrumentation, instrumentationMutants, instrumentationRejected, instrumentationSkippedRegions),
     MutantRecord (MutantRecord, mutantBoundaryOperand, mutantDeclarationPath, mutantOccurrences, mutantOperator, mutantOriginal, mutantReplacement, mutantSpan, mutantVariant),
@@ -41,7 +40,7 @@ import Infector.Protocol.MutantIdentity (
     mutantIdOf,
     sourceSpan,
  )
-import Infector.Protocol.SourceText (SourceText, characterAfter, spanText)
+import Infector.Protocol.SourceText (SourceText, spanText)
 
 -- | A variant of the catalog's operator, by its name and the texts of its original and its replacement in the source.
 type Variant :: Type
@@ -76,8 +75,6 @@ data CandidateFacts = CandidateFacts
     -- ^ The start and the end of the occurrence's span in that buffer, in code points, or nothing when the span has none.
     , candidateLexicalNegation :: Bool
     -- ^ Whether the module enables @LexicalNegation@.
-    , candidateNegativeLiterals :: Bool
-    -- ^ Whether the module enables @NegativeLiterals@.
     , candidateParserOptions :: ParserOpts
     , candidateReplacementEntities :: Maybe ModuleName -> [ScopedEntity]
     -- ^ The entities visible through the qualifier written at the occurrence.
@@ -123,16 +120,8 @@ A candidate that fails gives @replacement-reads-differently@ with the operator a
 Without @LexicalNegation@, the plus sign of a right section fails with the detail @section@, because the patched section would be a negative number.
 Under @LexicalNegation@, the patched section is a right section of the minus sign, so the negation rule alone judges a right section there.
 The negation rule applies to a candidate whose replacement's text is @-@, and it fails such a candidate with the detail @negation@.
-Under @LexicalNegation@, it fails unless the character right after the span is a space, a tab, a closing parenthesis, or the end of the line.
-The end of a line is a line feed, a carriage return before a line feed, or the end of the file.
-A carriage return that no line feed follows counts as a character of the line, so the candidate before it fails, and no test holds that edge.
-Under @NegativeLiterals@ without @LexicalNegation@, it fails only when that character is an ASCII digit, since the patched text would read as a negative literal.
-Without both extensions, it rejects nothing.
-A left section stays a candidate when its closing parenthesis, a space, a tab, or the end of the line follows the operator.
-The rule is conservative on purpose under @LexicalNegation@, so it also rejects @a+b@ and @a +{- c -}b@, whose patched texts would still be subtractions.
-It also rejects a left section whose operator a comment follows, as in a left section that ends with @+{- c -}@ before its closing parenthesis.
-The rule looks at the one character after the span, whatever section holds the operator.
-GHC's own predicate for a prefix occurrence would keep them, and later work may use it.
+The module's lexer must return an infix minus at the mapped position in the edited input.
+A prefix minus or a signed literal fails.
 
 Then the replacement's spelling, with its written qualifier, must resolve in the module's top-level scope to exactly one entity, the variant's replacement method.
 The entities that count are all that a use of the spelling as a variable in an expression can name in the module.
@@ -177,7 +166,7 @@ decideCandidate operator path text facts =
         | Just detail <- positionFailure (candidateLexedSource facts) text (candidateFile facts) site (candidateBufferSpan facts) original = rejected site original Nothing SpanTextMismatch detail
         | candidateBooleanFixityConflict facts && originalText variant `elem` ["&&", "||"] = refuse ReplacementReadsDifferently "fixity"
         | candidateRightSectionOperator facts && replacement == "-" && not (candidateLexicalNegation facts) = refuse ReplacementReadsDifferently "section"
-        | replacement == "-" && readsAsNegation = refuse ReplacementReadsDifferently "negation"
+        | replacement == "-" && not (maybe False (readsAsInfixMinus (candidateParserOptions facts)) surroundings) = refuse ReplacementReadsDifferently "negation"
         | not resolvesToReplacement = refuse ReplacementNotInScope (Text.intercalate ", " (sort (map entityModule entities)))
         | Nothing <- qualifier, candidateReplacementBound facts = refuse ReplacementShadowed ""
         | otherwise =
@@ -196,16 +185,7 @@ decideCandidate operator path text facts =
         refuse :: RejectionReason -> Text -> CandidateDecision
         refuse = rejected site original (Just replacement)
 
-        -- Whether the patched minus sign could read as a prefix negation or a negative literal.
-        readsAsNegation :: Bool
-        readsAsNegation
-            | candidateLexicalNegation facts = following `notElem` [Nothing, Just ' ', Just '\t', Just ')']
-            | candidateNegativeLiterals facts = maybe False isDigit following
-            | otherwise = False
-
-        -- The character right after the candidate's span, or nothing at the end of its line.
-        following :: Maybe Char
-        following = characterAfter text site
+        surroundings = tokenContext (candidateLexedSource facts) text (candidateFile facts) site original
 
         entities :: [ScopedEntity]
         entities = candidateReplacementEntities facts qualifier

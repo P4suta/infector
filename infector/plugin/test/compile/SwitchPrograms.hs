@@ -1251,6 +1251,8 @@ negation =
             , "literal section: [2,3]"
             , "shifted section: [2,3]"
             , "note: abcdefghijklmn+1"
+            , "joined literal: 8"
+            , "commented left: [11,12]"
             ]
         }
 
@@ -1262,6 +1264,10 @@ spacedSite = Site "the plus sign before a space under LexicalNegation" PlusToMin
 negationSites :: [Site]
 negationSites =
     [ spacedSite
+    , Site "joined operands under LexicalNegation" PlusToMinus (operatorAt "Lexical.hs" PlusToMinus 12 15) ("joined" :| []) [(7, "joined: -1")]
+    , Site "joined literal under both extensions" PlusToMinus (operatorAt "BothExtensions.hs" PlusToMinus 10 18) ("bothLiteral" :| []) [(19, "both literal: 2")]
+    , Site "joined literal under NegativeLiterals" PlusToMinus (operatorAt "Literals.hs" PlusToMinus 12 20) ("joinedLiteral" :| []) [(27, "joined literal: 6")]
+    , Site "comment after a left section operator" PlusToMinus (operatorAt "Sections.hs" PlusToMinus 15 25) ("commentedLeft" :| []) [(28, "commented left: [9,8]")]
     , Site "the plus sign at the end of its line under LexicalNegation" PlusToMinus (operatorAt "Lexical.hs" PlusToMinus 15 17) ("lineEnd" :| []) [(1, "line end: -1")]
     , Site "the plus sign before a tab under LexicalNegation" PlusToMinus (operatorAt "Lexical.hs" PlusToMinus 19 16) ("tabbed" :| []) [(2, "tabbed: -1")]
     , Site "the plus sign before a space and a literal under NegativeLiterals" PlusToMinus (operatorAt "Literals.hs" PlusToMinus 9 21) ("spacedLiteral" :| []) [(3, "spaced literal: 2")]
@@ -1281,18 +1287,15 @@ negationSites =
 
 {- | The plus signs of 'negation' that get @replacement-reads-differently@, each with its detail, in the order of the sources.
 Each gets @negation@, the tight right section's sign as well, since the check of the right section applies only without @LexicalNegation@.
-The sign without a space on either side would still read as a subtraction, and the rule rejects it on purpose.
 The sign in the module that hides the minus sign gets @negation@, since the reading runs before the scope check.
 -}
 negationPluses :: [(Occurrence, Text)]
 negationPluses =
     [ (operatorAt "BothExtensions.hs" PlusToMinus 7 19, "negation")
-    , (operatorAt "BothExtensions.hs" PlusToMinus 10 18, "negation")
     , (operatorAt "BothExtensions.hs" PlusToMinus 13 20, "negation")
     , (operatorAt "HiddenNegation.hs" PlusToMinus 8 21, "negation")
     , (operatorAt "LiteralSections.hs" PlusToMinus 12 23, "section")
     , (operatorAt "Lexical.hs" PlusToMinus 6 15, "negation")
-    , (operatorAt "Lexical.hs" PlusToMinus 12 15, "negation")
     , (operatorAt "Lexical.hs" PlusToMinus 22 21, "negation")
     , (operatorAt "Literals.hs" PlusToMinus 6 20, "negation")
     ]

@@ -2,7 +2,7 @@
 {-# LANGUAGE OverloadedStrings #-}
 
 -- | Match logical source lines to physical positions in GHC's input.
-module Infector.Ghc.Preprocessed (SourceBuffer, sourceBuffer, sourceFileAt, positionFailure, confirmsReplacement) where
+module Infector.Ghc.Preprocessed (SourceBuffer, sourceBuffer, sourceFileAt, positionFailure, tokenContext, confirmsReplacement) where
 
 import Control.Monad (guard)
 import Data.ByteString qualified as Bytes
@@ -23,7 +23,7 @@ import GHC.Utils.CliOption (Option (FileOption, Option))
 import GHC.Utils.Logger (pushLogHook)
 import GHC.Utils.TmpFs (TempFileLifetime (TFL_CurrentModule), newTempName)
 import Infector.Protocol.MutantIdentity (SourceSpan, sourceSpan, spanStartLine)
-import Infector.Protocol.SourceText (SourceText, patchLine, patchSpan, spanOffsets)
+import Infector.Protocol.SourceText (SourceText, patchLine, patchSpan, spanContext, spanOffsets)
 import System.FilePath (takeDirectory, takeExtension)
 import Text.ParserCombinators.ReadP (ReadP, between, char, gather, many, munch1, readP_to_S, satisfy, (<++))
 import Text.Read (readMaybe)
@@ -122,6 +122,14 @@ positionFailure buffer source file site offsets original = case buffer of
     Preprocessed phases _ positions
         | Just (MappedToken actual _ _ _) <- mappedToken phases positions source file site original, offsets == Just actual -> Nothing
         | otherwise -> Just "preprocessed"
+
+-- | Give the lexer the actual input surrounding a verified source token.
+tokenContext :: SourceBuffer -> SourceText -> Text -> SourceSpan -> Text -> Maybe (Text, Text)
+tokenContext Original source _ site _ = spanContext source site
+tokenContext (Preprocessed phases _ positions) source file site original = do
+    MappedToken _ _ prefix suffix <- mappedToken phases positions source file site original
+    pure (prefix, suffix)
+tokenContext Unmapped _ _ _ _ = Nothing
 
 -- | Keep the emitted text on each side of a source token with the same offsets and adjacent characters.
 mappedToken :: Preprocessing -> LinePositions -> SourceText -> Text -> SourceSpan -> Text -> Maybe MappedToken

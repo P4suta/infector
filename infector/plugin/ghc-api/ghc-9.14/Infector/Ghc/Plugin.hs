@@ -45,7 +45,7 @@ import GHC.Hs.Utils (CollectFlag (CollNoDictBinders), collectPatsBinders)
 import GHC.HsToCore.Expr (dsLExpr)
 import GHC.HsToCore.Monad (initDsTc)
 import GHC.Iface.Env (lookupOrig)
-import GHC.LanguageExtensions (Extension (Cpp, LexicalNegation, NegativeLiterals))
+import GHC.LanguageExtensions (Extension (Cpp, LexicalNegation))
 import GHC.Parser.Annotation (getLocA)
 import GHC.Tc.Errors.Types (TcRnMessage)
 import GHC.Tc.Types (TcGblEnv (tcg_binds, tcg_mod, tcg_rdr_env, tcg_rn_decls, tcg_tcs), TcM)
@@ -82,7 +82,6 @@ import Infector.Ghc.CandidateDecision (
         candidateInOwnFile,
         candidateLexedSource,
         candidateLexicalNegation,
-        candidateNegativeLiterals,
         candidateParserOptions,
         candidateReplacementBound,
         candidateReplacementEntities,
@@ -217,7 +216,7 @@ recordModule catalog identity options summary env = do
 {- | The module after the plugin's inspection, and the bytes of its manifest, both evaluated.
 The plugin reads the module's source file again and checks it before it looks at the module.
 It compares the buffer that GHC lexed, when the summary holds one, with that text.
-It reads from the summary's flags whether the module enables @LexicalNegation@ and whether it enables @NegativeLiterals@.
+The summary supplies the parser options for the module's source.
 It switches each accepted candidate, and it adds the module's probe and the guard of each mutant when it switched any.
 -}
 inspect :: [Catalog] -> MutableModule -> ModSummary -> TcGblEnv -> TcM (TcGblEnv, ByteString)
@@ -240,7 +239,6 @@ inspect catalog target summary env = do
                 , inspectionCompiler = compiler
                 , inspectionFlags = ms_hspp_opts summary
                 , inspectionLexicalNegation = xopt LexicalNegation (ms_hspp_opts summary)
-                , inspectionNegativeLiterals = xopt NegativeLiterals (ms_hspp_opts summary)
                 , inspectionVariants = Map.map (nubOrdOn alternativeKey) byOriginal
                 , inspectionFiles = files
                 , inspectionDecisions = decisions
@@ -270,8 +268,6 @@ data Inspection = Inspection
     -- ^ The text of the module's source file.
     , inspectionLexicalNegation :: Bool
     -- ^ Whether the module enables @LexicalNegation@.
-    , inspectionNegativeLiterals :: Bool
-    -- ^ Whether the module enables @NegativeLiterals@.
     , inspectionLexedSource :: SourceBuffer
     , inspectionCompiler :: HscEnv
     , inspectionFlags :: DynFlags
@@ -344,7 +340,6 @@ visitOccurrence inspection spellings occurrence
                     , candidateBooleanFixityConflict = occurrenceBooleanFixityConflict occurrence
                     , candidateRightSectionOperator = occurrenceRightSectionOperator occurrence
                     , candidateLexicalNegation = inspectionLexicalNegation inspection
-                    , candidateNegativeLiterals = inspectionNegativeLiterals inspection
                     , candidateLexedSource = inspectionLexedSource inspection
                     , candidateBufferSpan = case buffered of
                         Strict.Just span' -> Just (bufPos (bufSpanStart span'), bufPos (bufSpanEnd span'))

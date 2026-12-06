@@ -421,17 +421,10 @@ The replacement's text must read as an operator at the occurrence, or the candid
 Without `LexicalNegation`, the plus sign of a right section such as `(+ 1)` gets the detail `section`, since the patched `(- 1)` would be a negative number and not a section.
 Under `LexicalNegation`, `(- 1)` is a right section, so the negation rule alone judges a right section there.
 The negation rule applies to a replacement whose text is `-`, and it gives the detail `negation`.
-Under `LexicalNegation`, it rejects the candidate unless a space, a tab, a closing parenthesis, or the end of the line follows the occurrence.
-A line ends at a line feed, a carriage return before a line feed, or the end of the file.
-A carriage return that no line feed follows counts as a character of the line, so the rule rejects the candidate before it, and no test holds that edge.
-There the patched `a -b` reads as `a` applied to the negation `-b`, and the patched `a -1` as `a` applied to the negation of `1`.
-Under `NegativeLiterals` without `LexicalNegation`, it rejects the candidate only when an ASCII digit follows, since the patched `a -1` reads as `a` applied to the literal `-1` while `a -b` stays a subtraction.
-Without both extensions, it rejects nothing.
-A left section such as `(1 +)` stays a candidate when its closing parenthesis, a space, a tab, or the end of the line follows the operator.
-The rule is conservative on purpose under `LexicalNegation`: it also rejects `a+b` and `a +{- c -}b`, whose patched texts would still be subtractions.
-It also rejects a left section whose operator a comment follows, such as `(10 +{- c -})`.
-The rule looks at the one character after the span, whatever section holds the operator.
-GHC's own predicate for a prefix occurrence would keep them, and later work may use it.
+The module's lexer reads the replacement with the characters before and after the sign in the compiler input.
+An infix minus preserves subtraction in `a-1` and in a left section followed by a comment.
+A prefix minus or a negative literal gives the detail `negation`.
+The decision record [Lex the replacement minus in context](adr/lex-the-replacement-minus-in-context.md) describes the check.
 
 The written replacement must resolve to the catalog name through its original import qualifier or through unqualified scope.
 A candidate that fails gets `replacement-not-in-scope` with the operator as its original text and the replacement's text as its replacement.
@@ -2091,7 +2084,7 @@ Another binds the plus sign beside a minus sign.
 At eleven of them the binding covers the candidate, and a copy patched there printed another line than the mutant.
 Two controls keep their mutants: a declaration that binds another operator and one that binds nothing.
 Two further modules of the scope program pin the order of the checks: a right section whose module hides the replacement, and an argument that binds the hidden replacement.
-The negation program holds the two forms that the negation rule rejects and the conservative `a+b` under the extensions.
+The negation program holds the two forms that the negation rule rejects and the accepted `a+b` under `LexicalNegation`.
 Its controls are tight forms without the extensions, spaced forms under them, and signs before a tab and at the end of a line.
 Its tight right section gets `section`, and its sign in a module that hides `-` gets `negation`, which pins the reading's place in the order.
 The validation program holds plus signs at `Int`, at `Double`, and at a polymorphic type with a dictionary, and a minus sign at `Int`.

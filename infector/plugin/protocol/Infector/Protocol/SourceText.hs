@@ -12,6 +12,7 @@ module Infector.Protocol.SourceText (
     spanText,
     spanOffsets,
     characterAfter,
+    spanContext,
     PatchRefusal (..),
     patchSpan,
     patchLine,
@@ -77,6 +78,12 @@ spanOffsets (SourceText textLines lineStarts) site = do
     startOffset <- Seq.lookup (spanStartLine site - 1) lineStarts
     endOffset <- Seq.lookup (spanEndLine site - 1) lineStarts
     pure (startOffset + start, endOffset + end)
+
+-- | The text before the span on its first line and after it on its last line.
+spanContext :: SourceText -> SourceSpan -> Maybe (Text, Text)
+spanContext (SourceText textLines _) site = do
+    (first, start, final, end) <- spanBounds textLines site
+    pure (Text.take start first, Text.drop end final)
 
 {- | The character right after the span's end position on its line.
 Nothing when the end position is the end of its line or of the text, and nothing when 'spanText' gives nothing for the span.

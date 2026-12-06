@@ -1,18 +1,30 @@
 {-# LANGUAGE OverloadedStrings #-}
 
 -- | Recover the written qualifier and change the name token in a GHC occurrence.
-module Infector.Ghc.WrittenName (replaceWrittenName) where
+module Infector.Ghc.WrittenName (replaceWrittenName, readsAsInfixMinus) where
 
 import Control.Monad (guard)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import GHC.Data.FastString (FastString, unpackFS)
 import GHC.Data.Strict qualified as Strict
-import GHC.Data.StringBuffer (stringToStringBuffer)
+import GHC.Data.StringBuffer (nextChar, stringToStringBuffer)
 import GHC.Parser.Lexer (ParserOpts, Token (ITbackquote, ITblockComment, ITconid, ITcparen, ITlineComment, ITminus, IToparen, ITqconid, ITqvarid, ITqvarsym, ITvarid, ITvarsym), lexTokenStream)
 import GHC.Parser.Lexer qualified as Lexer
 import GHC.Types.SrcLoc (BufPos (bufPos), BufSpan (bufSpanEnd, bufSpanStart), GenLocated (L), Located, SrcSpan (RealSrcSpan), mkRealSrcLoc, unLoc)
 import GHC.Unit.Module (ModuleName, mkModuleNameFS)
+
+-- | Start the module's lexer at the edited token with lookbehind for closing tokens and comments.
+readsAsInfixMinus :: ParserOpts -> (Text, Text) -> Bool
+readsAsInfixMinus options (prefix, suffix) =
+    case Lexer.unP (Lexer.lexer False pure) (Lexer.initParserState options atMinus (mkRealSrcLoc "<occurrence>" 1 1)) of
+        Lexer.POk _ (L _ ITminus) -> True
+        Lexer.POk _ (L _ (ITvarsym name)) -> unpackFS name == "-"
+        _ -> False
+  where
+    before = Text.takeEnd 2 prefix
+    buffer = stringToStringBuffer (Text.unpack (before <> "-" <> suffix))
+    atMinus = Text.foldl' (\cursor _ -> snd (nextChar cursor)) buffer before
 
 replaceWrittenName :: ParserOpts -> Text -> Text -> Text -> Maybe (Maybe ModuleName, Text)
 replaceWrittenName options original replacement written

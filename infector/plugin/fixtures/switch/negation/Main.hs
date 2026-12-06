@@ -2,14 +2,14 @@ module Main (main) where
 
 import HiddenNegation (hiddenTight)
 import Lexical (joined, lineEnd, spaced, tabbed, tight, tightSection)
-import Literals (spacedLiteral, tightLiteral)
+import Literals (joinedLiteral, spacedLiteral, tightLiteral)
 import BothExtensions (bothLeft, bothLiteral, bothMinus, bothSection, bothSpaced, bothTight)
 import CarriageLiterals (carriageLiteral)
 import CarriageReturn (carriage)
 import DisplacedSection (note, shiftedSection)
 import LiteralSections (literalLeft, literalSection, literalTight)
 import Plain (plainLiteral, plainTight)
-import Sections (spacedSection, tightLeft, tightMinus)
+import Sections (commentedLeft, spacedSection, tightLeft, tightMinus)
 
 main :: IO ()
 main =
@@ -42,4 +42,6 @@ main =
         , "literal section: " <> show (literalSection [1, 2])
         , "shifted section: " <> show (shiftedSection [1, 2])
         , "note: " <> note
+        , "joined literal: " <> show (joinedLiteral 7)
+        , "commented left: " <> show (commentedLeft [1, 2])
         ]
