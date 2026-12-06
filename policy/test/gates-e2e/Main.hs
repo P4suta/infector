@@ -82,6 +82,8 @@ main =
                 "Rocq proof gate"
                 [ rejectsProof "rejects an unfinished proof" "proof/Examples.v" "\nExample unfinished : False. Admitted.\n" "Unfinished proof"
                 , rejectsProof "rejects an unused axiom" "proof/Examples.v" "\nConjectures unused_claim : False.\n" "unused_claim"
+                , rejectsProof "rejects a claim that two reachable opaque leaves agree" "proof/BranchEquivalence.v" "\nExample wrong_leaf : equivalent_branches (Opaque 0) (Opaque 1) = true.\nProof. reflexivity. Qed.\n" "Unable to unify"
+                , rejectsProof "rejects a claim that strict cancellation ignores bottom" "proof/IntegerEquivalence.v" "\nExample wrong_demand : integer_equivalent (Quantity (Minus Argument Argument)) (Quantity (Constant 0)) = true.\nProof. reflexivity. Qed.\n" "Unable to unify"
                 , rejectsProof "rejects a change to the shipped Haskell" shippedKernel "\n-- Changed after extraction.\n" "differs from Rocq extraction"
                 ]
             , testGroup
