@@ -1,6 +1,7 @@
 {
   "format": "infector-report",
-  "format-number": 1,
+  "format-number": 2,
+  "baseline": "passed",
   "suites": [
     {
       "id": "layout:test:layout-doctest",
@@ -60,6 +61,11 @@
     "timeout": 1,
     "output-limit": 0,
     "ignored": 1,
+    "equivalent": 0,
+    "score": {
+      "numerator": 1,
+      "denominator": 3
+    },
     "exit-code": 1
   },
   "files": [

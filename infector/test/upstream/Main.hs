@@ -17,7 +17,7 @@ import Infector.Core.Workspace (BaselineOutputPaths (baselineOutputStandardOutpu
 import Infector.Protocol.Manifest (Instrumentation (instrumentationMutants), Manifest (manifestOutcome, manifestSource), ModuleOutcome (Instrumented), SourceFile (sourceFilePath), mutantRecordId)
 import Infector.Protocol.MutantIdentity qualified as Protocol
 import Infector.Protocol.SourceText (patchLine, patchSpan, sourceText)
-import NativeReport (Mutant (mutantId, mutantOriginal, mutantReplacement, mutantRuns, mutantSpan, mutantStatus), MutantStatus (Ignored, Killed, NotActivated, NotReached, OutputLimit, Survived, Timeout), Report (reportFiles, reportSuites), ReportedFile (reportedMutants, reportedPath), SourceSpan (SourceSpan, spanEndColumn, spanEndLine, spanStartColumn, spanStartLine), SuiteRecord (suiteId), readReport)
+import NativeReport (Mutant (mutantId, mutantOriginal, mutantReplacement, mutantRuns, mutantSpan, mutantStatus), MutantStatus (Equivalent, Ignored, Killed, NotActivated, NotReached, OutputLimit, Survived, Timeout), Report (reportFiles, reportSuites), ReportedFile (reportedMutants, reportedPath), SourceSpan (SourceSpan, spanEndColumn, spanEndLine, spanStartColumn, spanStartLine), SuiteRecord (suiteId), readReport)
 import System.Directory (canonicalizePath, copyFile, createDirectory, doesDirectoryExist, getCurrentDirectory, listDirectory, removeDirectoryRecursive, removeFile)
 import System.Environment (getArgs, lookupEnv, setEnv, unsetEnv)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
@@ -397,6 +397,7 @@ replay project infector options path identifier line column original replacement
         command = unwords (["infector", "run"] <> options <> ["--mutant", Text.unpack identifier])
         expectedExit = case status of
             Killed -> ExitSuccess
+            Equivalent -> ExitSuccess
             Ignored -> ExitSuccess
             Survived -> ExitFailure 1
             NotReached -> ExitFailure 1

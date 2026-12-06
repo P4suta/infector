@@ -14,6 +14,8 @@ module Infector.Core.Report (
     encodeReportWithRuns,
     encodeReportWithRejections,
     encodeReportWithSources,
+    BaselineStatus (..),
+    encodeReportWithBaseline,
     encodeStrykerReport,
     terminalReport,
     terminalReportWithRuns,
@@ -35,7 +37,7 @@ import Infector.Core.EnvironmentChange (
  )
 import Infector.Core.ExitStatus (ExitStatus, completedExitStatus, exitStatusCode)
 import Infector.Core.InertText (LineFeeds (EscapeLineFeeds), inertText)
-import Infector.Core.Result (MutantStatus (Ignored, Killed, NotActivated, NotReached, OutputLimit, Survived, Timeout), RunObservation, Summary, observationStatus, renderMutantStatus, summarize, summaryCount)
+import Infector.Core.Result (MutantStatus (Equivalent, Ignored, Killed, NotActivated, NotReached, OutputLimit, Survived, Timeout), RunObservation, Summary, observationStatus, renderMutantStatus, summarize, summaryCount)
 import Infector.Core.Workspace (MutantRunPaths (mutantRunStandardError, mutantRunStandardOutput))
 import Infector.Protocol.Json (Json (JsonArray, JsonNumber, JsonObject, JsonString), renderJson)
 import Infector.Protocol.Manifest (MutantRecord (mutantBoundaryOperand, mutantOperator, mutantOriginal, mutantReplacement, mutantSpan, mutantVariant), RejectedCandidate, mutantKeyMembers, mutantOrder, mutantRecordId, reportedCandidateJson)
@@ -98,7 +100,7 @@ terminalReportForRun options executions sources reach report =
         , ReportedMutant record status <- sortOn (mutantOrder . reportedRecord) mutants
         , status `notElem` [Killed, Ignored] || Just (mutantRecordId path record) == optionMutant options
         ]
-        <> ["infector: " <> if null counts then "no mutants selected" else Text.intercalate ", " counts]
+        <> ["infector: " <> if null counts then "0 mutants selected" else Text.intercalate ", " counts]
   where
     summary = summarize [reportedStatus mutant | mutants <- Map.elems (reportFiles report), mutant <- mutants]
     counts = [number count <> " " <> renderMutantStatus status | status <- [minBound .. maxBound], let count = summaryCount status summary, count > 0]
@@ -110,7 +112,7 @@ terminalReportForRun options executions sources reach report =
         ]
             <> map (("- " <>) . safe) (Text.splitOn "\n" before)
             <> map (("+ " <>) . safe) (Text.splitOn "\n" after)
-            <> ["Reached by: " <> if null suites then "none" else Text.intercalate ", " (map safe suites)]
+            <> [execution]
             <> concat
                 [ [label <> safe suite, "Test stdout: " <> pathText (mutantRunStandardOutput paths), "Test stderr: " <> pathText (mutantRunStandardError paths)]
                 | Just label <- [diagnosticLabel status]
@@ -125,6 +127,10 @@ terminalReportForRun options executions sources reach report =
         mutant = mutantRecordId path record
         identifier = renderMutantId mutant
         suites = maybe [] Map.keys (Map.lookup mutant reach)
+        execution
+            | status == Equivalent = "Test execution skipped by proof of equivalence."
+            | null suites = "Reached by: none"
+            | otherwise = "Reached by: " <> Text.intercalate ", " (map safe suites)
         exampleLines swap = case mutantBoundaryOperand record of
             Just operand
                 | usesComparisonOperand (renderOperatorId (mutantOperator record)) ->
@@ -148,11 +154,12 @@ diagnosticLabel status = case status of
     Survived -> Nothing
     NotReached -> Nothing
     Ignored -> Nothing
+    Equivalent -> Nothing
 
 {- | The report as UTF-8 JSON in the format of @renderJson@.
 
-The output is one object with the keys @format@, @format-number@, @suites@, @summary@, and @files@, in that order.
-The value of @format@ is @infector-report@, and the value of @format-number@ is 1.
+The output is one object with the keys @format@, @format-number@, @baseline@, @suites@, @summary@, and @files@, in that order.
+The value of @format@ is @infector-report@, and the value of @format-number@ is 2.
 
 The array @suites@ holds the suites in the ascending order of their ids.
 Each suite has @id@, @executable@, @working-directory@, @cabal-environment@, @cabal-search-paths@, and @cabal-removed@, in that order.
@@ -164,7 +171,9 @@ The array @cabal-removed@ holds the name of each variable with @Removed@, and it
 Each variable has one change, so a name never appears in two of the three members, and the report never holds the value of a removed variable.
 Names follow their ascending order in both objects and in the array.
 
-The object @summary@ has the counters @killed@, @survived@, @not-reached@, @not-activated@, @timeout@, @output-limit@, and @ignored@, and then @exit-code@, in that order.
+The object @summary@ counts each status, including @equivalent@.
+The score numerator counts kills and the denominator counts killed, surviving, and unreached mutants.
+The @exit-code@ member gives the outcome of the command.
 The encoder derives the counters from the statuses of the listed mutants, and the exit code from the exit status of a completed campaign with those statuses.
 
 The array @files@ holds the files in the ascending order of their paths, and a file without mutants stays with an empty array.
@@ -188,11 +197,20 @@ encodeReportWithRejections = encodeReportWithSources Map.empty
 
 -- | Include the source snapshot used to verify each manifest.
 encodeReportWithSources :: Map SourcePath SourceText -> Maybe ExitStatus -> Map SourcePath [RejectedCandidate] -> Map MutantId (Map Text MutantStatus) -> Report -> ByteString
-encodeReportWithSources sources failure rejected runs report =
+encodeReportWithSources = encodeReportWithBaseline BaselinePassed
+
+-- | Whether the campaign completed both baseline runs for each suite.
+type BaselineStatus :: Type
+data BaselineStatus = BaselinePassed | BaselineNotRun
+
+-- | Encode the selected mutants and the baseline observed by the campaign.
+encodeReportWithBaseline :: BaselineStatus -> Map SourcePath SourceText -> Maybe ExitStatus -> Map SourcePath [RejectedCandidate] -> Map MutantId (Map Text MutantStatus) -> Report -> ByteString
+encodeReportWithBaseline baseline sources failure rejected runs report =
     renderJson $
         JsonObject
             [ ("format", JsonString "infector-report")
-            , ("format-number", JsonNumber 1)
+            , ("format-number", JsonNumber 2)
+            , ("baseline", JsonString (case baseline of BaselinePassed -> "passed"; BaselineNotRun -> "not-run"))
             , ("suites", JsonArray [suiteJson suiteId suite | (suiteId, suite) <- Map.toAscList (reportSuites report)])
             , ("summary", summaryJson failure (foldMap (map reportedStatus) (reportFiles report)))
             , ("files", JsonArray [fileJson (Map.lookup path sources) runs path mutants (Map.findWithDefault [] path rejected) | (path, mutants) <- Map.toAscList (reportFiles report)])
@@ -253,7 +271,7 @@ encodeStrykerReport sources report = do
                 , ("location", JsonObject [("start", position (spanStartLine site) start), ("end", position (spanEndLine site) end)])
                 , ("status", JsonString label)
                 ]
-                    <> [("statusReason", JsonString (renderMutantStatus status)) | label == "RuntimeError"]
+                    <> [("statusReason", JsonString (renderMutantStatus status)) | label == "RuntimeError" || status == Equivalent]
         | otherwise = Left path
       where
         site = mutantSpan record
@@ -263,6 +281,7 @@ encodeStrykerReport sources report = do
             Survived -> "Survived"
             NotReached -> "NoCoverage"
             Ignored -> "Ignored"
+            Equivalent -> "Ignored"
             NotActivated -> "RuntimeError"
             Timeout -> "RuntimeError"
             OutputLimit -> "RuntimeError"
@@ -273,7 +292,9 @@ summaryJson :: Maybe ExitStatus -> [MutantStatus] -> Json
 summaryJson failure statuses =
     JsonObject $
         [(renderMutantStatus status, JsonNumber (summaryCount status summary)) | status <- [minBound .. maxBound]]
+            <> [("score", JsonObject [("numerator", JsonNumber killed), ("denominator", JsonNumber (sum [summaryCount status summary | status <- [Killed, Survived, NotReached]]))])]
             <> [("exit-code", JsonNumber (exitStatusCode (fromMaybe (completedExitStatus summary) failure)))]
   where
+    killed = summaryCount Killed summary
     summary :: Summary
     summary = summarize statuses

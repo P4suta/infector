@@ -103,6 +103,7 @@ data MutantStatus
     | Timeout
     | OutputLimit
     | Ignored
+    | Equivalent
     deriving stock (Eq, Ord, Show)
 
 instance FromJSON Report where
@@ -169,6 +170,7 @@ instance FromJSON MutantStatus where
         "timeout" -> pure Timeout
         "output-limit" -> pure OutputLimit
         "ignored" -> pure Ignored
+        "equivalent" -> pure Equivalent
         unknown -> fail ("unknown status " <> show unknown)
 
 -- | Reads the report at a path, or says why no report could be read there.

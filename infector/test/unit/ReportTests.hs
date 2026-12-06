@@ -28,7 +28,7 @@ import Infector.Core.Report (
     terminalReport,
     terminalReportWithRuns,
  )
-import Infector.Core.Result (MutantStatus (Ignored, Killed, NotActivated, NotReached, OutputLimit, Survived, Timeout), RunEnding (ExceededOutputLimit, Failed, Passed, TimedOut), RunObservation (RunObservation), Witness (Unwitnessed, Witnessed), renderMutantStatus)
+import Infector.Core.Result (MutantStatus (Equivalent, Ignored, Killed, NotActivated, NotReached, OutputLimit, Survived, Timeout), RunEnding (ExceededOutputLimit, Failed, Passed, TimedOut), RunObservation (RunObservation), Witness (Unwitnessed, Witnessed), renderMutantStatus)
 import Infector.Core.Workspace (mutantRunPaths)
 import Infector.Protocol.Manifest (
     MutantRecord (
@@ -64,7 +64,7 @@ reportTests =
             record <- mutantOf "comparison-boundary" (4, 31, 4, 33) "greater-equal-to-greater" ">=" ">"
             let encoded status = encodeStrykerReport (Map.singleton path source) (Report Map.empty (Map.singleton path [ReportedMutant record status]))
                 outcomes :: [(MutantStatus, Text)]
-                outcomes = [(Killed, "Killed"), (Survived, "Survived"), (NotReached, "NoCoverage"), (Ignored, "Ignored"), (NotActivated, "RuntimeError"), (Timeout, "RuntimeError"), (OutputLimit, "RuntimeError")]
+                outcomes = [(Killed, "Killed"), (Survived, "Survived"), (NotReached, "NoCoverage"), (Ignored, "Ignored"), (NotActivated, "RuntimeError"), (Timeout, "RuntimeError"), (OutputLimit, "RuntimeError"), (Equivalent, "Ignored")]
                 verdict :: Value -> Parser (Text, Maybe Text)
                 verdict = withObject "report" $ \report -> do
                     files <- report .: "files"
@@ -77,7 +77,7 @@ reportTests =
                 ( \(status, expected) -> do
                     bytes <- valid (encoded status)
                     value <- valid (eitherDecodeStrict bytes)
-                    parseEither verdict value @?= Right (expected :: Text, if expected == "RuntimeError" then Just (renderMutantStatus status) else Nothing)
+                    parseEither verdict value @?= Right (expected :: Text, if expected == "RuntimeError" || status == Equivalent then Just (renderMutantStatus status) else Nothing)
                 )
                 outcomes
             survived <- valid (encoded Survived) >>= valid . eitherDecodeStrict
@@ -92,6 +92,14 @@ reportTests =
             source <- maybe (assertFailure "invalid source") pure (sourceText (encodeUtf8 ("choose 😀 p q = if  " <> before <> " then x else y\n")))
             let output = terminalReport Nothing (Map.singleton path source) Map.empty (Report Map.empty (Map.singleton path [ReportedMutant record Survived]))
             take 4 (drop 1 output) @?= ["- choose 😀 p q = if  p &&", "- <U+0009>  q then x else y", "+ choose 😀 p q = if  not (p &&", "+ <U+0009>  q) then x else y"]
+        , testCase "explains the skipped execution of an equivalent mutant" $ do
+            path <- valid (parseSourcePath "Logic.hs")
+            record <- mutantOf "boolean-connective" (3, 12, 3, 14) "and-to-or" "&&" "||"
+            let report = Report Map.empty (Map.singleton path [ReportedMutant record Equivalent])
+                output = terminalReport Nothing Map.empty Map.empty report
+            filter (Text.isInfixOf "Test execution skipped") output @?= ["Test execution skipped by proof of equivalence."]
+            filter (Text.isPrefixOf "Reached by:") output @?= []
+            ByteString.isInfixOf "\"requires-run\"" (encodeReport report) @?= False
         , testCase "prints a replay command for every undetected or inconclusive status" $ do
             path <- valid (parseSourcePath "src/Layout.hs")
             record <- mutant (5, 14, 5, 15) "plus-to-minus" "+" "-"
@@ -230,7 +238,8 @@ emptyTests =
                 @?= linesOf
                     ( [ "{"
                       , "  \"format\": \"infector-report\","
-                      , "  \"format-number\": 1,"
+                      , "  \"format-number\": 2,"
+                      , "  \"baseline\": \"passed\","
                       , "  \"suites\": [],"
                       ]
                         <> zeroSummary
@@ -244,7 +253,8 @@ emptyTests =
                 @?= linesOf
                     ( [ "{"
                       , "  \"format\": \"infector-report\","
-                      , "  \"format-number\": 1,"
+                      , "  \"format-number\": 2,"
+                      , "  \"baseline\": \"passed\","
                       , "  \"suites\": ["
                       , "    {"
                       , "      \"id\": \"layout:test:layout-test\","
@@ -279,6 +289,11 @@ emptyTests =
         , "    \"timeout\": 0,"
         , "    \"output-limit\": 0,"
         , "    \"ignored\": 0,"
+        , "    \"equivalent\": 0,"
+        , "    \"score\": {"
+        , "      \"numerator\": 0,"
+        , "      \"denominator\": 0"
+        , "    },"
         , "    \"exit-code\": 0"
         , "  },"
         ]

@@ -43,9 +43,11 @@ data MutantStatus
       OutputLimit
     | -- | An in-source directive suppressed the mutant with its mandatory reason.
       Ignored
+    | -- | The original and edited Boolean expressions have equal results and demand.
+      Equivalent
     deriving stock (Bounded, Enum, Eq, Ord, Show)
 
-{- | The status as reports write it: @killed@, @survived@, @not-reached@, @not-activated@, @timeout@, @output-limit@, or @ignored@.
+{- | The status as reports write it: @killed@, @survived@, @not-reached@, @not-activated@, @timeout@, @output-limit@, @ignored@, or @equivalent@.
 The summary of a report names each counter by the same text.
 -}
 renderMutantStatus :: MutantStatus -> Text
@@ -57,6 +59,7 @@ renderMutantStatus status = case status of
     Timeout -> "timeout"
     OutputLimit -> "output-limit"
     Ignored -> "ignored"
+    Equivalent -> "equivalent"
 
 -- | How one run of a suite ended.
 type RunEnding :: Type
@@ -167,6 +170,7 @@ data Summary = Summary
     , summaryTimeout :: Int
     , summaryOutputLimit :: Int
     , summaryIgnored :: Int
+    , summaryEquivalent :: Int
     }
     deriving stock (Eq, Show)
 
@@ -181,6 +185,7 @@ summarize statuses =
         , summaryTimeout = count Timeout
         , summaryOutputLimit = count OutputLimit
         , summaryIgnored = count Ignored
+        , summaryEquivalent = count Equivalent
         }
   where
     count :: MutantStatus -> Int
@@ -196,3 +201,4 @@ summaryCount status summary = case status of
     Timeout -> summaryTimeout summary
     OutputLimit -> summaryOutputLimit summary
     Ignored -> summaryIgnored summary
+    Equivalent -> summaryEquivalent summary

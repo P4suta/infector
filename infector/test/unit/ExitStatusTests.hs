@@ -9,7 +9,7 @@ import Infector.Core.ExitStatus (
     completedExitStatus,
     exitStatusCode,
  )
-import Infector.Core.Result (MutantStatus (Ignored, Killed, NotActivated, NotReached, OutputLimit, Survived, Timeout), summarize)
+import Infector.Core.Result (MutantStatus (Equivalent, Ignored, Killed, NotActivated, NotReached, OutputLimit, Survived, Timeout), summarize)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (testCase, (@?=))
 import Test.Tasty.Hedgehog (testProperty)
@@ -39,6 +39,7 @@ completedTests =
         "completed campaign"
         [ completes "a campaign without mutants as passed" [] GatePassed
         , completes "a campaign of killed and ignored mutants alone as passed" [Killed, Ignored, Killed] GatePassed
+        , completes "a campaign with every mutant certified" [Equivalent] GatePassed
         , completes "a campaign with a survived mutant as undetected" [Killed, Survived] UndetectedMutants
         , completes "a campaign with a not-reached mutant as undetected" [NotReached, Ignored] UndetectedMutants
         , completes "a campaign with a survived mutant beside a timeout as undetected" [Timeout, Survived, Killed] UndetectedMutants

@@ -31,7 +31,7 @@ import Infector.Core.Report (
     SuiteRecord (SuiteRecord, suiteEnvironment, suiteExecutable, suiteWorkingDirectory),
     encodeReport,
  )
-import Infector.Core.Result (MutantStatus (Ignored, Killed, NotActivated, NotReached, OutputLimit, Survived, Timeout), renderMutantStatus)
+import Infector.Core.Result (MutantStatus (Equivalent, Ignored, Killed, NotActivated, NotReached, OutputLimit, Survived, Timeout), renderMutantStatus)
 import Infector.Protocol.Digest (digestOf)
 import Infector.Protocol.Manifest (
     Instrumentation (instrumentationMutants),
@@ -83,7 +83,7 @@ reportProperties =
             report <- genReport
             decoded <- evalEither (eitherDecodeStrict (encodeReport report))
             names <- evalMaybe (summaryNames decoded)
-            names === Set.fromList ("exit-code" : map renderMutantStatus [minBound .. maxBound])
+            names === Set.fromList ("score" : "exit-code" : map renderMutantStatus [minBound .. maxBound])
         , testProperty "lists in each member of a suite's environment exactly the names whose change that member holds" $ property $ do
             report <- genReport
             cover 10 "a suite changes variables in all three ways" (any (changesInAllWays . suiteEnvironment) (reportSuites report))
@@ -204,9 +204,10 @@ expectedValue :: Report -> Value
 expectedValue report =
     object
         [ "format" .= ("infector-report" :: Text)
-        , "format-number" .= (1 :: Int)
+        , "format-number" .= (2 :: Int)
+        , "baseline" .= ("passed" :: Text)
         , "suites" .= [suiteValue suiteId suite | (suiteId, suite) <- Map.toAscList (reportSuites report)]
-        , "summary" .= object ([Key.fromText (statusName status) .= length (filter (== status) statuses) | status <- statusOrder] <> ["exit-code" .= exitCode])
+        , "summary" .= object ([Key.fromText (statusName status) .= length (filter (== status) statuses) | status <- statusOrder] <> ["score" .= object ["numerator" .= length (filter (== Killed) statuses), "denominator" .= length (filter (`elem` [Survived, NotReached, Killed]) statuses)], "exit-code" .= exitCode])
         , "files" .= [object ["path" .= renderSourcePath path, "mutants" .= map (mutantValue path) (sortOn (keyOrder . reportedRecord) mutants), "rejected" .= ([] :: [Value])] | (path, mutants) <- Map.toAscList (reportFiles report)]
         ]
   where
@@ -272,7 +273,7 @@ keyOrder record =
 
 -- | The statuses in the order of the summary.
 statusOrder :: [MutantStatus]
-statusOrder = [Killed, Survived, NotReached, NotActivated, Timeout, OutputLimit, Ignored]
+statusOrder = [Killed, Survived, NotReached, NotActivated, Timeout, OutputLimit, Ignored, Equivalent]
 
 statusName :: MutantStatus -> Text
 statusName status = case status of
@@ -283,3 +284,4 @@ statusName status = case status of
     Timeout -> "timeout"
     OutputLimit -> "output-limit"
     Ignored -> "ignored"
+    Equivalent -> "equivalent"
