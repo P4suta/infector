@@ -275,7 +275,7 @@ campaign grouping root targets wrapper separator options = do
     plugin <- case optionPlugin options of
         Just location -> pure location
         Nothing -> do
-            abi <- decided (maybe (Left (PluginProvisionFailed (Text.pack "expected Cabal 3.16.1.0 and GHC 9.14.1 from cabal path --compiler-info"))) Right bundledAbi)
+            abi <- decided (maybe (Left (PluginProvisionFailed (Text.pack "the bundled plugin requires a GHC and cabal-install pair listed in the installation instructions"))) Right bundledAbi)
             decided . either (Left . PluginProvisionFailed) Right =<< ask (ProvisionPlugin compiler abi id)
     library <- decided . either (Left . PluginProvisionFailed) Right =<< ask (RegisteredPluginLibrary root compiler plugin id)
     let (buildArgs, testArgs) = cabalTestCommands (Just library) (cabalRequest plugin root digest executable)

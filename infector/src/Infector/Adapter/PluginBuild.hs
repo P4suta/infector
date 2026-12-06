@@ -96,10 +96,11 @@ provisionPlugin compiler abi = do
 compilerInfo :: Value -> Parser ProjectCompiler
 compilerInfo = withObject "cabal path" $ \info -> do
     compiler <- info .: "compiler"
-    version <- compiler .: "id"
-    cabalVersion <- info .: "cabal-version"
+    version <- compiler .: "id" :: Parser Text
+    cabalVersion <- info .: "cabal-version" :: Parser Text
     path <- compiler .: "path"
-    abi <- if version == ("ghc-9.14.1" :: Text) && cabalVersion == ("3.16.1.0" :: Text) then Just <$> compiler .: "abi-tag" else pure Nothing
+    let supported = (version, cabalVersion) `elem` [("ghc-9.14.1", "3.16.1.0"), ("ghc-9.14.2", "3.18.2.0")]
+    abi <- if supported then Just <$> compiler .: "abi-tag" else pure Nothing
     pure (ProjectCompiler path abi)
 
 buildPlugin :: FilePath -> FilePath -> IO (Either Text PluginLocation)
