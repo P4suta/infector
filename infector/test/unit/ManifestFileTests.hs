@@ -147,6 +147,15 @@ acceptedTests =
         , localOption (mkTimeout 5000000) . testCase "checks a negated comparison behind fourteen short-circuit tests" $ do
             let prefix = "%?" <> foldMap (\n -> "|=0[" <> Text.pack (show n) <> "]") [1 .. 14 :: Int]
             certifies 1 [LocatedProof [1] (prefix <> "!>0[15]uu") (prefix <> "l0[15]uu")] @?= True
+        , testCase "preserves the order of eight mandatory Boolean demands" $ do
+            let inputs = map Text.singleton ['0' .. '7']
+                term :: (Text.Text -> Text.Text) -> [Text.Text] -> Text.Text
+                term force order = foldMap (\i -> "&" <> force i) order <> "t"
+                left = term (\i -> "?" <> i <> "tt") inputs
+                right = term (\i -> "|&" <> i <> "ft")
+                agrees order = certifies 1 [LocatedProof [1] left (right order)]
+            agrees inputs @?= True
+            agrees (reverse inputs) @?= False
         , testCase "checks opaque branches and bounded affine terms at the protocol boundary" $ do
             let agrees x y = certifies 1 [LocatedProof [1] x y]
             certifies 1 [ProofInput 1 "@?0u?0uu" "@?0u?0vu"] @?= False

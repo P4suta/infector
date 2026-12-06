@@ -12,6 +12,7 @@ Extraction "BooleanKernel.hs" equivalent equivalent_branches integer_equivalent 
   guarded_equivalent scalar_equivalent representative.
 
 Print Assumptions compare_paths_spec.
+Print Assumptions boolean_search_decision.
 Print Assumptions equivalent_sound.
 Print Assumptions classified_selection.
 Print Assumptions classified_once.

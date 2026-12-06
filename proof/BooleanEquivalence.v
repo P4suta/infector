@@ -123,6 +123,39 @@ Lemma remembered_first {R} (o : list slot * R) :
   accumulated remember_demand [] o = reversed_trace (first_observation [] o).
 Proof. unfold accumulated, reversed_trace, first_observation; simpl. now rewrite remembered_demands, app_nil_r. Qed.
 
+Fixpoint boolean_with {R} t (result : bool -> decision slot bool slot R) :=
+  match t with
+  | Return v => result v
+  | Ask i next => Inspect [i] i (Bool.eqb true) (boolean_with (next true) result) (boolean_with (next false) result)
+  end.
+
+Definition boolean_decisions t := boolean_with t (fun v => Finish v).
+
+Lemma boolean_with_bind {R} t k (result : bool -> decision slot bool slot R) :
+  boolean_with (bind t k) result = boolean_with t (fun v => boolean_with (k v) result).
+Proof. induction t as [v|i next IH]; simpl; auto. now rewrite !IH. Qed.
+
+Lemma observe_boolean_with {R} values t (result : bool -> decision slot bool slot R) :
+  observe values (boolean_with t result) =
+  let '(ds,v) := observe values (boolean_decisions t) in prepend ds (observe values (result v)).
+Proof.
+  induction t as [v|i next IH]; cbn [boolean_decisions boolean_with observe].
+  - unfold prepend. now destruct (observe _ _).
+  - destruct (values i); cbn [Bool.eqb]; rewrite IH; unfold boolean_decisions;
+      destruct (observe _ (boolean_with _ (fun v => Finish v))) as [ds v]; reflexivity.
+Qed.
+
+Lemma boolean_decisions_trace rho t : forall seen,
+  first_observation seen (observe (fetch rho) (boolean_decisions t)) = trace rho seen t.
+Proof.
+  induction t as [v|i next IH]; intro seen; [reflexivity|].
+  cbn [boolean_decisions boolean_with observe trace]. destruct (fetch rho i) eqn:answer; cbn [Bool.eqb];
+    destruct (in_dec slot_eq i seen) as [known|fresh];
+    rewrite <- IH; unfold boolean_decisions, first_observation, prepend; simpl;
+    destruct (in_dec slot_eq i seen); try congruence;
+    destruct (observe _ _) as [ds v]; reflexivity.
+Qed.
+
 Definition total {X} (o : outcome X) := match o with Value v => v | _ => false end.
 
 Fixpoint replay {X} (rho : inputs (outcome X)) (ds : list slot) (v : bool) :=
@@ -185,14 +218,54 @@ Proof.
   exact good.
 Qed.
 
-Definition equivalent (l r : expr) :=
-  (nodes l <=? 64) && (nodes r <=? 64) &&
+Lemma assignments_complete k : (forall rho, k rho = true) -> assignments k = true.
+Proof.
+  intro all. assert (both_complete : forall f, (forall v, f v = true) -> both f = true).
+  { intros f yes. unfold both. now rewrite !yes. }
+  unfold assignments. do 8 (apply both_complete; intro). apply all.
+Qed.
+
+Definition boolean_paths {R} (equal : R -> R -> bool) (l r : decision slot bool slot R) :=
+  compare_paths slot_eq remember_demand (fun _ => [false;true]) [] (same_result equal) l r.
+
+Lemma boolean_paths_spec {R} (equal : R -> R -> bool) (correct : forall x y, equal x y = true <-> x = y) l r :
+  boolean_paths equal l r = true <->
+    forall values, first_observation [] (observe values l) = first_observation [] (observe values r).
+Proof.
+  unfold boolean_paths. rewrite (compare_paths_spec slot_eq remember_demand false) by discriminate.
+  setoid_rewrite remembered_first. setoid_rewrite same_reversed.
+  setoid_rewrite (same_result_spec _ correct). split; intros checked values; auto.
+  apply checked. intro i. destruct (values i); simpl; tauto.
+Qed.
+
+Definition boolean_search l r :=
+  boolean_paths Bool.eqb (boolean_decisions (compile l)) (boolean_decisions (compile r)).
+
+Theorem boolean_search_decision l r : boolean_search l r =
   assignments (fun rho => same (trace rho [] (compile l)) (trace rho [] (compile r))).
+Proof.
+  apply eq_true_iff_eq. unfold boolean_search, boolean_paths. rewrite (compare_paths_spec slot_eq remember_demand false) by discriminate.
+  setoid_rewrite remembered_first. setoid_rewrite same_reversed.
+  split.
+  - intro checked. apply assignments_complete. intro rho. rewrite <- !boolean_decisions_trace.
+    apply checked. intro i. destruct (fetch rho i); simpl; tauto.
+  - intros checked values _. pose (rho := Inputs (values A) (values B) (values C) (values D)
+      (values E) (values F) (values G) (values H)).
+    assert (agree : forall i, values i = fetch rho i) by (destruct i; reflexivity).
+    rewrite !(observe_ext values (fetch rho) _ agree), !boolean_decisions_trace.
+    exact (assignments_sound _ rho checked).
+Qed.
+
+Definition within_node_limit count := count <=? 64.
+
+Definition equivalent (l r : expr) :=
+  within_node_limit (nodes l) && within_node_limit (nodes r) &&
+  boolean_search l r.
 
 Theorem equivalent_sound l r :
   equivalent l r = true -> forall X (rho : inputs (outcome X)), evaluate rho l = evaluate rho r.
 Proof.
-  unfold equivalent. rewrite andb_true_iff. intros [_ checked] X rho.
+  unfold equivalent. rewrite boolean_search_decision, andb_true_iff. intros [_ checked] X rho.
   pose proof (assignments_sound _ (map_inputs total rho) checked) as traces.
   apply same_sound in traces.
   assert (empty : forall i : slot, In i [] -> exists v, fetch rho i = Value v) by contradiction.

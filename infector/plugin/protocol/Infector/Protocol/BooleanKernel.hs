@@ -447,6 +447,12 @@ list_eq_dec eq_dec1 l l' =
         l
         l'
 
+fold_left :: (a1 -> a2 -> a1) -> (([]) a2) -> a1 -> a1
+fold_left f l a0 =
+    case l of
+        ([]) -> a0
+        (:) b l0 -> fold_left f l0 (f a0 b)
+
 fold_right :: (a2 -> a1 -> a1) -> a1 -> (([]) a2) -> a1
 fold_right f a0 l =
     case l of
@@ -458,6 +464,15 @@ forallb f l =
     case l of
         ([]) -> Prelude.True
         (:) a l0 -> (Prelude.&&) (f a) (forallb f l0)
+
+filter :: (a1 -> Prelude.Bool) -> (([]) a1) -> ([]) a1
+filter f l =
+    case l of
+        ([]) -> ([])
+        (:) x l0 ->
+            case f x of
+                Prelude.True -> (:) x (filter f l0)
+                Prelude.False -> filter f l0
 
 find :: (a1 -> Prelude.Bool) -> (([]) a1) -> Prelude.Maybe a1
 find f l =
@@ -710,6 +725,211 @@ eq_dec0 x y =
         x
         y
 
+data Decision k v d r
+    = Finish r
+    | Inspect
+        (([]) d)
+        k
+        (v -> Prelude.Bool)
+        (Decision k v d r)
+        ( Decision
+            k
+            v
+            d
+            r
+        )
+
+type Domains k v = k -> ([]) v
+
+replace_domain ::
+    (a1 -> a1 -> Prelude.Bool) ->
+    (Domains a1 a2) ->
+    a1 ->
+    (([]) a2) ->
+    Domains a1 a2
+replace_domain key_eq env k xs j =
+    case key_eq j k of
+        Prelude.True -> xs
+        Prelude.False -> env j
+
+on_branch ::
+    (a1 -> a1 -> Prelude.Bool) ->
+    (Domains a1 a2) ->
+    a1 ->
+    ( a2 ->
+      Prelude.Bool
+    ) ->
+    ((Domains a1 a2) -> Prelude.Bool) ->
+    Prelude.Bool
+on_branch key_eq env k test check =
+    case filter test (env k) of
+        ([]) -> Prelude.True
+        (:) x xs -> check (replace_domain key_eq env k ((:) x xs))
+
+branches ::
+    (a1 -> a1 -> Prelude.Bool) ->
+    (a1 -> ([]) a2) ->
+    a1 ->
+    ( a2 ->
+      Prelude.Bool
+    ) ->
+    ( Prelude.Bool ->
+      (Domains a1 a2) ->
+      Prelude.Bool
+    ) ->
+    Prelude.Bool
+branches key_eq env k test check =
+    case env k of
+        ([]) ->
+            (Prelude.&&)
+                (on_branch key_eq env k test (check Prelude.True))
+                ( on_branch
+                    key_eq
+                    env
+                    k
+                    (\v -> Prelude.not (test v))
+                    (check Prelude.False)
+                )
+        (:) v l ->
+            case l of
+                ([]) -> check (test v) env
+                (:) _ _ ->
+                    (Prelude.&&)
+                        (on_branch key_eq env k test (check Prelude.True))
+                        ( on_branch
+                            key_eq
+                            env
+                            k
+                            (\v0 -> Prelude.not (test v0))
+                            (check Prelude.False)
+                        )
+
+joint_branches ::
+    (a1 -> a1 -> Prelude.Bool) ->
+    (a1 -> ([]) a2) ->
+    a1 ->
+    ( a2 ->
+      Prelude.Bool
+    ) ->
+    a1 ->
+    (a2 -> Prelude.Bool) ->
+    ( Prelude.Bool ->
+      Prelude.Bool ->
+      (Domains a1 a2) ->
+      Prelude.Bool
+    ) ->
+    Prelude.Bool
+joint_branches key_eq env k test j other check =
+    branches
+        key_eq
+        env
+        k
+        test
+        ( \a narrowed ->
+            branches key_eq narrowed j other (check a)
+        )
+
+every_path ::
+    (a1 -> a1 -> Prelude.Bool) ->
+    (a4 -> a3 -> a4) ->
+    ( Decision
+        a1
+        a2
+        a3
+        a5
+    ) ->
+    (a1 -> ([]) a2) ->
+    a4 ->
+    ( ((,) a4 a5) ->
+      Prelude.Bool
+    ) ->
+    Prelude.Bool
+every_path key_eq step t env seen check =
+    case t of
+        Finish value -> check ((,) seen value)
+        Inspect ds k test yes no ->
+            let next = fold_left step ds seen
+             in branches
+                    key_eq
+                    env
+                    k
+                    test
+                    ( \answer narrowed ->
+                        case answer of
+                            Prelude.True -> every_path key_eq step yes narrowed next check
+                            Prelude.False -> every_path key_eq step no narrowed next check
+                    )
+
+compare_from ::
+    (a1 -> a1 -> Prelude.Bool) ->
+    (a4 -> a3 -> a4) ->
+    ( Decision
+        a1
+        a2
+        a3
+        a5
+    ) ->
+    (Decision a1 a2 a3 a5) ->
+    ( a1 ->
+      ([])
+        a2
+    ) ->
+    a4 ->
+    a4 ->
+    ( ((,) a4 a5) ->
+      ((,) a4 a5) ->
+      Prelude.Bool
+    ) ->
+    Prelude.Bool
+compare_from key_eq step l r env xs ys equal =
+    case l of
+        Finish v -> every_path key_eq step r env ys (equal ((,) xs v))
+        Inspect ds k test ly ln ->
+            case r of
+                Finish v -> every_path key_eq step l env xs (\x -> equal x ((,) ys v))
+                Inspect es j other ry rn ->
+                    let left = fold_left step ds xs
+                     in let right = fold_left step es ys
+                         in joint_branches
+                                key_eq
+                                env
+                                k
+                                test
+                                j
+                                other
+                                ( \a b narrowed ->
+                                    let rest = case b of
+                                            Prelude.True -> ry
+                                            Prelude.False -> rn
+                                     in case a of
+                                            Prelude.True ->
+                                                compare_from key_eq step ly rest narrowed left right equal
+                                            Prelude.False ->
+                                                compare_from key_eq step ln rest narrowed left right equal
+                                )
+
+compare_paths ::
+    (a1 -> a1 -> Prelude.Bool) ->
+    (a4 -> a3 -> a4) ->
+    ( a1 ->
+      ([]) a2
+    ) ->
+    a4 ->
+    ( ((,) a4 a5) ->
+      ((,) a4 a5) ->
+      Prelude.Bool
+    ) ->
+    (Decision a1 a2 a3 a5) ->
+    ( Decision
+        a1
+        a2
+        a3
+        a5
+    ) ->
+    Prelude.Bool
+compare_paths key_eq step env init equal l r =
+    compare_from key_eq step l r env init init equal
+
 data Slot
     = A
     | B
@@ -774,23 +994,6 @@ slot_eq x y =
         x
         y
 
-data Inputs0 t
-    = Inputs t t t t t t t t
-
-fetch :: (Inputs0 a1) -> Slot -> a1
-fetch rho i =
-    case rho of
-        Inputs va vb vc vd ve vf vg vh ->
-            case i of
-                A -> va
-                B -> vb
-                C -> vc
-                D -> vd
-                E -> ve
-                F -> vf
-                G -> vg
-                H -> vh
-
 data Expr
     = Literal Prelude.Bool
     | InputVar Slot
@@ -851,24 +1054,6 @@ compile x =
                         Prelude.False -> compile r
                 )
 
-trace ::
-    (Inputs0 Prelude.Bool) ->
-    (([]) Slot) ->
-    Tree ->
-    (,)
-        (([]) Slot)
-        Prelude.Bool
-trace rho seen t =
-    case t of
-        Return v -> (,) ([]) v
-        Ask i next ->
-            let k = next (fetch rho i)
-             in case in_dec slot_eq i seen of
-                    Prelude.True -> trace rho seen k
-                    Prelude.False ->
-                        case trace rho ((:) i seen) k of
-                            (,) tail v -> (,) ((:) i tail) v
-
 first_demands :: (([]) Slot) -> (([]) Slot) -> ([]) Slot
 first_demands seen xs =
     case xs of
@@ -877,6 +1062,37 @@ first_demands seen xs =
             case in_dec slot_eq i seen of
                 Prelude.True -> first_demands seen tail
                 Prelude.False -> (:) i (first_demands ((:) i seen) tail)
+
+remember_demand :: (([]) Slot) -> Slot -> ([]) Slot
+remember_demand seen i =
+    case in_dec slot_eq i seen of
+        Prelude.True -> seen
+        Prelude.False -> (:) i seen
+
+boolean_with ::
+    Tree ->
+    ( Prelude.Bool ->
+      Decision
+        Slot
+        Prelude.Bool
+        Slot
+        a1
+    ) ->
+    Decision Slot Prelude.Bool Slot a1
+boolean_with t result =
+    case t of
+        Return v -> result v
+        Ask i next ->
+            Inspect
+                ((:) i ([]))
+                i
+                (eqb Prelude.True)
+                (boolean_with (next Prelude.True) result)
+                (boolean_with (next Prelude.False) result)
+
+boolean_decisions :: Tree -> Decision Slot Prelude.Bool Slot Prelude.Bool
+boolean_decisions t =
+    boolean_with t (\v -> Finish v)
 
 same_result ::
     (a1 -> a1 -> Prelude.Bool) ->
@@ -891,313 +1107,182 @@ same_result equal x y =
         Prelude.True -> equal (snd x) (snd y)
         Prelude.False -> Prelude.False
 
-same ::
-    ((,) (([]) Slot) Prelude.Bool) ->
-    ((,) (([]) Slot) Prelude.Bool) ->
+boolean_paths ::
+    (a1 -> a1 -> Prelude.Bool) ->
+    ( Decision
+        Slot
+        Prelude.Bool
+        Slot
+        a1
+    ) ->
+    (Decision Slot Prelude.Bool Slot a1) ->
     Prelude.Bool
-same =
-    same_result eqb
-
-both :: (Prelude.Bool -> Prelude.Bool) -> Prelude.Bool
-both k =
-    (Prelude.&&) (k Prelude.False) (k Prelude.True)
-
-assignments :: ((Inputs0 Prelude.Bool) -> Prelude.Bool) -> Prelude.Bool
-assignments k =
-    both
-        ( \va ->
-            both
-                ( \vb ->
-                    both
-                        ( \vc ->
-                            both
-                                ( \vd ->
-                                    both
-                                        ( \ve ->
-                                            both
-                                                ( \vf ->
-                                                    both (\vg -> both (\vh -> k (Inputs va vb vc vd ve vf vg vh)))
-                                                )
-                                        )
-                                )
-                        )
+boolean_paths equal l r =
+    compare_paths
+        slot_eq
+        remember_demand
+        ( \_ ->
+            (:)
+                Prelude.False
+                ( (:)
+                    Prelude.True
+                    ([])
                 )
+        )
+        ([])
+        (same_result equal)
+        l
+        r
+
+boolean_search :: Expr -> Expr -> Prelude.Bool
+boolean_search l r =
+    boolean_paths
+        eqb
+        (boolean_decisions (compile l))
+        (boolean_decisions (compile r))
+
+within_node_limit :: Prelude.Integer -> Prelude.Bool
+within_node_limit count =
+    (Prelude.<=)
+        count
+        ( Prelude.succ
+            ( Prelude.succ
+                ( Prelude.succ
+                    ( Prelude.succ
+                        ( Prelude.succ
+                            ( Prelude.succ
+                                ( Prelude.succ
+                                    ( Prelude.succ
+                                        ( Prelude.succ
+                                            ( Prelude.succ
+                                                ( Prelude.succ
+                                                    ( Prelude.succ
+                                                        ( Prelude.succ
+                                                            ( Prelude.succ
+                                                                ( Prelude.succ
+                                                                    ( Prelude.succ
+                                                                        ( Prelude.succ
+                                                                            ( Prelude.succ
+                                                                                ( Prelude.succ
+                                                                                    ( Prelude.succ
+                                                                                        ( Prelude.succ
+                                                                                            ( Prelude.succ
+                                                                                                ( Prelude.succ
+                                                                                                    ( Prelude.succ
+                                                                                                        ( Prelude.succ
+                                                                                                            ( Prelude.succ
+                                                                                                                ( Prelude.succ
+                                                                                                                    ( Prelude.succ
+                                                                                                                        ( Prelude.succ
+                                                                                                                            ( Prelude.succ
+                                                                                                                                ( Prelude.succ
+                                                                                                                                    ( Prelude.succ
+                                                                                                                                        ( Prelude.succ
+                                                                                                                                            ( Prelude.succ
+                                                                                                                                                ( Prelude.succ
+                                                                                                                                                    ( Prelude.succ
+                                                                                                                                                        ( Prelude.succ
+                                                                                                                                                            ( Prelude.succ
+                                                                                                                                                                ( Prelude.succ
+                                                                                                                                                                    ( Prelude.succ
+                                                                                                                                                                        ( Prelude.succ
+                                                                                                                                                                            ( Prelude.succ
+                                                                                                                                                                                ( Prelude.succ
+                                                                                                                                                                                    ( Prelude.succ
+                                                                                                                                                                                        ( Prelude.succ
+                                                                                                                                                                                            ( Prelude.succ
+                                                                                                                                                                                                ( Prelude.succ
+                                                                                                                                                                                                    ( Prelude.succ
+                                                                                                                                                                                                        ( Prelude.succ
+                                                                                                                                                                                                            ( Prelude.succ
+                                                                                                                                                                                                                ( Prelude.succ
+                                                                                                                                                                                                                    ( Prelude.succ
+                                                                                                                                                                                                                        ( Prelude.succ
+                                                                                                                                                                                                                            ( Prelude.succ
+                                                                                                                                                                                                                                ( Prelude.succ
+                                                                                                                                                                                                                                    ( Prelude.succ
+                                                                                                                                                                                                                                        ( Prelude.succ
+                                                                                                                                                                                                                                            ( Prelude.succ
+                                                                                                                                                                                                                                                ( Prelude.succ
+                                                                                                                                                                                                                                                    ( Prelude.succ
+                                                                                                                                                                                                                                                        ( Prelude.succ
+                                                                                                                                                                                                                                                            ( Prelude.succ
+                                                                                                                                                                                                                                                                ( Prelude.succ
+                                                                                                                                                                                                                                                                    ( Prelude.succ
+                                                                                                                                                                                                                                                                        0
+                                                                                                                                                                                                                                                                    )
+                                                                                                                                                                                                                                                                )
+                                                                                                                                                                                                                                                            )
+                                                                                                                                                                                                                                                        )
+                                                                                                                                                                                                                                                    )
+                                                                                                                                                                                                                                                )
+                                                                                                                                                                                                                                            )
+                                                                                                                                                                                                                                        )
+                                                                                                                                                                                                                                    )
+                                                                                                                                                                                                                                )
+                                                                                                                                                                                                                            )
+                                                                                                                                                                                                                        )
+                                                                                                                                                                                                                    )
+                                                                                                                                                                                                                )
+                                                                                                                                                                                                            )
+                                                                                                                                                                                                        )
+                                                                                                                                                                                                    )
+                                                                                                                                                                                                )
+                                                                                                                                                                                            )
+                                                                                                                                                                                        )
+                                                                                                                                                                                    )
+                                                                                                                                                                                )
+                                                                                                                                                                            )
+                                                                                                                                                                        )
+                                                                                                                                                                    )
+                                                                                                                                                                )
+                                                                                                                                                            )
+                                                                                                                                                        )
+                                                                                                                                                    )
+                                                                                                                                                )
+                                                                                                                                            )
+                                                                                                                                        )
+                                                                                                                                    )
+                                                                                                                                )
+                                                                                                                            )
+                                                                                                                        )
+                                                                                                                    )
+                                                                                                                )
+                                                                                                            )
+                                                                                                        )
+                                                                                                    )
+                                                                                                )
+                                                                                            )
+                                                                                        )
+                                                                                    )
+                                                                                )
+                                                                            )
+                                                                        )
+                                                                    )
+                                                                )
+                                                            )
+                                                        )
+                                                    )
+                                                )
+                                            )
+                                        )
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
+            )
         )
 
 equivalent :: Expr -> Expr -> Prelude.Bool
 equivalent l r =
     (Prelude.&&)
         ( (Prelude.&&)
-            ( (Prelude.<=)
-                (nodes l)
-                ( Prelude.succ
-                    ( Prelude.succ
-                        ( Prelude.succ
-                            ( Prelude.succ
-                                ( Prelude.succ
-                                    ( Prelude.succ
-                                        ( Prelude.succ
-                                            ( Prelude.succ
-                                                ( Prelude.succ
-                                                    ( Prelude.succ
-                                                        ( Prelude.succ
-                                                            ( Prelude.succ
-                                                                ( Prelude.succ
-                                                                    ( Prelude.succ
-                                                                        ( Prelude.succ
-                                                                            ( Prelude.succ
-                                                                                ( Prelude.succ
-                                                                                    ( Prelude.succ
-                                                                                        ( Prelude.succ
-                                                                                            ( Prelude.succ
-                                                                                                ( Prelude.succ
-                                                                                                    ( Prelude.succ
-                                                                                                        ( Prelude.succ
-                                                                                                            ( Prelude.succ
-                                                                                                                ( Prelude.succ
-                                                                                                                    ( Prelude.succ
-                                                                                                                        ( Prelude.succ
-                                                                                                                            ( Prelude.succ
-                                                                                                                                ( Prelude.succ
-                                                                                                                                    ( Prelude.succ
-                                                                                                                                        ( Prelude.succ
-                                                                                                                                            ( Prelude.succ
-                                                                                                                                                ( Prelude.succ
-                                                                                                                                                    ( Prelude.succ
-                                                                                                                                                        ( Prelude.succ
-                                                                                                                                                            ( Prelude.succ
-                                                                                                                                                                ( Prelude.succ
-                                                                                                                                                                    ( Prelude.succ
-                                                                                                                                                                        ( Prelude.succ
-                                                                                                                                                                            ( Prelude.succ
-                                                                                                                                                                                ( Prelude.succ
-                                                                                                                                                                                    ( Prelude.succ
-                                                                                                                                                                                        ( Prelude.succ
-                                                                                                                                                                                            ( Prelude.succ
-                                                                                                                                                                                                ( Prelude.succ
-                                                                                                                                                                                                    ( Prelude.succ
-                                                                                                                                                                                                        ( Prelude.succ
-                                                                                                                                                                                                            ( Prelude.succ
-                                                                                                                                                                                                                ( Prelude.succ
-                                                                                                                                                                                                                    ( Prelude.succ
-                                                                                                                                                                                                                        ( Prelude.succ
-                                                                                                                                                                                                                            ( Prelude.succ
-                                                                                                                                                                                                                                ( Prelude.succ
-                                                                                                                                                                                                                                    ( Prelude.succ
-                                                                                                                                                                                                                                        ( Prelude.succ
-                                                                                                                                                                                                                                            ( Prelude.succ
-                                                                                                                                                                                                                                                ( Prelude.succ
-                                                                                                                                                                                                                                                    ( Prelude.succ
-                                                                                                                                                                                                                                                        ( Prelude.succ
-                                                                                                                                                                                                                                                            ( Prelude.succ
-                                                                                                                                                                                                                                                                ( Prelude.succ
-                                                                                                                                                                                                                                                                    ( Prelude.succ
-                                                                                                                                                                                                                                                                        ( Prelude.succ
-                                                                                                                                                                                                                                                                            ( Prelude.succ
-                                                                                                                                                                                                                                                                                0
-                                                                                                                                                                                                                                                                            )
-                                                                                                                                                                                                                                                                        )
-                                                                                                                                                                                                                                                                    )
-                                                                                                                                                                                                                                                                )
-                                                                                                                                                                                                                                                            )
-                                                                                                                                                                                                                                                        )
-                                                                                                                                                                                                                                                    )
-                                                                                                                                                                                                                                                )
-                                                                                                                                                                                                                                            )
-                                                                                                                                                                                                                                        )
-                                                                                                                                                                                                                                    )
-                                                                                                                                                                                                                                )
-                                                                                                                                                                                                                            )
-                                                                                                                                                                                                                        )
-                                                                                                                                                                                                                    )
-                                                                                                                                                                                                                )
-                                                                                                                                                                                                            )
-                                                                                                                                                                                                        )
-                                                                                                                                                                                                    )
-                                                                                                                                                                                                )
-                                                                                                                                                                                            )
-                                                                                                                                                                                        )
-                                                                                                                                                                                    )
-                                                                                                                                                                                )
-                                                                                                                                                                            )
-                                                                                                                                                                        )
-                                                                                                                                                                    )
-                                                                                                                                                                )
-                                                                                                                                                            )
-                                                                                                                                                        )
-                                                                                                                                                    )
-                                                                                                                                                )
-                                                                                                                                            )
-                                                                                                                                        )
-                                                                                                                                    )
-                                                                                                                                )
-                                                                                                                            )
-                                                                                                                        )
-                                                                                                                    )
-                                                                                                                )
-                                                                                                            )
-                                                                                                        )
-                                                                                                    )
-                                                                                                )
-                                                                                            )
-                                                                                        )
-                                                                                    )
-                                                                                )
-                                                                            )
-                                                                        )
-                                                                    )
-                                                                )
-                                                            )
-                                                        )
-                                                    )
-                                                )
-                                            )
-                                        )
-                                    )
-                                )
-                            )
-                        )
-                    )
-                )
-            )
-            ( (Prelude.<=)
-                (nodes r)
-                ( Prelude.succ
-                    ( Prelude.succ
-                        ( Prelude.succ
-                            ( Prelude.succ
-                                ( Prelude.succ
-                                    ( Prelude.succ
-                                        ( Prelude.succ
-                                            ( Prelude.succ
-                                                ( Prelude.succ
-                                                    ( Prelude.succ
-                                                        ( Prelude.succ
-                                                            ( Prelude.succ
-                                                                ( Prelude.succ
-                                                                    ( Prelude.succ
-                                                                        ( Prelude.succ
-                                                                            ( Prelude.succ
-                                                                                ( Prelude.succ
-                                                                                    ( Prelude.succ
-                                                                                        ( Prelude.succ
-                                                                                            ( Prelude.succ
-                                                                                                ( Prelude.succ
-                                                                                                    ( Prelude.succ
-                                                                                                        ( Prelude.succ
-                                                                                                            ( Prelude.succ
-                                                                                                                ( Prelude.succ
-                                                                                                                    ( Prelude.succ
-                                                                                                                        ( Prelude.succ
-                                                                                                                            ( Prelude.succ
-                                                                                                                                ( Prelude.succ
-                                                                                                                                    ( Prelude.succ
-                                                                                                                                        ( Prelude.succ
-                                                                                                                                            ( Prelude.succ
-                                                                                                                                                ( Prelude.succ
-                                                                                                                                                    ( Prelude.succ
-                                                                                                                                                        ( Prelude.succ
-                                                                                                                                                            ( Prelude.succ
-                                                                                                                                                                ( Prelude.succ
-                                                                                                                                                                    ( Prelude.succ
-                                                                                                                                                                        ( Prelude.succ
-                                                                                                                                                                            ( Prelude.succ
-                                                                                                                                                                                ( Prelude.succ
-                                                                                                                                                                                    ( Prelude.succ
-                                                                                                                                                                                        ( Prelude.succ
-                                                                                                                                                                                            ( Prelude.succ
-                                                                                                                                                                                                ( Prelude.succ
-                                                                                                                                                                                                    ( Prelude.succ
-                                                                                                                                                                                                        ( Prelude.succ
-                                                                                                                                                                                                            ( Prelude.succ
-                                                                                                                                                                                                                ( Prelude.succ
-                                                                                                                                                                                                                    ( Prelude.succ
-                                                                                                                                                                                                                        ( Prelude.succ
-                                                                                                                                                                                                                            ( Prelude.succ
-                                                                                                                                                                                                                                ( Prelude.succ
-                                                                                                                                                                                                                                    ( Prelude.succ
-                                                                                                                                                                                                                                        ( Prelude.succ
-                                                                                                                                                                                                                                            ( Prelude.succ
-                                                                                                                                                                                                                                                ( Prelude.succ
-                                                                                                                                                                                                                                                    ( Prelude.succ
-                                                                                                                                                                                                                                                        ( Prelude.succ
-                                                                                                                                                                                                                                                            ( Prelude.succ
-                                                                                                                                                                                                                                                                ( Prelude.succ
-                                                                                                                                                                                                                                                                    ( Prelude.succ
-                                                                                                                                                                                                                                                                        ( Prelude.succ
-                                                                                                                                                                                                                                                                            ( Prelude.succ
-                                                                                                                                                                                                                                                                                0
-                                                                                                                                                                                                                                                                            )
-                                                                                                                                                                                                                                                                        )
-                                                                                                                                                                                                                                                                    )
-                                                                                                                                                                                                                                                                )
-                                                                                                                                                                                                                                                            )
-                                                                                                                                                                                                                                                        )
-                                                                                                                                                                                                                                                    )
-                                                                                                                                                                                                                                                )
-                                                                                                                                                                                                                                            )
-                                                                                                                                                                                                                                        )
-                                                                                                                                                                                                                                    )
-                                                                                                                                                                                                                                )
-                                                                                                                                                                                                                            )
-                                                                                                                                                                                                                        )
-                                                                                                                                                                                                                    )
-                                                                                                                                                                                                                )
-                                                                                                                                                                                                            )
-                                                                                                                                                                                                        )
-                                                                                                                                                                                                    )
-                                                                                                                                                                                                )
-                                                                                                                                                                                            )
-                                                                                                                                                                                        )
-                                                                                                                                                                                    )
-                                                                                                                                                                                )
-                                                                                                                                                                            )
-                                                                                                                                                                        )
-                                                                                                                                                                    )
-                                                                                                                                                                )
-                                                                                                                                                            )
-                                                                                                                                                        )
-                                                                                                                                                    )
-                                                                                                                                                )
-                                                                                                                                            )
-                                                                                                                                        )
-                                                                                                                                    )
-                                                                                                                                )
-                                                                                                                            )
-                                                                                                                        )
-                                                                                                                    )
-                                                                                                                )
-                                                                                                            )
-                                                                                                        )
-                                                                                                    )
-                                                                                                )
-                                                                                            )
-                                                                                        )
-                                                                                    )
-                                                                                )
-                                                                            )
-                                                                        )
-                                                                    )
-                                                                )
-                                                            )
-                                                        )
-                                                    )
-                                                )
-                                            )
-                                        )
-                                    )
-                                )
-                            )
-                        )
-                    )
-                )
-            )
+            (within_node_limit (nodes l))
+            (within_node_limit (nodes r))
         )
-        ( assignments
-            ( \rho ->
-                same (trace rho ([]) (compile l)) (trace rho ([]) (compile r))
-            )
-        )
+        (boolean_search l r)
 
 data Plan id
     = SkipSuites (([]) id)
