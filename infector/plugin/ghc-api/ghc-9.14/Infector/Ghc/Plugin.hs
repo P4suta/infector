@@ -72,7 +72,7 @@ import GHC.Unit.Types (Module, moduleName, unitIdString)
 import GHC.Utils.Error (pprMsgEnvelopeBagWithLocDefault)
 import GHC.Utils.Outputable (Depth (AllTheWay), defaultSDocContext, mkUserStyle, renderWithContext)
 import GHC.Utils.Panic (GhcException (ProgramError), throwGhcExceptionIO)
-import Infector.Ghc.Ast (Occurrence (occurrenceBooleanFixityConflict, occurrenceDeclarations, occurrenceName, occurrenceNameSpan, occurrenceNode, occurrencePatternInput, occurrenceRightSectionOperator), Visitor (Visitor), boundaryOperand, rewriteOccurrences)
+import Infector.Ghc.Ast (ConditionPosition (FunctionArgument), Occurrence (occurrenceBooleanFixityConflict, occurrenceDeclarations, occurrenceName, occurrenceNameSpan, occurrenceNode, occurrencePatternInput, occurrenceRightSectionOperator), Visitor (Visitor), booleanOperands, boundaryOperand, rewriteOccurrences)
 import Infector.Ghc.CandidateDecision (
     CandidateDecision (Reject, Switch),
     CandidateFacts (
@@ -255,12 +255,13 @@ inspect catalog target summary env = do
         methods = foldMap (methodDeclarations context) (tcg_rn_decls env)
         patterns = foldMap renamedPatternBindings (tcg_rn_decls env)
     condition <- if any ((== "condition-negation") . catalogOperator) catalog then Just <$> conditionNames env else pure Nothing
-    let rewrite declaration =
+    let operands = maybe (const Nothing) booleanOperands (tcg_rn_decls env)
+        rewrite declaration =
             let bound = declarationSpellings patterns declaration
                 predicate = case condition of
-                    Nothing -> \_ _ _ rewritten -> pure rewritten
+                    Nothing -> \_ _ _ _ rewritten -> pure rewritten
                     Just names' -> visitPredicate inspection names' bound
-             in rewriteOccurrences methods (Visitor (visitOccurrence inspection bound) predicate) declaration
+             in rewriteOccurrences methods (Visitor (visitOccurrence inspection bound) (maybe (const Nothing) (const operands) condition) predicate) declaration
     rewritten <- traverse rewrite (tcg_binds env)
     switched <- Map.toList <$> readTcRef guards
     result <-
@@ -348,8 +349,8 @@ conditionNames env = do
         spellings = ["not" | available Nothing] <> sort [Text.pack (moduleNameString qualifier) <> ".not" | qualifier <- aliases, available (Just qualifier)]
     pure (ConditionNames operator negation identity spellings)
 
-visitPredicate :: Inspection -> ConditionNames -> Set String -> NonEmpty Text.Text -> Bool -> LHsExpr GhcTc -> LHsExpr GhcTc -> TcM (LHsExpr GhcTc)
-visitPredicate inspection (ConditionNames operator negation identity spellings) bound declarations coverage node rewritten
+visitPredicate :: Inspection -> ConditionNames -> Set String -> NonEmpty Text.Text -> Bool -> ConditionPosition -> LHsExpr GhcTc -> LHsExpr GhcTc -> TcM (LHsExpr GhcTc)
+visitPredicate inspection (ConditionNames operator negation identity spellings) bound declarations coverage form node rewritten
     | RealSrcSpan location buffered <- getLocA node = do
         let file = Text.pack (unpackFS (srcSpanFile location))
             buffer = inspectionLexedSource inspection
@@ -368,7 +369,7 @@ visitPredicate inspection (ConditionNames operator negation identity spellings) 
             spelling = find (\name -> name /= "not" || Set.notMember "not" bound) spellings
             application = fromMaybe "not" spelling <> " (" <> original <> ")"
             adjacent = maybe False (maybe False (\(_, ch) -> isAlphaNum ch || ch == '_' || ch == '\'') . Text.unsnoc . fst) (spanContext source site)
-            replacement = if adjacent then "(" <> application <> ")" else application
+            replacement = if adjacent || form == FunctionArgument then "(" <> application <> ")" else application
             key = MutantKey (sourceFilePath (mutableSourceFile (inspectionModule inspection))) site operator "" original replacement
             refuse reason detail written = Reject (RejectedCandidate operator "" site original written reason detail)
             decision

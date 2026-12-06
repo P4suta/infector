@@ -1,3 +1,5 @@
+{-# LANGUAGE DerivingStrategies #-}
+
 {- | The traversal of a typechecked module that reaches each use of an identifier in the forms that the plugin covers.
 It visits source function and pattern bindings, including written class defaults, instance methods, and local declarations in @where@ clauses, @let@ expressions, and @let@ guards.
 It visits arguments, infix operands, list and tuple elements, arithmetic sequence terms, and expressions inside parentheses or type signatures.
@@ -12,6 +14,8 @@ Each case names its constructor, so a constructor that a later GHC adds stops th
 module Infector.Ghc.Ast (
     Occurrence (..),
     Visitor (..),
+    ConditionPosition (..),
+    booleanOperands,
     rewriteOccurrences,
     boundaryOperand,
 ) where
@@ -24,17 +28,19 @@ import Data.Foldable (toList)
 import Data.Kind (Type)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.List.NonEmpty qualified as NonEmpty
+import Data.Map.Strict qualified as Map
 import Data.Maybe (isJust)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Traversable (mapAccumR)
-import GHC.Builtin.Names (negateName)
+import GHC.Builtin.Names (gHC_CLASSES, negateName)
 import GHC.Builtin.Types (charTy, doubleTy, floatTy, intTy, integerTy, wordTy)
 import GHC.Core.ConLike (ConLike (RealDataCon))
 import GHC.Core.TyCo.Compare (eqType)
 import GHC.Core.Type (splitFunTy_maybe)
 import GHC.Data.FastString (unpackFS)
+import GHC.Data.Strict qualified as Strict
 import GHC.Hs (
     AbsBinds (abs_binds),
     ArithSeqInfo (From, FromThen, FromThenTo, FromTo),
@@ -89,6 +95,7 @@ import GHC.Hs (
         XExpr
     ),
     HsFieldBind (hfbPun, hfbRHS),
+    HsGroup,
     HsLit (HsChar),
     HsLocalBindsLR (EmptyLocalBinds, HsIPBinds, HsValBinds),
     HsOverLit (OverLit),
@@ -127,11 +134,11 @@ import GHC.Tc.Types (TcM)
 import GHC.Tc.Types.Evidence (HsWrapper (WpTyApp), idHsWrapper, (<.>))
 import GHC.Types.Basic (isGenerated)
 import GHC.Types.Fixity (Fixity (Fixity), FixityDirection (InfixR), compareFixity)
-import GHC.Types.Name (Name, getName, getOccName)
+import GHC.Types.Name (Name, getName, getOccName, nameModule_maybe)
 import GHC.Types.Name.Occurrence (OccName, isDerivedOccName, occNameString)
 import GHC.Types.Name.Reader (WithUserRdr (WithUserRdr))
 import GHC.Types.SourceText (FractionalLit (fl_text), IntegralLit (il_value), SourceText (SourceText))
-import GHC.Types.SrcLoc (GenLocated (L), RealSrcSpan, SrcSpan (RealSrcSpan), unLoc)
+import GHC.Types.SrcLoc (BufSpan, GenLocated (L), RealSrcSpan, SrcSpan (RealSrcSpan), unLoc)
 import GHC.Types.Var (Id, varName)
 import Infector.Ghc.MethodDeclarations (MethodDeclarations, methodParent)
 import Language.Haskell.Syntax.Extension (XOverLit, dataConCantHappen)
@@ -159,13 +166,40 @@ data Occurrence = Occurrence
 type Visitor :: Type
 data Visitor = Visitor
     { visitIdentifier :: Occurrence -> TcM (LHsExpr GhcTc)
-    , visitCondition :: NonEmpty Text -> Bool -> LHsExpr GhcTc -> LHsExpr GhcTc -> TcM (LHsExpr GhcTc)
+    , operandAt :: SrcSpan -> Maybe ConditionPosition
+    , visitCondition :: NonEmpty Text -> Bool -> ConditionPosition -> LHsExpr GhcTc -> LHsExpr GhcTc -> TcM (LHsExpr GhcTc)
     }
+
+type ConditionPosition :: Type
+data ConditionPosition = Predicate | FunctionArgument deriving stock (Eq, Ord)
+
+-- | Record only operands of written applications of the standard Boolean connectives.
+booleanOperands :: HsGroup GhcRn -> SrcSpan -> Maybe ConditionPosition
+booleanOperands declarations = at
+  where
+    positions = Map.fromListWith min (collect declarations)
+    at (RealSrcSpan span' buffer) = Map.lookup (span', buffer) positions
+    at _ = Nothing
+    collect :: (Data a) => a -> [((RealSrcSpan, Strict.Maybe BufSpan), ConditionPosition)]
+    collect node = [((span', buffer), form) | (form, operand) <- operands, RealSrcSpan span' buffer <- [getLocA operand]] <> concat (gmapQ collect node)
+      where
+        operands = case cast node :: Maybe (HsExpr GhcRn) of
+            Just (OpApp _ left op right) | standard op -> [(Predicate, left), (Predicate, right)]
+            Just (SectionL _ left op) | standard op -> [(Predicate, left)]
+            Just (SectionR _ op right) | standard op -> [(Predicate, right)]
+            Just (HsApp _ applied arg) | booleanFunction applied -> [(FunctionArgument, arg)]
+            _ -> []
+    booleanFunction (L _ (HsApp _ headNode _)) = standard headNode
+    booleanFunction node = standard node
+    standard :: LHsExpr GhcRn -> Bool
+    standard (L _ (HsVar _ (L _ (WithUserRdr _ name)))) = nameModule_maybe name == Just gHC_CLASSES && occNameString (getOccName name) `elem` ["&&", "||"]
+    standard (L _ (HsPar _ inner)) = standard inner
+    standard _ = False
 
 conditionExpression :: Visitor -> Context -> LHsExpr GhcTc -> TcM (LHsExpr GhcTc)
 conditionExpression visit context node = do
     rewritten <- expression visit context node
-    visitCondition visit (contextDeclarations context) (contextPatternInput context) node rewritten
+    visitCondition visit (contextDeclarations context) (contextPatternInput context) Predicate node rewritten
 
 -- | What the traversal knows at a node about the nodes that enclose it.
 type Context :: Type
@@ -250,7 +284,7 @@ guardedRightHandSide :: Visitor -> Context -> Bool -> GRHS GhcTc (LHsExpr GhcTc)
 guardedRightHandSide visit context later (GRHS extension guards body) = do
     let guarded (BodyStmt ext predicate sequencing guarding) = do
             rewritten <- expression visit guardContext predicate
-            switched <- visitCondition visit (contextDeclarations context) (contextPatternInput context || not later) predicate rewritten
+            switched <- visitCondition visit (contextDeclarations context) (contextPatternInput context || not later) Predicate predicate rewritten
             pure (BodyStmt ext switched sequencing guarding)
         guarded other = statement visit False guardContext other
         guardContext = context{contextPatternInput = True}
@@ -295,7 +329,17 @@ mapLocalBinds rewrite binds = case binds of
     EmptyLocalBinds{} -> pure binds
 
 expression :: Visitor -> Context -> LHsExpr GhcTc -> TcM (LHsExpr GhcTc)
-expression visit context node@(L location body) = case body of
+expression visit context node
+    | Just form <- operandAt visit here = do
+        let inner position = if position == here then Nothing else operandAt visit position
+        rewritten <- expressionBody visit{operandAt = inner} context node
+        visitCondition visit (contextDeclarations context) (contextPatternInput context) form node rewritten
+    | otherwise = expressionBody visit context node
+  where
+    here = getLocA node
+
+expressionBody :: Visitor -> Context -> LHsExpr GhcTc -> TcM (LHsExpr GhcTc)
+expressionBody visit context node@(L location body) = case body of
     HsVar{} -> visitIdentifierOr skip
     HsOverLabel impossible _ -> dataConCantHappen impossible
     HsIPVar impossible _ -> dataConCantHappen impossible
@@ -438,7 +482,7 @@ expression visit context node@(L location body) = case body of
 
 -- | Visit only identifiers present at the same position in the written expression.
 writtenUses :: (Data source) => source -> Visitor -> Visitor
-writtenUses source visit = Visitor select selectCondition
+writtenUses source visit = visit{visitIdentifier = select, visitCondition = selectCondition}
   where
     names = Set.fromList (uses source)
     select occurrence
@@ -446,8 +490,8 @@ writtenUses source visit = Visitor select selectCondition
         , (site, occurrenceName occurrence) `Set.member` names =
             visitIdentifier visit occurrence
         | otherwise = pure (occurrenceNode occurrence)
-    selectCondition path coverage node rewritten
-        | RealSrcSpan site _ <- getLocA node, Set.member site written = visitCondition visit path coverage node rewritten
+    selectCondition path coverage form node rewritten
+        | RealSrcSpan site _ <- getLocA node, Set.member site written = visitCondition visit path coverage form node rewritten
         | otherwise = pure rewritten
     written = Set.fromList (locations source)
     locations :: (Data a) => a -> [RealSrcSpan]

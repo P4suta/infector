@@ -445,7 +445,28 @@ extendedComprehensionSites =
 
 fixitySites :: [Site]
 fixitySites =
-    [ site "between" (Swap "comparison-boundary" "less-to-less-equal" "<" "<=") 11 19 0 "[False,True,True]"
+    [ negated "Main.hs" "between" 11 17 "a < b" [(0, "[False,True,False]")]
+    , negated "Main.hs" "between" 11 26 "b <= c" [(0, "[True,False,False]")]
+    , negated "Main.hs" "ands" 12 14 "a" [(1, "True")]
+    , negated "Main.hs" "ands" 12 19 "b" []
+    , negated "Main.hs" "ands" 12 19 "b && c" []
+    , negated "Main.hs" "ands" 12 24 "c" []
+    , negated "Main.hs" "ors" 13 13 "a" []
+    , negated "Main.hs" "ors" 13 18 "b" [(2, "False")]
+    , negated "Main.hs" "ors" 13 18 "b || c" [(2, "False")]
+    , negated "Main.hs" "ors" 13 23 "c" []
+    , negated "Main.hs" "conflict" 14 18 "a" [(3, "True")]
+    , negated "Main.hs" "conflict" 14 23 "b" []
+    , negated "Main.hs" "loose" 15 21 "b" [(4, "True")]
+    , negated "Main.hs" "loose" 15 26 "c" []
+    , negated "Main.hs" "parenthesized" 16 23 "(a && b)" [(5, "[True,True]")]
+    , negated "Main.hs" "parenthesized" 16 24 "a" [(5, "[True,True]")]
+    , negated "Main.hs" "parenthesized" 16 29 "b" []
+    , negated "Main.hs" "parenthesized" 16 35 "c" [(5, "[True,False]")]
+    , negated "Main.hs" "section" 17 16 "a" [(6, "True")]
+    , negated "Main.hs" "section" 17 16 "a && b" [(6, "True")]
+    , negated "Main.hs" "section" 17 21 "b" []
+    , site "between" (Swap "comparison-boundary" "less-to-less-equal" "<" "<=") 11 19 0 "[False,True,True]"
     , site "between" andToOr 11 23 0 "[True,True,True]"
     , site "between" (Swap "comparison-boundary" "less-equal-to-less" "<=" "<") 11 28 0 "[False,False,False]"
     , site "ands" andToOr 12 16 1 "True"
@@ -1589,7 +1610,15 @@ negated file binding line column from = condition file binding line column from 
 
 operationSites :: [Site]
 operationSites =
-    [ site "inclusive" 3 32 (Swap "comparison-boundary" "greater-equal-to-greater" ">=" ">") "False"
+    [ negated "Operations.hs" "mixed" 15 15 "a" []
+    , negated "Operations.hs" "mixed" 15 15 "a && b" []
+    , negated "Operations.hs" "mixed" 15 20 "b" []
+    , negated "Operations.hs" "mixed" 15 25 "c" [(11, "False")]
+    , negated "Operations.hs" "both" 7 19 "left" [(4, "exception")]
+    , negated "Operations.hs" "both" 7 27 "right" []
+    , negated "Operations.hs" "eitherOne" 8 24 "left" [(5, "exception")]
+    , negated "Operations.hs" "eitherOne" 8 32 "right" []
+    , site "inclusive" 3 32 (Swap "comparison-boundary" "greater-equal-to-greater" ">=" ">") "False"
     , site "lower" 4 15 (Swap "comparison-boundary" "less-to-less-equal" "<" "<=") "True"
     , site "upper" 5 15 (Swap "comparison-boundary" "less-equal-to-less" "<=" "<") "False"
     , site "strict" 6 16 (Swap "comparison-boundary" "greater-to-greater-equal" ">" ">=") "True"
