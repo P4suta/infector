@@ -31,7 +31,7 @@ import Infector.Protocol.Digest (digestOf)
 import Infector.Protocol.Manifest (PluginIdentity (pluginBuild))
 import Outcomes (assertCompiled)
 import PluginSessions (SessionFile (sessionPath), assertOnlyManifests, interfaceOf, manifestSuffix, manifestsBelow)
-import SwitchBuilds (expectedModuleManifest, instrumentedRequest, programSession)
+import SwitchBuilds (Compilation (WithObserver), expectedModuleManifest, instrumentedRequest, programSession)
 import SwitchPrograms (
     ExpectedModule (ExpectedModule),
     Program (programDirectory, programModules),
@@ -103,7 +103,7 @@ unchangedSession harness = withWorkspace $ \workspace -> do
     session <- programSession workspace program (programModules program)
     (result, first) <- typeChecking (compile harness) workspace program session
     first @?= everyModule
-    assertOnlyManifests workspace result =<< traverse (expectedModuleManifest workspace session program) formsModules
+    assertOnlyManifests workspace result =<< traverse (expectedModuleManifest WithObserver workspace session program) formsModules
     before <- manifestStates workspace
     (_, later) <- typeChecking (compileAgain harness) workspace program session
     later @?= []
@@ -125,7 +125,7 @@ otherMutableSet harness = withWorkspace $ \workspace -> do
     assertBool "the two session files share a path" (sessionPath alone /= sessionPath every)
     (result, later) <- typeChecking (compileAgain harness) workspace program every
     later @?= everyModule
-    assertOnlyManifests workspace result =<< traverse (expectedModuleManifest workspace every program) formsModules
+    assertOnlyManifests workspace result =<< traverse (expectedModuleManifest WithObserver workspace every program) formsModules
 
 {- | After the first session, the test puts a minus sign in place of the plus sign of @Monomorphic.hs@, which keeps the module's interface at @-O0@.
 The later session with the same session file type-checks that module alone.
@@ -148,7 +148,7 @@ changedSource harness = withWorkspace $ \workspace -> do
     changed <- (<> manifestSuffix) <$> interfaceOf result "Monomorphic"
     after <- manifestStates workspace
     [state | state@(path, _, _) <- after, path /= changed] @?= [state | state@(path, _, _) <- before, path /= changed]
-    (_, expected) <- expectedModuleManifest workspace session program (ExpectedModule "Monomorphic.hs" [minusSite] [])
+    (_, expected) <- expectedModuleManifest WithObserver workspace session program (ExpectedModule "Monomorphic.hs" [minusSite] [])
     written <- ByteString.readFile changed
     written @?= expected
   where

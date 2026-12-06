@@ -21,7 +21,7 @@ import Harness.Workspace (Workspace (workspaceRoot), withWorkspace)
 import Infector.Protocol.Manifest (MutantRecord (mutantOriginal, mutantReplacement, mutantSpan))
 import Infector.Protocol.SourceText (PatchRefusal (OriginalDiffers, SpanOutsideSource))
 import PluginSessions (assertOnlyManifests)
-import SwitchBuilds (activeEnvironment, buildPlain, buildWith, catalogPlugin, executableIn, expectedModuleManifest, patchedCopy, siteId)
+import SwitchBuilds (Compilation (IsolatedPlugin), activeEnvironment, buildPlain, buildWith, catalogPlugin, executableIn, expectedModuleManifest, patchedCopy, siteId)
 import SwitchPrograms (
     ExpectedModule (expectedFile, expectedSites),
     Occurrence (Occurrence, occurrenceEndColumn, occurrenceFile, occurrenceLine, occurrenceStartColumn),
@@ -110,7 +110,7 @@ fidelityCase harness swept optimisation =
         . withWorkspace
         $ \workspace -> do
             (result, session) <- buildWith (catalogPlugin (snd <$> sweptCatalog swept)) harness workspace optimisation program (programModules program)
-            assertOnlyManifests workspace result =<< traverse (expectedModuleManifest workspace session program) modules
+            assertOnlyManifests workspace result =<< traverse (expectedModuleManifest IsolatedPlugin workspace session program) modules
             inactive <- observe workspace []
             failures <- for [(expectedFile expected, site) | expected <- modules, site <- expectedSites expected] $ \(file, site) -> do
                 record <- mutantRecord site

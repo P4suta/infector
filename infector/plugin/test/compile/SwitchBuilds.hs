@@ -15,6 +15,7 @@ module SwitchBuilds (
     printing,
     activeEnvironment,
     moduleManifest,
+    Compilation (IsolatedPlugin, WithObserver),
     expectedModuleManifest,
     siteId,
     traceDirectory,
@@ -26,6 +27,7 @@ module SwitchBuilds (
 
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
+import Data.Kind (Type)
 import Data.List (sort)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
@@ -126,8 +128,17 @@ activeEnvironment mutant = [("INFECTOR_ACTIVE", mutant)]
 The module has this name and this file of the program as its source.
 -}
 moduleManifest :: Workspace -> SessionFile -> Program -> Text -> FilePath -> [MutantRecord] -> [RejectedCandidate] -> IO ByteString
-moduleManifest workspace session program moduleName file mutants rejected = do
-    pairs <- traverse pair (expectedPairs (takeFileName (programDirectory program)) file)
+moduleManifest = manifestFor IsolatedPlugin
+
+-- | A second plugin can observe the rewritten program and precludes proof metadata.
+type Compilation :: Type
+data Compilation = IsolatedPlugin | WithObserver
+
+manifestFor :: Compilation -> Workspace -> SessionFile -> Program -> Text -> FilePath -> [MutantRecord] -> [RejectedCandidate] -> IO ByteString
+manifestFor compilation workspace session program moduleName file mutants rejected = do
+    pairs <- case compilation of
+        IsolatedPlugin -> traverse pair (expectedPairs (takeFileName (programDirectory program)) file)
+        WithObserver -> pure []
     source <- ByteString.readFile (programDirectory program </> file)
     manifestOf
         workspace
@@ -159,11 +170,11 @@ expectedPairs directory file = case (directory, file) of
     _ -> []
 
 -- | The name of the module in the expected module's file, and the manifest that the encoder gives for the module's expected records.
-expectedModuleManifest :: Workspace -> SessionFile -> Program -> ExpectedModule -> IO (String, ByteString)
-expectedModuleManifest workspace session program expected = do
+expectedModuleManifest :: Compilation -> Workspace -> SessionFile -> Program -> ExpectedModule -> IO (String, ByteString)
+expectedModuleManifest compilation workspace session program expected = do
     mutants <- traverse mutantRecord (expectedSites expected)
     rejected <- sequence (expectedRejected expected)
-    (moduleName,) <$> moduleManifest workspace session program (Text.pack moduleName) (expectedFile expected) mutants rejected
+    (moduleName,) <$> manifestFor compilation workspace session program (Text.pack moduleName) (expectedFile expected) mutants rejected
   where
     moduleName :: String
     moduleName = dropExtension (expectedFile expected)

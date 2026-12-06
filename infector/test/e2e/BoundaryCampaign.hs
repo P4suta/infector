@@ -92,7 +92,7 @@ boundaryTests =
                         , ("(18 :: Int) <= 18", ["(True,False)", "(True,False)"])
                         , ("(18 :: Int) > 18", ["(False,True)", "(False,True)"])
                         , ("(18 :: Int) >= 18", ["(True,False)", "(True,False)"])
-                        , ("'a' > '\\026'", ["(False,True)", "(False,True)"])
+                        , ("id 'a' > '\\026'", ["(False,True)", "(False,True)"])
                         , ("42 <= (123 :: Integer)", ["(True,False)", "(True,False)"])
                         , ("(42 :: Int) > (- (-7))", ["(False,True)", "(False,True)"])
                         , ("'x' == 'y'", ["(True,False)"])
@@ -115,7 +115,7 @@ boundaryTests =
                         , ("Prelude.maxBound :: Ordering", ["(GT,LT)"])
                         , ("( {- + -} + ) (2 :: Int) 1", ["(3,1)"])
                         , ("1 `Prelude.take` [1,2,3 :: Int]", ["([1],[2,3])"])
-                        , ("'a' Prelude.>= '\\026'", ["(True,False)", "(True,False)"])
+                        , ("id 'a' Prelude.>= '\\026'", ["(True,False)", "(True,False)"])
                         ]
                     probes =
                         [(source, map Just values) | (source, values) <- fullyEvaluated]
@@ -152,7 +152,7 @@ boundaryTests =
                 writeFile (project </> "src/Eligibility.hs") (unlines ["module Eligibility where", "right x = (Prelude.>) x '\\026'", "left x = ((<=) (-42 :: Integer)) x", "both = (>=) 'x' 'y'", "computed x = (>=) (id (12 :: Int)) x"])
                 writeFile (project </> "test/Main.hs") (unlines ["module Main where", "import Eligibility", "main :: IO ()", "main = print [right 'a', left 0, both, computed 0]"])
                 (result, mutants) <- run []
-                assertEqual (describeRun result) (replicate 8 Survived) (map mutantStatus mutants)
+                assertEqual (describeRun result) (replicate 4 Survived <> [Equivalent] <> replicate 3 Survived) (map mutantStatus mutants)
                 let linesPrinted = Text.lines (runStandardError result)
                     examples = [example | (label, example) <- zip linesPrinted (drop 1 linesPrinted), "GHCi" `Text.isInfixOf` label]
                 examples
@@ -160,7 +160,6 @@ boundaryTests =
                         , "('\\026' > '\\026', '\\026' <= '\\026')"
                         , "((-42 :: Integer) <= (-42 :: Integer), (-42 :: Integer) < (-42 :: Integer))"
                         , "((-42 :: Integer) <= (-42 :: Integer), (-42 :: Integer) > (-42 :: Integer))"
-                        , "('y' >= 'y', 'y' > 'y')"
                         , "('y' >= 'y', 'y' < 'y')"
                         , "((18 :: Int) >= 18, (18 :: Int) > 18)"
                         , "((18 :: Int) >= 18, (18 :: Int) < 18)"

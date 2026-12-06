@@ -17,7 +17,7 @@ import Infector.Core.Workspace (BaselineOutputPaths (baselineOutputStandardOutpu
 import Infector.Protocol.Manifest (Instrumentation (instrumentationMutants), Manifest (manifestOutcome, manifestSource), ModuleOutcome (Instrumented), SourceFile (sourceFilePath), mutantRecordId)
 import Infector.Protocol.MutantIdentity qualified as Protocol
 import Infector.Protocol.SourceText (patchLine, patchSpan, sourceText)
-import NativeReport (Mutant (mutantId, mutantOriginal, mutantReplacement, mutantRuns, mutantSpan, mutantStatus), MutantStatus (Equivalent, Ignored, Killed, NotActivated, NotReached, OutputLimit, Survived, Timeout), Report (reportFiles, reportSuites), ReportedFile (reportedMutants, reportedPath), SourceSpan (SourceSpan, spanEndColumn, spanEndLine, spanStartColumn, spanStartLine), SuiteRecord (suiteId), readReport)
+import NativeReport (Mutant (mutantId, mutantOriginal, mutantReplacement, mutantRuns, mutantSpan, mutantStatus), MutantStatus (Duplicate, Equivalent, Ignored, Killed, NotActivated, NotReached, OutputLimit, Survived, Timeout), Report (reportFiles, reportSuites), ReportedFile (reportedMutants, reportedPath), SourceSpan (SourceSpan, spanEndColumn, spanEndLine, spanStartColumn, spanStartLine), SuiteRecord (suiteId), readReport)
 import System.Directory (canonicalizePath, copyFile, createDirectory, doesDirectoryExist, getCurrentDirectory, listDirectory, removeDirectoryRecursive, removeFile)
 import System.Environment (getArgs, lookupEnv, setEnv, unsetEnv)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
@@ -84,6 +84,7 @@ checkParsec root infector project = do
     checkBoundary "infector-string-boundary" "StringBoundary.hs" "quoted" survivor
     checkBoundary "infector-character-boundary" "CharacterBoundary.hs" "character" unreached
     checkTabColumns parsecTests passingBug
+    withDisabledRules project $ withSuite "infector-numeric-escape" "NumericEscape.hs" (checkNumericEscape project infector token)
   where
     token :: FilePath
     token = "src/Text/Parsec/Token.hs"
@@ -214,6 +215,48 @@ checkContainers root infector project = do
     checkBiconnectedComponents root infector project
     checkGraphIndegree root infector project
     checkGraphKeyComparisons root infector project
+    withDisabledRules project $ do
+        let file = project </> "guard-report.json"
+        _ <- run project infector ["run", "--mutate-package", "containers", "--mutant", "2ae77f6d9eda17cb", "--report", "json=" <> file] ExitSuccess
+        guardReport <- readReport file >>= either fail pure
+        bytes <- Bytes.readFile file
+        let actual = [(mutantId m, mutantStatus m, mutantRuns m) | f <- reportFiles guardReport, m <- reportedMutants f]
+        unless (length (reportSuites guardReport) == 15 && actual == [("2ae77f6d9eda17cb", Equivalent, Map.empty)] && "\"baseline\": \"not-run\"" `Bytes.isInfixOf` bytes) (fail "the ordered mergeTips guards started a test")
+        runs <- listDirectory (runsDirectory project)
+        case runs of
+            [current] -> do
+                phases <- listDirectory (runsDirectory project </> current)
+                when (any (`elem` phases) ["baseline", "repeat", "mutants"]) (fail "unexpected suite output for the proven guard")
+            _ -> fail "expected one run for the proven guard"
+        checkLibraryManifests project "Data/IntMap/Internal" "2ae77f6d9eda17cb"
+
+withDisabledRules :: FilePath -> IO a -> IO a
+withDisabledRules project action = bracket (Bytes.readFile config) (Bytes.writeFile config) $ \_ -> do
+    appendFile config "package *\n  ghc-options: -fno-enable-rewrite-rules\n"
+    action
+  where
+    config = project </> "cabal.project.local"
+
+-- | Select the unchanged upstream line by comparing it with a private one-line Git fixture.
+checkNumericEscape :: FilePath -> FilePath -> FilePath -> Text -> IO ()
+checkNumericEscape project infector token suite = do
+    let target = project </> token
+        file = project </> "escape-report.json"
+        git args = void (run project "git" args ExitSuccess)
+    git ["init", "--quiet"]
+    original <- Bytes.readFile target
+    let withoutGuard = Bytes.intercalate "\n" (filter (not . Bytes.isInfixOf "if code > 0x10FFFF") (Bytes.split 10 original))
+    when (withoutGuard == original) (fail "numeric escape guard missing")
+    bracket_ (Bytes.writeFile target withoutGuard) (Bytes.writeFile target original) $ do
+        git ["add", "--", "src"]
+        git ["-c", "core.hooksPath=/dev/null", "-c", "user.name=Infector", "-c", "user.email=fixture@example.invalid", "commit", "--quiet", "--no-gpg-sign", "-m", "test: select numeric escape guard"]
+    _ <- run project infector ["run", "--mutate-package", "parsec", "--since", "HEAD", "--group-duplicates", "--report", "json=" <> file] (ExitFailure 1)
+    report <- readReport file >>= either fail pure
+    let edits = [(mutantId m, (mutantStatus m, mutantRuns m)) | f <- reportFiles report, m <- reportedMutants f]
+        expected :: [(Text, (MutantStatus, Map.Map Text MutantStatus))]
+        expected = [("203a9cc01d48f4c6", (Killed, Map.singleton suite Killed)), ("361f6af77df65094", (Survived, Map.singleton suite Survived)), ("cbffc29232b1520d", (Duplicate, Map.empty))]
+    bytes <- Bytes.readFile file
+    unless (sort edits == expected && "\"duplicate-of\": \"203a9cc01d48f4c6\"" `Bytes.isInfixOf` bytes) (fail "the numeric escape mutations lost their representative or suite attribution")
 
 checkSequenceSplits :: FilePath -> FilePath -> IO ()
 checkSequenceSplits infector project = do
@@ -398,6 +441,7 @@ replay project infector options path identifier line column original replacement
         expectedExit = case status of
             Killed -> ExitSuccess
             Equivalent -> ExitSuccess
+            Duplicate -> ExitSuccess
             Ignored -> ExitSuccess
             Survived -> ExitFailure 1
             NotReached -> ExitFailure 1
