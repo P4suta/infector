@@ -12,6 +12,7 @@ import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding (encodeUtf8)
 import FixtureGit (isolateFixtureRepositories)
+import GHC.Clock (getMonotonicTimeNSec)
 import Infector.Core.BuildPlan (BuildPlan (planUnits), ComponentName (LibraryComponent), PlanComponent (componentName), PlanUnit (unitComponents, unitDistDir, unitPackageName), decodeBuildPlan, localTestSuites)
 import Infector.Core.ManifestFile (decodeManifest)
 import Infector.Core.Workspace (BaselineOutputPaths (baselineOutputStandardOutput), baselineOutputPaths, planPath, runsDirectory)
@@ -26,6 +27,7 @@ import System.FilePath (takeBaseName, takeDirectory, takeFileName, (</>))
 import System.IO (BufferMode (LineBuffering), hPutStrLn, hSetBuffering, stderr, stdout)
 import System.IO.Temp (createTempDirectory, getCanonicalTemporaryDirectory)
 import System.Process (CreateProcess (cwd), proc, readCreateProcessWithExitCode)
+import Text.Printf (printf)
 
 main :: IO ()
 main = do
@@ -510,7 +512,10 @@ contains output expected = unless (expected `isInfixOf` output) (fail ("missing 
 run :: FilePath -> FilePath -> [String] -> ExitCode -> IO String
 run directory tool arguments expected = do
     putStrLn (unwords (tool : arguments))
+    start <- getMonotonicTimeNSec
     (code, out, err) <- readCreateProcessWithExitCode (proc tool arguments){cwd = Just directory} ""
+    end <- getMonotonicTimeNSec
+    printf "Elapsed %.3f s\n" (fromIntegral (end - start) / 1e9 :: Double)
     let output = out <> err
     unless (code == expected) (fail (show code <> "\n" <> tailOutput output))
     pure output
