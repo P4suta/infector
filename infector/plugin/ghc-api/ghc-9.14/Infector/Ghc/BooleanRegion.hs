@@ -6,7 +6,6 @@ module Infector.Ghc.BooleanRegion (Region, booleanRegion, regionInputs, proofEnv
 
 import Control.Monad (guard)
 import Data.Kind (Type)
-import Data.List (isPrefixOf)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (mapMaybe)
@@ -17,7 +16,9 @@ import GHC.Builtin.Names (gHC_CLASSES, gHC_INTERNAL_BASE)
 import GHC.Builtin.Types (boolTy, falseDataCon, falseDataConId, trueDataCon, trueDataConId)
 import GHC.Core.ConLike (ConLike (RealDataCon))
 import GHC.Core.TyCo.Compare (eqType)
+import GHC.Data.FastString (fsLit)
 import GHC.Driver.DynFlags (DynFlags, ways)
+import GHC.Driver.Env (HscEnv (hsc_plugins), hsc_units)
 import GHC.Driver.Plugins (Plugins (externalPlugins, loadedPlugins, staticPlugins))
 import GHC.Driver.Session (GeneralFlag (Opt_EnableRewriteRules, Opt_Hpc, Opt_InsertBreakpoints), gopt)
 import GHC.Hs (GhcTc, HsExpr (HsApp, HsIf, HsPar, HsVar, OpApp, XExpr), HsThingRn (OrigExpr), LHsExpr, XXExprGhcTc (ConLikeTc, ExpandedThingTc, WrapExpr))
@@ -29,29 +30,35 @@ import GHC.Types.Name (Name, getOccName, isInternalName, nameModule_maybe)
 import GHC.Types.Name.Occurrence (occNameString)
 import GHC.Types.SrcLoc (unLoc)
 import GHC.Types.Var (varName)
+import GHC.Unit.Info (PackageName (PackageName))
 import GHC.Unit.Module.Deps (ImportAvails (imp_mods, imp_orphs))
-import GHC.Unit.Types (Module, ghcInternalUnit, moduleUnit, unitString)
+import GHC.Unit.State (lookupPackageName)
+import GHC.Unit.Types (Module, ghcInternalUnit, moduleUnit, toUnitId)
 import Infector.Protocol.BooleanProof (ProofInput (ProofInput))
 import Infector.Protocol.MutantIdentity (MutantId)
 
 -- | Exclude compiler observers and modules that can supply nonstandard rewrite rules.
-proofEnvironment :: DynFlags -> Plugins -> TcGblEnv -> Bool
-proofEnvironment flags plugins env =
+proofEnvironment :: DynFlags -> HscEnv -> TcGblEnv -> Bool
+proofEnvironment flags compiler env =
     not (any (`gopt` flags) [Opt_Hpc, Opt_InsertBreakpoints] || hasWay (ways flags) WayProf)
         && length (staticPlugins plugins) + length (externalPlugins plugins) + length (loadedPlugins plugins) == 1
         && null (tcg_rules env)
         && (not (gopt Opt_EnableRewriteRules flags) || all standard (Map.keys (imp_mods imports) <> imp_orphs imports))
   where
     imports = tcg_imports env
-    standard m = moduleUnit m == ghcInternalUnit || let unit = unitString (moduleUnit m) in unit == "base" || "base-4.22." `isPrefixOf` unit
+    plugins = hsc_plugins compiler
+    base = lookupPackageName (hsc_units compiler) (PackageName (fsLit "base"))
+    standard m = moduleUnit m == ghcInternalUnit || Just (toUnitId (moduleUnit m)) == base
 
 type Atom :: Type
 data Atom = Symbol Char | Local Name | Switch MutantId | Unsupported
     deriving stock (Eq)
 
+-- | A bounded source term and the slots of its free GHC identifiers.
 type Region :: Type
 data Region = Region (Map Name Char) Text
 
+-- | Recognize a source region before inserting any switches.
 booleanRegion :: LHsExpr GhcTc -> Maybe Region
 booleanRegion expression = do
     let atoms = project Map.empty Nothing expression
@@ -61,6 +68,7 @@ booleanRegion expression = do
     guard (length names <= 8)
     Region slots <$> encode slots atoms
 
+-- | Project the rewritten region with every guard for one mutant active at once.
 regionInputs :: Map Name MutantId -> Region -> LHsExpr GhcTc -> [(MutantId, ProofInput)]
 regionInputs guards (Region slots original) rewritten
     | encode slots inactive == Just original = mapMaybe input (Set.toList identifiers)

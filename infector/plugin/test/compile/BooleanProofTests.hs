@@ -1,0 +1,73 @@
+{-# LANGUAGE OverloadedStrings #-}
+
+module BooleanProofTests (booleanProofTests) where
+
+import Control.Monad (forM)
+import Data.Map.Strict qualified as Map
+import Data.Text qualified as Text
+import Data.Text.IO qualified as TextIO
+import GHC.Builtin.Types (falseDataCon, trueDataCon, trueDataConId)
+import GHC.Core.ConLike (ConLike (RealDataCon))
+import GHC.Hs (GhcTc, HsExpr (HsIf, HsVar, XExpr), LHsExpr, XXExprGhcTc (ConLikeTc))
+import GHC.Parser.Annotation (HasAnnotation, noAnnSrcSpan)
+import GHC.Types.SrcLoc (GenLocated (L), generatedSrcSpan)
+import GHC.Types.Var (varName)
+import Harness.Workspace (Workspace (workspaceRoot), withWorkspace)
+import Infector.Ghc.BooleanRegion (booleanRegion, regionInputs)
+import Infector.Protocol.BooleanProof (ProofInput, certifies)
+import Infector.Protocol.MutantIdentity (parseMutantId)
+import Language.Haskell.Syntax.Extension (noExtField)
+import System.Exit (ExitCode (ExitSuccess))
+import System.FilePath ((</>))
+import System.Process (callProcess, readProcessWithExitCode)
+import System.Timeout (timeout)
+import Test.Tasty (TestTree, testGroup)
+import Test.Tasty.HUnit (assertEqual, testCase, (@?=))
+
+booleanProofTests :: TestTree
+booleanProofTests = testGroup "Boolean proofs" (jointTest : map directTest ["-O0", "-O1"])
+
+jointTest :: TestTree
+jointTest = testCase "specializes two switches with one identity simultaneously" $ do
+    key <- either (fail . show) pure (parseMutantId "0123456789abcdef")
+    let lit :: Bool -> LHsExpr GhcTc
+        lit value = located (XExpr (ConLikeTc (RealDataCon (if value then trueDataCon else falseDataCon)) [] []))
+        branch :: LHsExpr GhcTc -> LHsExpr GhcTc -> LHsExpr GhcTc -> LHsExpr GhcTc
+        branch p yes no = located (HsIf noExtField p yes no)
+        predicate :: LHsExpr GhcTc
+        predicate = located (HsVar noExtField (located trueDataConId))
+        switched = branch predicate (lit True) (lit False)
+        original = branch (lit False) (lit False) (lit False)
+    region <- maybe (fail "unsupported original") pure (booleanRegion original)
+    let inputs :: LHsExpr GhcTc -> [ProofInput]
+        inputs = map snd . regionInputs (Map.singleton (varName trueDataConId) key) region
+    certifies 1 (inputs (branch switched (lit False) (lit False))) @?= True
+    certifies 1 (inputs (branch (lit False) switched (lit False))) @?= True
+    certifies 2 (inputs (branch switched switched (lit False))) @?= False
+  where
+    located :: (HasAnnotation l) => a -> GenLocated l a
+    located = L (noAnnSrcSpan generatedSrcSpan)
+
+directTest :: String -> TestTree
+directTest level = testCase ("observes direct source edits at " <> level) . withWorkspace $ \workspace -> do
+    source <- TextIO.readFile ("fixtures" </> "switch" </> "boolean-proof" </> "Main.hs")
+    let edited = Text.replace "p && p" "p || p" . Text.replace "False && (p" "False || (p" . Text.replace "p && q" "q && p"
+        probes :: [[String]]
+        probes = [["repeat", value] | value <- ["true", "false", "io", "error", "loop"]] <> [["mask", "io"], ["mask", "loop"], ["io", "error"]]
+        observe label program = do
+            let root = workspaceRoot workspace
+                exe = root </> label
+                path = root </> "Main.hs"
+            TextIO.writeFile path program
+            callProcess "ghc" ["-v0", level, "-fforce-recomp", "-outputdir", root, "-o", exe, path]
+            forM probes $ \args -> do
+                result <- timeout 1000000 (readProcessWithExitCode exe args "")
+                case result of
+                    Nothing -> pure Nothing
+                    Just (code, out, err) -> assertEqual err ExitSuccess code >> pure (Just out)
+        io, call :: Maybe String
+        io = Just "IO user error (first payload)\n"
+        call = Just "ErrorCall second payload\n"
+        shared = [Just "True\n", Just "False\n", io, call, Nothing]
+    observe "original" source >>= (@?= shared <> [Just "False\n", Just "False\n", io])
+    observe "edited" (edited source) >>= (@?= shared <> [io, Nothing, call])

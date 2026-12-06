@@ -267,7 +267,7 @@ inspect catalog target summary env = do
         patterns = foldMap renamedPatternBindings (tcg_rn_decls env)
     condition <- if any ((== "condition-negation") . catalogOperator) catalog then Just <$> conditionNames env else pure Nothing
     let operands = maybe (const Nothing) booleanOperands (tcg_rn_decls env)
-        canProve = proofEnvironment (ms_hspp_opts summary) (hsc_plugins compiler) env
+        canProve = proofEnvironment (ms_hspp_opts summary) compiler env
         proofRegion :: LHsExpr GhcTc -> Maybe (LHsExpr GhcTc -> TcM ())
         proofRegion node
             | canProve = do

@@ -59,12 +59,12 @@ library ghc-api
   import: language
   hs-source-dirs: ghc-api/ghc-9.14
   exposed-modules:
+    Infector.Ghc.BooleanRegion
     Infector.Ghc.Catalog
     Infector.Ghc.Plugin
 
   other-modules:
     Infector.Ghc.Ast
-    Infector.Ghc.BooleanRegion
     Infector.Ghc.CandidateDecision
     Infector.Ghc.MethodDeclarations
     Infector.Ghc.ModuleAction
@@ -155,6 +155,7 @@ test-suite infector-plugin-compile-test
     AbsorbedFailureTests
     ActivationTests
     BaselineTests
+    BooleanProofTests
     CoverageTests
     FatalFailureTests
     FixedSeed

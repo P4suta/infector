@@ -6,6 +6,7 @@ module Main (main) where
 import AbsorbedFailureTests (absorbedFailureTests)
 import ActivationTests (activationTests)
 import BaselineTests (baselineTests)
+import BooleanProofTests (booleanProofTests)
 import CoverageTests (coverageTests)
 import FatalFailureTests (fatalFailureTests)
 import FixedSeed (fixedSeed)
@@ -38,6 +39,7 @@ main = do
             , observationTests harness
             , baselineTests harness
             , coverageTests harness
+            , booleanProofTests
             , manifestTests harness
             , moduleIdentityTests harness
             , fatalFailureTests harness
