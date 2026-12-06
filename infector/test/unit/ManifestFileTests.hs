@@ -122,6 +122,25 @@ acceptedTests =
             certifies 2 [ProofInput 2 "&ff" "&tt"] @?= False
             certifies 1 [ProofInput 1 "8" "8"] @?= False
             certifies 1 [ProofInput 1 "0t" "0"] @?= False
+        , testCase "checks guarded paths with ordered demands and affine comparisons" $ do
+            let agrees left right = certifies 1 [LocatedProof [1] left right]
+            agrees "%?=01u?<01uu" "%?=01u?l01uu" @?= True
+            agrees "%?=01u?<01uu" "%?!=01u?l01uu" @?= False
+            agrees "%?>0[1114111]uu" "%?l0[1114111]uu" @?= False
+            agrees "%?!>0[1114111]uu" "%?l0[1114111]uu" @?= True
+            agrees "%?<+00++11[1]uu" "%?l+00++11[1]uu" @?= True
+            agrees "%?<+00++11[2]uu" "%?l+00++11[2]uu" @?= False
+            agrees "%?=01uu" "%?=10uu" @?= False
+            agrees "%?&t=01uu" "%?=01uu" @?= True
+            agrees "%?|t=01uu" "%?=01uu" @?= False
+            agrees "%Cc01P<01uu" "%Cc01Pl01uu" @?= True
+            agrees "%Cc01uP<01u" "%Cc01uPl01u" @?= False
+            agrees "%?=01uv" "%?=01uu" @?= False
+            agrees "~++01[0]" "~+-0[0]1" @?= True
+            agrees "~+01" "~+10" @?= False
+            agrees "~+08" "~+08" @?= False
+            let nested = "%?" <> Text.replicate 64 "!" <> "tuu"
+            agrees nested nested @?= False
         , testCase "checks opaque branches and bounded affine terms at the protocol boundary" $ do
             let agrees x y = certifies 1 [LocatedProof [1] x y]
             certifies 1 [ProofInput 1 "@?0u?0uu" "@?0u?0vu"] @?= False
@@ -182,9 +201,9 @@ schemaTests =
     testGroup
         "schema"
         [ refusesGoldenEdit
-            "refuses schema 4 as an unsupported schema with the number 4"
-            (replaceOnce "\"schema\": 1," "\"schema\": 4,")
-            (UnsupportedSchema (Just 4))
+            "refuses schema 5 as an unsupported schema with the number 5"
+            (replaceOnce "\"schema\": 1," "\"schema\": 5,")
+            (UnsupportedSchema (Just 5))
         , refusesGoldenEdit
             "refuses a manifest without the member schema as an unsupported schema without a number"
             (replaceOnce "  \"schema\": 1,\n" "")
@@ -198,9 +217,9 @@ schemaTests =
             (\golden -> pure ("[" <> golden <> "]"))
             (UnsupportedSchema Nothing)
         , refusesGoldenEdit
-            "refuses schema 4 before reading an unknown status"
-            (replaceOnce "\"schema\": 1," "\"schema\": 4," >=> replaceOnce "\"status\": \"instrumented\"" "\"status\": \"skipped\"")
-            (UnsupportedSchema (Just 4))
+            "refuses schema 5 before reading an unknown status"
+            (replaceOnce "\"schema\": 1," "\"schema\": 5," >=> replaceOnce "\"status\": \"instrumented\"" "\"status\": \"skipped\"")
+            (UnsupportedSchema (Just 5))
         ]
 
 {- | The third step: a missing member, a member of another JSON type, or a member whose value the protocol refuses.

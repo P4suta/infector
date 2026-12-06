@@ -38,7 +38,7 @@ import Infector.Core.JsonMembers (
     optionalMember,
     string,
  )
-import Infector.Protocol.BooleanProof (ProofInput (LocatedProof, ProofInput))
+import Infector.Protocol.BooleanProof (ProofInput (LocatedProof, PeerProof, ProofInput))
 import Infector.Protocol.Digest (DigestRejection, parseDigest)
 import Infector.Protocol.Manifest (
     Instrumentation (Instrumentation),
@@ -129,7 +129,7 @@ schemaObject :: Value -> Either ManifestDecodeFailure Object
 schemaObject value = case value of
     Object members
         | Just (Number schema) <- KeyMap.lookup "schema" members ->
-            if schema `elem` [1, 2, 3] then Right members else Left (UnsupportedSchema (Just schema))
+            if schema `elem` [1, 2, 3, 4] then Right members else Left (UnsupportedSchema (Just schema))
     _ -> Left (UnsupportedSchema Nothing)
 
 -- | The members that every manifest holds before its status, as a manifest that still needs its outcome.
@@ -161,13 +161,16 @@ moduleOutcome members = do
     status <- topLevelMember "status" (code parseStatus) members
     case status of
         InstrumentedStatus
-            | KeyMap.lookup "schema" members `elem` [Just (Number 2), Just (Number 3)] ->
+            | KeyMap.lookup "schema" members `elem` map (Just . Number) [2, 3, 4] ->
                 withProofInputs <$> instrumentation members <*> (Map.fromList <$> topLevelMember "proofs" (arrayOf (objectOf evidence)) members)
             | otherwise -> Instrumented <$> instrumentation members
         InternalErrorStatus -> InternalError <$> topLevelMember "detail" string members
   where
     evidence entry = (,) <$> member "id" (digestWith parseMutantId) entry <*> member "inputs" (arrayOf (objectOf input)) entry
     input :: Object -> Either ValueFault ProofInput
+    input fields
+        | KeyMap.member "peer" fields =
+            PeerProof <$> member "peer" (digestWith parseMutantId) fields <*> member "positions" (arrayOf integer) fields <*> member "peer-positions" (arrayOf integer) fields <*> member "replacement" string fields <*> member "peer-replacement" string fields
     input fields = do
         proof <- if KeyMap.member "positions" fields then LocatedProof <$> member "positions" (arrayOf integer) fields else ProofInput <$> member "occurrences" integer fields
         proof <$> member "original" string fields <*> member "replacement" string fields

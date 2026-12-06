@@ -167,6 +167,7 @@ type Visitor :: Type
 data Visitor = Visitor
     { visitIdentifier :: Occurrence -> TcM (LHsExpr GhcTc)
     , visitRegion :: LHsExpr GhcTc -> Maybe (TcM (LHsExpr GhcTc) -> TcM (LHsExpr GhcTc))
+    , visitAlternatives :: NonEmpty (LGRHS GhcTc (LHsExpr GhcTc)) -> Maybe (TcM (NonEmpty (LGRHS GhcTc (LHsExpr GhcTc))) -> TcM (NonEmpty (LGRHS GhcTc (LHsExpr GhcTc))))
     , operandAt :: SrcSpan -> Maybe ConditionPosition
     , visitCondition :: NonEmpty Text -> Bool -> ConditionPosition -> LHsExpr GhcTc -> LHsExpr GhcTc -> TcM (LHsExpr GhcTc)
     }
@@ -271,7 +272,7 @@ guardedRightHandSides visit context (GRHSs extension alternatives binds) = do
 
 -- | A later unconditional alternative preserves exhaustiveness when an earlier guard changes.
 guardedAlternatives :: Visitor -> Context -> NonEmpty (LGRHS GhcTc (LHsExpr GhcTc)) -> TcM (NonEmpty (LGRHS GhcTc (LHsExpr GhcTc)))
-guardedAlternatives visit context alternatives = traverse rewrite (snd (mapAccumR fallback False alternatives))
+guardedAlternatives visit context alternatives = fromMaybe id (visitAlternatives visit alternatives) (traverse rewrite (snd (mapAccumR fallback False alternatives)))
   where
     fallback :: Bool -> LGRHS GhcTc (LHsExpr GhcTc) -> (Bool, (Bool, LGRHS GhcTc (LHsExpr GhcTc)))
     fallback later branch@(L _ (GRHS _ guards _)) = (later || all unconditional guards, (later, branch))

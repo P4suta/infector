@@ -9,7 +9,7 @@ module Infector.Ghc.Plugin (
 ) where
 
 import Control.Exception (SomeAsyncException, SomeException, bracketOnError, evaluate, fromException, throwIO, try, tryJust)
-import Control.Monad ((<$!>))
+import Control.Monad (when, (<$!>))
 import Control.Monad.IO.Class (liftIO)
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
@@ -74,7 +74,7 @@ import GHC.Utils.Error (pprMsgEnvelopeBagWithLocDefault)
 import GHC.Utils.Outputable (Depth (AllTheWay), defaultSDocContext, mkUserStyle, renderWithContext)
 import GHC.Utils.Panic (GhcException (ProgramError), throwGhcExceptionIO)
 import Infector.Ghc.Ast (ConditionPosition (FunctionArgument), Occurrence (occurrenceBooleanFixityConflict, occurrenceDeclarations, occurrenceName, occurrenceNameSpan, occurrenceNode, occurrencePatternInput, occurrenceRightSectionOperator), Visitor (Visitor), booleanOperands, boundaryOperand, rewriteOccurrences)
-import Infector.Ghc.BooleanRegion (proofEnvironment, regionInputs, sourceRegion)
+import Infector.Ghc.BooleanRegion (conditionPairs, guardedTree, proofEnvironment, regionInputs, ruleScope, scalarEvidence, sourceRegion)
 import Infector.Ghc.CandidateDecision (
     CandidateDecision (Reject, Switch),
     CandidateFacts (
@@ -107,7 +107,7 @@ import Infector.Ghc.Catalog (Catalog (catalogOperator, catalogVariants), Catalog
 import Infector.Ghc.MethodDeclarations (methodDeclarations)
 import Infector.Ghc.ModuleAction (
     InspectionFailure (InvalidOperator, TypecheckerErrors, UnexpectedException, UnreadableSource, UnrepresentableSpan),
-    Instructions,
+    Instructions (instructionsDigest),
     ModuleAction (Inspect, LeaveUnchanged),
     ModuleFacts (ModuleFacts, factModule, factSource, factSourceHash, factUnit),
     MutableModule (mutableFile, mutableManifest, mutableSourceFile),
@@ -124,13 +124,13 @@ import Infector.Ghc.ModuleAction (
 import Infector.Ghc.Preprocessed (SourceBuffer, confirmsReplacement, positionFailure, sourceBuffer, sourceFileAt)
 import Infector.Ghc.Switch (guardBindings, negateCondition, newGuard, replacementUse, switchCondition, switchOccurrence)
 import Infector.Ghc.WrittenName (opensLayout)
-import Infector.Protocol.BooleanProof (certifiesPositions, provesRegion)
+import Infector.Protocol.BooleanProof (ProofInput (PeerProof), certifiesPair, certifiesPositions, encodeRuleScope, provesRegion)
 import Infector.Protocol.Digest (fingerprintDigest)
 import Infector.Protocol.Manifest (
     Instrumentation (instrumentationMutants),
     ModuleOutcome (InternalError),
     MutantRecord (mutantOccurrences),
-    PluginIdentity,
+    PluginIdentity (pluginBuild),
     RejectedCandidate (RejectedCandidate),
     RejectionReason (CoreLint, DesugarDiagnostic, OtherFile, PatternMatchCoverage, ReplacementNotInScope, ReplacementShadowed, SpanTextMismatch, TypeMismatch),
     SourceFile (sourceFilePath),
@@ -215,6 +215,14 @@ recordModule catalog identity options summary env = do
             _ -> (options, True)
         output = manifestPath (msHiFilePath summary)
     instructions <- liftIO (readInstructions sessionOptions)
+    compiler <- getTopEnv
+    case ruleScope (ms_hspp_opts summary) compiler env of
+        Just scope | enabled -> do
+            let proofFile = msHiFilePath summary <> ".infector-rules"
+            liftIO (writeManifest proofFile (encodeRuleScope (pluginBuild identity) (instructionsDigest instructions) scope))
+            dependency <- liftIO (canonicalizePath proofFile)
+            addDependentFiles [dependency]
+        _ -> pure ()
     facts <- liftIO (moduleFacts summary)
     case moduleAction identity instructions facts of
         LeaveUnchanged -> pure env
@@ -244,6 +252,7 @@ inspect catalog target summary env = do
     guards <- newTcRef Map.empty
     guardNames <- newTcRef Map.empty
     proofInputs <- newTcRef Map.empty
+    pairInputs <- newTcRef Map.empty
     let byOriginal = foldr (\variant -> Map.insertWith (++) (resolvedOriginal variant) [variant]) Map.empty variants
         alternativeKey variant = (resolvedOperator variant, variantName (resolvedDecision variant), resolvedReplacement variant)
         inspection =
@@ -268,18 +277,19 @@ inspect catalog target summary env = do
     condition <- if any ((== "condition-negation") . catalogOperator) catalog then Just <$> conditionNames env else pure Nothing
     let operands = maybe (const Nothing) booleanOperands (tcg_rn_decls env)
         canProve = proofEnvironment (ms_hspp_opts summary) compiler env
-        recognize = sourceRegion env
-        proofRegion :: LHsExpr GhcTc -> Maybe (TcM (LHsExpr GhcTc) -> TcM (LHsExpr GhcTc))
-        proofRegion node
+        scalars = scalarEvidence (ms_hspp_opts summary) env
+        recognize = sourceRegion scalars
+        proofRegion :: (a -> Maybe (LHsExpr GhcTc)) -> a -> Maybe (TcM a -> TcM a)
+        proofRegion project node
             | canProve = do
-                original <- recognize node
+                original <- recognize =<< project node
                 pure $ \descend -> do
                     outside <- readTcRef proofInputs
                     writeTcRef proofInputs Map.empty
                     rewritten <- descend
                     switches <- readTcRef guardNames
                     children <- readTcRef proofInputs
-                    let parents = Map.fromList [(key, [term]) | (key, term) <- regionInputs switches original rewritten, provesRegion term]
+                    let parents = Map.fromList [(key, [term]) | expression <- maybe [] pure (project rewritten), (key, term) <- regionInputs switches original expression, provesRegion term]
                     writeTcRef proofInputs (Map.unionWith (<>) outside (Map.union parents children))
                     pure rewritten
             | otherwise = Nothing
@@ -287,8 +297,14 @@ inspect catalog target summary env = do
             let bound = declarationSpellings patterns declaration
                 predicate = case condition of
                     Nothing -> \_ _ _ _ rewritten -> pure rewritten
-                    Just names' -> visitPredicate inspection names' bound
-             in rewriteOccurrences methods (Visitor (visitOccurrence inspection bound) proofRegion (maybe (const Nothing) (const operands) condition) predicate) declaration
+                    Just names' -> \declarations coverage form node body -> do
+                        result <- visitPredicate inspection names' bound declarations coverage form node body
+                        when canProve $ do
+                            switches <- readTcRef guardNames
+                            let pairs = conditionPairs scalars switches node result
+                            updTcRef pairInputs (Map.unionWith (<>) (Map.fromListWith (<>) [(key, [term]) | (key, term) <- pairs]))
+                        pure result
+             in rewriteOccurrences methods (Visitor (visitOccurrence inspection bound) (proofRegion Just) (proofRegion guardedTree) (maybe (const Nothing) (const operands) condition) predicate) declaration
     rewritten <- traverse rewrite (tcg_binds env)
     switched <- Map.toList . fmap fst <$> readTcRef guards
     result <-
@@ -297,9 +313,13 @@ inspect catalog target summary env = do
             else (\added -> env{tcg_binds = rewritten <> added}) <$!> guardBindings (tcg_mod env) switched
     decided <- reverse <$> readTcRef decisions
     evidence <- readTcRef proofInputs
+    peers <- readTcRef pairInputs
     let records = instrumentation decided
         file = sourceFilePath (mutableSourceFile target)
-        proofs = Map.fromList [(key, inputs) | record <- instrumentationMutants records, let key = mutantRecordId file record, Just inputs <- [Map.lookup key evidence], certifiesPositions (mutantOccurrences record) inputs]
+        originalProofs = Map.fromList [(key, inputs) | record <- instrumentationMutants records, let key = mutantRecordId file record, Just inputs <- [Map.lookup key evidence], certifiesPositions (mutantOccurrences record) inputs]
+        counts = Map.fromList [(mutantRecordId file record, mutantOccurrences record) | record <- instrumentationMutants records]
+        complete key terms = [w | w@(PeerProof peer _ _ _ _) <- terms, Just left <- [Map.lookup key counts], Just right <- [Map.lookup peer counts], certifiesPair peer left right terms]
+        proofs = Map.unionWith (<>) originalProofs (Map.filter (not . null) (Map.mapWithKey complete peers))
     manifest <- liftIO (evaluate (encodeManifest (mutableManifest target (withProofInputs records proofs))))
     pure (result, manifest)
 

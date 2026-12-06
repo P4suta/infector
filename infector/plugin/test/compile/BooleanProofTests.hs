@@ -54,16 +54,19 @@ jointTest = testCase "specializes two switches with one identity simultaneously"
 directTest :: String -> TestTree
 directTest level = testCase ("observes direct source edits at " <> level) . withWorkspace $ \workspace -> do
     source <- TextIO.readFile ("fixtures" </> "switch" </> "boolean-proof" </> "Main.hs")
-    let edited = Text.replace "p && p" "p || p" . Text.replace "False && (p" "False || (p" . Text.replace "p && q" "q && p" . Text.replace "n + 0" "n - 0" . Text.replace "n + n < 1" "n + n <= 1" . Text.replace "n + 1 else n" "n - 1 else n"
+    let edited = Text.replace "a < b" "a <= b" . Text.replace "a + a < b" "a + a <= b" . Text.replace "a + 1 < a" "a < a - 1" . Text.replace "not (a > 0)" "a <= 0" . Text.replace "x < 1" "x <= 1" . Text.replace "code > 0x10FFFF" "code <= 0x10FFFF" . Text.replace "p && p" "p || p" . Text.replace "False && (p" "False || (p" . Text.replace "p && q" "q && p" . Text.replace "n + 0" "n - 0" . Text.replace "n + n < 1" "n + n <= 1" . Text.replace "n + 1 else n" "n - 1 else n"
         probes :: [[String]]
         probes = [["repeat", value] | value <- ["true", "false", "io", "error", "loop"]] <> [["mask", "io"], ["mask", "loop"], ["io", "error"]] <> [["offset", value] | value <- ["huge", "io", "error", "loop"]] <> [["boundary", value] | value <- ["huge", "negative", "zero"]] <> [["hidden", value] | value <- ["true", "false", "io", "loop"]]
-        observe label program = do
+        guardedProbes :: [[String]]
+        guardedProbes = [["guard-min"], ["guard-order"], ["case-word"], ["case-equal"], ["character"], ["equal-char"], ["parity", "huge", "negative"], ["parity", "negative", "huge"], ["parity", "io", "zero"], ["parity", "zero", "error"], ["parity", "loop", "zero"], ["wrap"], ["nan"], ["shadow"], ["escape"]]
+        observe :: String -> Text.Text -> [[String]] -> IO [Maybe String]
+        observe label program inputs = do
             let root = workspaceRoot workspace
                 exe = root </> label
                 path = root </> "Main.hs"
             TextIO.writeFile path program
             callProcess "ghc" ["-v0", level, "-fforce-recomp", "-outputdir", root, "-o", exe, path]
-            forM probes $ \args -> do
+            forM inputs $ \args -> do
                 result <- timeout 1000000 (readProcessWithExitCode exe args "")
                 case result of
                     Nothing -> pure Nothing
@@ -73,5 +76,11 @@ directTest level = testCase ("observes direct source edits at " <> level) . with
         call = Just "ErrorCall second payload\n"
         shared = [Just "True\n", Just "False\n", io, call, Nothing]
         integerAndBranch = [Just "True\n", io, call, Nothing, Just "False\n", Just "True\n", Just "True\n", Just "True\n", Just "True\n", io, Nothing]
-    observe "original" source >>= (@?= shared <> [Just "False\n", Just "False\n", io] <> integerAndBranch)
-    observe "edited" (edited source) >>= (@?= shared <> [io, Nothing, call] <> integerAndBranch)
+        yes, no :: Maybe String
+        yes = Just "True\n"
+        no = Just "False\n"
+        guarded = [no, yes, yes, no, yes, no, no, yes, io, call, Nothing]
+    observe "original" source (probes <> guardedProbes) >>= (@?= shared <> [no, no, io] <> integerAndBranch <> guarded <> [yes, yes, no, no])
+    observe "edited" (edited source) (probes <> guardedProbes) >>= (@?= shared <> [io, Nothing, call] <> integerAndBranch <> guarded <> [no, no, yes, yes])
+    let negated = Text.replace "code > 0x10FFFF" "not (code > 0x10FFFF)" source
+    observe "negated" negated [["escape"]] >>= (@?= [yes])

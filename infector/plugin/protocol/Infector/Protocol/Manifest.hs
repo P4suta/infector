@@ -40,7 +40,7 @@ import Data.List.NonEmpty (NonEmpty)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
-import Infector.Protocol.BooleanProof (ProofInput (LocatedProof, ProofInput))
+import Infector.Protocol.BooleanProof (ProofInput (LocatedProof, PeerProof, ProofInput), pathEvidence)
 import Infector.Protocol.Digest (Digest, renderDigest)
 import Infector.Protocol.Json (Json (JsonArray, JsonNumber, JsonObject, JsonString), renderJson)
 import Infector.Protocol.MutantIdentity (
@@ -62,7 +62,7 @@ import Infector.Protocol.OperatorCatalog (OperatorFamily, OperatorSwap (swapOrig
 import Infector.Protocol.Session (SessionDigest, renderSessionDigest)
 
 {- | One mutable module's manifest, encoded as an object with the keys @schema@, @plugin@, @session@, @unit@, @module@, @source@, and @status@, followed by the keys of its outcome.
-The schema distinguishes manifests with numbered proofs, count-only proofs, and no proofs.
+Format 4 adds guarded paths, multivariate arithmetic, and separate switch positions for two independent activations.
 A span is an object with the keys @start-line@, @start-column@, @end-line@, and @end-column@.
 -}
 type Manifest :: Type
@@ -267,10 +267,11 @@ manifestJson manifest =
   where
     proofs = moduleProofInputs (manifestOutcome manifest)
     located LocatedProof{} = True
-    located ProofInput{} = False
+    located _ = False
     schema :: Int
     schema
         | Map.null proofs = 1
+        | any (any pathEvidence) proofs = 4
         | any (any located) proofs = 3
         | otherwise = 2
 
@@ -293,6 +294,7 @@ outcomeJson path outcome = case outcome of
   where
     input (ProofInput count before after) = JsonObject [("occurrences", JsonNumber count), ("original", JsonString before), ("replacement", JsonString after)]
     input (LocatedProof sites before after) = JsonObject [("positions", JsonArray (map JsonNumber sites)), ("original", JsonString before), ("replacement", JsonString after)]
+    input (PeerProof peer left right here there) = JsonObject [("peer", JsonString (renderMutantId peer)), ("positions", JsonArray (map JsonNumber left)), ("peer-positions", JsonArray (map JsonNumber right)), ("replacement", JsonString here), ("peer-replacement", JsonString there)]
 
 mutantJson :: SourcePath -> MutantRecord -> Json
 mutantJson path mutant =

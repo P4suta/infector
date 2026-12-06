@@ -5,7 +5,7 @@ module Infector.Ghc.ModuleAction (
     PluginFailure (..),
     renderPluginFailure,
     sessionFileOption,
-    Instructions,
+    Instructions (instructionsDigest),
     instructionsFromFile,
     ModuleFacts (..),
     ModuleAction (..),

@@ -2,13 +2,15 @@
 {-# LANGUAGE OverloadedStrings #-}
 
 -- | Project a typed Boolean expression before instrumentation and specialize its actual switches together.
-module Infector.Ghc.BooleanRegion (Region, booleanRegion, sourceRegion, regionInputs, proofEnvironment) where
+module Infector.Ghc.BooleanRegion (Region, booleanRegion, sourceRegion, regionInputs, conditionPairs, scalarEvidence, guardedTree, proofEnvironment, ruleScope) where
 
 import Control.Applicative ((<|>))
 import Control.Monad (guard)
+import Data.Char (ord)
 import Data.Data (Data, cast, gmapQ)
-import Data.Foldable (toList)
+import Data.Foldable (foldrM, toList)
 import Data.Kind (Type)
+import Data.List (tails)
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
@@ -17,41 +19,53 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import GHC.Builtin.Names (fromIntegerName, gHC_CLASSES, gHC_INTERNAL_BASE, gHC_INTERNAL_NUM, negateName)
-import GHC.Builtin.Types (boolTy, falseDataCon, falseDataConId, integerTy, trueDataCon, trueDataConId)
+import GHC.Builtin.Types (boolTy, charTy, falseDataCon, falseDataConId, intTy, integerTy, ordEQDataCon, ordGTDataCon, ordLTDataCon, trueDataCon, trueDataConId, wordTy)
 import GHC.Core (Expr (Var))
 import GHC.Core.ConLike (ConLike (RealDataCon))
+import GHC.Core.DataCon (DataCon)
 import GHC.Core.TyCo.Compare (eqType)
+import GHC.Core.TyCo.Rep qualified as GHC
 import GHC.Data.FastString (fsLit)
-import GHC.Driver.DynFlags (DynFlags, ways)
+import GHC.Driver.DynFlags (DynFlags, targetPlatform, ways)
 import GHC.Driver.Env (HscEnv (hsc_plugins), hsc_units)
 import GHC.Driver.Plugins (Plugins (externalPlugins, loadedPlugins, staticPlugins))
 import GHC.Driver.Session (GeneralFlag (Opt_EnableRewriteRules, Opt_Hpc, Opt_InsertBreakpoints), gopt)
-import GHC.Hs (GRHS (GRHS), GRHSs (GRHSs), GhcTc, HsConDetails (PrefixCon), HsExpr (HsApp, HsCase, HsIf, HsLit, HsOverLit, HsPar, HsVar, NegApp, OpApp, XExpr), HsLit (XLit), HsLitTc (HsInteger), HsLocalBindsLR (EmptyLocalBinds), HsOverLit (OverLit), HsThingRn (OrigExpr), LHsExpr, LMatch, Match (Match), MatchGroup (MG), OverLitTc (OverLitTc), Pat (ConPat), SyntaxExprTc (SyntaxExprTc), XXExprGhcTc (ConLikeTc, ExpandedThingTc, WrapExpr))
-import GHC.Parser.Annotation (getLocA)
+import GHC.Hs (ExprLStmt, GRHS (GRHS), GRHSs (GRHSs), GhcTc, HsConDetails (PrefixCon), HsExpr (HsApp, HsCase, HsIf, HsLit, HsOverLit, HsPar, HsVar, NegApp, OpApp, XExpr), HsLit (HsChar, HsInt, XLit), HsLitTc (HsInteger), HsLocalBindsLR (EmptyLocalBinds), HsOverLit (OverLit), HsThingRn (OrigExpr), LGRHS, LHsExpr, LMatch, Match (Match), MatchGroup (MG), OverLitTc (OverLitTc), Pat (ConPat), StmtLR (BodyStmt), SyntaxExprTc (SyntaxExprTc), XXExprGhcTc (ConLikeTc, ExpandedThingTc, WrapExpr))
+import GHC.Parser.Annotation (getLocA, noLocA)
+import GHC.Platform (platformWordSizeInBytes)
 import GHC.Platform.Ways (Way (WayProf), hasWay)
-import GHC.Tc.Types (TcGblEnv (tcg_ev_binds, tcg_imports, tcg_rules))
-import GHC.Tc.Types.Evidence (EvBind (EvBind), EvTerm (EvExpr), HsWrapper (WpCompose, WpEvApp, WpHole, WpTyApp))
+import GHC.Tc.Types (TcGblEnv (tcg_binds, tcg_ev_binds, tcg_imports, tcg_rules))
+import GHC.Tc.Types.Evidence (EvBind (EvBind), EvTerm (EvExpr), HsWrapper (WpCompose, WpEvApp, WpHole, WpTyApp), TcEvBinds (EvBinds))
 import GHC.Types.Id (Id, idType)
 import GHC.Types.Name (Name, getOccName, isInternalName, nameModule_maybe)
 import GHC.Types.Name.Occurrence (occNameString)
+import GHC.Types.SourceText (IntegralLit (il_value))
 import GHC.Types.SrcLoc (GenLocated (L), generatedSrcSpan, unLoc)
 import GHC.Types.Var (varName)
 import GHC.Unit.Info (PackageName (PackageName))
 import GHC.Unit.Module.Deps (ImportAvails (imp_mods, imp_orphs))
 import GHC.Unit.State (lookupPackageName)
-import GHC.Unit.Types (Module, ghcInternalUnit, mkModule, moduleUnit, toUnitId)
+import GHC.Unit.Types (Module, ghcInternalUnit, mkModule, moduleUnit, toUnitId, unitIdString)
 import Infector.Ghc.Switch (switchPosition)
-import Infector.Protocol.BooleanProof (ProofInput (LocatedProof))
+import Infector.Protocol.BooleanProof (ProofInput (LocatedProof, PeerProof), RuleScope (RuleScope), provesPair)
 import Infector.Protocol.MutantIdentity (MutantId)
+import Language.Haskell.Syntax.Extension (noExtField)
 import Language.Haskell.Syntax.Module.Name (mkModuleName)
 
 -- | Exclude compiler observers and modules that can supply nonstandard rewrite rules.
 proofEnvironment :: DynFlags -> HscEnv -> TcGblEnv -> Bool
 proofEnvironment flags compiler env =
-    not (any (`gopt` flags) [Opt_Hpc, Opt_InsertBreakpoints] || hasWay (ways flags) WayProf)
-        && length (staticPlugins plugins) + length (externalPlugins plugins) + length (loadedPlugins plugins) == 1
-        && null (tcg_rules env)
-        && (not (gopt Opt_EnableRewriteRules flags) || all standardModule (Map.keys (imp_mods imports) <> imp_orphs imports))
+    case ruleScope flags compiler env of
+        Just (RuleScope disabled dependencies) -> disabled || dependencies == Just []
+        Nothing -> False
+
+-- | Every consuming interface attests the flags and imports that can affect an inlined edit.
+ruleScope :: DynFlags -> HscEnv -> TcGblEnv -> Maybe RuleScope
+ruleScope flags compiler env = do
+    guard (not (any (`gopt` flags) [Opt_Hpc, Opt_InsertBreakpoints] || hasWay (ways flags) WayProf))
+    guard (length (staticPlugins plugins) + length (externalPlugins plugins) + length (loadedPlugins plugins) == 1)
+    let units = Set.toAscList (Set.fromList [Text.pack (unitIdString (toUnitId (moduleUnit m))) | m <- Map.keys (imp_mods imports) <> imp_orphs imports, not (standardModule m)])
+    pure (RuleScope (not (gopt Opt_EnableRewriteRules flags)) (if null (tcg_rules env) then Just units else Nothing))
   where
     imports = tcg_imports env
     plugins = hsc_plugins compiler
@@ -70,14 +84,17 @@ type Projection :: Type
 type Projection = Map Name MutantId -> Maybe MutantId -> LHsExpr GhcTc -> [Atom]
 
 -- | Match only dictionary aliases bound by the typechecker to a concrete instance.
-sourceRegion :: TcGblEnv -> LHsExpr GhcTc -> Maybe Region
-sourceRegion env = recognize
+sourceRegion :: ScalarEvidence -> LHsExpr GhcTc -> Maybe Region
+sourceRegion evidence@(ScalarEvidence aliases _) = recognize
   where
-    aliases = Map.fromList [(varName lhs, varName rhs) | EvBind lhs (EvExpr (Var rhs)) _ <- toList (tcg_ev_binds env)]
     recognize expression =
         booleanRegion expression
-            <|> (branches expression >> region "@" ['0' .. '7'] projectBranches expression)
             <|> region "#" ['x'] (projectInteger aliases) expression
+            <|> (branches expression >> region "%" ['0' .. '7'] (projectPath evidence) expression)
+            <|> (orderingBranches expression >> region "%" ['0' .. '7'] (projectPath evidence) expression)
+            <|> region "%" ['0' .. '7'] (conditionProjection evidence) expression
+            <|> region "~" ['0' .. '7'] (projectTyped evidence) expression
+            <|> (branches expression >> region "@" ['0' .. '7'] projectBranches expression)
 
 -- | Recognize a source region before inserting any switches.
 booleanRegion :: LHsExpr GhcTc -> Maybe Region
@@ -90,7 +107,9 @@ region prefix alphabet projection expression = do
     let names = Set.toAscList (Set.fromList [name | Local name <- atoms])
         slots = Map.fromList (zip names alphabet)
     guard (length names <= length alphabet)
-    Region projection prefix slots <$> encode slots atoms
+    original <- encode slots atoms
+    guard (prefix /= "%" || original /= "u")
+    pure (Region projection prefix slots original)
 
 -- | Project the rewritten region with every guard for one mutant active at once.
 regionInputs :: Map Name MutantId -> Region -> LHsExpr GhcTc -> [(MutantId, ProofInput)]
@@ -195,12 +214,7 @@ projectBranches guards active = walk
       where
         tokens = [atom | atom <- atoms, case atom of Switch{} -> False; _ -> True]
     markers :: (Data a) => a -> [Atom]
-    markers node
-        | Map.null guards = []
-        | Just (HsVar _ binder) <- cast node :: Maybe (HsExpr GhcTc) =
-            [Switch key (switchPosition (getLocA binder)) | Just key <- [Map.lookup (varName (unLoc binder)) guards]]
-        | Just _ <- cast node :: Maybe Id = []
-        | otherwise = concat (gmapQ markers node)
+    markers = switchMarkers guards
 
 projectInteger :: Map Name Name -> Projection
 projectInteger aliases guards active = argument
@@ -244,3 +258,173 @@ projectInteger aliases guards active = argument
     integerModule = mkModule ghcInternalUnit (mkModuleName "GHC.Internal.Bignum.Integer")
     operators :: [((Module, String), Char)]
     operators = [((gHC_INTERNAL_NUM, "+"), '+'), ((gHC_INTERNAL_NUM, "-"), '-'), ((gHC_CLASSES, "<"), '<'), ((gHC_CLASSES, "<="), 'l'), ((gHC_CLASSES, ">"), '>'), ((gHC_CLASSES, ">="), 'g')]
+
+type ScalarEvidence :: Type
+data ScalarEvidence = ScalarEvidence (Map Name Name) Integer
+
+-- | Collect zonked evidence even when the generic syntax traversal treats its binding bag as opaque.
+scalarEvidence :: DynFlags -> TcGblEnv -> ScalarEvidence
+scalarEvidence flags env = ScalarEvidence (Map.mapMaybe id (Map.fromListWith agree bindings)) modulus
+  where
+    modulus :: Integer
+    modulus = 2 ^ (8 * platformWordSizeInBytes (targetPlatform flags))
+    bindings = map evidence (toList (tcg_ev_binds env)) <> collect (tcg_binds env)
+    agree :: Maybe Name -> Maybe Name -> Maybe Name
+    agree left right = if left == right then left else Nothing
+    evidence :: EvBind -> (Name, Maybe Name)
+    evidence (EvBind lhs term _) = (varName lhs, case term of EvExpr (Var rhs) -> Just (varName rhs); _ -> Nothing)
+    collect :: (Data a) => a -> [(Name, Maybe Name)]
+    collect node
+        | Just binds <- cast node = localEvidence binds
+        | Just binding <- cast node = [evidence binding]
+        | Just _ <- cast node :: Maybe Id = []
+        | Just _ <- cast node :: Maybe GHC.Type = []
+        | Just _ <- cast node :: Maybe Name = []
+        | otherwise = concat (gmapQ collect node)
+
+    localEvidence (EvBinds bindings') = map evidence (toList bindings')
+    localEvidence _ = []
+
+switchMarkers :: (Data a) => Map Name MutantId -> a -> [Atom]
+switchMarkers guards node
+    | Map.null guards = []
+    | Just (HsVar _ binder) <- cast node :: Maybe (HsExpr GhcTc) =
+        [Switch key (switchPosition (getLocA binder)) | Just key <- [Map.lookup (varName (unLoc binder)) guards]]
+    | Just _ <- cast node :: Maybe Id = []
+    | otherwise = concat (gmapQ (switchMarkers guards) node)
+
+-- | Project the alternatives with a distinct destination for failure of the final guard.
+guardedTree :: NonEmpty (LGRHS GhcTc (LHsExpr GhcTc)) -> Maybe (LHsExpr GhcTc)
+guardedTree (_ :| []) = Nothing
+guardedTree alternatives = foldrM alternative sentinel alternatives
+  where
+    sentinel :: LHsExpr GhcTc
+    sentinel = noLocA (HsVar noExtField (noLocA falseDataConId))
+    alternative :: LGRHS GhcTc (LHsExpr GhcTc) -> LHsExpr GhcTc -> Maybe (LHsExpr GhcTc)
+    alternative (L _ (GRHS _ stmts body)) fallback = do
+        conditions <- traverse condition stmts
+        pure $ case conditions of
+            [] -> body
+            first : rest -> noLocA (HsIf noExtField (foldl conjunction first rest) body fallback)
+    condition :: ExprLStmt GhcTc -> Maybe (LHsExpr GhcTc)
+    condition (L _ (BodyStmt _ test _ _)) = Just test
+    condition _ = Nothing
+    conjunction :: LHsExpr GhcTc -> LHsExpr GhcTc -> LHsExpr GhcTc
+    conjunction l r = noLocA (HsIf noExtField l r sentinel)
+
+projectPath :: ScalarEvidence -> Projection
+projectPath evidence guards active = walk
+  where
+    typed = projectTyped evidence guards active
+    walk node
+        | Just (p, yes, no) <- branches node
+        , let test = typed p
+        , supported test =
+            Symbol '?' : test <> walk yes <> walk no
+        | Just (p, lt, eq, gt) <- orderingBranches node
+        , let test = typed p
+        , supported test =
+            Symbol 'C' : test <> walk lt <> walk eq <> walk gt
+        | let test = typed node, predicateResult test, supported test = Symbol 'P' : test
+        | otherwise =
+            let sites = switchMarkers guards node
+             in Symbol (if or [Just key == active | Switch key _ <- sites] then 'v' else 'u') : sites
+    supported xs = length tokens <= 64 && Unsupported `notElem` tokens
+      where
+        tokens = take 65 [atom | atom <- xs, case atom of Switch{} -> False; _ -> True]
+
+orderingBranches :: LHsExpr GhcTc -> Maybe (LHsExpr GhcTc, LHsExpr GhcTc, LHsExpr GhcTc, LHsExpr GhcTc)
+orderingBranches (L _ (HsCase _ p (MG _ (L _ alternatives)))) | length alternatives == 3 = do
+    arms <- traverse alternative alternatives
+    (p,,,) <$> lookup ordLTDataCon arms <*> lookup ordEQDataCon arms <*> lookup ordGTDataCon arms
+  where
+    alternative :: LMatch GhcTc (LHsExpr GhcTc) -> Maybe (DataCon, LHsExpr GhcTc)
+    alternative (L _ (Match _ _ (L _ [L _ (ConPat _ (L _ (RealDataCon constructor)) (PrefixCon []))]) (GRHSs _ (L _ (GRHS _ [] rhs) :| []) (EmptyLocalBinds _)))) = Just (constructor, rhs)
+    alternative _ = Nothing
+orderingBranches _ = Nothing
+
+-- | Compare two independent activations in a condition including its outer negation switch.
+conditionPairs :: ScalarEvidence -> Map Name MutantId -> LHsExpr GhcTc -> LHsExpr GhcTc -> [(MutantId, ProofInput)]
+conditionPairs evidence guards before after = do
+    original <- maybe [] pure (region "%" ['0' .. '7'] (conditionProjection evidence) before)
+    (left, LocatedProof ls _ l) : rest <- tails (regionInputs guards original after)
+    (right, LocatedProof rs _ r) <- rest
+    let witness = PeerProof right ls rs l r
+    guard (provesPair witness)
+    pure (left, witness)
+
+conditionProjection :: ScalarEvidence -> Projection
+conditionProjection evidence names active node =
+    let atoms = projectTyped evidence names active node
+     in if predicateResult atoms then Symbol '?' : atoms <> [Symbol 'u', Symbol 'u'] else [Unsupported]
+
+predicateResult :: [Atom] -> Bool
+predicateResult (Switch{} : rest) = predicateResult rest
+predicateResult (Symbol op : _) = op `elem` ("tf!&|<l>g=/" :: String)
+predicateResult _ = False
+
+-- | Admit only concrete compiler dictionaries for the standard scalar instances.
+projectTyped :: ScalarEvidence -> Projection
+projectTyped (ScalarEvidence aliases modulus) guards active = argument
+  where
+    argument = application guards active form
+    form args syntax = case (args, syntax) of
+        ([left, right], _) | Just symbol <- method syntax -> Symbol symbol : argument left <> argument right
+        ([left, right], HsVar _ (L _ identifier))
+            | standard gHC_CLASSES "&&" (varName identifier) -> Symbol '&' : argument left <> argument right
+            | standard gHC_CLASSES "||" (varName identifier) -> Symbol '|' : argument left <> argument right
+        ([x], HsVar _ (L _ identifier)) | standard gHC_CLASSES "not" (varName identifier) -> Symbol '!' : argument x
+        ([x], XExpr (WrapExpr (WpTyApp ty) (HsVar _ binder)))
+            | getLocA binder == generatedSrcSpan, eqType ty boolTy, standard gHC_INTERNAL_BASE "id" (varName (unLoc binder)) -> argument x
+        ([], HsVar _ (L _ identifier))
+            | identifier == trueDataConId || standard gHC_INTERNAL_BASE "otherwise" name -> [Symbol 't']
+            | identifier == falseDataConId -> [Symbol 'f']
+            | isInternalName name && eqType ty boolTy -> [Symbol '/', Local name, Constant 0]
+            | isInternalName name && any (eqType ty) [integerTy, intTy, wordTy, charTy] -> [Local name]
+          where
+            name = varName identifier
+            ty = idType identifier
+        ([], XExpr (ConLikeTc (RealDataCon constructor) [] []))
+            | constructor == trueDataCon -> [Symbol 't']
+            | constructor == falseDataCon -> [Symbol 'f']
+        ([], HsIf _ p q (L _ (HsVar _ (L _ identifier)))) | identifier == falseDataConId -> Symbol '&' : argument p <> argument q
+        ([], HsLit _ (HsChar _ c)) -> [Constant (toInteger (ord c))]
+        ([], HsLit _ (HsInt _ n)) | abs (il_value n) < 2 ^ (256 :: Int) -> [Constant (machineInt (il_value n))]
+        ([], HsOverLit _ (OverLit (OverLitTc False witness ty) _))
+            | eqType ty intTy || eqType ty wordTy
+            , HsApp _ conversion value <- witness
+            , XExpr (WrapExpr (WpCompose (WpEvApp (EvExpr (Var ev))) (WpTyApp actual)) (HsVar _ binder)) <- unLoc conversion
+            , eqType actual ty
+            , varName (unLoc binder) == fromIntegerName
+            , Just dict <- resolve Set.empty (varName ev)
+            , standard gHC_INTERNAL_NUM (if eqType ty intTy then "$fNumInt" else "$fNumWord") dict
+            , HsLit _ (XLit (HsInteger _ n literalTy)) <- unLoc value
+            , eqType literalTy integerTy
+            , abs n < 2 ^ (256 :: Int) ->
+                [Constant (if eqType ty intTy then machineInt n else n `mod` modulus)]
+        ([], HsOverLit{}) -> numeric syntax
+        ([], HsLit{}) -> numeric syntax
+        ([], NegApp{}) -> numeric syntax
+        _ -> [Unsupported]
+    machineInt n = (n + half) `mod` modulus - half
+      where
+        half = modulus `div` 2
+    numeric syntax = projectInteger aliases guards active (noLocA syntax)
+    method :: HsExpr GhcTc -> Maybe Char
+    method (XExpr (WrapExpr (WpCompose (WpEvApp (EvExpr (Var ev))) (WpTyApp ty)) (HsVar _ binder))) = do
+        let name = varName (unLoc binder)
+            string = occNameString (getOccName name)
+            integerModule = mkModule ghcInternalUnit (mkModuleName "GHC.Internal.Bignum.Integer")
+        (cls, symbol) <- lookup string [("<", ("Ord", '<')), ("<=", ("Ord", 'l')), (">", ("Ord", '>')), (">=", ("Ord", 'g')), ("==", ("Eq", '=')), ("/=", ("Eq", '/')), ("compare", ("Ord", 'c')), ("+", ("Num", '+')), ("-", ("Num", '-'))]
+        (instanceType, defining) <- lookup True [(eqType ty t, (n, m)) | (t, n, m) <- [(integerTy, "Integer", integerModule), (intTy, "Int", gHC_CLASSES), (wordTy, "Word", gHC_CLASSES), (charTy, "Char", gHC_CLASSES)]]
+        let arithmetic = cls == "Num"
+        guard (not arithmetic || eqType ty integerTy)
+        guard (standard (if arithmetic then gHC_INTERNAL_NUM else gHC_CLASSES) string name)
+        dict <- resolve Set.empty (varName ev)
+        guard (standard (if arithmetic then gHC_INTERNAL_NUM else defining) ("$f" <> cls <> instanceType) dict)
+        pure symbol
+    method _ = Nothing
+    resolve visited name
+        | Set.member name visited = Nothing
+        | Just next <- Map.lookup name aliases = resolve (Set.insert name visited) next
+        | otherwise = Just name
