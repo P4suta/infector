@@ -60,3 +60,16 @@ Example complete_switch_positions :
   exact_positions 2 (2 :: nil) = false /\
   exact_positions 1 (0 :: nil) = false.
 Proof. repeat split; reflexivity. Qed.
+
+From Stdlib Require Import ZArith.
+Require Import IntegerEquivalence.
+
+Example affine_edits :
+  integer_equivalent (Quantity (Plus Argument (Constant 0%Z)))
+                     (Quantity (Minus Argument (Constant 0%Z))) = true /\
+  integer_equivalent (Compare Less (Plus Argument Argument) (Constant 1%Z))
+                     (Compare AtMost (Plus Argument Argument) (Constant 1%Z)) = true /\
+  integer_equivalent (Compare Less Argument (Constant 0%Z))
+                     (Compare AtMost Argument (Constant 0%Z)) = false /\
+  integer_equivalent (Quantity (Minus Argument Argument)) (Quantity (Constant 0%Z)) = false.
+Proof. repeat split; reflexivity. Qed.

@@ -6,9 +6,10 @@
 {- HLINT ignore "Use camelCase" -}
 {- HLINT ignore "Use const" -}
 {- HLINT ignore "Use lambda-case" -}
+{- HLINT ignore "Use record patterns" -}
 
--- | Rocq generates the Boolean equivalence checker and campaign scheduler.
-module Infector.Protocol.BooleanKernel (Slot (..), Expr (..), Choice (..), Plan (..), equivalent, equivalent_branches, schedule, exact_positions) where
+-- | Rocq generates the equivalence checkers and campaign scheduler.
+module Infector.Protocol.BooleanKernel (Slot (..), Expr (..), Choice (..), Positive (..), Z (..), Number (..), Boundary (..), Calculation (..), Plan (..), equivalent, equivalent_branches, integer_equivalent, schedule, exact_positions) where
 
 import Prelude qualified
 
@@ -47,6 +48,18 @@ app l m =
         ([]) -> m
         (:) a l1 -> (:) a (app l1 m)
 
+data Comparison
+    = Eq
+    | Lt
+    | Gt
+
+compOpp :: Comparison -> Comparison
+compOpp r =
+    case r of
+        Eq -> Eq
+        Lt -> Gt
+        Gt -> Lt
+
 sumbool_rect :: (() -> a1) -> (() -> a1) -> Prelude.Bool -> a1
 sumbool_rect f f0 s =
     case s of
@@ -65,6 +78,107 @@ eqb b1 b2 =
             case b2 of
                 Prelude.True -> Prelude.False
                 Prelude.False -> Prelude.True
+
+data Positive
+    = XI Positive
+    | XO Positive
+    | XH
+
+data Z
+    = Z0
+    | Zpos Positive
+    | Zneg Positive
+
+succ :: Positive -> Positive
+succ x =
+    case x of
+        XI p -> XO (succ p)
+        XO p -> XI p
+        XH -> XO XH
+
+add :: Positive -> Positive -> Positive
+add x y =
+    case x of
+        XI p ->
+            case y of
+                XI q -> XO (add_carry p q)
+                XO q -> XI (add p q)
+                XH -> XO (succ p)
+        XO p ->
+            case y of
+                XI q -> XI (add p q)
+                XO q -> XO (add p q)
+                XH -> XI p
+        XH -> case y of
+            XI q -> XO (succ q)
+            XO q -> XI q
+            XH -> XO XH
+
+add_carry :: Positive -> Positive -> Positive
+add_carry x y =
+    case x of
+        XI p ->
+            case y of
+                XI q -> XI (add_carry p q)
+                XO q -> XO (add_carry p q)
+                XH -> XI (succ p)
+        XO p ->
+            case y of
+                XI q -> XO (add_carry p q)
+                XO q -> XI (add p q)
+                XH -> XO (succ p)
+        XH -> case y of
+            XI q -> XI (succ q)
+            XO q -> XO (succ q)
+            XH -> XI XH
+
+pred_double :: Positive -> Positive
+pred_double x =
+    case x of
+        XI p -> XI (XO p)
+        XO p -> XI (pred_double p)
+        XH -> XH
+
+mul :: Positive -> Positive -> Positive
+mul x y =
+    case x of
+        XI p -> add y (XO (mul p y))
+        XO p -> XO (mul p y)
+        XH -> y
+
+compare_cont :: Comparison -> Positive -> Positive -> Comparison
+compare_cont r x y =
+    case x of
+        XI p ->
+            case y of
+                XI q -> compare_cont r p q
+                XO q -> compare_cont Gt p q
+                XH -> Gt
+        XO p ->
+            case y of
+                XI q -> compare_cont Lt p q
+                XO q -> compare_cont r p q
+                XH -> Gt
+        XH -> case y of
+            XH -> r
+            _ -> Lt
+
+compare :: Positive -> Positive -> Comparison
+compare =
+    compare_cont Eq
+
+eqb0 :: Positive -> Positive -> Prelude.Bool
+eqb0 p q =
+    case p of
+        XI p0 -> case q of
+            XI q0 -> eqb0 p0 q0
+            _ -> Prelude.False
+        XO p0 -> case q of
+            XO q0 -> eqb0 p0 q0
+            _ -> Prelude.False
+        XH -> case q of
+            XH -> Prelude.True
+            _ -> Prelude.False
 
 seq :: Prelude.Integer -> Prelude.Integer -> ([]) Prelude.Integer
 seq start len =
@@ -129,6 +243,185 @@ partition f l =
                     case f x of
                         Prelude.True -> (,) ((:) x g) d
                         Prelude.False -> (,) g ((:) x d)
+
+double :: Z -> Z
+double x =
+    case x of
+        Z0 -> Z0
+        Zpos p -> Zpos (XO p)
+        Zneg p -> Zneg (XO p)
+
+succ_double :: Z -> Z
+succ_double x =
+    case x of
+        Z0 -> Zpos XH
+        Zpos p -> Zpos (XI p)
+        Zneg p -> Zneg (pred_double p)
+
+pred_double0 :: Z -> Z
+pred_double0 x =
+    case x of
+        Z0 -> Zneg XH
+        Zpos p -> Zpos (pred_double p)
+        Zneg p -> Zneg (XI p)
+
+pos_sub :: Positive -> Positive -> Z
+pos_sub x y =
+    case x of
+        XI p ->
+            case y of
+                XI q -> double (pos_sub p q)
+                XO q -> succ_double (pos_sub p q)
+                XH -> Zpos (XO p)
+        XO p ->
+            case y of
+                XI q -> pred_double0 (pos_sub p q)
+                XO q -> double (pos_sub p q)
+                XH -> Zpos (pred_double p)
+        XH ->
+            case y of
+                XI q -> Zneg (XO q)
+                XO q -> Zneg (pred_double q)
+                XH -> Z0
+
+add0 :: Z -> Z -> Z
+add0 x y =
+    case x of
+        Z0 -> y
+        Zpos x' ->
+            case y of
+                Z0 -> x
+                Zpos y' -> Zpos (add x' y')
+                Zneg y' -> pos_sub x' y'
+        Zneg x' ->
+            case y of
+                Z0 -> x
+                Zpos y' -> pos_sub y' x'
+                Zneg y' -> Zneg (add x' y')
+
+opp :: Z -> Z
+opp x =
+    case x of
+        Z0 -> Z0
+        Zpos x0 -> Zneg x0
+        Zneg x0 -> Zpos x0
+
+sub :: Z -> Z -> Z
+sub m n =
+    add0 m (opp n)
+
+mul0 :: Z -> Z -> Z
+mul0 x y =
+    case x of
+        Z0 -> Z0
+        Zpos x' ->
+            case y of
+                Z0 -> Z0
+                Zpos y' -> Zpos (mul x' y')
+                Zneg y' -> Zneg (mul x' y')
+        Zneg x' ->
+            case y of
+                Z0 -> Z0
+                Zpos y' -> Zneg (mul x' y')
+                Zneg y' -> Zpos (mul x' y')
+
+compare0 :: Z -> Z -> Comparison
+compare0 x y =
+    case x of
+        Z0 -> case y of
+            Z0 -> Eq
+            Zpos _ -> Lt
+            Zneg _ -> Gt
+        Zpos x' -> case y of
+            Zpos y' -> compare x' y'
+            _ -> Gt
+        Zneg x' -> case y of
+            Zneg y' -> compOpp (compare x' y')
+            _ -> Lt
+
+leb :: Z -> Z -> Prelude.Bool
+leb x y =
+    case compare0 x y of
+        Gt -> Prelude.False
+        _ -> Prelude.True
+
+ltb :: Z -> Z -> Prelude.Bool
+ltb x y =
+    case compare0 x y of
+        Lt -> Prelude.True
+        _ -> Prelude.False
+
+eqb1 :: Z -> Z -> Prelude.Bool
+eqb1 x y =
+    case x of
+        Z0 -> case y of
+            Z0 -> Prelude.True
+            _ -> Prelude.False
+        Zpos p -> case y of
+            Zpos q -> eqb0 p q
+            _ -> Prelude.False
+        Zneg p -> case y of
+            Zneg q -> eqb0 p q
+            _ -> Prelude.False
+
+pos_div_eucl :: Positive -> Z -> (,) Z Z
+pos_div_eucl a b =
+    case a of
+        XI a' ->
+            case pos_div_eucl a' b of
+                (,) q r ->
+                    let r' = add0 (mul0 (Zpos (XO XH)) r) (Zpos XH)
+                     in case ltb r' b of
+                            Prelude.True -> (,) (mul0 (Zpos (XO XH)) q) r'
+                            Prelude.False ->
+                                (,)
+                                    (add0 (mul0 (Zpos (XO XH)) q) (Zpos XH))
+                                    (sub r' b)
+        XO a' ->
+            case pos_div_eucl a' b of
+                (,) q r ->
+                    let r' = mul0 (Zpos (XO XH)) r
+                     in case ltb r' b of
+                            Prelude.True -> (,) (mul0 (Zpos (XO XH)) q) r'
+                            Prelude.False ->
+                                (,)
+                                    (add0 (mul0 (Zpos (XO XH)) q) (Zpos XH))
+                                    (sub r' b)
+        XH ->
+            case leb (Zpos (XO XH)) b of
+                Prelude.True -> (,) Z0 (Zpos XH)
+                Prelude.False -> (,) (Zpos XH) Z0
+
+div_eucl :: Z -> Z -> (,) Z Z
+div_eucl a b =
+    case a of
+        Z0 -> (,) Z0 Z0
+        Zpos a' ->
+            case b of
+                Z0 -> (,) Z0 a
+                Zpos _ -> pos_div_eucl a' b
+                Zneg b' ->
+                    case pos_div_eucl a' (Zpos b') of
+                        (,) q r ->
+                            case r of
+                                Z0 -> (,) (opp q) Z0
+                                _ -> (,) (opp (add0 q (Zpos XH))) (add0 b r)
+        Zneg a' ->
+            case b of
+                Z0 -> (,) Z0 a
+                Zpos _ ->
+                    case pos_div_eucl a' b of
+                        (,) q r ->
+                            case r of
+                                Z0 -> (,) (opp q) Z0
+                                _ -> (,) (opp (add0 q (Zpos XH))) (sub b r)
+                Zneg b' -> case pos_div_eucl a' (Zpos b') of
+                    (,) q r -> (,) q (opp r)
+
+modulo :: Z -> Z -> Z
+modulo a b =
+    case div_eucl a b of
+        (,) _ r -> r
 
 data Slot
     = A
@@ -645,3 +938,108 @@ probe key c =
 equivalent_branches :: Choice -> Choice -> Prelude.Bool
 equivalent_branches l r =
     forallb (\key -> equivalent (probe key l) (probe key r)) ((:) 0 (labels l))
+
+data Number
+    = Argument
+    | Constant Z
+    | Plus Number Number
+    | Minus Number Number
+
+data Boundary
+    = Less
+    | AtMost
+    | Greater
+    | AtLeast
+
+data Calculation
+    = Quantity Number
+    | Compare Boundary Number Number
+
+data Line0
+    = Line Z Z Prelude.Bool
+
+slope :: Line0 -> Z
+slope l =
+    case l of
+        Line slope0 _ _ -> slope0
+
+offset :: Line0 -> Z
+offset l =
+    case l of
+        Line _ offset0 _ -> offset0
+
+demanded :: Line0 -> Prelude.Bool
+demanded l =
+    case l of
+        Line _ _ demanded0 -> demanded0
+
+combine :: (Z -> Z -> Z) -> Line0 -> Line0 -> Line0
+combine op l r =
+    Line
+        (op (slope l) (slope r))
+        (op (offset l) (offset r))
+        ((Prelude.||) (demanded l) (demanded r))
+
+normalize :: Number -> Line0
+normalize e =
+    case e of
+        Argument -> Line (Zpos XH) Z0 Prelude.True
+        Constant n -> Line Z0 n Prelude.False
+        Plus l r -> combine add0 (normalize l) (normalize r)
+        Minus l r -> combine sub (normalize l) (normalize r)
+
+line_eq :: Line0 -> Line0 -> Prelude.Bool
+line_eq l r =
+    (Prelude.&&)
+        ((Prelude.&&) (eqb1 (slope l) (slope r)) (eqb1 (offset l) (offset r)))
+        (eqb (demanded l) (demanded r))
+
+no_integer_zero :: Line0 -> Prelude.Bool
+no_integer_zero l =
+    case eqb1 (slope l) Z0 of
+        Prelude.True -> Prelude.not (eqb1 (offset l) Z0)
+        Prelude.False -> Prelude.not (eqb1 (modulo (offset l) (slope l)) Z0)
+
+difference :: Boundary -> Number -> Number -> Number
+difference op l r =
+    case op of
+        Less -> Minus r l
+        AtMost -> Minus r l
+        _ -> Minus l r
+
+inclusive :: Boundary -> Prelude.Bool
+inclusive op =
+    case op of
+        Less -> Prelude.False
+        Greater -> Prelude.False
+        _ -> Prelude.True
+
+compare_lines ::
+    Boundary ->
+    Number ->
+    Number ->
+    Boundary ->
+    Number ->
+    Number ->
+    Prelude.Bool
+compare_lines op l r op' l' r' =
+    let first = normalize (difference op l r)
+     in let second = normalize (difference op' l' r')
+         in (Prelude.&&)
+                (line_eq first second)
+                ( (Prelude.||)
+                    (eqb (inclusive op) (inclusive op'))
+                    (no_integer_zero first)
+                )
+
+integer_equivalent :: Calculation -> Calculation -> Prelude.Bool
+integer_equivalent l r =
+    case l of
+        Quantity a ->
+            case r of
+                Quantity b -> line_eq (normalize a) (normalize b)
+                Compare _ _ _ -> Prelude.False
+        Compare op a b ->
+            case r of
+                Quantity _ -> Prelude.False
+                Compare op' c d -> compare_lines op a b op' c d

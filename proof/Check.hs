@@ -14,7 +14,7 @@ main :: IO ()
 main = do
     arguments <- getArgs
     root <- getCurrentDirectory
-    let sources = ["BooleanEquivalence.v", "BranchEquivalence.v", "Examples.v", "Extract.v"]
+    let sources = ["BooleanEquivalence.v", "BranchEquivalence.v", "IntegerEquivalence.v", "Examples.v", "Extract.v"]
         productFile = "infector/plugin/protocol/Infector/Protocol/BooleanKernel.hs"
         proofImage = "rocq/rocq-prover:9.1.1@sha256:9a1e969649a3cc3c6f310d5be5a842e2187384560337c6c0807aba9f8565efba"
     mapM_ (checkSource . (root </>) . ("proof" </>)) sources
@@ -42,16 +42,17 @@ main = do
                 [ "cp /sources/*.v ."
                 , "rocq compile BooleanEquivalence.v"
                 , "rocq compile BranchEquivalence.v"
+                , "rocq compile IntegerEquivalence.v"
                 , "rocq compile Examples.v"
                 , "rocq compile Extract.v"
-                , "rocq check -silent -o BooleanEquivalence BranchEquivalence Examples Extract 2>&1"
+                , "rocq check -silent -o BooleanEquivalence BranchEquivalence IntegerEquivalence Examples Extract 2>&1"
                 , "cat BooleanKernel.hs"
                 ]
             ]
             ""
     let (audit, generated) = break ("module BooleanKernel where" `isPrefixOf`) (lines output)
         (theorems, context) = span (== "Closed under the global context") audit
-    unless (length theorems == 7 && "* Axioms: <none>" `elem` context) (die ("Unexpected proof assumptions: " <> unlines audit))
+    unless (length theorems == 8 && "* Axioms: <none>" `elem` context) (die ("Unexpected proof assumptions: " <> unlines audit))
     body <- case generated of
         _ : rest -> pure (unlines (dropWhileEnd null rest))
         [] -> die "Rocq did not produce the Haskell module."
@@ -74,9 +75,10 @@ moduleHeader =
         , "{- HLINT ignore \"Use camelCase\" -}"
         , "{- HLINT ignore \"Use const\" -}"
         , "{- HLINT ignore \"Use lambda-case\" -}"
+        , "{- HLINT ignore \"Use record patterns\" -}"
         , ""
-        , "-- | Rocq generates the Boolean equivalence checker and campaign scheduler."
-        , "module Infector.Protocol.BooleanKernel (Slot (..), Expr (..), Choice (..), Plan (..), equivalent, equivalent_branches, schedule, exact_positions) where"
+        , "-- | Rocq generates the equivalence checkers and campaign scheduler."
+        , "module Infector.Protocol.BooleanKernel (Slot (..), Expr (..), Choice (..), Positive (..), Z (..), Number (..), Boundary (..), Calculation (..), Plan (..), equivalent, equivalent_branches, integer_equivalent, schedule, exact_positions) where"
         ]
 
 checkSource :: FilePath -> IO ()
