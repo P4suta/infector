@@ -20,22 +20,22 @@ url_api = "https://api.github.com/repos/rhysd/actionlint/releases/assets/3849248
 provenance = "github-attestations"
 
 [[tools.cabal]]
-version = "3.16.1.0"
+version = "3.18.2.0"
 backend = "aqua:haskell/cabal/cabal-install"
-specifiers = ["3.16.1.0"]
+specifiers = ["3.18.2.0"]
 
 [tools.cabal."platforms.linux-x64"]
-checksum = "sha256:5ebe58932e7856dd08e5617414597c5d07799d72796faf24d23f2355ca37b3df"
-url = "https://downloads.haskell.org/~cabal/cabal-install-3.16.1.0/cabal-install-3.16.1.0-x86_64-linux-alpine3_12.tar.xz"
+checksum = "sha256:b4f4c83135da77cfc18ccd6056398ca714a2dad86d5f635621ffdda8f9afe587"
+url = "https://downloads.haskell.org/~cabal/cabal-install-3.18.2.0/cabal-install-3.18.2.0-x86_64-linux-unknown.tar.xz"
 
 [tools.cabal."platforms.macos-arm64"]
-checksum = "sha256:e02f4561fbce72b198a3c6c81b9f211f9c7cbf40c073f8f2ee59f835dd1dd502"
-url = "https://downloads.haskell.org/~cabal/cabal-install-3.16.1.0/cabal-install-3.16.1.0-aarch64-darwin.tar.xz"
+checksum = "sha256:d91f76cf9539d927205858c42d0c1fe3868dea89f54a5dd6151f9c3fdd56f21f"
+url = "https://downloads.haskell.org/~cabal/cabal-install-3.18.2.0/cabal-install-3.18.2.0-aarch64-apple-darwin.tar.xz"
 
 [[tools.ghc]]
-version = "ref:9.14.1"
+version = "ref:9.14.2"
 backend = "asdf:mise-plugins/mise-ghcup"
-specifiers = ["ref:9.14.1"]
+specifiers = ["ref:9.14.2"]
 
 [[tools."github:fourmolu/fourmolu"]]
 version = "0.21.0.0"

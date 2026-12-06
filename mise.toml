@@ -1,7 +1,7 @@
 [tools]
 # A ref installs the exact GHCup release without listing GHCup's versions first.
-ghc = "ref:9.14.1"
-cabal = "3.16.1.0"
+ghc = "ref:9.14.2"
+cabal = "3.18.2.0"
 "github:fourmolu/fourmolu" = "0.21.0.0"
 "github:tfausak/cabal-gild" = "1.8.4.2"
 actionlint = "1.7.12"
@@ -57,6 +57,12 @@ run = "cabal run -v0 infector-policy:exe:repository-gates -- test"
 [tasks.e2e]
 description = "Build the end-to-end test suites and run each of them, also after a failing one"
 run = "cabal run -v0 infector-policy:exe:repository-gates -- e2e"
+
+[tasks."test:compatibility"]
+description = "Build and run the bundled plugin with GHC 9.14.1 and its frozen dependencies"
+run = """mise x ghc@ref:9.14.1 cabal@3.16.1.0 -- cabal test \\
+  --project-file=cabal.project.ghc-9.14.1 infector:test:infector-e2e \\
+  --test-option=-p --test-option='/builds the bundled plugin without configuration/'"""
 
 [tasks.advisories]
 description = "Match the pinned dependencies with a local copy of the published advisories"
