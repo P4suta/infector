@@ -121,6 +121,15 @@ acceptedTests =
             certifies 2 [ProofInput 2 "&ff" "&tt"] @?= False
             certifies 1 [ProofInput 1 "8" "8"] @?= False
             certifies 1 [ProofInput 1 "0t" "0"] @?= False
+        , testCase "checks opaque branches and bounded affine terms at the protocol boundary" $ do
+            let agrees x y = certifies 1 [LocatedProof [1] x y]
+            agrees "@?0u?0uu" "@?0u?0vu" @?= True
+            agrees "@?0u?0uu" "@?0v?0uu" @?= False
+            agrees "#+x[0]" "#-x[0]" @?= True
+            agrees "#<+xx[1]" "#l+xx[1]" @?= True
+            agrees "#<x[0]" "#lx[0]" @?= False
+            agrees "#-xx" "#[0]" @?= False
+            agrees "#[1e8]" "#[1e8]" @?= False
         , testCase "reads the encoding of an internal error as that manifest with its detail" $ do
             manifest <- internalErrorManifest
             decodeManifest (encodeManifest manifest) @?= Right manifest
