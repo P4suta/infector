@@ -3,6 +3,8 @@ The added code refers only to entities of the package @ghc-internal@, so a modul
 -}
 module Infector.Ghc.Switch (
     switchOccurrence,
+    switchCondition,
+    negateCondition,
     replacementUse,
     newGuard,
     guardBindings,
@@ -24,19 +26,19 @@ import GHC.Core.Type (Type, funArgTy, mkTyConApp, mkVisFunTyMany, unrestricted)
 import GHC.Core.Utils (exprType)
 import GHC.Data.Bag (unitBag)
 import GHC.Data.FastString (fsLit)
-import GHC.Hs (GhcTc, HsBindLR (VarBind), HsExpr (HsIf, HsPar, HsVar, XExpr), LHsBind, LHsExpr, XXExprGhcTc (WrapExpr))
+import GHC.Hs (GhcTc, HsBindLR (VarBind), HsExpr (HsApp, HsIf, HsPar, HsVar, XExpr), LHsBind, LHsExpr, XXExprGhcTc (WrapExpr))
 import GHC.Hs.Utils (mkHsWrap)
 import GHC.Iface.Env (lookupOrig, newGlobalBinder)
 import GHC.Parser.Annotation (HasAnnotation, noAnnSrcSpan)
 import GHC.Tc.Types (TcM)
-import GHC.Tc.Types.Evidence (EvTerm (EvExpr), HsWrapper (WpLet), TcEvBinds (EvBinds), mkGivenEvBind)
+import GHC.Tc.Types.Evidence (EvTerm (EvExpr), HsWrapper (WpLet, WpTyApp), TcEvBinds (EvBinds), mkGivenEvBind)
 import GHC.Tc.Utils.Env (tcLookupDataCon, tcLookupId, tcLookupTyCon)
 import GHC.Tc.Utils.Monad (newSysLocalId)
 import GHC.Types.Basic (neverInlinePragma)
 import GHC.Types.Id (idType, mkLocalId, setInlinePragma)
 import GHC.Types.Literal (mkLitString)
 import GHC.Types.Name.Occurrence (mkDataOcc, mkVarOcc)
-import GHC.Types.SrcLoc (GenLocated (L), generatedSrcSpan, getLoc)
+import GHC.Types.SrcLoc (GenLocated (L), generatedSrcSpan, getLoc, unLoc)
 import GHC.Types.Var (Id)
 import GHC.Unit.Types (Module, ghcInternalUnit, mkModule)
 import Infector.Ghc.Ast (Occurrence (occurrenceNode, occurrenceWrapper))
@@ -59,6 +61,19 @@ switchOccurrence occurrence alternatives =
     branch :: (Id, Id) -> LHsExpr GhcTc -> LHsExpr GhcTc
     branch (guard, replacement) fallback =
         generated (HsIf noExtField (generated (HsVar noExtField (generated guard))) (generated (replacementUse replacement occurrence)) fallback)
+
+-- | Apply the selected Boolean function to one copy of the condition.
+switchCondition :: Id -> Id -> Id -> LHsExpr GhcTc -> LHsExpr GhcTc
+switchCondition guard negation identity condition =
+    L (getLoc condition) (HsApp noExtField selected condition)
+  where
+    selected :: LHsExpr GhcTc
+    selected = generated (HsIf noExtField (variable guard) (variable negation) (generated (mkHsWrap (WpTyApp boolTy) (unLoc (variable identity)))))
+    variable :: Id -> LHsExpr GhcTc
+    variable identifier = generated (HsVar noExtField (generated identifier))
+
+negateCondition :: Id -> LHsExpr GhcTc -> LHsExpr GhcTc
+negateCondition negation condition = generated (HsApp noExtField (generated (HsVar noExtField (generated negation))) condition)
 
 -- | The use of the replacement in place of the original use, inside the original use's wrappers of type and dictionary arguments.
 replacementUse :: Id -> Occurrence -> HsExpr GhcTc

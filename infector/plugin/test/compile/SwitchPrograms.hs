@@ -52,6 +52,7 @@ module SwitchPrograms (
     Site (..),
     formSites,
     formBoundaries,
+    tracedCondition,
     tracedBoundary,
     tracedOpposite,
     uncoveredModuleSites,
@@ -411,7 +412,8 @@ extendedComprehensions =
 
 extendedComprehensionSites :: [Site]
 extendedComprehensionSites =
-    [ site "Monadic.hs" "select" PlusToMinus 9 22 0 "[Nothing,Nothing,Just (-1),Nothing]"
+    [ negated "Monadic.hs" "rows" 15 48 "n < limit" [(5, "[]")]
+    , site "Monadic.hs" "select" PlusToMinus 9 22 0 "[Nothing,Nothing,Just (-1),Nothing]"
     , site "Monadic.hs" "select" less 9 48 0 "[Nothing,Nothing,Just 7,Just 8]"
     , site "Parallel.hs" "pairs" MinusToPlus 6 29 1 "[]"
     , site "Parallel.hs" "pairs" less 6 40 1 "[(2,4),(3,3)]"
@@ -723,12 +725,16 @@ The sites follow the order of the lines that 'forms' prints, and each changes th
 -}
 formBoundaries :: [Site]
 formBoundaries =
-    [ boundarySite "Forms.hs" 29 13 "guardSize"
+    [ negated "Forms.hs" "conditional" 55 20 "a > 0" [(9, "if: 0")]
+    , boundarySite "Forms.hs" 29 13 "guardSize"
     , boundarySite "Forms.hs" 55 22 "conditional"
     , Site "the size guard" greaterToLessEqual (operatorAt "Forms.hs" greaterToLessEqual 29 13) ("guardSize" :| []) [(2, "guard: small")]
     , Site "the conditional" greaterToLessEqual (operatorAt "Forms.hs" greaterToLessEqual 55 22) ("conditional" :| []) [(9, "if: 0")]
     , Site "the equality around an infix operand" equalToNotEqual (operatorAt "Forms.hs" equalToNotEqual 49 24) ("infixOperand" :| []) [(7, "infix operand: False")]
     ]
+
+tracedCondition :: Site
+tracedCondition = negated "Traced.hs" "branched" 7 17 "a > 0" [(1, "branched: 105")]
 
 tracedBoundary, tracedOpposite, uncoveredBoundary :: Site
 tracedBoundary = boundarySite "Traced.hs" 7 19 "branched"
@@ -1178,15 +1184,16 @@ scopeSites =
 
 shadowingSites :: [Site]
 shadowingSites =
-    [ untouchedSite
-    , otherOperatorSite
-    , ownFieldSite
-    , mainBoolean 28 38 trueToFalse [(15, "branch: 4")]
-    , mainBoolean 32 48 trueToFalse []
-    , booleanSite "Mutual.hs" ("second" :| []) 5 43 trueToFalse []
-    , maximumOfTwo "Main.hs" ("main" :| []) 31 49 [(18, "own field: 0")]
-    , maximumOfTwo "Mutual.hs" ("second" :| ["-"]) 5 22 []
-    ]
+    [negated "Shadowing.hs" "branch" 89 22 "flag" [(15, "branch: 4")], negated "Mutual.hs" "first" 3 16 "b" [(19, "mutual: 3")]]
+        <> [ untouchedSite
+           , otherOperatorSite
+           , ownFieldSite
+           , mainBoolean 28 38 trueToFalse [(15, "branch: 4")]
+           , mainBoolean 32 48 trueToFalse []
+           , booleanSite "Mutual.hs" ("second" :| []) 5 43 trueToFalse []
+           , maximumOfTwo "Main.hs" ("main" :| []) 31 49 [(18, "own field: 0")]
+           , maximumOfTwo "Mutual.hs" ("second" :| ["-"]) 5 22 []
+           ]
         <> [maximumOfTwo "Main.hs" ("main" :| []) line column [] | (line, column) <- [(15, 42), (16, 38), (17, 54), (26, 47), (27, 37), (29, 38), (30, 51)]]
         <> [ maximumOfTwo "Shadowing.hs" binding line column []
            | (binding, line, column) <-
@@ -1538,6 +1545,23 @@ higherRankSites =
 shadowedLambdaDivision :: Occurrence
 shadowedLambdaDivision = operatorAt "Main.hs" typedDivision 44 20
 
+conditions :: Program
+conditions = Program "fixtures/switch/conditions" ["Main.hs", "Qualified.hs"] ["'a'", "'b'"]
+
+conditionSites :: [Site]
+conditionSites =
+    [ condition "Main.hs" "choose" 6 19 "p" "not (p)" [(0, "'b'")]
+    , condition "Qualified.hs" "choose" 7 23 "p" "P.not (p)" [(1, "'a'")]
+    ]
+
+condition :: FilePath -> Text -> Int -> Int -> Text -> Text -> [(Int, String)] -> Site
+condition file binding line column from to =
+    let variant = Swap "condition-negation" "" from to
+     in Site (Text.unpack binding) variant (operatorAt file variant line column) (binding :| [])
+
+negated :: FilePath -> Text -> Int -> Int -> Text -> [(Int, String)] -> Site
+negated file binding line column from = condition file binding line column from ("not (" <> from <> ")")
+
 operationSites :: [Site]
 operationSites =
     [ site "inclusive" 3 32 (Swap "comparison-boundary" "greater-equal-to-greater" ">=" ">") "False"
@@ -1593,7 +1617,8 @@ The manifest of a module without any of these sites or rejected candidates lists
 -}
 sweptPrograms :: [SweptProgram]
 sweptPrograms =
-    [ everyModule operations operationSites operationRefusals
+    [ everyModule conditions conditionSites []
+    , everyModule operations operationSites operationRefusals
     , everyModule integralDivision divisionSites [("Main.hs", [rejectedCandidate infixDivision shadowedDivision "`div`" (Just "`mod`") ReplacementShadowed ""])]
     , everyModule visibleApplications visibleSites [("Main.hs", [rejectedCandidate typedDivision shadowedTypedDivision "div" (Just "mod") ReplacementShadowed ""])]
     , everyModule typeAndTermBinders typeBinderSites [(occurrenceFile at, [rejectedCandidate typedDivision at "div" (Just "mod") ReplacementShadowed ""]) | at <- termBinderOccurrences]
@@ -1603,7 +1628,7 @@ sweptPrograms =
     , everyModule recordFields recordFieldSites []
     , everyModule recordPuns [explicitFieldSum] []
     , everyModule booleanConstants booleanConstantSites []
-    , everyModule booleanPatternCoverage [conditionalFlag] booleanCoverageRefusals
+    , everyModule booleanPatternCoverage [conditionalFlag, negated "Main.hs" "main" 16 47 "False" [(0, "\"gcpa\"")]] booleanCoverageRefusals
     , everyModule booleanScope booleanScopeSites booleanScopeRefusals
     , everyModule predicateSlices predicateSliceSites predicateSliceRefusals
     , everyModule extrema extremumSites extremumRefusals
@@ -1616,7 +1641,7 @@ sweptPrograms =
     , everyModule multiWayIf multiWaySites []
     , everyModule uncovered (uncoveredModuleSites <> methodSites <> tupleSites <> reversedListSites) []
     , SweptProgram unrepresentable Nothing Nothing
-    , everyModule traced [tracedTaken, tracedBranch, tracedBoundary, tracedOpposite, untakenBranchSite, neverCalledSite, tracedRepeated, tracedSum] []
+    , everyModule traced [tracedTaken, tracedBranch, tracedCondition, tracedBoundary, tracedOpposite, untakenBranchSite, neverCalledSite, tracedRepeated, tracedSum] []
     , everyModule laziness lazySites []
     , everyModule absorbed [absorbedSite] []
     , everyModule collision [earlySite, afterSite] displacedCandidates
@@ -1664,7 +1689,7 @@ namedOccurrences =
     , (multiWayIf, map siteOccurrence multiWaySites)
     , (uncovered, map siteOccurrence (uncoveredModuleSites <> methodSites <> tupleSites <> reversedListSites) <> map snd uncoveredPluses)
     , (unrepresentable, zeroLineNeighbours)
-    , (traced, map siteOccurrence [tracedTaken, tracedBranch, tracedBoundary, tracedOpposite, tracedRepeated, tracedSum] <> [untakenBranchPlus, neverCalledMinus])
+    , (traced, map siteOccurrence [tracedTaken, tracedBranch, tracedCondition, tracedBoundary, tracedOpposite, tracedRepeated, tracedSum] <> [untakenBranchPlus, neverCalledMinus])
     , (laziness, map siteOccurrence lazySites)
     , (literate, literateFold : map siteOccurrence literateSites)
     , (absorbed, [siteOccurrence absorbedSite])

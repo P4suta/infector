@@ -1,3 +1,5 @@
+{-# LANGUAGE OverloadedStrings #-}
+
 -- | The plugin record for GHC 9.14, the one place where the plugin meets the @ghc@ library.
 module Infector.Ghc.Plugin (
     Plugin,
@@ -12,9 +14,12 @@ import Control.Monad.IO.Class (liftIO)
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
+import Data.Char (isAlphaNum)
 import Data.Containers.ListUtils (nubOrdOn)
 import Data.Data (Data, cast, gmapQ)
 import Data.Kind (Type)
+import Data.List (find, sort)
+import Data.List.NonEmpty (NonEmpty)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (catMaybes, fromMaybe, isJust, isNothing)
@@ -23,6 +28,7 @@ import Data.Set qualified as Set
 import Data.Text qualified as Text
 import Data.Text.Encoding (decodeUtf8Lenient)
 
+import GHC.Builtin.Names (gHC_CLASSES, gHC_INTERNAL_BASE)
 import GHC.Core (CoreExpr)
 import GHC.Core.DataCon (dataConWorkId)
 import GHC.Core.FVs (exprFreeVarsList)
@@ -55,8 +61,8 @@ import GHC.Tc.Utils.Monad (addDependentFiles, getNamePprCtx, getTopEnv, newTcRef
 import GHC.Types.Error (Messages, getErrorMessages)
 import GHC.Types.GREInfo (GREInfo)
 import GHC.Types.Name (Name, getOccName, isInternalName, isVarName, nameModule_maybe)
-import GHC.Types.Name.Occurrence (isDataOcc, occNameString)
-import GHC.Types.Name.Reader (FieldsOrSelectors (WantNormal), LookupGRE (LookupRdrName), WhichGREs (RelevantGREs, SameNameSpace, includeFieldSelectors, lookupTyConsAsWell, lookupVariablesForFields), greName, lookupGRE, mkRdrQual, mkRdrUnqual)
+import GHC.Types.Name.Occurrence (isDataOcc, mkVarOcc, occNameString)
+import GHC.Types.Name.Reader (FieldsOrSelectors (WantNormal), LookupGRE (LookupRdrName), RdrName (Qual), WhichGREs (RelevantGREs, SameNameSpace, includeFieldSelectors, lookupTyConsAsWell, lookupVariablesForFields), greName, greRdrNames, lookupGRE, lookupGRE_Name, mkRdrQual, mkRdrUnqual)
 import GHC.Types.SrcLoc (BufPos (bufPos), BufSpan (bufSpanEnd, bufSpanStart), GenLocated (L), RealSrcSpan, SrcSpan (RealSrcSpan), getLoc, srcSpanEndCol, srcSpanEndLine, srcSpanFile, srcSpanStartCol, srcSpanStartLine, unLoc)
 import GHC.Types.Var (Id, varName)
 import GHC.Unit.Module (ModuleName)
@@ -66,7 +72,7 @@ import GHC.Unit.Types (Module, moduleName, unitIdString)
 import GHC.Utils.Error (pprMsgEnvelopeBagWithLocDefault)
 import GHC.Utils.Outputable (Depth (AllTheWay), defaultSDocContext, mkUserStyle, renderWithContext)
 import GHC.Utils.Panic (GhcException (ProgramError), throwGhcExceptionIO)
-import Infector.Ghc.Ast (Occurrence (occurrenceBooleanFixityConflict, occurrenceDeclarations, occurrenceName, occurrenceNameSpan, occurrenceNode, occurrencePatternInput, occurrenceRightSectionOperator), boundaryOperand, rewriteOccurrences)
+import Infector.Ghc.Ast (Occurrence (occurrenceBooleanFixityConflict, occurrenceDeclarations, occurrenceName, occurrenceNameSpan, occurrenceNode, occurrencePatternInput, occurrenceRightSectionOperator), Visitor (Visitor), boundaryOperand, rewriteOccurrences)
 import Infector.Ghc.CandidateDecision (
     CandidateDecision (Reject, Switch),
     CandidateFacts (
@@ -89,7 +95,7 @@ import Infector.Ghc.CandidateDecision (
         candidateStartColumn,
         candidateStartLine
     ),
-    ScopedEntity (ScopedEntity),
+    ScopedEntity (ScopedEntity, entityIsReplacement),
     Variant (Variant, replacementText, variantName),
     decideCandidate,
     instrumentation,
@@ -113,21 +119,21 @@ import Infector.Ghc.ModuleAction (
     renderPluginFailure,
     sessionFileOption,
  )
-import Infector.Ghc.Preprocessed (SourceBuffer, confirmsReplacement, sourceBuffer, sourceFileAt)
-import Infector.Ghc.Switch (guardBindings, newGuard, replacementUse, switchOccurrence)
+import Infector.Ghc.Preprocessed (SourceBuffer, confirmsReplacement, positionFailure, sourceBuffer, sourceFileAt)
+import Infector.Ghc.Switch (guardBindings, negateCondition, newGuard, replacementUse, switchCondition, switchOccurrence)
 import Infector.Protocol.Digest (fingerprintDigest)
 import Infector.Protocol.Manifest (
     ModuleOutcome (Instrumented, InternalError),
     PluginIdentity,
     RejectedCandidate (RejectedCandidate),
-    RejectionReason (CoreLint, DesugarDiagnostic, PatternMatchCoverage, SpanTextMismatch, TypeMismatch),
+    RejectionReason (CoreLint, DesugarDiagnostic, OtherFile, PatternMatchCoverage, ReplacementNotInScope, ReplacementShadowed, SpanTextMismatch, TypeMismatch),
     SourceFile (sourceFilePath),
     encodeManifest,
  )
-import Infector.Protocol.MutantIdentity (MutantId, MutantKey (keyOperator, keyOriginal, keyReplacement, keySpan, keyVariant), OperatorId, SpanRejection, mutantIdOf, parseOperatorId, renderOperatorId)
+import Infector.Protocol.MutantIdentity (MutantId, MutantKey (MutantKey, keyOperator, keyOriginal, keyReplacement, keySpan, keyVariant), OperatorId, SpanRejection, mutantIdOf, parseOperatorId, renderOperatorId, sourceSpan)
 import Infector.Protocol.OperatorCatalog (usesComparisonOperand)
 import Infector.Protocol.Session (AbsolutePath, parseAbsolutePath, renderAbsolutePath, requireModuleOption)
-import Infector.Protocol.SourceText (SourceText)
+import Infector.Protocol.SourceText (SourceText, spanContext, spanText)
 import Language.Haskell.Syntax.Module.Name (mkModuleName, moduleNameString)
 import System.Directory (canonicalizePath, createDirectoryIfMissing, removeFile, renameFile)
 import System.FilePath (takeDirectory, takeFileName)
@@ -248,7 +254,14 @@ inspect catalog target summary env = do
     let context = initSDocContext (ms_hspp_opts summary) (mkUserStyle names AllTheWay)
         methods = foldMap (methodDeclarations context) (tcg_rn_decls env)
         patterns = foldMap renamedPatternBindings (tcg_rn_decls env)
-    rewritten <- traverse (\declaration -> rewriteOccurrences methods (visitOccurrence inspection (declarationSpellings patterns declaration)) declaration) (tcg_binds env)
+    condition <- if any ((== "condition-negation") . catalogOperator) catalog then Just <$> conditionNames env else pure Nothing
+    let rewrite declaration =
+            let bound = declarationSpellings patterns declaration
+                predicate = case condition of
+                    Nothing -> \_ _ _ rewritten -> pure rewritten
+                    Just names' -> visitPredicate inspection names' bound
+             in rewriteOccurrences methods (Visitor (visitOccurrence inspection bound) predicate) declaration
+    rewritten <- traverse rewrite (tcg_binds env)
     switched <- Map.toList <$> readTcRef guards
     result <-
         if null switched
@@ -317,6 +330,70 @@ resolvedVariant env operator variant = do
     resolve name = lookupOrig (catalogModule name) (catalogOccurrence name)
     spelling :: Name -> Text.Text
     spelling = Text.pack . occNameString . getOccName
+
+-- | The actual Boolean functions and the source spellings that resolve uniquely to Prelude's negation.
+type ConditionNames :: Type
+data ConditionNames = ConditionNames OperatorId Id Id [Text.Text]
+
+conditionNames :: TcGblEnv -> TcM ConditionNames
+conditionNames env = do
+    name <- lookupOrig gHC_CLASSES (mkVarOcc "not")
+    negation <- tcLookupId name
+    identity <- tcLookupId =<< lookupOrig gHC_INTERNAL_BASE (mkVarOcc "id")
+    operator <- orAbsorb (first InvalidOperator (parseOperatorId "condition-negation"))
+    let aliases = [qualifier | Just entry <- [lookupGRE_Name (tcg_rdr_env env) name], Qual qualifier _ <- greRdrNames entry]
+        available qualifier = case scopedEntities env name qualifier of
+            [entity] -> entityIsReplacement entity
+            _ -> False
+        spellings = ["not" | available Nothing] <> sort [Text.pack (moduleNameString qualifier) <> ".not" | qualifier <- aliases, available (Just qualifier)]
+    pure (ConditionNames operator negation identity spellings)
+
+visitPredicate :: Inspection -> ConditionNames -> Set String -> NonEmpty Text.Text -> Bool -> LHsExpr GhcTc -> LHsExpr GhcTc -> TcM (LHsExpr GhcTc)
+visitPredicate inspection (ConditionNames operator negation identity spellings) bound declarations coverage node rewritten
+    | RealSrcSpan location buffered <- getLocA node = do
+        let file = Text.pack (unpackFS (srcSpanFile location))
+            buffer = inspectionLexedSource inspection
+            source = inspectionText inspection
+            a = srcSpanStartLine location
+            b = srcSpanStartCol location
+            c = srcSpanEndLine location
+            d = srcSpanEndCol location
+            offsets = case buffered of
+                Strict.Just pos -> Just (bufPos (bufSpanStart pos), bufPos (bufSpanEnd pos))
+                Strict.Nothing -> Nothing
+        site <- orAbsorb (first (UnrepresentableSpan file a b c d) (sourceSpan a b c d))
+        own <- inOwnFile inspection (Text.unpack (sourceFileAt buffer file a))
+        let found = spanText source site
+            original = fromMaybe "" found
+            spelling = find (\name -> name /= "not" || Set.notMember "not" bound) spellings
+            application = fromMaybe "not" spelling <> " (" <> original <> ")"
+            adjacent = maybe False (maybe False (\(_, ch) -> isAlphaNum ch || ch == '_' || ch == '\'') . Text.unsnoc . fst) (spanContext source site)
+            replacement = if adjacent then "(" <> application <> ")" else application
+            key = MutantKey (sourceFilePath (mutableSourceFile (inspectionModule inspection))) site operator "" original replacement
+            refuse reason detail written = Reject (RejectedCandidate operator "" site original written reason detail)
+            decision
+                | not own = Just (refuse OtherFile file Nothing)
+                | Nothing <- found = Just (refuse SpanTextMismatch "" Nothing)
+                | Just why <- positionFailure buffer source file site offsets original = Just (refuse SpanTextMismatch why Nothing)
+                | Nothing <- spelling = Just (refuse (if null spellings then ReplacementNotInScope else ReplacementShadowed) "" (Just replacement))
+                | coverage = Just (rejectedSwitch PatternMatchCoverage key)
+                | otherwise = Nothing
+        (record, result) <- case decision of
+            Just rejection -> pure (rejection, rewritten)
+            Nothing -> do
+                verified <- liftIO (tryJust synchronous (confirmsReplacement buffer (inspectionCompiler inspection) (inspectionFlags inspection) file source site original replacement))
+                case verified of
+                    Right True -> do
+                        rejection <- validateExpressions node (negateCondition negation node)
+                        case rejection of
+                            Just reason -> pure (rejectedSwitch reason key, rewritten)
+                            Nothing -> do
+                                guard <- guardOf inspection (mutantIdOf key)
+                                pure (Switch key declarations Nothing, switchCondition guard negation identity rewritten)
+                    _ -> pure (refuse SpanTextMismatch "preprocessed replacement" (Just replacement), rewritten)
+        updTcRef (inspectionDecisions inspection) (record :)
+        pure result
+    | otherwise = pure rewritten
 
 {- | The node that replaces a use of an identifier.
 A use of a variant's original method with a real source span is a candidate, and the plugin records its decision about it.
@@ -388,9 +465,12 @@ Validation catches the synchronous exceptions of its own steps, and an asynchron
 validation :: Id -> Occurrence -> TcM (Maybe RejectionReason)
 validation _ occurrence
     | occurrencePatternInput occurrence && isDataOcc (getOccName (occurrenceName occurrence)) = pure (Just PatternMatchCoverage)
-validation replacement occurrence = do
-    original <- desugared (occurrenceNode occurrence)
-    patched <- desugared (L (getLoc (occurrenceNode occurrence)) (replacementUse replacement occurrence))
+validation replacement occurrence = validateExpressions (occurrenceNode occurrence) (L (getLoc (occurrenceNode occurrence)) (replacementUse replacement occurrence))
+
+validateExpressions :: LHsExpr GhcTc -> LHsExpr GhcTc -> TcM (Maybe RejectionReason)
+validateExpressions originalNode replacementNode = do
+    original <- desugared originalNode
+    patched <- desugared replacementNode
     flags <- getDynFlags
     case (original, patched) of
         (Just originalCore, Just patchedCore) -> do

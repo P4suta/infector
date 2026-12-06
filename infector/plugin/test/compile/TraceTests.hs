@@ -21,6 +21,7 @@ import SwitchPrograms (
     traced,
     tracedBoundary,
     tracedBranch,
+    tracedCondition,
     tracedOpposite,
     tracedRepeated,
     tracedTaken,
@@ -67,7 +68,7 @@ onceOnlyTest harness =
         repeatedId <- siteId tracedRepeated
         run <- runProgram workspace [("INFECTOR_TRACE", directory), ("FIXTURE_REMOVE", directory </> repeatedId)]
         run @?= printing (programBaseline traced)
-        others <- emptyFiles <$> traverse siteId [tracedTaken, tracedBranch, tracedBoundary, tracedOpposite]
+        others <- emptyFiles <$> traverse siteId [tracedTaken, tracedBranch, tracedCondition, tracedBoundary, tracedOpposite]
         files <- listing directory
         files @?= others
 
@@ -173,4 +174,4 @@ buildTraced harness workspace optimisation = void (buildInstrumented harness wor
 
 -- | A baseline writes one empty file per evaluated mutant ID.
 reachedSet :: IO [(FilePath, ByteString)]
-reachedSet = emptyFiles <$> traverse siteId [tracedTaken, tracedBranch, tracedBoundary, tracedOpposite, tracedRepeated]
+reachedSet = emptyFiles <$> traverse siteId [tracedTaken, tracedBranch, tracedCondition, tracedBoundary, tracedOpposite, tracedRepeated]

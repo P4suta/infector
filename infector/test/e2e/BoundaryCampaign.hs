@@ -52,6 +52,25 @@ boundaryTests =
                         mutantRuns mutant @?= Map.singleton "eligibility:test:ages" (mutantStatus mutant)
                     )
                     (take 2 mutants)
+        , testCase "replays a surviving choose condition after testing distinct branches" $
+            withEligibility $ \project run -> do
+                let tests = project </> "test/Main.hs"
+                    law = Bytes.unlines ["module Main where", "import Eligibility", "import Test.QuickCheck (quickCheckResult, isSuccess)", "import Control.Monad (unless)", "import System.Exit (exitFailure)", "main = do", "  result <- quickCheckResult (\\p x -> choose p x x == (x :: Int))", "  unless (isSuccess result) exitFailure"]
+                Bytes.writeFile (project </> "src/Eligibility.hs") "module Eligibility where\nchoose :: Bool -> a -> a -> a\nchoose p x y = if p then x else y\n"
+                TextIO.writeFile (project </> "cabal.project") "packages: .\n"
+                let package = project </> "eligibility.cabal"
+                description <- TextIO.readFile package
+                TextIO.writeFile package (Text.replace "base, eligibility" "base, eligibility, QuickCheck" description)
+                Bytes.writeFile tests law
+                (before, initial) <- run []
+                case initial of
+                    [mutant] -> do
+                        (mutantOperator mutant, mutantOriginal mutant, mutantReplacement mutant, mutantStatus mutant) @?= ("condition-negation", "p", "not (p)", Survived)
+                        assertBool (describeRun before) ("Reached by: eligibility:test:ages" `Text.isInfixOf` runStandardError before)
+                        Bytes.appendFile tests "  unless (choose True 1 2 == (1 :: Int)) exitFailure\n"
+                        (after, replayed) <- run ["--mutant", Text.unpack (mutantId mutant)]
+                        assertEqual (describeRun after) (ExitSuccess, [(mutantId mutant, Killed)]) (runExitCode after, [(mutantId m, mutantStatus m) | m <- replayed])
+                    _ -> assertFailure (describeRun before <> show initial)
         , testCase "prints the missed change, reaching suite, and replay command" $
             withEligibility $ \_ run -> do
                 (result, mutants) <- run []

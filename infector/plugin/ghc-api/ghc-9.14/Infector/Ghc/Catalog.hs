@@ -63,7 +63,7 @@ arithmeticCatalog = catalogFor Arithmetic
 
 -- | Combine the built-in operators with constructor swaps from the module's declarations.
 productCatalog :: [TyCon] -> [Catalog]
-productCatalog declarations = Catalog "enumeration-constructor" alternatives : map catalogFor [minBound .. maxBound]
+productCatalog declarations = Catalog "condition-negation" [] : Catalog "enumeration-constructor" alternatives : map catalogFor [minBound .. maxBound]
   where
     alternatives =
         [ CatalogVariant "swap" (constructorName original) (constructorName replacement)

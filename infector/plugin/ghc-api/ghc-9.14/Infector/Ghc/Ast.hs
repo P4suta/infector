@@ -11,6 +11,7 @@ Each case names its constructor, so a constructor that a later GHC adds stops th
 -}
 module Infector.Ghc.Ast (
     Occurrence (..),
+    Visitor (..),
     rewriteOccurrences,
     boundaryOperand,
 ) where
@@ -150,6 +151,18 @@ data Occurrence = Occurrence
     -- ^ Whether the use is the operator of the right section that the traversal last entered.
     }
 
+-- | Actions on written identifiers and Boolean conditions.
+type Visitor :: Type
+data Visitor = Visitor
+    { visitIdentifier :: Occurrence -> TcM (LHsExpr GhcTc)
+    , visitCondition :: NonEmpty Text -> Bool -> LHsExpr GhcTc -> LHsExpr GhcTc -> TcM (LHsExpr GhcTc)
+    }
+
+conditionExpression :: Visitor -> Context -> LHsExpr GhcTc -> TcM (LHsExpr GhcTc)
+conditionExpression visit context node = do
+    rewritten <- expression visit context node
+    visitCondition visit (contextDeclarations context) (contextPatternInput context) node rewritten
+
 -- | What the traversal knows at a node about the nodes that enclose it.
 type Context :: Type
 data Context = Context
@@ -164,11 +177,11 @@ data Context = Context
 {- | The binding with each use of an identifier that the traversal reaches replaced by what the action gives for it.
 The traversal evaluates every node that it rebuilds before the node's parent, so the result holds no unevaluated rebuild.
 -}
-rewriteOccurrences :: MethodDeclarations -> (Occurrence -> TcM (LHsExpr GhcTc)) -> LHsBind GhcTc -> TcM (LHsBind GhcTc)
+rewriteOccurrences :: MethodDeclarations -> Visitor -> LHsBind GhcTc -> TcM (LHsBind GhcTc)
 rewriteOccurrences methods visit = binding methods visit []
 
 -- | A binding of a group below the declarations with these names, outermost first.
-binding :: MethodDeclarations -> (Occurrence -> TcM (LHsExpr GhcTc)) -> [Text] -> LHsBind GhcTc -> TcM (LHsBind GhcTc)
+binding :: MethodDeclarations -> Visitor -> [Text] -> LHsBind GhcTc -> TcM (LHsBind GhcTc)
 binding methods visit enclosing (L location bind) =
     L location <$!> case bind of
         FunBind{fun_id = name, fun_matches = matches} ->
@@ -197,7 +210,7 @@ bindingContext :: NonEmpty Text -> Context
 bindingContext path = Context{contextDeclarations = path, contextPatternInput = False, contextSectionOperator = Nothing, contextLiteral = Nothing, contextBooleanFixityConflicts = []}
 
 -- | The matches of a function binding with this identifier, entered below its name when a user wrote that name.
-function :: (Occurrence -> TcM (LHsExpr GhcTc)) -> [Text] -> Id -> MatchGroup GhcTc (LHsExpr GhcTc) -> TcM (MatchGroup GhcTc (LHsExpr GhcTc))
+function :: Visitor -> [Text] -> Id -> MatchGroup GhcTc (LHsExpr GhcTc) -> TcM (MatchGroup GhcTc (LHsExpr GhcTc))
 function visit enclosing identifier matches@(MG extension _)
     | isGenerated (mg_origin extension) || isDerivedOccName name = pure matches
     | otherwise = matchGroup visit (bindingContext (NonEmpty.prependList enclosing (Text.pack (occNameString name) :| []))) matches
@@ -205,29 +218,29 @@ function visit enclosing identifier matches@(MG extension _)
     name :: OccName
     name = getOccName identifier
 
-matchGroup :: (Occurrence -> TcM (LHsExpr GhcTc)) -> Context -> MatchGroup GhcTc (LHsExpr GhcTc) -> TcM (MatchGroup GhcTc (LHsExpr GhcTc))
+matchGroup :: Visitor -> Context -> MatchGroup GhcTc (LHsExpr GhcTc) -> TcM (MatchGroup GhcTc (LHsExpr GhcTc))
 matchGroup visit context (MG extension (L location matches)) = MG extension . L location <$!> traverse (located (match visit context)) matches
 
-match :: (Occurrence -> TcM (LHsExpr GhcTc)) -> Context -> Match GhcTc (LHsExpr GhcTc) -> TcM (Match GhcTc (LHsExpr GhcTc))
+match :: Visitor -> Context -> Match GhcTc (LHsExpr GhcTc) -> TcM (Match GhcTc (LHsExpr GhcTc))
 match visit context (Match extension matchContext patterns right) = Match extension matchContext patterns <$!> guardedRightHandSides visit context right
 
-guardedRightHandSides :: (Occurrence -> TcM (LHsExpr GhcTc)) -> Context -> GRHSs GhcTc (LHsExpr GhcTc) -> TcM (GRHSs GhcTc (LHsExpr GhcTc))
+guardedRightHandSides :: Visitor -> Context -> GRHSs GhcTc (LHsExpr GhcTc) -> TcM (GRHSs GhcTc (LHsExpr GhcTc))
 guardedRightHandSides visit context (GRHSs extension alternatives binds) = do
     rewrittenAlternatives <- traverse (located (guardedRightHandSide visit context)) alternatives
     rewrittenBinds <- localBinds visit (toList (contextDeclarations context)) binds
     pure $! GRHSs extension rewrittenAlternatives rewrittenBinds
 
-guardedRightHandSide :: (Occurrence -> TcM (LHsExpr GhcTc)) -> Context -> GRHS GhcTc (LHsExpr GhcTc) -> TcM (GRHS GhcTc (LHsExpr GhcTc))
+guardedRightHandSide :: Visitor -> Context -> GRHS GhcTc (LHsExpr GhcTc) -> TcM (GRHS GhcTc (LHsExpr GhcTc))
 guardedRightHandSide visit context (GRHS extension guards body) = do
     rewrittenGuards <- statements visit context{contextPatternInput = True} guards
     rewrittenBody <- expression visit context body
     pure $! GRHS extension rewrittenGuards rewrittenBody
 
-statements :: (Occurrence -> TcM (LHsExpr GhcTc)) -> Context -> [ExprLStmt GhcTc] -> TcM [ExprLStmt GhcTc]
+statements :: Visitor -> Context -> [ExprLStmt GhcTc] -> TcM [ExprLStmt GhcTc]
 statements visit context = traverse (located (statement visit context))
 
 -- | Visit the written expressions in a guard or comprehension statement.
-statement :: (Occurrence -> TcM (LHsExpr GhcTc)) -> Context -> StmtLR GhcTc GhcTc (LHsExpr GhcTc) -> TcM (StmtLR GhcTc GhcTc (LHsExpr GhcTc))
+statement :: Visitor -> Context -> StmtLR GhcTc GhcTc (LHsExpr GhcTc) -> TcM (StmtLR GhcTc GhcTc (LHsExpr GhcTc))
 statement visit context original = case original of
     BodyStmt extension condition sequencing guarding -> (\rewritten -> BodyStmt extension rewritten sequencing guarding) <$!> expression visit context condition
     LastStmt extension result stripped ret -> (\rewritten -> LastStmt extension rewritten stripped ret) <$!> expression visit context result
@@ -248,7 +261,7 @@ statement visit context original = case original of
 {- | The bindings of a @where@ or @let@ clause below the declarations with these names, outermost first.
 The type checker holds value bindings as 'NValBinds' alone, so the traversal skips the renamer's form 'ValBinds' like every other form that it doesn't cover.
 -}
-localBinds :: (Occurrence -> TcM (LHsExpr GhcTc)) -> [Text] -> HsLocalBindsLR GhcTc GhcTc -> TcM (HsLocalBindsLR GhcTc GhcTc)
+localBinds :: Visitor -> [Text] -> HsLocalBindsLR GhcTc GhcTc -> TcM (HsLocalBindsLR GhcTc GhcTc)
 localBinds visit enclosing = mapLocalBinds (binding mempty visit enclosing)
 
 mapLocalBinds :: (LHsBind GhcTc -> TcM (LHsBind GhcTc)) -> HsLocalBindsLR GhcTc GhcTc -> TcM (HsLocalBindsLR GhcTc GhcTc)
@@ -259,7 +272,7 @@ mapLocalBinds rewrite binds = case binds of
     HsIPBinds{} -> pure binds
     EmptyLocalBinds{} -> pure binds
 
-expression :: (Occurrence -> TcM (LHsExpr GhcTc)) -> Context -> LHsExpr GhcTc -> TcM (LHsExpr GhcTc)
+expression :: Visitor -> Context -> LHsExpr GhcTc -> TcM (LHsExpr GhcTc)
 expression visit context node@(L location body) = case body of
     HsVar{} -> visitIdentifierOr skip
     HsOverLabel impossible _ -> dataConCantHappen impossible
@@ -284,7 +297,7 @@ expression visit context node@(L location body) = case body of
         rewrittenGroup <- matchGroup visit context group
         pure $! HsCase extension rewrittenScrutinee rewrittenGroup
     HsIf extension condition consequent alternative -> rebuilt $ do
-        rewrittenCondition <- expression visit context condition
+        rewrittenCondition <- conditionExpression visit context condition
         rewrittenConsequent <- expression visit context consequent
         rewrittenAlternative <- expression visit context alternative
         pure $! HsIf extension rewrittenCondition rewrittenConsequent rewrittenAlternative
@@ -346,7 +359,7 @@ expression visit context node@(L location body) = case body of
     skip = pure node
 
     -- GHC binds each record update argument in a generated function under the enclosing source declaration.
-    updateBinding :: (Occurrence -> TcM (LHsExpr GhcTc)) -> LHsBind GhcTc -> TcM (LHsBind GhcTc)
+    updateBinding :: Visitor -> LHsBind GhcTc -> TcM (LHsBind GhcTc)
     updateBinding select = located $ \bind -> case bind of
         XHsBindsLR abstraction -> (\rewritten -> XHsBindsLR abstraction{abs_binds = rewritten}) <$!> traverse (updateBinding select) (abs_binds abstraction)
         FunBind{fun_matches = matches} -> (\rewritten -> bind{fun_matches = rewritten}) <$!> matchGroup select context matches
@@ -387,7 +400,8 @@ expression visit context node@(L location body) = case body of
     visitIdentifierOr descend = case usedIdentifier node of
         Nothing -> descend
         Just (site, wrapper, identifier) ->
-            visit
+            visitIdentifier
+                visit
                 Occurrence
                     { occurrenceNode = node
                     , occurrenceNameSpan = site
@@ -401,15 +415,23 @@ expression visit context node@(L location body) = case body of
                     }
 
 -- | Visit only identifiers present at the same position in the written expression.
-writtenUses :: (Data source) => source -> (Occurrence -> TcM (LHsExpr GhcTc)) -> Occurrence -> TcM (LHsExpr GhcTc)
-writtenUses source visit = select
+writtenUses :: (Data source) => source -> Visitor -> Visitor
+writtenUses source visit = Visitor select selectCondition
   where
     names = Set.fromList (uses source)
     select occurrence
         | RealSrcSpan site _ <- occurrenceNameSpan occurrence
         , (site, occurrenceName occurrence) `Set.member` names =
-            visit occurrence
+            visitIdentifier visit occurrence
         | otherwise = pure (occurrenceNode occurrence)
+    selectCondition path coverage node rewritten
+        | RealSrcSpan site _ <- getLocA node, Set.member site written = visitCondition visit path coverage node rewritten
+        | otherwise = pure rewritten
+    written = Set.fromList (locations source)
+    locations :: (Data a) => a -> [RealSrcSpan]
+    locations node =
+        [site | Just writtenNode <- [cast node :: Maybe (LHsExpr GhcRn)], RealSrcSpan site _ <- [getLocA writtenNode]]
+            <> concat (gmapQ locations node)
     uses :: (Data a) => a -> [(RealSrcSpan, Name)]
     uses node = case cast node :: Maybe (LHsExpr GhcRn) of
         Just expr@(L _ (HsVar _ (L _ (WithUserRdr _ name)))) | RealSrcSpan site _ <- getLocA expr -> [(site, name)]
