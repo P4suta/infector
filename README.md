@@ -11,6 +11,7 @@ mise install
 eval "$(mise env -s bash)"
 
 # Use GHC 9.14.2 with cabal-install 3.18.2.0, or GHC 9.14.1 with cabal-install 3.16.1.0.
+# With GHC 9.14.1 in a checkout, add --project-file=cabal.project.ghc-9.14.1 to the install command.
 infector_bin="${INFECTOR_BIN:-$HOME/.local/bin}"
 mkdir -p "$infector_bin"
 cabal install infector:exe:infector --installdir="$infector_bin" --install-method=copy
