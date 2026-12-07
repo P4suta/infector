@@ -1,6 +1,8 @@
 cabal-version: 3.12
 name: infector
+-- x-release-please-start-version
 version: 1.0.0
+-- x-release-please-end
 synopsis: Find source changes that a Cabal project's tests miss
 description:
   Infector instruments Haskell source expressions with a GHC plugin and runs
@@ -262,13 +264,15 @@ test-suite infector-e2e
     ProofCampaign
     StrykerCampaign
 
+  -- x-release-please-start-version
+  build-depends: infector-plugin ^>=1.0.0
+  -- x-release-please-end
   build-depends:
     aeson ^>=2.3.3,
     bytestring ^>=0.12.2,
     containers ^>=0.8,
     directory ^>=1.3.10,
     filepath ^>=1.5.4,
-    infector-plugin ^>=1.0.0,
     process ^>=1.6.26,
     tasty ^>=1.5.5,
     tasty-hunit ^>=0.10.2,

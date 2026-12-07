@@ -1,0 +1,18 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/v17.6.0/schemas/config.json",
+  "bootstrap-sha": "9c468323efecd56da549197d93bd9c0150a302b0",
+  "packages": {
+    ".": {
+      "release-type": "simple",
+      "initial-version": "1.0.0",
+      "include-component-in-tag": false,
+      "draft": true,
+      "force-tag-creation": true,
+      "extra-files": [
+        "infector/infector.cabal",
+        "infector/plugin/infector-plugin.cabal",
+        "docs/README.md"
+      ]
+    }
+  }
+}
