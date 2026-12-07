@@ -12,10 +12,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  gate:
-    name: fast gate
+  check:
+    name: check
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -23,34 +23,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
-      # cabal-install 3.16.1.0 can't move a built package into a store whose path holds `..`.
-      # The runner's temporary directory lies outside the workspace and its path holds no `..`, so cabal's directory goes there.
-      - run: echo "CABAL_DIR=${RUNNER_TEMP}/cabal" >> "$GITHUB_ENV"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ${{ runner.temp }}/cabal/packages
-            ${{ runner.temp }}/cabal/store
-          key: cabal-${{ runner.os }}-${{ hashFiles('cabal.project*.freeze', 'mise.toml') }}
-          restore-keys: cabal-${{ runner.os }}-
-      - run: mise x -- cabal update
-      - run: mise run deps:outdated
-      - run: mise run check
-      - run: mise run e2e
-      - run: mise run test:docs
-      - run: mise run test:links -- --offline
-      - run: mise run advisories
-      - run: mise run test:compatibility
-
-  check:
-    name: check
-    if: always()
-    needs:
-      - gate
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions: {}
-    steps:
-      - run: test "$GATE_RESULT" = success
-        env:
-          GATE_RESULT: ${{ needs.gate.result }}
+          install_args: cabal github:fourmolu/fourmolu github:tfausak/cabal-gild hlint actionlint zizmor jsonschema
+          cache_key_prefix: infector-check-tools
+      - run: mise run --skip-tools check:ci

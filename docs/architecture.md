@@ -1581,7 +1581,7 @@ One test invocation of all the fast suites in a fresh build directory without a 
 Cabal ran the plugin's pure suite before it had registered the plugin's library, which another listed suite needed.
 A build of the listed targets first made that invocation pass, and so did one test invocation per suite without a build.
 The build first keeps a failed build apart from a failed suite, and it ran faster from a cold build directory.
-Each task of `mise.toml` is a call of `repository-gates`, and `mise run check` runs `repository-gates check` and then the `test` task.
+`mise run check` runs `repository-gates check`, checks the Rocq proofs, runs the fast suites, and validates the report schema.
 `mise run test` runs `repository-gates test` over the fast suites, the contract suite of `infector` among them.
 `mise run e2e` runs `repository-gates e2e` over the slow suites, the end-to-end policy suite and the acceptance suite of `infector`.
 `mise run advisories` runs `repository-gates advisories`, which stays out of `check`.
@@ -1589,6 +1589,9 @@ The end-to-end policy suite performs real Cabal builds and runs the compiled `re
 The Lefthook pre-commit hook runs `mise run check:staged` on the staged files.
 The commit-msg hook runs `mise run check:commit-message` on the message file that git passes to it.
 The pre-push hook runs `mise run check` and then `mise run e2e`.
+The required GitHub check runs `mise run check:ci` on pull requests and merge groups.
+It checks the tracked source files, workflows, report schema, and archive layout with standalone tools.
+The [local verification decision](adr/run-full-verification-locally.md) describes when contributors run `mise run check:local`.
 The record [write project automation in Haskell](adr/write-project-automation-in-haskell.md) explains why the gates are Haskell programs behind thin `mise` tasks.
 
 `repository-gates check` runs ten gates in a fixed order.

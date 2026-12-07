@@ -9,11 +9,14 @@ For a security concern, follow the [private reporting instructions](SECURITY.md)
 ## Test a change
 
 Install the pinned tools using the [checkout instructions](README.md#installation).
+GitHub runs `mise run check:ci` on pull requests.
+It checks Haskell and Cabal formatting, lints Haskell and workflows, validates the report schema, and builds both source archives.
 Start Docker and run `mise run check` from the checkout.
 The command checks the Haskell packages, verifies the Rocq proofs, and compares the extracted checker with the version that Infector ships.
 
 Run `mise run e2e` when a change affects builds, suite execution, or report output.
 For a packaging change, run `mise run test:distribution` to check both source archives outside the checkout.
+Run `mise run check:local` for the full local verification before merging a release proposal.
 In a pull request, link the issue and include the command and result that verify the change.
 
 ## Check package dependencies
