@@ -41,9 +41,12 @@ run = [
   set -eu
   inputs=$(mktemp -d)
   trap 'rm -rf "$inputs"' EXIT
-  git ls-files -z -- ':(glob)infector/**/*.hs' ':(glob)policy/**/*.hs' ':(exclude,glob)**/fixtures/**' ':(exclude,glob)**/docs/**' > "$inputs/haskell"
+  git ls-files -z -- ':(glob)infector/**/*.hs' ':(glob)policy/**/*.hs' \
+    ':(exclude)infector/fixtures' ':(exclude)infector/plugin/fixtures' ':(exclude)policy/fixtures' \
+    ':(exclude)infector/docs' ':(exclude)infector/plugin/docs' > "$inputs/haskell"
   xargs -0 fourmolu --mode check -- < "$inputs/haskell"
   xargs -0 hlint --hint=.hlint.yaml -- < "$inputs/haskell"
+  xargs -0 hlint --hint=.hlint.yaml --show --only='Avoid restricted function' --only='Avoid restricted module' -- < "$inputs/haskell"
   git ls-files -z -- '*.cabal' ':(exclude,glob)**/fixtures/**' > "$inputs/cabal"
   xargs -0 cabal-gild --mode check -- < "$inputs/cabal"
   git ls-files -z -- '.github/workflows/*.yml' '.github/workflows/*.yaml' > "$inputs/workflows"
@@ -114,8 +117,14 @@ run = """mise x ghc@ref:9.14.1 cabal@3.16.1.0 -- cabal test \\
   --test-option=-p --test-option='/builds the bundled plugin without configuration/'"""
 
 [tasks.advisories]
-description = "Match the pinned dependencies with a local copy of the published advisories"
-run = "cabal run -v0 infector-policy:exe:repository-gates -- advisories"
+description = "Validate the advisory exceptions and scan the pinned dependencies"
+run = [
+  "test -s .hlint.yaml",
+  { task = "check:staged", args = [
+    ".hlint.yaml",
+  ] },
+  "cabal run -v0 infector-policy:exe:repository-gates -- advisories",
+]
 
 [tasks."deps:outdated"]
 description = "Report updates to Cabal bounds and freeze pins and check compatible direct dependencies"

@@ -1584,13 +1584,14 @@ The build first keeps a failed build apart from a failed suite, and it ran faste
 `mise run check` runs `repository-gates check`, checks the Rocq proofs, runs the fast suites, and validates the report schema.
 `mise run test` runs `repository-gates test` over the fast suites, the contract suite of `infector` among them.
 `mise run e2e` runs `repository-gates e2e` over the slow suites, the end-to-end policy suite and the acceptance suite of `infector`.
-`mise run advisories` runs `repository-gates advisories`, which stays out of `check`.
+`mise run advisories` validates the lint restrictions for each advisory exception before running `repository-gates advisories`.
 The end-to-end policy suite performs real Cabal builds and runs the compiled `repository-gates` as a separate process.
 The Lefthook pre-commit hook runs `mise run check:staged` on the staged files.
 The commit-msg hook runs `mise run check:commit-message` on the message file that git passes to it.
 The pre-push hook runs `mise run check` and then `mise run e2e`.
 The required GitHub check runs `mise run check:ci` on pull requests and merge groups.
 It checks the tracked source files, workflows, report schema, and archive layout with standalone tools.
+HLint checks restricted functions and modules even where source files suppress hints.
 Changes to the dependency freeze file, scanner settings, or advisory policy also run `mise run advisories` on GitHub.
 The [local verification decision](adr/run-full-verification-locally.md) describes when contributors run `mise run check:local`.
 The record [write project automation in Haskell](adr/write-project-automation-in-haskell.md) explains why the gates are Haskell programs behind thin `mise` tasks.
