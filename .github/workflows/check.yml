@@ -23,34 +23,35 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Detect changes to dependency pins and advisory policy
-        id: advisories
+      - name: Detect changes to package metadata and policy
+        id: packages
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: |
           if [ -z "$BASE_SHA" ] || ! git diff --quiet "$BASE_SHA" HEAD -- \
-            cabal.project cabal.project.freeze mise.toml mise.lock .hlint.yaml \
-            policy/app policy/src policy/infector-policy.cabal policy/fixtures/advisories; then
+            'cabal.project*' cabal '*.cabal' '*.project' mise.toml mise.lock .hlint.yaml \
+            policy/app policy/src policy/core-purity.yaml policy/fixtures/advisories; then
             echo 'tools=ghc osv-scanner' >> "$GITHUB_OUTPUT"
           fi
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          install_args: cabal github:fourmolu/fourmolu github:tfausak/cabal-gild hlint actionlint zizmor jsonschema ${{ steps.advisories.outputs.tools }}
+          install_args: cabal github:fourmolu/fourmolu github:tfausak/cabal-gild hlint actionlint zizmor jsonschema ${{ steps.packages.outputs.tools }}
           cache_key_prefix: infector-check-tools
       - run: mise run --skip-tools check:ci
         timeout-minutes: 5
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: steps.advisories.outputs.tools != ''
+        if: steps.packages.outputs.tools != ''
         with:
           path: |
             ${{ runner.temp }}/cabal/packages
             ${{ runner.temp }}/cabal/store
           key: cabal-${{ runner.os }}-${{ hashFiles('cabal.project*.freeze', 'mise.toml') }}
           restore-keys: cabal-${{ runner.os }}-
-      - name: Check dependency advisories
-        if: steps.advisories.outputs.tools != ''
+      - name: Check package metadata and dependency advisories
+        if: steps.packages.outputs.tools != ''
         env:
           CABAL_DIR: ${{ runner.temp }}/cabal
         run: |
           mise exec cabal -- cabal update
+          mise run --skip-tools check:packages
           mise run --skip-tools advisories

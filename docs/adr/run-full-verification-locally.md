@@ -15,7 +15,7 @@ Release Please opens routine version proposals that also need a required check.
 
 One required GitHub Actions job checks formatting, lint, workflow security, and the report schema.
 It verifies that both versioned source archives contain the plugin description.
-It scans for advisories when dependency pins, scanner settings, or advisory policy change.
+Changes to package metadata or policy also run the local checks for component dependencies, test suite membership, and dependency advisories.
 Run compilation, proofs, end-to-end tests, and compiler compatibility locally.
 
 ## Alternatives
@@ -30,5 +30,5 @@ Contributors test behavior locally and run `mise run check:local` for release ca
 ## Confirmation
 
 Time the required job.
-Check that stale package versions and vulnerable pins fail, and a changelog edit skips the advisory scan.
+Check that forbidden dependencies, unlisted suites, and vulnerable pins fail, and that changelog edits skip the package checks.
 Reconsider the split if a recurring defect depends on the hosted Linux environment.

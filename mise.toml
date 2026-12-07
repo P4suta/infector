@@ -41,12 +41,22 @@ run = [
   set -eu
   inputs=$(mktemp -d)
   trap 'rm -rf "$inputs"' EXIT
-  git ls-files -z -- ':(glob)infector/**/*.hs' ':(glob)policy/**/*.hs' \
-    ':(exclude)infector/fixtures' ':(exclude)infector/plugin/fixtures' ':(exclude)policy/fixtures' \
-    ':(exclude)infector/docs' ':(exclude)infector/plugin/docs' > "$inputs/haskell"
-  xargs -0 fourmolu --mode check -- < "$inputs/haskell"
-  xargs -0 hlint --hint=.hlint.yaml -- < "$inputs/haskell"
-  xargs -0 hlint --hint=.hlint.yaml --show --only='Avoid restricted function' --only='Avoid restricted module' -- < "$inputs/haskell"
+  haskell_files() {
+    git ls-files -z -- "$@" \
+      ':(exclude)infector/fixtures' ':(exclude)infector/plugin/fixtures' ':(exclude)policy/fixtures' \
+      ':(exclude)infector/docs' ':(exclude)infector/plugin/docs'
+  }
+  lint_sources() {
+    if [ -s "$2" ]; then
+      xargs -0 hlint --hint="$1" -- < "$2"
+      xargs -0 hlint --hint="$1" --show --only='Avoid restricted function' --only='Avoid restricted module' -- < "$2"
+    fi
+  }
+  haskell_files ':(glob)infector/**/*.hs' ':(glob)policy/**/*.hs' > "$inputs/haskell"
+  haskell_files ':(glob)infector/**/Infector/Core/**/*.hs' ':(glob)policy/**/Infector/Core/**/*.hs' > "$inputs/core"
+  xargs -0 fourmolu --mode check --config fourmolu.yaml -- < "$inputs/haskell"
+  lint_sources .hlint.yaml "$inputs/haskell"
+  lint_sources policy/core-purity.yaml "$inputs/core"
   git ls-files -z -- '*.cabal' ':(exclude,glob)**/fixtures/**' > "$inputs/cabal"
   xargs -0 cabal-gild --mode check -- < "$inputs/cabal"
   git ls-files -z -- '.github/workflows/*.yml' '.github/workflows/*.yaml' > "$inputs/workflows"
@@ -56,6 +66,10 @@ run = [
   { task = "test:report-schema" },
   { task = "test:source-archives" },
 ]
+
+[tasks."check:packages"]
+description = "Check Cabal component dependencies and test suite membership"
+run = "cabal run -v0 infector-policy:exe:repository-gates -- check-packages"
 
 [tasks."test:source-archives"]
 description = "Build both Cabal source archives and locate their plugin descriptions at the release version"
@@ -122,6 +136,7 @@ run = [
   "test -s .hlint.yaml",
   { task = "check:staged", args = [
     ".hlint.yaml",
+    "policy/core-purity.yaml",
   ] },
   "cabal run -v0 infector-policy:exe:repository-gates -- advisories",
 ]

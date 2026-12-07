@@ -1558,7 +1558,7 @@ A directive that matches no mutant appears in the report as stale.
 
 The repository's gates exist, and each one is a value defined once in the module `Infector.Policy.Gates` of the development package under `policy/`.
 The developer command `repository-gates` and the policy test suites run those same values.
-`repository-gates` accepts the commands `check`, `staged`, `format`, `commit-message`, `test`, `e2e`, and `advisories`.
+`repository-gates` accepts the commands `check`, `check-packages`, `staged`, `format`, `commit-message`, `test`, `e2e`, and `advisories`.
 `check` runs every gate over its default targets.
 Together those targets hold the sources and package descriptions of the development package and the two product packages, `.github/workflows`, and the Cabal project at the repository root.
 `staged` runs the gates that check single files over the files it receives, and it skips every file below the fixture roots `policy/fixtures`, `infector/fixtures`, and `infector/plugin/fixtures`.
@@ -1591,8 +1591,9 @@ The commit-msg hook runs `mise run check:commit-message` on the message file tha
 The pre-push hook runs `mise run check` and then `mise run e2e`.
 The required GitHub check runs `mise run check:ci` on pull requests and merge groups.
 It checks the tracked source files, workflows, report schema, and archive layout with standalone tools.
-HLint checks restricted functions and modules even where source files suppress hints.
-Changes to the dependency freeze file, scanner settings, or advisory policy also run `mise run advisories` on GitHub.
+HLint enforces the global restrictions and the rules for pure core modules even where source files suppress hints.
+Changes to Cabal descriptions, project files, tools, or dependency policy also run `mise run check:packages` and `mise run advisories` on GitHub.
+The package check uses the same component dependency and test suite rules as `repository-gates check`.
 The [local verification decision](adr/run-full-verification-locally.md) describes when contributors run `mise run check:local`.
 The record [write project automation in Haskell](adr/write-project-automation-in-haskell.md) explains why the gates are Haskell programs behind thin `mise` tasks.
 
