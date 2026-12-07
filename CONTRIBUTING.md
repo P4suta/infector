@@ -11,6 +11,8 @@ For a security concern, follow the [private reporting instructions](SECURITY.md)
 Install the pinned tools using the [checkout instructions](README.md#installation).
 GitHub runs `mise run check:ci` on pull requests.
 It checks Haskell and Cabal formatting, lints Haskell and workflows, validates the report schema, and builds both source archives.
+For changes to dependency pins or advisory policy, run `mise run advisories` locally before pushing.
+GitHub runs the same scan on pull requests and merge groups that change its inputs.
 Start Docker and run `mise run check` from the checkout.
 The command checks the Haskell packages, verifies the Rocq proofs, and compares the extracted checker with the version that Infector ships.
 

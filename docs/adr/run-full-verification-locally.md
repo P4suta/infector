@@ -13,22 +13,22 @@ Release Please opens routine version proposals that also need a required check.
 
 ## Decision
 
-Use one required GitHub Actions job to check source formatting, lint, workflow security, and the report schema.
-Build both source archives and confirm that each contains its plugin package description at the proposed version.
+One required GitHub Actions job checks formatting, lint, workflow security, and the report schema.
+It verifies that both versioned source archives contain the plugin description.
+It scans for advisories when dependency pins, scanner settings, or advisory policy change.
 Run compilation, proofs, end-to-end tests, and compiler compatibility locally.
 
 ## Alternatives
 
-Running every suite on a hosted Linux runner gives contributors an independent build of every pull request.
-The cost applies even to a changelog or documentation change.
+Running every suite on Linux gives each pull request an independent build, even for changelog edits.
 
 ## Consequences
 
-A passing hosted check covers the source archives and static checks.
-Contributors run the relevant local suites for behavior changes and the full verification command for a release candidate.
+Ordinary changes use standalone tools on GitHub.
+Contributors test behavior locally and run `mise run check:local` for release candidates.
 
 ## Confirmation
 
-Time the required job on a pull request.
-Check that a stale package version fails before a release.
+Time the required job.
+Check that stale package versions and vulnerable pins fail, and a changelog edit skips the advisory scan.
 Reconsider the split if a recurring defect depends on the hosted Linux environment.

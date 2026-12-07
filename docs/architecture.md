@@ -1591,6 +1591,7 @@ The commit-msg hook runs `mise run check:commit-message` on the message file tha
 The pre-push hook runs `mise run check` and then `mise run e2e`.
 The required GitHub check runs `mise run check:ci` on pull requests and merge groups.
 It checks the tracked source files, workflows, report schema, and archive layout with standalone tools.
+Changes to the dependency freeze file, scanner settings, or advisory policy also run `mise run advisories` on GitHub.
 The [local verification decision](adr/run-full-verification-locally.md) describes when contributors run `mise run check:local`.
 The record [write project automation in Haskell](adr/write-project-automation-in-haskell.md) explains why the gates are Haskell programs behind thin `mise` tasks.
 
