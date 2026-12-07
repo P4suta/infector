@@ -34,6 +34,55 @@ run = [
 description = "Check the equivalence and scheduling proofs and reproduce the shipped Haskell kernel"
 run = "runghc proof/Check.hs"
 
+[tasks."check:ci"]
+description = "Check tracked sources, workflows, the report schema, and both source archives"
+run = [
+  '''
+  set -eu
+  inputs=$(mktemp -d)
+  trap 'rm -rf "$inputs"' EXIT
+  git ls-files -z -- ':(glob)infector/**/*.hs' ':(glob)policy/**/*.hs' ':(exclude,glob)**/fixtures/**' ':(exclude,glob)**/docs/**' > "$inputs/haskell"
+  xargs -0 fourmolu --mode check -- < "$inputs/haskell"
+  xargs -0 hlint --hint=.hlint.yaml -- < "$inputs/haskell"
+  git ls-files -z -- '*.cabal' ':(exclude,glob)**/fixtures/**' > "$inputs/cabal"
+  xargs -0 cabal-gild --mode check -- < "$inputs/cabal"
+  git ls-files -z -- '.github/workflows/*.yml' '.github/workflows/*.yaml' > "$inputs/workflows"
+  xargs -0 actionlint -shellcheck= -pyflakes= -- < "$inputs/workflows"
+  xargs -0 zizmor --offline --strict-collection --config=policy/workflow-security.yaml -- < "$inputs/workflows"
+  ''',
+  { task = "test:report-schema" },
+  { task = "test:source-archives" },
+]
+
+[tasks."test:source-archives"]
+description = "Build both Cabal source archives and locate their plugin descriptions at the release version"
+run = '''
+set -eu
+archives=$(mktemp -d)
+trap 'rm -rf "$archives"' EXIT
+version=$(cat version.txt)
+(cd infector && cabal check)
+(cd infector/plugin && cabal check)
+cabal sdist --output-directory="$archives" infector infector-plugin
+tar -tzf "$archives/infector-$version.tar.gz" "infector-$version/plugin/infector-plugin.cabal"
+tar -tzf "$archives/infector-plugin-$version.tar.gz" "infector-plugin-$version/infector-plugin.cabal"
+'''
+
+[tasks."check:local"]
+description = "Run the local suites, proofs, distribution, dependency, and compiler compatibility checks"
+run = [
+  "cabal update",
+  { task = "deps:outdated" },
+  { task = "check" },
+  { task = "e2e" },
+  { task = "test:distribution" },
+  { task = "test:links", args = [
+    "--offline",
+  ] },
+  { task = "advisories" },
+  { task = "test:compatibility" },
+]
+
 [tasks."test:report-schema"]
 description = "Validate the encoded Stryker fixture against the published schema"
 run = "jsonschema validate infector/fixtures/reports/mutation-testing-report-schema.json infector/fixtures/reports/stryker.json"
