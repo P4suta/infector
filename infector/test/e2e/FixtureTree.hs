@@ -1,6 +1,7 @@
 -- | Scratch copies of fixture projects and digests of the files in a project tree.
 module FixtureTree (
     copyFixture,
+    writeHackageProject,
     TreeDigest,
     digestTree,
     describeTreeChanges,
@@ -13,6 +14,10 @@ import Data.Map.Strict qualified as Map
 import GHC.Fingerprint (Fingerprint, getFileHash)
 import System.Directory (copyFile, createDirectory, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, listDirectory)
 import System.FilePath ((</>))
+
+-- | Writes a single-package project with a pinned Hackage index for fixtures that depend on test libraries.
+writeHackageProject :: FilePath -> IO ()
+writeHackageProject project = writeFile (project </> "cabal.project") "packages: .\nindex-state: 2026-11-30T10:13:29Z\n"
 
 -- | The digest of every file of a tree, keyed by its path relative to the tree's root.
 type TreeDigest :: Type

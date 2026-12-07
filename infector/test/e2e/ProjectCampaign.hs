@@ -9,7 +9,7 @@ import Data.List (isPrefixOf, nub)
 import Data.Maybe (fromMaybe)
 import Data.Text qualified as Text
 import Data.Text.IO qualified as TextIO
-import FixtureTree (copyFixture)
+import FixtureTree (copyFixture, writeHackageProject)
 import NativeReport (Mutant (mutantId, mutantOriginal, mutantReplacement, mutantStatus), MutantStatus (Killed, Survived, Timeout), Report (reportFiles, reportSuites), ReportedFile (reportedMutants, reportedPath), SuiteRecord (suiteId), readReport)
 import PluginBuild (PluginBuild (pluginPackageDb, pluginUnitId), locatePluginBuild)
 import System.Directory (copyFile, createDirectory, createDirectoryLink, createFileLink, doesDirectoryExist, doesFileExist, findExecutable, makeAbsolute, removeFile, renameDirectory, renameFile)
@@ -134,7 +134,7 @@ projectTests =
                 let package = project </> "eligibility.cabal"
                 description <- Bytes.readFile package
                 Bytes.writeFile package (Bytes.unlines [if line == "  build-depends: base, eligibility" then line <> ", hspec, QuickCheck" else line | line <- Bytes.lines description])
-                Bytes.writeFile (project </> "cabal.project") =<< Bytes.readFile ("fixtures" </> "e2e" </> "plain" </> "cabal.project")
+                writeHackageProject project
                 Bytes.writeFile
                     (project </> "test/Main.hs")
                     ( Bytes.unlines

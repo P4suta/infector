@@ -10,7 +10,7 @@ import Data.Map.Strict qualified as Map
 import Data.Maybe (catMaybes, isJust)
 import Data.Text qualified as Text
 import Data.Text.IO qualified as TextIO
-import FixtureTree (copyFixture)
+import FixtureTree (copyFixture, writeHackageProject)
 import NativeReport (Mutant (mutantId, mutantOperator, mutantOriginal, mutantReplacement, mutantRuns, mutantStatus), MutantStatus (Equivalent, Killed, NotReached, Survived), Report (reportFiles), ReportedFile (reportedMutants), readReport)
 import PluginBuild (PluginBuild (pluginPackageDb, pluginUnitId), locatePluginBuild)
 import System.Directory (canonicalizePath, createDirectory, doesFileExist, findExecutable, makeAbsolute, removeFile, renameDirectory)
@@ -57,7 +57,7 @@ boundaryTests =
                 let tests = project </> "test/Main.hs"
                     law = Bytes.unlines ["module Main where", "import Eligibility", "import Test.QuickCheck (quickCheckResult, isSuccess)", "import Control.Monad (unless)", "import System.Exit (exitFailure)", "main = do", "  result <- quickCheckResult (\\p x -> choose p x x == (x :: Int))", "  unless (isSuccess result) exitFailure"]
                 Bytes.writeFile (project </> "src/Eligibility.hs") "module Eligibility where\nchoose :: Bool -> a -> a -> a\nchoose p x y = if p then x else y\n"
-                TextIO.writeFile (project </> "cabal.project") "packages: .\n"
+                writeHackageProject project
                 let package = project </> "eligibility.cabal"
                 description <- TextIO.readFile package
                 TextIO.writeFile package (Text.replace "base, eligibility" "base, eligibility, QuickCheck" description)
@@ -226,7 +226,7 @@ boundaryTests =
                 (_, initial) <- run []
                 boundary <- boundaryId initial
                 createDirectory (project </> "laws")
-                Bytes.writeFile (project </> "cabal.project") "packages: .\n"
+                writeHackageProject project
                 Bytes.appendFile (project </> "eligibility.cabal") (Bytes.unlines ["", "test-suite laws", "  type: exitcode-stdio-1.0", "  hs-source-dirs: laws", "  main-is: Main.hs", "  build-depends: base, eligibility, QuickCheck", "  default-language: Haskell2010"])
                 Bytes.writeFile (project </> "laws/Main.hs") (Bytes.unlines ["module Main where", "import Eligibility (eligible)", "import Test.QuickCheck", "import Control.Monad (unless)", "import System.Exit (exitFailure)", "main :: IO ()", "main = do", "  result <- quickCheckResult (forAllShrink (pure (8 :: Int)) shrink (\\n -> eligible n n))", "  unless (isSuccess result) exitFailure"])
                 (result, selected) <- run ["--mutant", Text.unpack boundary]
