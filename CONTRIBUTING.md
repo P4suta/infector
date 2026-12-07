@@ -13,6 +13,8 @@ GitHub runs `mise run check:ci` on pull requests.
 It checks Haskell and Cabal formatting, lints Haskell and workflows, validates the report schema, and builds both source archives.
 For changes to package descriptions, project files, or dependency policy, run `mise run check:packages` and `mise run advisories` locally before pushing.
 GitHub runs both checks on pull requests and merge groups that change their inputs.
+GitHub also scans the pinned dependencies on `main` daily so newly published advisories surface between changes.
+To run the daily scan on demand, select `advisories_only` in the `check` workflow.
 Start Docker and run `mise run check` from the checkout.
 The command checks the Haskell packages, verifies the Rocq proofs, and compares the extracted checker with the version that Infector ships.
 

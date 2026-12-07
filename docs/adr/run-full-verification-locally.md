@@ -16,6 +16,7 @@ Release Please opens routine version proposals that also need a required check.
 One required GitHub Actions job checks formatting, lint, workflow security, and the report schema.
 It verifies that both versioned source archives contain the plugin description.
 Changes to package metadata or policy also run the local checks for component dependencies, test suite membership, and dependency advisories.
+Scan existing pins daily on the default branch for newly published advisories.
 Run compilation, proofs, end-to-end tests, and compiler compatibility locally.
 
 ## Alternatives
