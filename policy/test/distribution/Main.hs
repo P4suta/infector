@@ -108,23 +108,21 @@ main = withSystemTempDirectory "infector-distribution" $ \temporary -> do
             , testCase "the Hackage documentation archives link the public campaign and plugin types" $
                 checkHackageDocs sources scratch cliPackage pluginPackage
             , testCase "the checkout reports the native Haddock version for Hackage before Cabal can build the driver" $ do
-                project <- readFile (root </> "cabal.project.haddock")
-                let programs = [path | ["haddock-location:", path] <- map words (lines project)]
-                    unavailable = scratch </> "unavailable-cabal-home"
-                assertEqual "configured Haddock programs" 2 (length programs)
+                let unavailable = scratch </> "unavailable-cabal-home"
+                    program = "docs" </> "haddock-driver.hs"
                 writeFile unavailable ""
                 inherited <- getEnvironment
-                let isolated = ("CABAL_DIR", unavailable) : filter ((/= "CABAL_DIR") . fst) inherited
+                let isolated = ("CABAL_DIR", unavailable) : filter ((`notElem` ["CABAL_DIR", "CABAL_CONFIG"]) . fst) inherited
                 native <- readProcess "haddock" ["--version"] ""
-                forM_ (zip ["infector", "infector/plugin"] programs) $ \(package, program) -> do
-                    let directory = root </> package
+                forM_ [root, root </> "infector", root </> "infector/plugin"] $ \directory -> do
                     (status, output, errors) <- readCreateProcessWithExitCode (proc (directory </> program) ["--version"]){cwd = Just directory, env = Just isolated} ""
                     assertEqual errors (ExitSuccess, native) (status, output)
                 let build = scratch </> "checkout-docs"
-                cabalAt root ["haddock", "--project-file=cabal.project.haddock", "--haddock-for-hackage", "--builddir=" <> build, "infector-plugin:lib:infector-plugin"]
-                callProcess "tar" ["-xzf", build </> (pluginPackage <> "-docs.tar.gz"), "-C", build]
-                broken <- brokenLinks Hackage (build </> (pluginPackage <> "-docs")) pluginPackage
-                assertEqual "checkout reference" [] broken
+                cabalAt root ["run", root </> "docs/haddock-links.hs", "--", "build", "--project-file=cabal.project.haddock", "--haddock-for-hackage", "--builddir=" <> build, "infector:lib:infector", "infector-plugin:lib:infector-plugin"]
+                forM_ [cliPackage, pluginPackage] $ \package -> do
+                    callProcess "tar" ["-xzf", build </> (package <> "-docs.tar.gz"), "-C", build]
+                    broken <- brokenLinks Hackage (build </> (package <> "-docs")) package
+                    assertEqual ("checkout reference for " <> package) [] broken
             , testCase "Hackage module coverage includes exposed modules missing from the index" $ do
                 let directory = scratch </> "missing-module"
                 createDirectory directory

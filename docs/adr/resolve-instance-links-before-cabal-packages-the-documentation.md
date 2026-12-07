@@ -13,7 +13,8 @@ Cabal strips executable permissions when it archives sources for installation.
 
 ## Decision
 
-Select the driver in a documentation project and repair Haddock's pages before archiving.
+Pass the renderer's absolute path to Cabal from the checkout and source archives.
+Repair pages before archiving.
 Answer Cabal's version query with the installed Haddock before building the renderer.
 Use the class declaration for a method and the shipped source for a private module.
 Read the private protocol interface to document the plugin's reexports.
@@ -24,11 +25,12 @@ Use the compiler's installation path for local dependency links.
 A custom setup script can process documentation.
 The cabal-install 3.16 planner disables per-component builds required by the plugin's private libraries.
 Editing a finished archive would leave the local API reference with different links.
+A relative [Haddock path](https://github.com/haskell/cabal/blob/cabal-install-v3.18.2.0/cabal-install/src/Distribution/Client/ProjectPlanning.hs#L4413-L4430) fails in dependency directories.
 
 ## Consequences
 
-Both packages keep Cabal's standard build and archive format.
-Generating the corrected reference requires the driver in the source distribution.
+Both packages keep Cabal's archive format.
+Source distributions include the renderer.
 
 ## Confirmation
 

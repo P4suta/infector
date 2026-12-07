@@ -69,9 +69,10 @@ The check installs the CLI from its own archive and exercises a surviving mutati
 From the checkout, generate the documentation archives for Hackage with the following command.
 
 ```sh
-cabal haddock --project-file=cabal.project.haddock --haddock-for-hackage infector:lib:infector infector-plugin:lib:infector-plugin
+cabal run docs/haddock-links.hs -- build --project-file=cabal.project.haddock --haddock-for-hackage infector:lib:infector infector-plugin:lib:infector-plugin
 ```
 
+The renderer supplies its absolute executable path so Cabal can use it in dependency build directories.
 Cabal writes both archives to `dist-newstyle`.
 Run `mise run test:docs` to check the module pages, source listings, assets, and Quick Jump entries from fresh source distributions.
 Run `mise run test:links` to check the links in the Markdown documentation, including external sites.
