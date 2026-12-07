@@ -2034,7 +2034,7 @@ The encoding tests thus bite only where the locale decides the encoding.
 In the second container run of commit `14f55dc` on `linux/amd64`, they ran and passed under `LANG=C.UTF-8`, a locale under which an executable without its own setting would pass them as well.
 The test of a working directory that isn't valid Unicode runs only where the file system accepts such a name.
 macOS skips it, and in the same container run the file system accepted the name, the wrapper ran inside the directory, and the test passed.
-The hosted gate runs the suite through `mise run check` on Ubuntu 24.04, and no hosted run has happened yet.
+Run `mise run check` locally to exercise the wrapper on the host file system.
 No test can see a write outside the temporary root.
 
 The tests of the first campaign's decisions live in `infector-test`, and every environment in them is synthetic.
@@ -2326,7 +2326,8 @@ It ran as a user that isn't root, under `LANG=C.UTF-8`, and under the emulation 
 All four steps exited with status 0: the ten gates accepted, every fast and slow suite passed, and the advisory command passed its five steps.
 The `cabal` process printed `Ticker: poll failed: Interrupted system call` many times, in passing steps too, and no check tied that line to the emulation.
 The gates, the suites, and the advisory command thus pass on `linux/amd64` in a container, under emulation and a UTF-8 locale.
-A hosted run, a run without emulation, a locale that isn't UTF-8, a checkout with `.git`, and the workflow's cache step stay unverified.
+The container experiment covered an exported checkout under a UTF-8 locale.
+The full suites and Cabal cache steps later passed in the [first public Ubuntu workflow](https://github.com/P4suta/infector/actions/runs/47745673262).
 The suites that load the plugin passed there, but no check looked at how GHC loaded the shared libraries of the plugin's internal libraries.
 
 Only the swaps between `+` and `-` ran as head switches, the swap of `+` to `-` in experiment 2 and both swaps in the plugin's switch tests.
@@ -2381,7 +2382,7 @@ Deadlines, the precedence of inconclusive results, and the exclusive confirmatio
 The composed and removed channels with the real cabal stay with the zero-configuration unit, since that cabal changed no search path and removed nothing in the verifier's gate.
 Cabal's spelling of a suite in a package below the project root, or in a project of more than one package, stays with that unit too.
 The second container run of commit `14f55dc` ran the contract suite and the acceptance test on `linux/amd64` under emulation and a UTF-8 locale, and both passed.
-Their runs in the hosted gate, without emulation, and under a locale that isn't UTF-8 stay with the platform unit.
+Testing on native Linux under a non-UTF-8 locale remains part of the platform work.
 A check of the dependency closure in cabal's plan would close what `ghc-free-components` leaves open, a dependency on `ghc` through another package.
 The `warnings` gate refuses no diagnostic of a C compiler yet, and that waits until the project holds C sources.
 It also misses a diagnostic header that the output of another job splits across lines, which a later change of the decision may close.
