@@ -6,9 +6,9 @@ import Data.ByteString qualified as ByteString
 import Data.Foldable (toList)
 import Data.List.NonEmpty (NonEmpty)
 import Data.Text.Encoding (encodeUtf8)
-import Infector.Policy.Command (Command (Advisories, Check, CommitMessage, EndToEnd, Format, Staged, Test), parseCommand, repositoryRootFiles, requireRepositoryRoot)
+import Infector.Policy.Command (Command (Advisories, Check, CheckPackages, CommitMessage, EndToEnd, Format, Staged, Test), parseCommand, repositoryRootFiles, requireRepositoryRoot)
 import Infector.Policy.Gate (Environment (Environment), Gate (gateDefaultTargets, gateName), Target (Target))
-import Infector.Policy.Gates (commitMessage, gates, repairs)
+import Infector.Policy.Gates (commitMessage, gates, packageGates, repairs)
 import Infector.Policy.Report (GateResult (Ran, Skipped), Report (Report), nothingToCheck, reportResults, reportUsageFailure)
 import Infector.Policy.Run (discover, runAdvisoryCommand, runGate, runSuites)
 import Infector.Policy.Staged (StagedCheck (CheckCovered, SkipUncovered), StagedPlan (NothingToCheck, StagedChecks), planStaged)
@@ -26,11 +26,14 @@ main = do
     directory <- getCurrentDirectory
     missingRootFiles <- filterM (fmap not . doesFileExist . (directory </>)) repositoryRootFiles
     environment <- Environment directory <$> getSearchPath
+    let runDefault :: [Gate] -> IO ()
+        runDefault selected = emit . reportResults =<< traverse (runOverDefaultTargets environment) selected
     case parseCommand arguments >>= requireRepositoryRoot missingRootFiles of
         Left failure -> emit (reportUsageFailure failure)
-        Right Check -> emit . reportResults =<< traverse (runOverDefaultTargets environment) gates
+        Right Check -> runDefault gates
+        Right CheckPackages -> runDefault packageGates
         Right (Staged files) -> emit =<< runStaged environment files
-        Right Format -> emit . reportResults =<< traverse (runOverDefaultTargets environment) repairs
+        Right Format -> runDefault repairs
         Right (CommitMessage path) -> emit . reportResults . pure . Ran (gateName commitMessage) =<< runGate environment commitMessage [Target path]
         Right Test -> emit . suiteRunReport =<< runSuites environment fastSuites
         Right EndToEnd -> emit . suiteRunReport =<< runSuites environment slowSuites

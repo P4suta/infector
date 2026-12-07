@@ -1,6 +1,8 @@
 cabal-version: 3.12
 name: infector-plugin
+-- x-release-please-start-version
 version: 1.0.0
+-- x-release-please-end
 synopsis: The GHC plugin that embeds every mutant of a module behind its own guard
 description:
   The Infector plugin checks source replacements with GHC, instruments the

@@ -94,6 +94,17 @@ main =
                     assertExit ExitSuccess run
                     assertStream StandardOutput (reportStandardOutput (reportResults [Ran (gateName gate) Accepted | gate <- gates])) run
                     assertStream StandardError "" run
+                , testCase "check-packages checks dependencies and suite membership without external tools" . withScratch $ \scratch -> do
+                    repository <- scratchRepository scratch
+                    let checkPackages = runRepositoryGatesOn (Just []) repository ["check-packages"]
+                    accepted <- checkPackages
+                    assertExit ExitSuccess accepted
+                    assertStream StandardOutput "ghc-free-components: accepted\nlisted-test-suites: accepted\n" accepted
+                    let invalid = repository </> "policy/fixtures/ghc-free-components/rejected/tool-library-lists-plugin/infector.cabal"
+                    copyTree invalid (repository </> "infector/infector.cabal")
+                    rejected <- checkPackages
+                    assertExit (ExitFailure 1) rejected
+                    assertContains StandardOutput ["ghc-free-components: rejected", "library lists infector-plugin", "listed-test-suites: rejected", "infector:test:infector-contract-test"] rejected
                 , testCase "staged rejects a Haskell source with a formatting defect and names the gate and the file" . withScratch $ \scratch -> do
                     repository <- scratchRepository scratch
                     _ <- appendBlankLines repository haskellSource

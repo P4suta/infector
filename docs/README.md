@@ -93,10 +93,12 @@ If the compiler supplies an interface without HTML, the driver links to the matc
 
 Add the library and its matching test wrapper to the executable or test suite that runs the campaign.
 
+<!-- x-release-please-start-version -->
 ```cabal
 build-depends: base, directory, filepath, infector ^>=1.0.0
 build-tool-depends: infector:infector ^>=1.0.0
 ```
+<!-- x-release-please-end -->
 
 Run the program in the target Cabal project.
 Cabal provides the build tool when you run the consumer with `cabal test`.
@@ -139,7 +141,9 @@ selectMutation token options = do
   pure options{optionMutant = Just identifier}
 ```
 
+<!-- x-release-please-start-version -->
 To inspect the linked plugin, add `infector-plugin ^>=1.0.0` to `build-depends` and import `Infector.Plugin` qualified as `Plugin`.
+<!-- x-release-please-end -->
 Read its version with `Plugin.pluginVersion Plugin.identity`.
 Read its build fingerprint with `Plugin.renderDigest (Plugin.pluginBuild Plugin.identity)`.
 

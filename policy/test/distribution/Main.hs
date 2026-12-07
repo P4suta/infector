@@ -36,11 +36,17 @@ main = withSystemTempDirectory "infector-distribution" $ \temporary -> do
                 found -> fail ("expected one archive containing " <> description <> ", found " <> show found)
     cliPackage <- packageWith "infector.cabal"
     pluginPackage <- packageWith "infector-plugin.cabal"
+    versionFile <- readFile (root </> "version.txt")
+    releaseVersion <- case lines versionFile of
+        [version] -> pure version
+        _ -> fail "version.txt must contain one package version"
     writeFile (sources </> "cabal.project") (unlines ("packages:" : map ("  " <>) packages))
     defaultMain $
         testGroup
             "source distributions"
-            [ testCase "installing from the checkout exposes the public CLI" $
+            [ testCase "the Hackage source archives use the release version" $
+                assertEqual "source archives" ["infector-" <> releaseVersion, "infector-plugin-" <> releaseVersion] [cliPackage, pluginPackage]
+            , testCase "installing from the checkout exposes the public CLI" $
                 installCli root (scratch </> "checkout-bin")
             , testCase "both archives carry the license texts and instructions" $
                 forM_ packages $ \packageDir ->
@@ -100,8 +106,8 @@ main = withSystemTempDirectory "infector-distribution" $ \temporary -> do
                         , "  type: exitcode-stdio-1.0"
                         , "  main-is: Main.hs"
                         , "  default-language: Haskell2010"
-                        , "  build-depends: base, bytestring, containers, directory, filepath, infector ^>=1.0.0, infector-plugin ^>=1.0.0, text"
-                        , "  build-tool-depends: infector:infector ^>=1.0.0"
+                        , "  build-depends: base, bytestring, containers, directory, filepath, infector ^>=" <> releaseVersion <> ", infector-plugin ^>=" <> releaseVersion <> ", text"
+                        , "  build-tool-depends: infector:infector ^>=" <> releaseVersion
                         ]
                 copyFile (root </> "policy/fixtures/distribution/campaign-client/Main.hs") (consumer </> "Main.hs")
                 cabalAt consumer (["test", "infector-consumer:test:verdicts", "--enable-tests", "--test-show-details=failures"] <> map ("--test-option=" <>) [target, sources </> cliPackage, pluginPackage])

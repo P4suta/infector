@@ -9,11 +9,18 @@ For a security concern, follow the [private reporting instructions](SECURITY.md)
 ## Test a change
 
 Install the pinned tools using the [checkout instructions](README.md#installation).
+GitHub runs `mise run check:ci` on pull requests.
+It checks Haskell and Cabal formatting, lints Haskell and workflows, validates the report schema, and builds both source archives.
+For changes to package descriptions, project files, or dependency policy, run `mise run check:packages` and `mise run advisories` locally before pushing.
+GitHub runs both checks on pull requests and merge groups that change their inputs.
+GitHub also scans the pinned dependencies on `main` daily so newly published advisories surface between changes.
+To run the daily scan on demand, select `advisories_only` in the `check` workflow.
 Start Docker and run `mise run check` from the checkout.
 The command checks the Haskell packages, verifies the Rocq proofs, and compares the extracted checker with the version that Infector ships.
 
 Run `mise run e2e` when a change affects builds, suite execution, or report output.
 For a packaging change, run `mise run test:distribution` to check both source archives outside the checkout.
+Run `mise run check:local` for the full local verification before merging a release proposal.
 In a pull request, link the issue and include the command and result that verify the change.
 
 ## Check package dependencies
@@ -27,6 +34,13 @@ Run `mise run test:compatibility` to build and exercise the plugin with GHC 9.14
 
 ## Prepare a GitHub release
 
-Verify the release candidate using the [project's verification strategy](docs/architecture.md#verification-strategy).
-Create a draft for the version tag, attach the finished assets, and publish the draft once.
+Release Please opens or updates one pull request for the CLI and the bundled plugin when release-worthy Conventional Commits reach `main`.
+Review the proposed version and changelog, then verify the candidate using the [project's verification strategy](docs/architecture.md#verification-strategy).
+Merge the release pull request when ready to reserve the version tag and create a draft GitHub release.
+Run `mise run test:distribution` at the tagged revision to test installation and use of both source packages.
+Build the archives from the same revision with `mise x -- cabal sdist infector infector-plugin`, attach them to the draft, and publish it once.
 Use a new version tag when a published asset needs a correction.
+
+To check the release automation's credentials, run the Release proposal workflow on `main` with `verify_only` selected.
+The check requests read access and verifies that the GitHub App token covers only the Infector repository.
+Credential checks use a separate queue from release updates.

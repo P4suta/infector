@@ -34,6 +34,72 @@ run = [
 description = "Check the equivalence and scheduling proofs and reproduce the shipped Haskell kernel"
 run = "runghc proof/Check.hs"
 
+[tasks."check:ci"]
+description = "Check tracked sources, workflows, the report schema, and both source archives"
+run = [
+  '''
+  set -eu
+  inputs=$(mktemp -d)
+  trap 'rm -rf "$inputs"' EXIT
+  haskell_files() {
+    git ls-files -z -- "$@" \
+      ':(exclude)infector/fixtures' ':(exclude)infector/plugin/fixtures' ':(exclude)policy/fixtures' \
+      ':(exclude)infector/docs' ':(exclude)infector/plugin/docs'
+  }
+  lint_sources() {
+    if [ -s "$2" ]; then
+      xargs -0 hlint --hint="$1" -- < "$2"
+      xargs -0 hlint --hint="$1" --show --only='Avoid restricted function' --only='Avoid restricted module' -- < "$2"
+    fi
+  }
+  haskell_files ':(glob)infector/**/*.hs' ':(glob)policy/**/*.hs' > "$inputs/haskell"
+  haskell_files ':(glob)infector/**/Infector/Core/**/*.hs' ':(glob)policy/**/Infector/Core/**/*.hs' > "$inputs/core"
+  xargs -0 fourmolu --mode check --config fourmolu.yaml -- < "$inputs/haskell"
+  lint_sources .hlint.yaml "$inputs/haskell"
+  lint_sources policy/core-purity.yaml "$inputs/core"
+  git ls-files -z -- '*.cabal' ':(exclude,glob)**/fixtures/**' > "$inputs/cabal"
+  xargs -0 cabal-gild --mode check -- < "$inputs/cabal"
+  git ls-files -z -- '.github/workflows/*.yml' '.github/workflows/*.yaml' > "$inputs/workflows"
+  xargs -0 actionlint -shellcheck= -pyflakes= -- < "$inputs/workflows"
+  xargs -0 zizmor --offline --strict-collection --config=policy/workflow-security.yaml -- < "$inputs/workflows"
+  ''',
+  { task = "test:report-schema" },
+  { task = "test:source-archives" },
+]
+
+[tasks."check:packages"]
+description = "Check Cabal component dependencies and test suite membership"
+run = "cabal run -v0 infector-policy:exe:repository-gates -- check-packages"
+
+[tasks."test:source-archives"]
+description = "Build both Cabal source archives and locate their plugin descriptions at the release version"
+run = '''
+set -eu
+archives=$(mktemp -d)
+trap 'rm -rf "$archives"' EXIT
+version=$(cat version.txt)
+(cd infector && cabal check)
+(cd infector/plugin && cabal check)
+cabal sdist --output-directory="$archives" infector infector-plugin
+tar -tzf "$archives/infector-$version.tar.gz" "infector-$version/plugin/infector-plugin.cabal"
+tar -tzf "$archives/infector-plugin-$version.tar.gz" "infector-plugin-$version/infector-plugin.cabal"
+'''
+
+[tasks."check:local"]
+description = "Run the local suites, proofs, distribution, dependency, and compiler compatibility checks"
+run = [
+  "cabal update",
+  { task = "deps:outdated" },
+  { task = "check" },
+  { task = "e2e" },
+  { task = "test:distribution" },
+  { task = "test:links", args = [
+    "--offline",
+  ] },
+  { task = "advisories" },
+  { task = "test:compatibility" },
+]
+
 [tasks."test:report-schema"]
 description = "Validate the encoded Stryker fixture against the published schema"
 run = "jsonschema validate infector/fixtures/reports/mutation-testing-report-schema.json infector/fixtures/reports/stryker.json"
@@ -65,8 +131,15 @@ run = """mise x ghc@ref:9.14.1 cabal@3.16.1.0 -- cabal test \\
   --test-option=-p --test-option='/builds the bundled plugin without configuration/'"""
 
 [tasks.advisories]
-description = "Match the pinned dependencies with a local copy of the published advisories"
-run = "cabal run -v0 infector-policy:exe:repository-gates -- advisories"
+description = "Validate the advisory exceptions and scan the pinned dependencies"
+run = [
+  "test -s .hlint.yaml",
+  { task = "check:staged", args = [
+    ".hlint.yaml",
+    "policy/core-purity.yaml",
+  ] },
+  "cabal run -v0 infector-policy:exe:repository-gates -- advisories",
+]
 
 [tasks."deps:outdated"]
 description = "Report updates to Cabal bounds and freeze pins and check compatible direct dependencies"

@@ -1558,7 +1558,7 @@ A directive that matches no mutant appears in the report as stale.
 
 The repository's gates exist, and each one is a value defined once in the module `Infector.Policy.Gates` of the development package under `policy/`.
 The developer command `repository-gates` and the policy test suites run those same values.
-`repository-gates` accepts the commands `check`, `staged`, `format`, `commit-message`, `test`, `e2e`, and `advisories`.
+`repository-gates` accepts the commands `check`, `check-packages`, `staged`, `format`, `commit-message`, `test`, `e2e`, and `advisories`.
 `check` runs every gate over its default targets.
 Together those targets hold the sources and package descriptions of the development package and the two product packages, `.github/workflows`, and the Cabal project at the repository root.
 `staged` runs the gates that check single files over the files it receives, and it skips every file below the fixture roots `policy/fixtures`, `infector/fixtures`, and `infector/plugin/fixtures`.
@@ -1581,14 +1581,20 @@ One test invocation of all the fast suites in a fresh build directory without a 
 Cabal ran the plugin's pure suite before it had registered the plugin's library, which another listed suite needed.
 A build of the listed targets first made that invocation pass, and so did one test invocation per suite without a build.
 The build first keeps a failed build apart from a failed suite, and it ran faster from a cold build directory.
-Each task of `mise.toml` is a call of `repository-gates`, and `mise run check` runs `repository-gates check` and then the `test` task.
+`mise run check` runs `repository-gates check`, checks the Rocq proofs, runs the fast suites, and validates the report schema.
 `mise run test` runs `repository-gates test` over the fast suites, the contract suite of `infector` among them.
 `mise run e2e` runs `repository-gates e2e` over the slow suites, the end-to-end policy suite and the acceptance suite of `infector`.
-`mise run advisories` runs `repository-gates advisories`, which stays out of `check`.
+`mise run advisories` validates the lint restrictions for each advisory exception before running `repository-gates advisories`.
 The end-to-end policy suite performs real Cabal builds and runs the compiled `repository-gates` as a separate process.
 The Lefthook pre-commit hook runs `mise run check:staged` on the staged files.
 The commit-msg hook runs `mise run check:commit-message` on the message file that git passes to it.
 The pre-push hook runs `mise run check` and then `mise run e2e`.
+The required GitHub check runs `mise run check:ci` on pull requests and merge groups.
+It checks the tracked source files, workflows, report schema, and archive layout with standalone tools.
+HLint enforces the global restrictions and the rules for pure core modules even where source files suppress hints.
+Changes to Cabal descriptions, project files, tools, or dependency policy also run `mise run check:packages` and `mise run advisories` on GitHub.
+The package check uses the same component dependency and test suite rules as `repository-gates check`.
+The [local verification decision](adr/run-full-verification-locally.md) describes when contributors run `mise run check:local`.
 The record [write project automation in Haskell](adr/write-project-automation-in-haskell.md) explains why the gates are Haskell programs behind thin `mise` tasks.
 
 `repository-gates check` runs ten gates in a fixed order.
@@ -2028,7 +2034,7 @@ The encoding tests thus bite only where the locale decides the encoding.
 In the second container run of commit `14f55dc` on `linux/amd64`, they ran and passed under `LANG=C.UTF-8`, a locale under which an executable without its own setting would pass them as well.
 The test of a working directory that isn't valid Unicode runs only where the file system accepts such a name.
 macOS skips it, and in the same container run the file system accepted the name, the wrapper ran inside the directory, and the test passed.
-The hosted gate runs the suite through `mise run check` on Ubuntu 24.04, and no hosted run has happened yet.
+Run `mise run check` locally to exercise the wrapper on the host file system.
 No test can see a write outside the temporary root.
 
 The tests of the first campaign's decisions live in `infector-test`, and every environment in them is synthetic.
@@ -2320,7 +2326,8 @@ It ran as a user that isn't root, under `LANG=C.UTF-8`, and under the emulation 
 All four steps exited with status 0: the ten gates accepted, every fast and slow suite passed, and the advisory command passed its five steps.
 The `cabal` process printed `Ticker: poll failed: Interrupted system call` many times, in passing steps too, and no check tied that line to the emulation.
 The gates, the suites, and the advisory command thus pass on `linux/amd64` in a container, under emulation and a UTF-8 locale.
-A hosted run, a run without emulation, a locale that isn't UTF-8, a checkout with `.git`, and the workflow's cache step stay unverified.
+The container experiment covered an exported checkout under a UTF-8 locale.
+The full suites and Cabal cache steps later passed in the [first public Ubuntu workflow](https://github.com/P4suta/infector/actions/runs/47745673262).
 The suites that load the plugin passed there, but no check looked at how GHC loaded the shared libraries of the plugin's internal libraries.
 
 Only the swaps between `+` and `-` ran as head switches, the swap of `+` to `-` in experiment 2 and both swaps in the plugin's switch tests.
@@ -2375,7 +2382,7 @@ Deadlines, the precedence of inconclusive results, and the exclusive confirmatio
 The composed and removed channels with the real cabal stay with the zero-configuration unit, since that cabal changed no search path and removed nothing in the verifier's gate.
 Cabal's spelling of a suite in a package below the project root, or in a project of more than one package, stays with that unit too.
 The second container run of commit `14f55dc` ran the contract suite and the acceptance test on `linux/amd64` under emulation and a UTF-8 locale, and both passed.
-Their runs in the hosted gate, without emulation, and under a locale that isn't UTF-8 stay with the platform unit.
+Testing on native Linux under a non-UTF-8 locale remains part of the platform work.
 A check of the dependency closure in cabal's plan would close what `ghc-free-components` leaves open, a dependency on `ghc` through another package.
 The `warnings` gate refuses no diagnostic of a C compiler yet, and that waits until the project holds C sources.
 It also misses a diagnostic header that the output of another job splits across lines, which a later change of the decision may close.
