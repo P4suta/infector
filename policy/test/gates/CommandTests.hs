@@ -2,7 +2,7 @@ module CommandTests (commandTests) where
 
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Infector.Policy.Command (
-    Command (Advisories, Check, CommitMessage, EndToEnd, Format, Staged, Test),
+    Command (Advisories, Check, CheckPackages, CommitMessage, EndToEnd, Format, Staged, Test),
     UsageFailure (MissingCommand, MissingCommitMessageFile, MissingStagedFiles, UnexpectedArguments, UnknownCommand),
     parseCommand,
  )
@@ -15,6 +15,9 @@ commandTests =
         "parseCommand"
         [ testCase "reads check" $
             parseCommand ["check"] @?= Right Check
+        , testCase "reads check-packages and refuses a path after it" $
+            map parseCommand [["check-packages"], ["check-packages", "infector"]]
+                @?= [Right CheckPackages, Left (UnexpectedArguments CheckPackages ("infector" :| []))]
         , testCase "reads format" $
             parseCommand ["format"] @?= Right Format
         , testCase "reads advisories, and refuses an argument after it" $

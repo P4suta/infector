@@ -3,6 +3,7 @@
 -- | The repository's gates, each defined once for the developer command and the policy tests.
 module Infector.Policy.Gates (
     gates,
+    packageGates,
     repairs,
     formatHaskell,
     formatCabal,
@@ -49,7 +50,11 @@ import System.FilePath (equalFilePath, normalise, splitDirectories, takeDirector
 
 -- | Every gate, in the order the developer command runs them.
 gates :: [Gate]
-gates = [formatHaskell, formatCabal, lint, corePurity, ghcFreeComponents, listedTestSuites, warnings, workflowSyntax, workflowSecurity, guardedIgnores]
+gates = [formatHaskell, formatCabal, lint, corePurity] <> packageGates <> [warnings, workflowSyntax, workflowSecurity, guardedIgnores]
+
+-- | The gates that read the Cabal package and project descriptions.
+packageGates :: [Gate]
+packageGates = [ghcFreeComponents, listedTestSuites]
 
 {- | The repair of every gate whose defects a tool repairs, in the order of the gate list.
 Each is its gate with the repair in place of the check, and it never rewrites a file below a fixture root.

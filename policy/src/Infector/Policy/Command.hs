@@ -22,6 +22,8 @@ type Command :: Type
 data Command
     = -- | Runs every gate over its default targets.
       Check
+    | -- | Checks the package descriptions and the project's test suite inventory.
+      CheckPackages
     | -- | Runs the gates that check single files over these files staged for a commit.
       Staged (NonEmpty FilePath)
     | -- | Rewrites the default targets of every gate whose defects a tool repairs.
@@ -58,6 +60,7 @@ parseCommand :: [String] -> Either UsageFailure Command
 parseCommand [] = Left MissingCommand
 parseCommand (word : arguments) = case word of
     "check" -> withNothingAfter Check arguments
+    "check-packages" -> withNothingAfter CheckPackages arguments
     "format" -> withNothingAfter Format arguments
     "test" -> withNothingAfter Test arguments
     "e2e" -> withNothingAfter EndToEnd arguments
@@ -74,6 +77,7 @@ parseCommand (word : arguments) = case word of
 -- | The word that names a command on the command line.
 commandName :: Command -> Text
 commandName Check = "check"
+commandName CheckPackages = "check-packages"
 commandName (Staged _) = "staged"
 commandName Format = "format"
 commandName (CommitMessage _) = "commit-message"
@@ -91,6 +95,7 @@ usageText =
         , ""
         , "commands:"
         , "  check           run every gate over its default targets"
+        , "  check-packages  check component dependencies and test suite membership"
         , "  staged FILE...  run the gates that check single files over these files staged for a commit"
         , "  format          rewrite the default targets of every gate whose defects a tool repairs"
         , "  commit-message FILE"
