@@ -1775,7 +1775,8 @@ It copies the fixture `infector/fixtures/e2e/plain/` to a fresh temporary direct
 The fixture's library holds three plus signs in three functions.
 Its suite detects the swap to minus in the first, evaluates the second without noticing the swap, and never calls the third.
 The suite depends on `infector-plugin`, so cabal builds and registers the plugin before the suite runs.
-The test takes the nearest ancestor of `HASKELL_DIST_DIR` that holds `cache/plan.json` as the build directory, and it reads the plugin's unit id from that plan.
+Starting at the running executable, the test searches its parent directories for `cache/plan.json`.
+It checks that the plan lists the executable as the local `infector-e2e` suite and reads the plugin's unit ID from the same plan.
 It passes that unit id and the package database `packagedb/<compiler-id>` of the build directory to `infector run`.
 A logging stand-in named `cabal` comes first on the search path of the run, and it records each invocation before it runs the real cabal.
 

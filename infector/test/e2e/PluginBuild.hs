@@ -1,8 +1,8 @@
 {-# LANGUAGE DerivingStrategies #-}
 {-# LANGUAGE OverloadedStrings #-}
 
-{- | The build of @infector-plugin@ that cabal made for this suite, which cabal builds and registers first because the suite depends on it.
-The suite finds it through its own dist directory, which cabal passes in @HASKELL_DIST_DIR@.
+{- | The local build of @infector-plugin@ registered for the running test suite.
+Cabal builds the plugin first because the suite depends on it.
 -}
 module PluginBuild (
     BuildPlan (planCompilerId),
@@ -17,7 +17,7 @@ import Data.Maybe (mapMaybe)
 -- The dependency on the plugin, which this import keeps in use, makes cabal build and register it before the suite runs.
 import Infector.Plugin ()
 import System.Directory (canonicalizePath, doesFileExist)
-import System.Environment (lookupEnv)
+import System.Environment (getExecutablePath)
 import System.FilePath (equalFilePath, takeDirectory, (<.>), (</>))
 import Test.Tasty.HUnit (assertFailure)
 
@@ -30,23 +30,22 @@ data PluginBuild = PluginBuild
     }
     deriving stock (Show)
 
-{- | Finds the build directory as the nearest ancestor of this suite's dist directory that holds @cache/plan.json@.
-Cabal names a dist directory relative to the package directory where it runs the suite, or absolutely.
-The plan must list that dist directory and exactly one local library unit of @infector-plugin@, whose registration must exist in @packagedb/<compiler-id>@.
+{- | Finds the nearest ancestor of the running executable that holds @cache/plan.json@.
+The plan must name the executable as the local @infector-e2e@ suite and list one local @infector-plugin@ library registered in @packagedb/<compiler-id>@.
 -}
 locatePluginBuild :: IO PluginBuild
 locatePluginBuild = do
-    distDir <- lookupEnv "HASKELL_DIST_DIR" >>= maybe (assertFailure missingDistDir) pure
-    suiteDistDir <- canonicalizePath distDir
-    candidates <- filterM (doesFileExist . planFile) (ancestors suiteDistDir)
+    suiteExecutable <- getExecutablePath >>= canonicalizePath
+    candidates <- filterM (doesFileExist . planFile) (ancestors suiteExecutable)
     buildDirectory <- case candidates of
         nearest : _ -> pure nearest
-        [] -> assertFailure ("no ancestor of HASKELL_DIST_DIR " <> suiteDistDir <> " holds cache/plan.json")
+        [] -> assertFailure ("no ancestor of " <> suiteExecutable <> " holds cache/plan.json")
     plan <- eitherDecodeFileStrict (planFile buildDirectory) >>= either (assertFailure . undecodable buildDirectory) pure
-    planDistDirs <- traverse canonicalizePath (mapMaybe unitDistDir (planUnits plan))
-    unless (any (equalFilePath suiteDistDir) planDistDirs) . assertFailure $
-        planFile buildDirectory <> " lists no unit with the dist directory " <> suiteDistDir
-    pluginUnit <- case filter isPluginLibrary (planUnits plan) of
+    let suites = filter (isLocalComponent "infector" "test:infector-e2e") (planUnits plan)
+    suiteBinaries <- traverse canonicalizePath (mapMaybe unitBinFile suites)
+    unless (any (equalFilePath suiteExecutable) suiteBinaries) . assertFailure $
+        planFile buildDirectory <> " does not list " <> suiteExecutable <> " as the local infector-e2e executable"
+    pluginUnit <- case filter (isLocalComponent "infector-plugin" "lib") (planUnits plan) of
         [single] -> pure (unitId single)
         found -> assertFailure (planFile buildDirectory <> " lists " <> show (map unitId found) <> " instead of one local infector-plugin library")
     packageDb <- canonicalizePath (buildDirectory </> "packagedb" </> planCompilerId plan)
@@ -54,18 +53,15 @@ locatePluginBuild = do
     unless registered . assertFailure $ "the package database " <> packageDb <> " holds no registration of " <> pluginUnit
     pure (PluginBuild packageDb pluginUnit)
   where
-    missingDistDir :: String
-    missingDistDir = "HASKELL_DIST_DIR is not set; run this suite through cabal test, which sets it to the suite's dist directory"
-
     planFile :: FilePath -> FilePath
     planFile directory = directory </> "cache" </> "plan.json"
 
     undecodable :: FilePath -> String -> String
     undecodable directory reason = "cannot read the build plan " <> planFile directory <> ": " <> reason
 
-    isPluginLibrary :: PlanUnit -> Bool
-    isPluginLibrary unit =
-        unitPackageName unit == "infector-plugin" && unitComponentName unit == Just "lib" && unitStyle unit == Just "local"
+    isLocalComponent :: String -> String -> PlanUnit -> Bool
+    isLocalComponent package component unit =
+        unitPackageName unit == package && unitComponentName unit == Just component && unitStyle unit == Just "local"
 
 -- | The ancestors of a path, nearest first, up to but excluding the root.
 ancestors :: FilePath -> [FilePath]
@@ -88,7 +84,7 @@ data PlanUnit = PlanUnit
     , unitPackageName :: String
     , unitComponentName :: Maybe String
     , unitStyle :: Maybe String
-    , unitDistDir :: Maybe FilePath
+    , unitBinFile :: Maybe FilePath
     }
 
 instance FromJSON PlanUnit where
@@ -98,4 +94,4 @@ instance FromJSON PlanUnit where
             <*> unit .: "pkg-name"
             <*> unit .:? "component-name"
             <*> unit .:? "style"
-            <*> unit .:? "dist-dir"
+            <*> unit .:? "bin-file"
