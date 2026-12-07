@@ -43,3 +43,4 @@ Use a new version tag when a published asset needs a correction.
 
 To check the release automation's credentials, run the Release proposal workflow on `main` with `verify_only` selected.
 The check requests read access and verifies that the GitHub App token covers only the Infector repository.
+Credential checks use a separate queue from release updates.
