@@ -27,6 +27,12 @@ Run `mise run test:compatibility` to build and exercise the plugin with GHC 9.14
 
 ## Prepare a GitHub release
 
-Verify the release candidate using the [project's verification strategy](docs/architecture.md#verification-strategy).
-Create a draft for the version tag, attach the finished assets, and publish the draft once.
+Release Please opens or updates one pull request for the CLI and the bundled plugin when release-worthy Conventional Commits reach `main`.
+Review the proposed version and changelog, then verify the candidate using the [project's verification strategy](docs/architecture.md#verification-strategy).
+Merge the release pull request when ready to reserve the version tag and create a draft GitHub release.
+Run `mise run test:distribution` at the tagged revision to test installation and use of both source packages.
+Build the archives from the same revision with `mise x -- cabal sdist infector infector-plugin`, attach them to the draft, and publish it once.
 Use a new version tag when a published asset needs a correction.
+
+To check the release automation's credentials, run the Release proposal workflow on `main` with `verify_only` selected.
+The check requests read access and verifies that the GitHub App token covers only the Infector repository.
