@@ -59,11 +59,14 @@ mise x -- cabal upload "infector-plugin-$version.tar.gz" "infector-$version.tar.
 Check each candidate page for warnings, the description, the changelog, and the source repository links.
 To preview a candidate's API reference, pass its documentation archive to `cabal upload --documentation` without `--publish`.
 Publish the plugin first, because the CLI's end-to-end suite depends on it.
+The second command runs after the plugin's upload succeeds.
 
 ```sh
-mise x -- cabal upload --publish "infector-plugin-$version.tar.gz"
-mise x -- cabal upload --publish "infector-$version.tar.gz"
+mise x -- cabal upload --publish "infector-plugin-$version.tar.gz" &&
+  mise x -- cabal upload --publish "infector-$version.tar.gz"
 ```
+
+When resuming an interrupted release, open `https://hackage.haskell.org/package/infector-plugin-$version` and publish the CLI after the page exists.
 
 Then upload both documentation archives as described in [Build the API reference](docs/README.md#build-the-api-reference).
 Authenticate with a Hackage API token through `--token` or the `token` field of the Cabal configuration.
