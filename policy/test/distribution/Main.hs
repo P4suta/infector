@@ -6,8 +6,22 @@ module Main (main) where
 import Control.Monad (filterM, forM_)
 import Data.ByteString qualified as Bytes
 import Data.ByteString.Char8 qualified as Char8
-import Data.List (isInfixOf, isPrefixOf)
+import Data.List (isInfixOf, isPrefixOf, isSuffixOf)
 import Data.Text qualified as Text
+import Distribution.Compiler (CompilerFlavor (GHC))
+import Distribution.PackageDescription (
+    KnownRepoType (Git),
+    PackageDescription (author, bugReports, copyright, homepage, maintainer, sourceRepos, testedWith),
+    RepoKind (RepoHead, RepoThis),
+    RepoType (KnownRepoType),
+    SourceRepo (repoKind, repoLocation, repoSubdir, repoTag, repoType),
+    packageDescription,
+ )
+import Distribution.PackageDescription.Parsec (parseGenericPackageDescription, runParseResult)
+import Distribution.Parsec (simpleParsec)
+import Distribution.Pretty (prettyShow)
+import Distribution.Utils.ShortText (fromShortText)
+import Distribution.Version (withinRange)
 import DocumentationLinks (Location (Hackage, Local), brokenLinks, undocumentedDeclarations)
 import System.Directory (canonicalizePath, copyFile, createDirectory, doesDirectoryExist, doesFileExist, findExecutable, getCurrentDirectory, getPermissions, listDirectory, removeFile, setOwnerExecutable, setPermissions)
 import System.Environment (getEnv, getEnvironment)
@@ -50,10 +64,26 @@ main = withSystemTempDirectory "infector-distribution" $ \temporary -> do
                 installCli root (scratch </> "checkout-bin")
             , testCase "both archives carry the license texts and instructions" $
                 forM_ packages $ \packageDir ->
-                    forM_ ["LICENSE-APACHE", "LICENSE-MIT", "README.md", "docs/README.md", "docs/haddock-driver.hs", "docs/haddock-links.hs"] $ \file -> do
+                    forM_ ["CHANGELOG.md", "LICENSE-APACHE", "LICENSE-MIT", "README.md", "docs/README.md", "docs/haddock-driver.hs", "docs/haddock-links.hs"] $ \file -> do
                         expected <- Bytes.readFile (root </> file)
                         actual <- Bytes.readFile (sources </> packageDir </> file)
                         assertEqual (packageDir </> file) expected actual
+            , testCase "both package descriptions name a contact, the repository, the release tag, and the running compiler" $ do
+                reported <- readProcess "ghc" ["--numeric-version"] ""
+                compiler <- maybe (fail ("unparsable GHC version: " <> reported)) pure (simpleParsec (filter (/= '\n') reported))
+                forM_ [(cliPackage, "infector.cabal", "infector"), (pluginPackage, "infector-plugin.cabal", "infector/plugin")] $ \(archive, file, subdirectory) -> do
+                    bytes <- Bytes.readFile (sources </> archive </> file)
+                    description <- either (fail . show) (pure . packageDescription) (snd (runParseResult (parseGenericPackageDescription bytes)))
+                    let text field = fromShortText (field description)
+                        repository = text homepage
+                        repositories kind = [repo | repo <- sourceRepos description, repoKind repo == kind]
+                    assertBool (file <> " maintainer address") (any (\word -> "<" `isPrefixOf` word && '@' `elem` word && ">" `isSuffixOf` word) (words (text maintainer)))
+                    assertBool (file <> " author and copyright") (not (null (text author)) && not (null (text copyright)))
+                    assertBool (file <> " homepage") ("https://" `isPrefixOf` repository)
+                    assertEqual (file <> " bug reports") (repository <> "/issues") (text bugReports)
+                    assertEqual (file <> " head repository") [(Just (KnownRepoType Git), Just (repository <> ".git"), Just subdirectory)] [(repoType repo, repoLocation repo, repoSubdir repo) | repo <- repositories RepoHead]
+                    assertEqual (file <> " release repository") [(Just (KnownRepoType Git), Just (repository <> ".git"), Just ("v" <> releaseVersion), Just subdirectory)] [(repoType repo, repoLocation repo, repoTag repo, repoSubdir repo) | repo <- repositories RepoThis]
+                    assertBool (file <> " tested-with " <> prettyShow compiler) (or [withinRange compiler range | (GHC, range) <- testedWith description])
             , testCase "both archives preserve their tracked fixtures byte for byte" $
                 forM_ [("infector", cliPackage, ["fixtures", "plugin/fixtures/contract"]), ("infector/plugin", pluginPackage, ["fixtures"])] $ \(checkout, archive, paths) -> do
                     let directory = root </> checkout

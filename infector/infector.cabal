@@ -1,7 +1,7 @@
 cabal-version: 3.12
 name: infector
 -- x-release-please-start-version
-version: 1.0.0
+version: 0.1.0
 -- x-release-please-end
 synopsis: Find source changes that a Cabal project's tests miss
 description:
@@ -9,14 +9,20 @@ description:
   the project's test suites to report which source changes they detect.
 
 category: Testing
-maintainer: Yasunobu
+homepage: https://github.com/P4suta/infector
+bug-reports: https://github.com/P4suta/infector/issues
+author: Yasunobu
+maintainer: Yasunobu <hi@yasunobu.dev>
+copyright: Yasunobu
 license: MIT OR Apache-2.0
 license-files:
   LICENSE-APACHE
   LICENSE-MIT
 
 build-type: Simple
+tested-with: ghc ==9.14.1 || ==9.14.2
 extra-doc-files:
+  CHANGELOG.md
   docs/README.md
   docs/source/*.hs
   LICENSE-APACHE
@@ -46,6 +52,19 @@ extra-source-files:
   plugin/infector-plugin.cabal
   plugin/protocol/**/*.hs
   plugin/src/**/*.hs
+
+source-repository head
+  type: git
+  location: https://github.com/P4suta/infector.git
+  subdir: infector
+
+source-repository this
+  type: git
+  location: https://github.com/P4suta/infector.git
+  -- x-release-please-start-version
+  tag: v0.1.0
+  -- x-release-please-end
+  subdir: infector
 
 common language
   default-language: GHC2021
@@ -265,7 +284,7 @@ test-suite infector-e2e
     StrykerCampaign
 
   -- x-release-please-start-version
-  build-depends: infector-plugin ^>=1.0.0
+  build-depends: infector-plugin ^>=0.1.0
   -- x-release-please-end
   build-depends:
     aeson ^>=2.3.3,

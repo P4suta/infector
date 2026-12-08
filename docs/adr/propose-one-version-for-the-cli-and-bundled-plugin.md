@@ -8,7 +8,7 @@ date: 2026-12-07
 ## Context
 
 The CLI source archive includes the GHC plugin sources and its Cabal package description.
-Both public packages start at 1.0.0, and the repository has no published version tag.
+Both public packages start at 0.1.0, and the repository has no published version tag.
 
 ## Decision
 

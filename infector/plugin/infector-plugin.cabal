@@ -1,7 +1,7 @@
 cabal-version: 3.12
 name: infector-plugin
 -- x-release-please-start-version
-version: 1.0.0
+version: 0.1.0
 -- x-release-please-end
 synopsis: The GHC plugin that embeds every mutant of a module behind its own guard
 description:
@@ -9,14 +9,20 @@ description:
   accepted expressions, and records the source edits that the CLI can activate.
 
 category: Testing
-maintainer: Yasunobu
+homepage: https://github.com/P4suta/infector
+bug-reports: https://github.com/P4suta/infector/issues
+author: Yasunobu
+maintainer: Yasunobu <hi@yasunobu.dev>
+copyright: Yasunobu
 license: MIT OR Apache-2.0
 license-files:
   LICENSE-APACHE
   LICENSE-MIT
 
 build-type: Simple
+tested-with: ghc ==9.14.1 || ==9.14.2
 extra-doc-files:
+  CHANGELOG.md
   docs/README.md
   docs/source/*.hs
   LICENSE-APACHE
@@ -32,6 +38,19 @@ extra-source-files:
   fixtures/contract/*.txt
   fixtures/switch/negation/.gitattributes
   fixtures/switch/positions/.gitattributes
+
+source-repository head
+  type: git
+  location: https://github.com/P4suta/infector.git
+  subdir: infector/plugin
+
+source-repository this
+  type: git
+  location: https://github.com/P4suta/infector.git
+  -- x-release-please-start-version
+  tag: v0.1.0
+  -- x-release-please-end
+  subdir: infector/plugin
 
 common language
   default-language: GHC2021
