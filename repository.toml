@@ -2,24 +2,17 @@ name = "infector"
 summary = "Find changes to Haskell code that your Cabal tests miss"
 documentation_index = true
 install = '''
-# From the Infector checkout on Linux or macOS, activate the pinned tools.
-mise trust
-mise install
-eval "$(mise env -s bash)"
-
-# Use GHC 9.14.2 with cabal-install 3.18.2.0, or GHC 9.14.1 with cabal-install 3.16.1.0.
-# With GHC 9.14.1 in a checkout, add --project-file=cabal.project.ghc-9.14.1 to the install command.
-infector_bin="${INFECTOR_BIN:-$HOME/.local/bin}"
-mkdir -p "$infector_bin"
-cabal install infector:exe:infector --installdir="$infector_bin" --install-method=copy
-export PATH="$infector_bin:$PATH"
+# On Linux or macOS, use GHC 9.14.2 with cabal-install 3.18.2.0, or GHC 9.14.1 with cabal-install 3.16.1.0.
+cabal update
+mkdir -p "$HOME/.local/bin"
+cabal install infector --installdir="$HOME/.local/bin" --install-method=copy
+export PATH="$HOME/.local/bin:$PATH"
 '''
 usage = '''
-# Run infector run at the root of your Cabal project, or try the example below.
+# Run infector run at the root of your Cabal project, or try the example from the package's sources below.
 sample=$(mktemp -d)
-fixture=fixtures/e2e/eligibility
-[ -d "$fixture" ] || fixture="infector/$fixture"
-cp -R "$fixture" "$sample/eligibility"
+cabal get infector --destdir="$sample"
+cp -R "$sample"/infector-*/fixtures/e2e/eligibility "$sample/eligibility"
 cd "$sample/eligibility"
 
 # The suite checks ages 17 and 19 and misses the change at age 18, so the command exits with status 1.

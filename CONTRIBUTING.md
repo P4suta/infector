@@ -8,7 +8,23 @@ For a security concern, follow the [private reporting instructions](SECURITY.md)
 
 ## Test a change
 
-Install the pinned tools using the [checkout instructions](README.md#installation).
+On Linux or macOS, activate the pinned tools from the checkout.
+
+```sh
+mise trust
+mise install
+eval "$(mise env -s bash)"
+```
+
+To try a change with the CLI, install it from the checkout.
+With GHC 9.14.1 and cabal-install 3.16.1.0, add `--project-file=cabal.project.ghc-9.14.1` to the command.
+
+```sh
+mkdir -p "$HOME/.local/bin"
+cabal install infector:exe:infector --installdir="$HOME/.local/bin" --install-method=copy --overwrite-policy=always
+export PATH="$HOME/.local/bin:$PATH"
+```
+
 GitHub runs `mise run check:ci` on pull requests.
 It checks Haskell and Cabal formatting, lints Haskell and workflows, validates the report schema, and builds both source archives.
 For changes to package descriptions, project files, or dependency policy, run `mise run check:packages` and `mise run advisories` locally before pushing.

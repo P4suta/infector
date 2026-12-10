@@ -154,8 +154,9 @@ A test gives it a catalog of its own, and every behaviour that the product's cat
 
 The last check validates a candidate that passes every check of @decideCandidate@.
 The plugin desugars the original occurrence and the replacement occurrence alone, each with the occurrence's wrapper.
-It runs Core Lint on each with the fragment's free variables in scope, and it compares the two Core types.
-It desugars the replacement also when the original fails, and it runs Lint on both fragments, so each candidate costs two desugarings and two Lint passes.
+When both desugarings succeed, it runs Core Lint with the fragment's free variables in scope, and it compares the two Core types.
+Lint checks the original first and the replacement only when the original passes.
+It desugars the replacement also when the original fails, so each candidate costs two desugarings and up to two Lint passes.
 The first step that fails, in the order of desugaring, Lint, and comparison, gives the reason.
 A desugaring that fails or throws gives @desugar-diagnostic@, and a Lint that fails or throws gives @core-lint@.
 Two Core types that differ give @type-mismatch@, and so does a comparison that throws.
@@ -534,7 +535,8 @@ visitOccurrence inspection spellings occurrence
 {- | The reason why validation rejects the switch of the occurrence to this replacement, or nothing when the switch passes.
 The plugin desugars the original use and the replacement's use alone, each inside the occurrence's wrappers.
 A desugaring that fails, reports an error, or throws gives @desugar-diagnostic@.
-Core Lint then runs on each with the fragment's free variables in scope and without the check of fixed representation.
+When both succeed, Core Lint runs with the fragment's free variables in scope and without the check of fixed representation.
+It checks the replacement only when the original passes.
 A Lint that fails or throws gives @core-lint@, and two Core types that differ give @type-mismatch@.
 Validation catches the synchronous exceptions of its own steps, and an asynchronous exception passes through.
 -}
