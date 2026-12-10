@@ -36,7 +36,8 @@ Run `mise run test:compatibility` to build and exercise the plugin with GHC 9.14
 
 Release Please opens or updates one pull request for the CLI and the bundled plugin when release-worthy Conventional Commits reach `main`.
 Review the proposed version and changelog, then verify the candidate using the [project's verification strategy](docs/architecture.md#verification-strategy).
-Before merging, run the Attest source archives workflow on `main` with `dry_run` selected, which builds and validates the assets without attesting them.
+Before merging, run the Attest source archives workflow on the release pull request's branch with `dry_run` selected.
+A dry run builds and validates the assets from any branch without attesting or attaching them.
 Merge the release pull request when ready to reserve the version tag and create a draft GitHub release.
 The tag fixes the workflow that later runs for it, so merge changes to the workflow before the release pull request.
 Run `mise run test:distribution` at the tagged revision to test installation and use of both source packages.
@@ -44,6 +45,9 @@ Run `mise run test:distribution` at the tagged revision to test installation and
 At the tagged revision, build both archives and their CycloneDX bills of materials locally.
 Then run the workflow on the tag without `dry_run`.
 It builds the same assets, attests their provenance and each bill, and attaches them with a `SHA256SUMS` file to the draft.
+The attaching job refuses a draft that holds a different asset of the same name before it attaches anything.
+If the run stops while attaching, re-run its failed jobs, which reuse the run's assets for 7 days.
+After that, delete the run's assets from the draft before running the workflow again.
 
 ```sh
 version=$(cat version.txt)
