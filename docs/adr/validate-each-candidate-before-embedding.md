@@ -12,7 +12,7 @@ No candidate may break the user's build.
 
 ## Decision
 
-The plugin desugars the original fragment and each replacement alone, runs Core Lint on each with its free variables in scope, and requires `eqType` on their Core types.
+The plugin desugars the original and each replacement alone, Lints them in order until one fails, with free variables in scope, and requires `eqType` on their Core types.
 Failing desugaring, Lint, or type comparison gives `desugar-diagnostic`, `core-lint`, or `type-mismatch`.
 A displaced occurrence gets its own rejection.
 By the position rule, in-place occurrences of one mutant id come from one written occurrence and share one guard.
