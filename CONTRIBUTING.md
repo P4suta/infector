@@ -21,7 +21,7 @@ With GHC 9.14.1 and cabal-install 3.16.1.0, add `--project-file=cabal.project.gh
 
 ```sh
 mkdir -p "$HOME/.local/bin"
-cabal install infector:exe:infector --installdir="$HOME/.local/bin" --install-method=copy
+cabal install infector:exe:infector --installdir="$HOME/.local/bin" --install-method=copy --overwrite-policy=always
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
