@@ -2,8 +2,8 @@ module CommandTests (commandTests) where
 
 import Data.List.NonEmpty (NonEmpty ((:|)))
 import Infector.Policy.Command (
-    Command (Advisories, Check, CheckPackages, CommitMessage, EndToEnd, Format, Staged, Test),
-    UsageFailure (MissingCommand, MissingCommitMessageFile, MissingStagedFiles, UnexpectedArguments, UnknownCommand),
+    Command (Advisories, Check, CheckPackages, CommitMessage, EndToEnd, Format, ReleaseAssets, Staged, Test),
+    UsageFailure (MissingAssetDirectory, MissingCommand, MissingCommitMessageFile, MissingStagedFiles, UnexpectedArguments, UnknownCommand),
     parseCommand,
  )
 import Test.Tasty (TestTree, testGroup)
@@ -23,6 +23,9 @@ commandTests =
         , testCase "reads advisories, and refuses an argument after it" $
             map parseCommand [["advisories"], ["advisories", "cabal.project.freeze"]]
                 @?= [Right Advisories, Left (UnexpectedArguments Advisories ("cabal.project.freeze" :| []))]
+        , testCase "reads release-assets with its output directory, and refuses none and a second one" $
+            map parseCommand [["release-assets", "dist/release"], ["release-assets"], ["release-assets", "dist/release", "dist/other"]]
+                @?= [Right (ReleaseAssets "dist/release"), Left MissingAssetDirectory, Left (UnexpectedArguments (ReleaseAssets "dist/release") ("dist/other" :| []))]
         , testCase "reads test and e2e" $
             map (\word -> parseCommand [word]) ["test", "e2e"] @?= [Right Test, Right EndToEnd]
         , testCase "refuses an argument after test and after e2e" $

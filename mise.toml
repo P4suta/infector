@@ -9,6 +9,8 @@ zizmor = "1.33.1"
 osv-scanner = "2.7.1"
 lychee = "0.24.2"
 jsonschema = "17.3.3"
+syft = "1.57.2"
+cyclonedx = "0.33.1"
 
 [tools.hlint]
 version = "3.10"
@@ -70,6 +72,10 @@ run = [
 [tasks."check:packages"]
 description = "Check Cabal component dependencies and test suite membership"
 run = "cabal run -v0 infector-policy:exe:repository-gates -- check-packages"
+
+[tasks."release:assets"]
+description = "Build both source archives and a validated CycloneDX bill of materials for each into the directory given as the argument"
+run = "cabal run -v0 infector-policy:exe:repository-gates -- release-assets"
 
 [tasks."test:source-archives"]
 description = "Build both Cabal source archives and locate their plugin descriptions at the release version"

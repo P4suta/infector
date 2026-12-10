@@ -15,7 +15,7 @@ import Data.Kind (Type)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Infector.Policy.Command (
-    UsageFailure (MissingCommand, MissingCommitMessageFile, MissingRootFiles, MissingStagedFiles, UnexpectedArguments, UnknownCommand),
+    UsageFailure (MissingAssetDirectory, MissingCommand, MissingCommitMessageFile, MissingRootFiles, MissingStagedFiles, UnexpectedArguments, UnknownCommand),
     commandName,
     usageText,
  )
@@ -89,5 +89,6 @@ reportUsageFailure failure = Report "" ("repository-gates: " <> explain failure 
         commandName command <> " takes no arguments, but received " <> Text.unwords (map Text.pack (toList arguments))
     explain MissingStagedFiles = "staged needs at least one file"
     explain MissingCommitMessageFile = "commit-message needs the path of one commit message file"
+    explain MissingAssetDirectory = "release-assets needs the path of one output directory"
     explain (MissingRootFiles files) =
         "the current directory is not the repository root, because it lacks " <> Text.intercalate ", " (map Text.pack (toList files))
