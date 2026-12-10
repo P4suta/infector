@@ -36,9 +36,32 @@ Run `mise run test:compatibility` to build and exercise the plugin with GHC 9.14
 
 Release Please opens or updates one pull request for the CLI and the bundled plugin when release-worthy Conventional Commits reach `main`.
 Review the proposed version and changelog, then verify the candidate using the [project's verification strategy](docs/architecture.md#verification-strategy).
+Before merging, run the Attest source archives workflow on `main` with `dry_run` selected, which builds and validates the assets without attesting them.
 Merge the release pull request when ready to reserve the version tag and create a draft GitHub release.
+The tag fixes the workflow that later runs for it, so merge changes to the workflow before the release pull request.
 Run `mise run test:distribution` at the tagged revision to test installation and use of both source packages.
-Build the archives from the same revision with `mise x -- cabal sdist infector infector-plugin`, attach them to the draft, and publish it once.
+
+At the tagged revision, build both archives and their CycloneDX bills of materials locally.
+Then run the workflow on the tag without `dry_run`.
+It builds the same assets, attests their provenance and each bill, and attaches them with a `SHA256SUMS` file to the draft.
+
+```sh
+version=$(cat version.txt)
+assets=$(mktemp -d)
+mise run release:assets "$assets"
+gh workflow run attest-source-archives.yml --ref "v$version" -f dry_run=false
+```
+
+After the run succeeds, check that the attestations cover the local archives, and publish the draft once.
+Each bill records the time of its run, so only the archives match byte for byte.
+
+```sh
+for archive in "$assets"/*.tar.gz; do
+  gh attestation verify "$archive" --repo P4suta/infector \
+    --signer-workflow P4suta/infector/.github/workflows/attest-source-archives.yml --source-ref "refs/tags/v$version"
+done
+```
+
 Use a new version tag when a published asset needs a correction.
 
 To check the release automation's credentials, run the Release proposal workflow on `main` with `verify_only` selected.
@@ -47,7 +70,8 @@ Credential checks use a separate queue from release updates.
 
 ## Publish the source packages
 
-Upload the archives attached to the published GitHub release, so Hackage receives the same bytes.
+Upload the attested archives attached to the published GitHub release, so Hackage receives the same bytes.
+Verify both downloaded archives as described in [Verify the release assets](#verify-the-release-assets) before uploading them.
 Hackage accepts each version once, so upload both archives as package candidates first.
 
 ```sh
@@ -70,3 +94,19 @@ When resuming an interrupted release, open `https://hackage.haskell.org/package/
 
 Then upload both documentation archives as described in [Build the API reference](docs/README.md#build-the-api-reference).
 Authenticate with a Hackage API token through `--token` or the `token` field of the Cabal configuration.
+
+## Verify the release assets
+
+Each release attaches both archives, a CycloneDX bill of materials for each, their `SHA256SUMS` file, and the Sigstore bundles of the attestations.
+Pass a bundle to `gh attestation verify` with `--bundle` to verify an asset without the attestation API.
+Set `version` to the release's version, for example with `version=$(cat version.txt)` in a checkout of its tag.
+The first command checks that an asset came from the attestation workflow at the release tag.
+The second checks that the same workflow attested a bill of materials for the archive.
+Run both for each archive, and the first for each bill.
+
+```sh
+gh attestation verify "infector-$version.tar.gz" --repo P4suta/infector \
+  --signer-workflow P4suta/infector/.github/workflows/attest-source-archives.yml --source-ref "refs/tags/v$version"
+gh attestation verify "infector-$version.tar.gz" --repo P4suta/infector --predicate-type https://cyclonedx.org/bom \
+  --signer-workflow P4suta/infector/.github/workflows/attest-source-archives.yml --source-ref "refs/tags/v$version"
+```
