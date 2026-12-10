@@ -52,10 +52,18 @@ Run `mise run test:compatibility` to build and exercise the plugin with GHC 9.14
 
 Release Please opens or updates one pull request for the CLI and the bundled plugin when release-worthy Conventional Commits reach `main`.
 It leaves the branch on an older `main` when later commits don't change the proposal.
-Update the branch with `gh pr update-branch` first, so it holds the tree that the merge tags.
+Update the branch first, and check out its new head, which holds the tree that the merge tags.
+
+```sh
+gh pr update-branch release-please--branches--main
+git fetch origin release-please--branches--main
+git switch --detach FETCH_HEAD
+```
+
 Review the proposed version and changelog, then verify the candidate using the [project's verification strategy](docs/architecture.md#verification-strategy).
-Before merging, run the Attest source archives workflow on the release pull request's branch with `dry_run` selected.
+Before merging, run `gh workflow run attest-source-archives.yml --ref release-please--branches--main` for a dry run of the Attest source archives workflow.
 A dry run builds and validates the assets from any branch without attesting or attaching them.
+If `main` changes before the merge, update the branch again and repeat the verification and the dry run.
 Merge the release pull request when ready to reserve the version tag and create a draft GitHub release.
 The tag fixes the workflow that later runs for it, so merge changes to the workflow before the release pull request.
 Run `mise run test:distribution` at the tagged revision to test installation and use of both source packages.
