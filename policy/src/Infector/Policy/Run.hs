@@ -1,14 +1,16 @@
 -- | The adapter that discovers targets, runs a gate's tools, and returns the verdict.
-module Infector.Policy.Run (runGate, discover, runSuites, runAdvisoryCommand) where
+module Infector.Policy.Run (runGate, discover, runSuites, runAdvisoryCommand, runReleaseAssetsCommand) where
 
 import Control.Exception (bracket)
 import Control.Monad (filterM)
+import Data.Aeson (encode)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
+import Data.ByteString.Lazy qualified as Lazy
 import Data.Foldable (traverse_)
 import Data.List (sort)
 import Data.Text (Text)
-import Data.Text.Encoding (decodeUtf8Lenient)
+import Data.Text.Encoding (decodeUtf8Lenient, encodeUtf8)
 import GHC.IO.Handle (hDuplicate)
 import Infector.Policy.Advisories (
     ScannerInvocation (ScannerInvocation),
@@ -16,6 +18,7 @@ import Infector.Policy.Advisories (
     advisoryReport,
     databaseDirectory,
     databaseVariable,
+    freezeConstraints,
     repositoryFreezeFile,
     runAdvisories,
     scannerExecutable,
@@ -42,11 +45,32 @@ import Infector.Policy.Gate (
     toolEnvironment,
  )
 import Infector.Policy.GuardedIgnores (guardedAdvisories)
+import Infector.Policy.ReleaseAssets (
+    AssetFailure (MissingArchive, MissingPackageDescription),
+    ReleasePackage,
+    ReleaseStep (Description, Resolution, SourceArchives, Unpacking, Validation),
+    ReleaseVersion,
+    archiveName,
+    billName,
+    completeBill,
+    describeArguments,
+    freezeArguments,
+    parseReleaseVersion,
+    projectFile,
+    projectPackageFiles,
+    releaseAssetsReport,
+    sdistArguments,
+    stepOutput,
+    unpackArguments,
+    validateArguments,
+ )
 import Infector.Policy.Report (Report)
 import Infector.Policy.SuiteRun (BuildEnding (BuildEnded, BuildWithoutCabal), SuitePlan (planBuild, planTests), SuiteRun (SuiteRun), suitePlan)
 import Infector.Policy.Suites (SuiteTarget)
 import System.Directory (
     canonicalizePath,
+    copyFile,
+    createDirectoryIfMissing,
     doesDirectoryExist,
     doesFileExist,
     findExecutablesInDirectories,
@@ -101,6 +125,74 @@ runAdvisoryCommand environment = do
                 scanner <- makeAbsolute program
                 uncurry ToolEnded <$> captureStandardOutput (proc scanner arguments){cwd = Just root, env = Just variables}
     advisoryReport <$> runAdvisories guardedAdvisories runner mise freeze
+
+{- | Builds both source archives and a validated bill of materials for each into this directory, and returns the report of the written assets.
+Each tool is the first of its name on the tool search path, with the tool environment and @syft@'s check for a newer release turned off.
+Each archive unpacks into a temporary directory, whose project resolves it with the pins of the repository's @cabal.project.freeze@.
+The first refusal stops the command, and a bill reaches this directory only after its checks and the validator accept it.
+-}
+runReleaseAssetsCommand :: Environment -> FilePath -> IO Report
+runReleaseAssetsCommand environment directory = do
+    let root = repositoryRoot environment
+    output <- makeAbsolute directory
+    freeze <- makeAbsolute (root </> repositoryFreezeFile)
+    createDirectoryIfMissing True output
+    inherited <- getEnvironment
+    version <- parseReleaseVersion <$> readOrEmpty (root </> "version.txt")
+    let variables :: [(String, String)]
+        variables = (updateCheck, "false") : filter ((/= updateCheck) . fst) (toolEnvironment environment inherited)
+
+        step :: ReleaseStep -> String -> FilePath -> [String] -> IO (Either AssetFailure ByteString)
+        step name executable workingDirectory arguments = do
+            found <- findExecutablesInDirectories (toolSearchPath environment) executable
+            stepOutput name <$> case found of
+                [] -> pure ToolMissing
+                program : _ -> do
+                    absolute <- makeAbsolute program
+                    uncurry ToolEnded <$> captureStandardOutput (proc absolute arguments){cwd = Just workingDirectory, env = Just variables}
+
+        describe :: ReleaseVersion -> ReleasePackage -> IO (Either AssetFailure FilePath)
+        describe release package = withSystemTempDirectory "infector-release-assets" $ \scratch ->
+            step (Unpacking package) "tar" scratch (unpackArguments (output </> archiveName release package) scratch) `andThen` \_ ->
+                requireFiles [(scratch </> file, MissingPackageDescription package file) | file <- projectPackageFiles release package] `andThen` \_ -> do
+                    ByteString.writeFile (scratch </> "cabal.project") (encodeUtf8 (projectFile freeze release package))
+                    step (Resolution package) "cabal" scratch freezeArguments `andThen` \_ -> do
+                        let resolved = scratch </> "cabal.project.freeze"
+                            described = scratch </> "described.cdx.json"
+                            checked = scratch </> billName release package
+                            target = output </> billName release package
+                        step (Description package) "syft" scratch (describeArguments release package resolved described) `andThen` \_ -> do
+                            pins <- freezeConstraints <$> readOrEmpty resolved
+                            bill <- completeBill release package pins <$> readOrEmpty described
+                            pure bill `andThen` \completed -> do
+                                Lazy.writeFile checked (encode completed)
+                                step (Validation package) "cyclonedx" scratch (validateArguments checked) `andThen` \_ -> do
+                                    copyFile checked target
+                                    pure (Right target)
+
+        assets :: ReleaseVersion -> IO (Either AssetFailure [FilePath])
+        assets release = do
+            let archives = [output </> archiveName release package | package <- [minBound .. maxBound]]
+            step SourceArchives "cabal" root (sdistArguments output) `andThen` \_ ->
+                requireFiles [(archive, MissingArchive archive) | archive <- archives] `andThen` \_ ->
+                    traverseUntilFailure (describe release) [minBound .. maxBound] `andThen` \bills ->
+                        pure (Right (archives <> bills))
+    releaseAssetsReport <$> (pure version `andThen` assets)
+  where
+    updateCheck :: String
+    updateCheck = "SYFT_CHECK_FOR_APP_UPDATE"
+
+-- | Runs the second action with the result of the first, unless the first refused.
+andThen :: IO (Either failure a) -> (a -> IO (Either failure b)) -> IO (Either failure b)
+andThen first next = first >>= either (pure . Left) next
+
+-- | Runs the action for each element in order and stops at the first refusal.
+traverseUntilFailure :: (a -> IO (Either failure b)) -> [a] -> IO (Either failure [b])
+traverseUntilFailure action = foldr (\element rest -> action element `andThen` \result -> fmap (result :) <$> rest) (pure (Right []))
+
+-- | Refuses with the failure of the first path that holds no file.
+requireFiles :: [(FilePath, failure)] -> IO (Either failure ())
+requireFiles = foldr (\(path, failure) rest -> doesFileExist path >>= \exists -> if exists then rest else pure (Left failure)) (pure (Right ()))
 
 -- | The bytes of a file, or none for a path that holds no file.
 readOrEmpty :: FilePath -> IO ByteString

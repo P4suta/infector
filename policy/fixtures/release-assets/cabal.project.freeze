@@ -1,0 +1,7 @@
+active-repositories: hackage.haskell.org:merge
+constraints: any.aeson ==2.3.3.0,
+             aeson +ordered-keymap,
+             any.base ==4.22.1.0,
+             any.ghc ==9.14.2,
+             any.ghc-boot ==9.14.2
+index-state: hackage.haskell.org 2026-11-30T10:13:29Z

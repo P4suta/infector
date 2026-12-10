@@ -30,6 +30,7 @@ module Infector.Policy.Advisories (
     scanAdvisories,
     scanStep,
     freezePins,
+    freezeConstraints,
     scannedPackages,
     countStep,
     runAdvisories,
@@ -468,6 +469,21 @@ freezePins = sum . map linePins . Text.lines . decodeUtf8Lenient
 
     nonEmptyAfter :: Text -> Text -> Bool
     nonEmptyAfter prefix token = maybe False (not . Text.null) (Text.stripPrefix prefix token)
+
+{- | The name and version of each pin of a freeze file, in the file's order.
+A pin is a word @any.@ with the package's name, followed by a word @==@ with the version, whose separating comma it drops.
+-}
+freezeConstraints :: ByteString -> [(Text, Text)]
+freezeConstraints = concatMap linePins . Text.lines . decodeUtf8Lenient
+  where
+    linePins :: Text -> [(Text, Text)]
+    linePins line = let tokens = Text.words line in mapMaybe pin (zip tokens (drop 1 tokens))
+
+    pin :: (Text, Text) -> Maybe (Text, Text)
+    pin (name, version) = (,) <$> after "any." name <*> after "==" (Text.dropWhileEnd (== ',') version)
+
+    after :: Text -> Text -> Maybe Text
+    after prefix token = Text.stripPrefix prefix token >>= \rest -> if Text.null rest then Nothing else Just rest
 
 -- | The number of packages that the scanner's JSON lists in @.results[].packages[]@, or nothing for JSON that doesn't decode.
 scannedPackages :: ByteString -> Maybe Int

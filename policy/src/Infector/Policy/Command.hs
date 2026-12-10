@@ -36,6 +36,8 @@ data Command
       EndToEnd
     | -- | Matches the pinned dependencies with a local copy of the published advisories, outside @check@, since its verdict changes when an advisory appears.
       Advisories
+    | -- | Builds both source archives and a validated bill of materials for each into this directory.
+      ReleaseAssets FilePath
     deriving stock (Eq, Show)
 
 -- | Why the developer command refuses to run, which it reports with the usage text and exit status 64.
@@ -51,6 +53,8 @@ data UsageFailure
       MissingStagedFiles
     | -- | The command for commit messages received no file.
       MissingCommitMessageFile
+    | -- | The command for release assets received no output directory.
+      MissingAssetDirectory
     | -- | The current directory lacks these repository root files.
       MissingRootFiles (NonEmpty FilePath)
     deriving stock (Eq, Show)
@@ -69,6 +73,9 @@ parseCommand (word : arguments) = case word of
     "commit-message" -> case arguments of
         [] -> Left MissingCommitMessageFile
         file : rest -> withNothingAfter (CommitMessage file) rest
+    "release-assets" -> case arguments of
+        [] -> Left MissingAssetDirectory
+        directory : rest -> withNothingAfter (ReleaseAssets directory) rest
     _ -> Left (UnknownCommand word)
   where
     withNothingAfter :: Command -> [String] -> Either UsageFailure Command
@@ -84,6 +91,7 @@ commandName (CommitMessage _) = "commit-message"
 commandName Test = "test"
 commandName EndToEnd = "e2e"
 commandName Advisories = "advisories"
+commandName (ReleaseAssets _) = "release-assets"
 
 -- | The synopsis of every command, printed to standard error with a usage failure.
 usageText :: Text
@@ -103,6 +111,8 @@ usageText =
         , "  test            build the fast suites and run each of them, also after a failing one"
         , "  e2e             build the slow suites and run each of them, also after a failing one"
         , "  advisories      match the pinned dependencies with a local copy of the published advisories"
+        , "  release-assets DIRECTORY"
+        , "                  build both source archives and a validated bill of materials for each into DIRECTORY"
         ]
 
 -- | The files whose presence identifies the current directory as the repository root.

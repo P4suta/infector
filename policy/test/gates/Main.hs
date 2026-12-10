@@ -43,6 +43,7 @@ import Infector.Policy.Gate (
  )
 import Infector.Policy.Gates (corePurity, formatCabal, formatHaskell, gates, ghcFreeComponents, guardedIgnores, lint, listedTestSuites, outsidePackageRule, warnings, workflowSecurity, workflowSyntax)
 import Infector.Policy.Run (runGate)
+import ReleaseAssetsTests (releaseAssetsTests)
 import ReportTests (reportTests)
 import StagedPlanTests (stagedPlanTests)
 import SuiteListTests (suiteListTests)
@@ -72,6 +73,7 @@ main =
             , warningsRefusalTests
             , compilerDiagnosticsTests
             , advisoriesTests
+            , releaseAssetsTests
             , fileGateTests workflowSyntax workflowSyntaxCases
             , fileGateTests workflowSecurity workflowSecurityCases
             , fileGateTests guardedIgnores guardedIgnoresCases
