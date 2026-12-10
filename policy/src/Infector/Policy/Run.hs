@@ -69,6 +69,7 @@ import Infector.Policy.SuiteRun (BuildEnding (BuildEnded, BuildWithoutCabal), Su
 import Infector.Policy.Suites (SuiteTarget)
 import System.Directory (
     canonicalizePath,
+    copyFile,
     createDirectoryIfMissing,
     doesDirectoryExist,
     doesFileExist,
@@ -128,7 +129,7 @@ runAdvisoryCommand environment = do
 {- | Builds both source archives and a validated bill of materials for each into this directory, and returns the report of the written assets.
 Each tool is the first of its name on the tool search path, with the tool environment and @syft@'s check for a newer release turned off.
 Each archive unpacks into a temporary directory, whose project resolves it with the pins of the repository's @cabal.project.freeze@.
-The first refusal stops the command, and a bill that its checks refuse is never written.
+The first refusal stops the command, and a bill reaches this directory only after its checks and the validator accept it.
 -}
 runReleaseAssetsCommand :: Environment -> FilePath -> IO Report
 runReleaseAssetsCommand environment directory = do
@@ -158,13 +159,16 @@ runReleaseAssetsCommand environment directory = do
                     step (Resolution package) "cabal" scratch freezeArguments `andThen` \_ -> do
                         let resolved = scratch </> "cabal.project.freeze"
                             described = scratch </> "described.cdx.json"
+                            checked = scratch </> billName release package
                             target = output </> billName release package
                         step (Description package) "syft" scratch (describeArguments release package resolved described) `andThen` \_ -> do
                             pins <- freezeConstraints <$> readOrEmpty resolved
                             bill <- completeBill release package pins <$> readOrEmpty described
                             pure bill `andThen` \completed -> do
-                                Lazy.writeFile target (encode completed)
-                                fmap (const target) <$> step (Validation package) "cyclonedx" output (validateArguments target)
+                                Lazy.writeFile checked (encode completed)
+                                step (Validation package) "cyclonedx" scratch (validateArguments checked) `andThen` \_ -> do
+                                    copyFile checked target
+                                    pure (Right target)
 
         assets :: ReleaseVersion -> IO (Either AssetFailure [FilePath])
         assets release = do
