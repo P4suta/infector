@@ -12,7 +12,7 @@ The [registered plugin library](isolate-the-compiler-plugin-from-project-package
 
 ## Decision
 
-Read the library directory and version from the selected [compiler settings](https://downloads.haskell.org/ghc/9.14.2/docs/users_guide/using.html#ghc-flag--info).
+Read the library directory and version from the selected [compiler settings](https://downloads.haskell.org/ghc/9.14.2/docs/users_guide/using.html#ghc-flag-info).
 Use the registered directories and library names to locate the exact file.
 Keep offline provisioning limited to tested GHC and cabal-install pairs.
 
