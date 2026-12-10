@@ -1,0 +1,178 @@
+name: Attest source archives
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build and check the assets without attesting or attaching them
+        type: boolean
+        default: true
+
+permissions: {}
+
+concurrency:
+  group: attest-source-archives-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build the source archives and their bills
+    if: github.repository == 'P4suta/infector' && (startsWith(github.ref, 'refs/tags/v') || (inputs.dry_run && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Match the tag with the version and main
+        id: version
+        run: |
+          version=$(cat version.txt)
+          if ! [[ $version =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
+            echo "::error::version.txt holds no release version"
+            exit 1
+          fi
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            if [ "$GITHUB_REF" != "refs/tags/v$version" ]; then
+              echo "::error::$GITHUB_REF doesn't name version $version"
+              exit 1
+            fi
+            if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+              echo "::error::$GITHUB_REF isn't on main"
+              exit 1
+            fi
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          install_args: cabal ghc syft cyclonedx
+          cache: false
+      - name: Build the archives and their bills
+        env:
+          ASSETS: ${{ runner.temp }}/assets
+          CABAL_DIR: ${{ runner.temp }}/cabal
+        run: |
+          mise exec cabal -- cabal update
+          mise run --skip-tools release:assets "$ASSETS"
+          cd "$ASSETS"
+          sha256sum -- *.tar.gz *.cdx.json > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-assets
+          path: ${{ runner.temp }}/assets
+          if-no-files-found: error
+          retention-days: 7
+
+  attest:
+    name: Attest the archives and their bills
+    needs: build
+    if: github.repository == 'P4suta/infector' && startsWith(github.ref, 'refs/tags/v') && !inputs.dry_run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      attestations: write # stores the signed attestations in the repository
+      contents: read
+      id-token: write # requests the workflow identity that signs the attestations
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets
+          path: assets
+      - name: Verify the checksums
+        working-directory: assets
+        run: sha256sum --check --strict SHA256SUMS
+      - id: provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: assets/SHA256SUMS
+      - id: cli-bill
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: assets/infector-${{ needs.build.outputs.version }}.tar.gz
+          sbom-path: assets/infector-${{ needs.build.outputs.version }}.cdx.json
+      - id: plugin-bill
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: assets/infector-plugin-${{ needs.build.outputs.version }}.tar.gz
+          sbom-path: assets/infector-plugin-${{ needs.build.outputs.version }}.cdx.json
+      - name: Collect the attestation bundles
+        env:
+          PROVENANCE: ${{ steps.provenance.outputs.bundle-path }}
+          CLI_BILL: ${{ steps.cli-bill.outputs.bundle-path }}
+          PLUGIN_BILL: ${{ steps.plugin-bill.outputs.bundle-path }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          mkdir bundles
+          cp -- "$PROVENANCE" "bundles/infector-$VERSION.provenance.sigstore.json"
+          cp -- "$CLI_BILL" "bundles/infector-$VERSION.tar.gz.bill.sigstore.json"
+          cp -- "$PLUGIN_BILL" "bundles/infector-plugin-$VERSION.tar.gz.bill.sigstore.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: attestation-bundles
+          path: bundles
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Attach the attested assets to the draft release
+    needs: [build, attest]
+    if: github.repository == 'P4suta/infector' && startsWith(github.ref, 'refs/tags/v') && !inputs.dry_run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release-assets
+    permissions:
+      attestations: read # verifies the attestations before attaching the assets
+      contents: write # attaches the assets to the draft release
+    env:
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets
+          path: assets
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: attestation-bundles
+          path: assets
+      - name: Verify the checksums and the attestations
+        working-directory: assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum --check --strict SHA256SUMS
+          for asset in "infector-$VERSION.tar.gz" "infector-plugin-$VERSION.tar.gz" "infector-$VERSION.cdx.json" "infector-plugin-$VERSION.cdx.json"; do
+            gh attestation verify "$asset" --repo "$GH_REPO" \
+              --signer-workflow "$GH_REPO/.github/workflows/attest-source-archives.yml" --source-ref "$GITHUB_REF"
+          done
+          for archive in "infector-$VERSION.tar.gz" "infector-plugin-$VERSION.tar.gz"; do
+            gh attestation verify "$archive" --repo "$GH_REPO" --predicate-type https://cyclonedx.org/bom \
+              --signer-workflow "$GH_REPO/.github/workflows/attest-source-archives.yml" --source-ref "$GITHUB_REF"
+          done
+      - name: Attach the assets to the draft release
+        working-directory: assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)" != true ]; then
+            echo "::error::$GITHUB_REF_NAME has no draft release"
+            exit 1
+          fi
+          attached=$(mktemp -d)
+          for asset in ./*.tar.gz ./*.cdx.json ./*.sigstore.json SHA256SUMS; do
+            name=$(basename -- "$asset")
+            if gh release download "$GITHUB_REF_NAME" --pattern "$name" --dir "$attached"; then
+              if ! cmp -s -- "$asset" "$attached/$name"; then
+                echo "::error::the draft already holds a different $name"
+                exit 1
+              fi
+            else
+              gh release upload "$GITHUB_REF_NAME" "$asset"
+            fi
+          done
