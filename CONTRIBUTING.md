@@ -51,6 +51,8 @@ Run `mise run test:compatibility` to build and exercise the plugin with GHC 9.14
 ## Prepare a GitHub release
 
 Release Please opens or updates one pull request for the CLI and the bundled plugin when release-worthy Conventional Commits reach `main`.
+It leaves the branch on an older `main` when later commits don't change the proposal.
+Update the branch with `gh pr update-branch` first, so it holds the tree that the merge tags.
 Review the proposed version and changelog, then verify the candidate using the [project's verification strategy](docs/architecture.md#verification-strategy).
 Before merging, run the Attest source archives workflow on the release pull request's branch with `dry_run` selected.
 A dry run builds and validates the assets from any branch without attesting or attaching them.
