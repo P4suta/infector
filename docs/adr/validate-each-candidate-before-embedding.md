@@ -25,7 +25,7 @@ Compiling each mutant alone catches every error but costs one build per mutant.
 
 ## Consequences
 
-Each candidate costs two desugarings and two Lint passes.
+Each candidate costs two desugarings and up to two Lint passes.
 
 ## Confirmation
 
