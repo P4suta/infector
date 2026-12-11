@@ -52,13 +52,14 @@ Run `mise run test:compatibility` to build and exercise the plugin with GHC 9.14
 
 Release Please opens or updates one pull request for the CLI and the bundled plugin when release-worthy Conventional Commits reach `main`.
 It leaves the branch on an older `main` when later commits don't change the proposal.
-Update the branch first, and check out its new head in a full clone, which holds the tree that the merge tags.
+Update the branch first, and check out its new head in a full clone without changes to tracked files, which holds the tree that the merge tags.
 GitHub can apply the update after the command returns, so the ancestry check stops the steps until the fetched head contains `main`.
 Repeat the fetch and the steps after it until the check passes.
 
 ```sh
 branch=release-please--branches--main
-gh pr update-branch "$branch" &&
+test -z "$(git status --porcelain --untracked-files=no)" &&
+  gh pr update-branch "$branch" &&
   git fetch origin +main:refs/remotes/origin/main "+${branch}:refs/remotes/origin/${branch}" &&
   git merge-base --is-ancestor origin/main "origin/${branch}" &&
   git switch --detach "origin/${branch}"
