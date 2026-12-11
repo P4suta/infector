@@ -51,9 +51,24 @@ Run `mise run test:compatibility` to build and exercise the plugin with GHC 9.14
 ## Prepare a GitHub release
 
 Release Please opens or updates one pull request for the CLI and the bundled plugin when release-worthy Conventional Commits reach `main`.
+It leaves the branch on an older `main` when later commits don't change the proposal.
+Update the branch first, and check out its new head in a full clone without changes to tracked files, which holds the tree that the merge tags.
+GitHub can apply the update after the command returns, so the ancestry check stops the steps until the fetched head contains `main`.
+Repeat the fetch and the steps after it until the check passes.
+
+```sh
+branch=release-please--branches--main
+test -z "$(git status --porcelain --untracked-files=no)" &&
+  gh pr update-branch "$branch" &&
+  git fetch origin +main:refs/remotes/origin/main "+${branch}:refs/remotes/origin/${branch}" &&
+  git merge-base --is-ancestor origin/main "origin/${branch}" &&
+  git switch --detach "origin/${branch}"
+```
+
 Review the proposed version and changelog, then verify the candidate using the [project's verification strategy](docs/architecture.md#verification-strategy).
-Before merging, run the Attest source archives workflow on the release pull request's branch with `dry_run` selected.
+Before merging, run `gh workflow run attest-source-archives.yml --ref release-please--branches--main` for a dry run of the Attest source archives workflow.
 A dry run builds and validates the assets from any branch without attesting or attaching them.
+If `main` changes before the merge, update the branch again and repeat the verification and the dry run.
 Merge the release pull request when ready to reserve the version tag and create a draft GitHub release.
 The tag fixes the workflow that later runs for it, so merge changes to the workflow before the release pull request.
 Run `mise run test:distribution` at the tagged revision to test installation and use of both source packages.
