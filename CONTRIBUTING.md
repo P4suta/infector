@@ -55,9 +55,9 @@ It leaves the branch on an older `main` when later commits don't change the prop
 Update the branch first, and check out its new head, which holds the tree that the merge tags.
 
 ```sh
-gh pr update-branch release-please--branches--main
-git fetch origin release-please--branches--main
-git switch --detach FETCH_HEAD
+gh pr update-branch release-please--branches--main &&
+  git fetch origin release-please--branches--main &&
+  git switch --detach FETCH_HEAD
 ```
 
 Review the proposed version and changelog, then verify the candidate using the [project's verification strategy](docs/architecture.md#verification-strategy).
